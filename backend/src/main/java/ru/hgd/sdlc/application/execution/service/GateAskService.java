@@ -13,13 +13,15 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
@@ -31,7 +33,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
-import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -43,7 +45,6 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -59,7 +60,8 @@ public class GateAskService {
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionRunRepository runRepository;
-    private final ExecutionGateChatMessageRepository chatMessageRepository;
+    private final GateChatStore gateChatStore;
+    private final UserRepository userRepository;
     private final AcpRuntimePort acpRuntimePort;
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
@@ -72,7 +74,8 @@ public class GateAskService {
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
-            ExecutionGateChatMessageRepository chatMessageRepository,
+            GateChatStore gateChatStore,
+            UserRepository userRepository,
             AcpRuntimePort acpRuntimePort,
             WorkspacePort workspacePort,
             @Lazy SettingsService settingsService,
@@ -84,7 +87,8 @@ public class GateAskService {
         this.gateInstanceRepository = gateInstanceRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.runRepository = runRepository;
-        this.chatMessageRepository = chatMessageRepository;
+        this.gateChatStore = gateChatStore;
+        this.userRepository = userRepository;
         this.acpRuntimePort = acpRuntimePort;
         this.workspacePort = workspacePort;
         this.settingsService = settingsService;
@@ -142,7 +146,8 @@ public class GateAskService {
         RunEntity run = context.run();
         String sessionId = context.sessionId();
 
-        List<GateChatMessageEntity> history = chatMessageRepository.findByGateIdOrderByCreatedAtAsc(gateId);
+        UUID conversationId = resolveGateConversationId(gateId, run);
+        List<GateChatMessageView> history = gateChatStore.findMessagesByGateId(gateId);
 
         String nodeInstruction = resolveNodeInstruction(run, gateExecution.getNodeId());
         String prompt = buildPrompt(nodeInstruction, history, question, selectedDiff);
@@ -182,13 +187,13 @@ public class GateAskService {
             if (finalAnswer == null) {
                 finalAnswer = EMPTY_ASK_AGENT_RESPONSE;
             }
-            saveUserMessage(gateId, question);
-            saveAgentMessage(gateId, finalAnswer);
+            saveUserMessage(conversationId, question);
+            saveAgentMessage(conversationId, finalAnswer);
             emit(eventConsumer, new GateAskStreamEvent("done", Map.of("stop_reason", result.stopReason())));
             return new GateAskResult(finalAnswer);
         } catch (AcpProcessLimitReachedException ex) {
             Map<String, Object> details = ex.getDetails();
-            saveUserMessage(gateId, question);
+            saveUserMessage(conversationId, question);
             emit(eventConsumer, new GateAskStreamEvent("capacity", Map.of(
                     "error_code", CapacityUnavailableException.ERROR_CODE,
                     "message", ex.getMessage(),
@@ -209,8 +214,8 @@ public class GateAskService {
                     : ex instanceof AcpRuntimeException
                     ? ex.getMessage()
                     : "Ask agent execution failed: " + ex.getMessage();
-            saveUserMessage(gateId, question);
-            String persisted = persistAskError(gateId, answer, message);
+            saveUserMessage(conversationId, question);
+            String persisted = persistAskError(conversationId, answer, message);
             if (!streamWriteFailure) {
                 emit(eventConsumer, new GateAskStreamEvent("error", Map.of("message", message)));
             }
@@ -222,8 +227,8 @@ public class GateAskService {
     }
 
     @Transactional
-    public List<GateChatMessageEntity> getChatHistory(UUID gateId) {
-        return chatMessageRepository.findByGateIdOrderByCreatedAtAsc(gateId);
+    public List<GateChatMessageView> getChatHistory(UUID gateId) {
+        return gateChatStore.findMessagesByGateId(gateId);
     }
 
     public GateChatModelStateResult getChatModelState(UUID gateId) {
@@ -255,32 +260,38 @@ public class GateAskService {
     }
 
     @Transactional
-    protected void saveUserMessage(UUID gateId, String question) {
-        Instant now = Instant.now();
-        chatMessageRepository.save(GateChatMessageEntity.builder()
-                .id(UUID.randomUUID())
-                .gateId(gateId)
-                .role("user")
-                .content(question)
-                .createdAt(now)
-                .build());
+    protected void saveUserMessage(UUID conversationId, String question) {
+        gateChatStore.writeMessage(conversationId, "user", question);
     }
 
     @Transactional
-    protected void saveAgentMessage(UUID gateId, String answer) {
-        Instant now = Instant.now();
-        chatMessageRepository.save(GateChatMessageEntity.builder()
-                .id(UUID.randomUUID())
-                .gateId(gateId)
-                .role("agent")
-                .content(answer)
-                .createdAt(now)
-                .build());
+    protected void saveAgentMessage(UUID conversationId, String answer) {
+        gateChatStore.writeMessage(conversationId, "agent", answer);
+    }
+
+    /**
+     * Resolve the 1:1 assistant conversation backing this gate's chat thread
+     * (creating it lazily on first ask). The owner is the run's creator
+     * ({@code run.createdBy} username → User); access is governed by
+     * gate-RBAC ({@code requireGateRespond}) at the controller, so ownership
+     * is nominal — the fallback to the first user keeps {@code owner_user_id}
+     * NOT-NULL for system-launched runs.
+     */
+    @Transactional
+    protected UUID resolveGateConversationId(UUID gateId, RunEntity run) {
+        UUID ownerUserId = userRepository.findByUsername(run.getCreatedBy())
+                .map(User::getId)
+                .orElseGet(() -> userRepository.findAllByOrderByCreatedAtAsc().stream()
+                        .findFirst()
+                        .map(User::getId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "No users exist to own a gate conversation for gate " + gateId)));
+        return gateChatStore.resolveOrCreateConversation(gateId, ownerUserId);
     }
 
     private String buildPrompt(
             String nodeInstruction,
-            List<GateChatMessageEntity> history,
+            List<GateChatMessageView> history,
             String question,
             String selectedDiff
     ) {
@@ -297,17 +308,17 @@ public class GateAskService {
                 .replace("{SELECTED_DIFF_SECTION}", selectedDiffSection);
     }
 
-    private String buildChatHistorySection(List<GateChatMessageEntity> history, boolean russian) {
+    private String buildChatHistorySection(List<GateChatMessageView> history, boolean russian) {
         if (history == null || history.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
         sb.append(russian ? "## ИСТОРИЯ ДИАЛОГА\n" : "## CONVERSATION SO FAR\n");
-        for (GateChatMessageEntity msg : history) {
-            String roleLabel = "user".equals(msg.getRole())
+        for (GateChatMessageView msg : history) {
+            String roleLabel = "user".equals(msg.role())
                     ? (russian ? "Пользователь" : "User")
                     : (russian ? "Агент" : "Agent");
-            sb.append(roleLabel).append(": ").append(msg.getContent()).append("\n\n");
+            sb.append(roleLabel).append(": ").append(msg.content()).append("\n\n");
         }
         sb.append("\n");
         return sb.toString();
@@ -448,10 +459,10 @@ public class GateAskService {
         }
     }
 
-    private String persistAskError(UUID gateId, StringBuilder answer, String message) {
+    private String persistAskError(UUID conversationId, StringBuilder answer, String message) {
         String partial = TextUtil.trimToNull(answer.toString());
         String persisted = partial == null ? message : partial + "\n\n" + message;
-        saveAgentMessage(gateId, persisted);
+        saveAgentMessage(conversationId, persisted);
         return persisted;
     }
 

@@ -10,6 +10,29 @@
     "loading": "Загрузка...",
     "save": "Сохранить"
   },
+  "assistant": {
+    "title": "ИИ-ассистент",
+    "launch": "ИИ-ассистент",
+    "placeholder": "Спросите что угодно…",
+    "send": "Отправить",
+    "empty": "Задайте вопрос, чтобы начать разговор",
+    "clear": "Очистить чат",
+    "new_chat": "Новый чат",
+    "no_conversations": "Нет чатов",
+    "select_conversation": "Выберите чат",
+    "untitled_chat": "Без названия",
+    "delete_conversation": "Удалить чат",
+    "session_placeholder": "Сессия",
+    "default_model": "Модель по умолчанию",
+    "no_sessions": "Нет сессий ИИ",
+    "no_models_acp": "ACP-рантайм не вернул модели",
+    "no_models_chat": "Нет модели (режим чата)",
+    "new_messages": "↓ {{count}} новых",
+    "new_messages_one": "↓ {{count}} новое",
+    "typing": "Ассистент печатает…",
+    "jump_to_new": "Перейти к новым",
+    "load_more": "Загрузить ещё"
+  },
   "brand": {
     "name": "SDLC",
     "tagline": "Control Tower",
@@ -104,5 +127,13 @@
   "shell": {
     "expandSidebar": "Развернуть боковую панель",
     "collapseSidebar": "Свернуть боковую панель"
+  },
+  "settings": {
+    "assistantMaxSessionsLabel": "Лимит сессий ассистента",
+    "assistantMaxSessionsHint": "Максимум одновременных ACP-сессий ассистента",
+    "assistantCharsPerTokenLabel": "Символов на токен",
+    "assistantCharsPerTokenHint": "Отношение символы/токен для учёта контекста ассистента",
+    "assistantStalenessMarginLabel": "Запас устаревания контекста",
+    "assistantStalenessMarginHint": "Бюджет токенов как запас устаревания контекста ассистента"
   }
 }

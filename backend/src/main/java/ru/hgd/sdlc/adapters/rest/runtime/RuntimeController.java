@@ -680,7 +680,8 @@ public class RuntimeController {
             @JsonProperty("max_live_processes") int maxLiveProcesses,
             @JsonProperty("live_processes") int liveProcesses,
             @JsonProperty("by_agent") Map<String, Integer> byAgent,
-            @JsonProperty("processes") List<AcpRuntimeProcessResponse> processes
+            @JsonProperty("processes") List<AcpRuntimeProcessResponse> processes,
+            @JsonProperty("assistant_live_sessions") int assistantLiveSessions
     ) {}
 
     public record AcpRuntimeProcessResponse(

@@ -9,11 +9,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,12 +39,12 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void handleAcpProcessLimitReachedReturnsConflictWithDetails() {
+    void handleAcpProcessLimitReachedReturnsConflictWithSanitizedMessage() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
         ResponseEntity<ApiError> response = handler.handleAcpProcessLimitReached(
                 new AcpProcessLimitReachedException(
-                        "ACP process limit reached",
+                        "ACP process limit reached: /tmp/secret-ws claude --api-key=SECRET",
                         Map.of("max_live_processes", 1, "live_processes", 1)
                 )
         );
@@ -50,17 +52,25 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals("ACP_PROCESS_LIMIT_REACHED", response.getBody().error().code());
-        assertEquals("ACP process limit reached", response.getBody().error().message());
+        String message = response.getBody().error().message();
+        assertEquals("Server is at capacity. Please retry shortly.", message,
+                "message must come from the ERROR_MESSAGES whitelist, never ex.getMessage()");
+        assertFalse(message.contains("/tmp/secret-ws"),
+                "409 body must not echo the temp workspace path");
+        assertFalse(message.contains("SECRET"),
+                "409 body must not echo credential text");
+        assertFalse(message.contains("claude"),
+                "409 body must not echo the launch command");
         assertEquals(1, response.getBody().error().details().get("max_live_processes"));
     }
 
     @Test
-    void handleCapacityUnavailableReturnsServiceUnavailableWithDetails() {
+    void handleCapacityUnavailableReturnsServiceUnavailableWithSanitizedMessage() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
         ResponseEntity<ApiError> response = handler.handleCapacityUnavailable(
                 new CapacityUnavailableException(
-                        "ACP process limit reached",
+                        "ACP capacity unavailable: /tmp/secret-ws claude --api-key=SECRET",
                         Map.of("max_live_processes", 1, "live_processes", 1)
                 )
         );
@@ -68,8 +78,87 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals("ACP_CAPACITY_UNAVAILABLE", response.getBody().error().code());
-        assertEquals("ACP process limit reached", response.getBody().error().message());
+        String message = response.getBody().error().message();
+        assertEquals("Server is at capacity. Please retry shortly.", message,
+                "message must come from the ERROR_MESSAGES whitelist, never ex.getMessage()");
+        assertFalse(message.contains("/tmp/secret-ws"),
+                "503 body must not echo the temp workspace path");
+        assertFalse(message.contains("SECRET"),
+                "503 body must not echo credential text");
+        assertFalse(message.contains("claude"),
+                "503 body must not echo the launch command");
         assertEquals(1, response.getBody().error().details().get("max_live_processes"));
+    }
+
+    @Test
+    void handleAcpRuntimeSetsRetryAfterAndDropsCapacityInternals() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleAcpRuntime(new AcpRuntimeException(
+                "ACP_ASSISTANT_BUSY",
+                "A turn is already in progress",
+                Map.of(
+                        "retry_after_seconds", 2,
+                        "max_sessions", 2,
+                        "max_live_processes", 4,
+                        "live_processes", 1
+                )
+        ));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertEquals("2", response.getHeaders().getFirst("Retry-After"),
+                "retry_after_seconds must surface as the HTTP Retry-After header (#2)");
+        assertNotNull(response.getBody());
+        assertEquals("ACP_ASSISTANT_BUSY", response.getBody().error().code());
+        Map<String, Object> details = response.getBody().error().details();
+        assertNotNull(details, "the client-safe key must still be echoed");
+        assertEquals(2, details.get("retry_after_seconds"));
+        assertFalse(details.containsKey("live_processes"),
+                "live_processes is a capacity internal and must not leak to the client");
+        assertFalse(details.containsKey("max_live_processes"),
+                "max_live_processes is a capacity internal and must not leak to the client");
+        assertFalse(details.containsKey("max_sessions"),
+                "max_sessions is a capacity internal and must not leak to the client");
+    }
+
+    @Test
+    void handleAcpRuntimeRoutesMessageThroughWhitelistNotRawCause() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        // Raw message built from the cause — carries launch command / temp workspace / credential text.
+        AcpRuntimeException leaky = new AcpRuntimeException(
+                "ACP_ASSISTANT_FAILED",
+                "Assistant session failed: /tmp/secret-ws claude --api-key=SECRET");
+
+        ResponseEntity<ApiError> response = handler.handleAcpRuntime(leaky);
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("ACP_ASSISTANT_FAILED", response.getBody().error().code());
+        String message = response.getBody().error().message();
+        assertFalse(message.contains("/tmp/secret-ws"),
+                "503 body must not echo the temp workspace path");
+        assertFalse(message.contains("SECRET"),
+                "503 body must not echo credential text");
+        assertFalse(message.contains("claude"),
+                "503 body must not echo the launch command");
+        assertEquals("Assistant failed to respond. Please try again.", message,
+                "message must come from the ERROR_MESSAGES whitelist, never ex.getMessage()");
+    }
+
+    @Test
+    void handleAcpRuntimeGenericFallbackNeverLeaksForUnknownCode() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        AcpRuntimeException leaky = new AcpRuntimeException(
+                "ACP_NEVER_REGISTERED", "raw leak: /tmp/secret cmd failure");
+
+        ResponseEntity<ApiError> response = handler.handleAcpRuntime(leaky);
+
+        assertNotNull(response.getBody());
+        assertEquals("ACP_NEVER_REGISTERED", response.getBody().error().code());
+        String message = response.getBody().error().message();
+        assertFalse(message.contains("/tmp/secret"));
+        assertFalse(message.contains("raw leak"));
+        assertFalse(message.contains("cmd failure"));
     }
 
     private ListAppender<ILoggingEvent> attachAppender(Class<?> type) {

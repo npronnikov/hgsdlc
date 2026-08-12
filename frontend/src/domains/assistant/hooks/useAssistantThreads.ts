@@ -1,0 +1,453 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import {
+  streamAssistantMessage,
+  buildChatContext,
+  createConversation,
+  deleteConversation,
+  fetchConversationMessages,
+  listConversations,
+} from '../api';
+import type { ConversationSummary } from '../api';
+import type { ChatMessage, DerivedPageContext } from '../model';
+import type { AssistantMode } from './useAssistantMode';
+import { isAbort, nowIso } from './assistantThreadStore';
+
+// Chat-mode engine: conversation list, message hydration, streaming send, new/select/delete. Gate-mode effects no-op.
+export interface UseAssistantThreadsArgs {
+  mode: AssistantMode;
+  resolving: boolean;
+  isTyping: boolean;
+  pageCtx: DerivedPageContext;
+  activeConversationId: string | null;
+  setActiveConversationId: (id: string | null) => void;
+  setDraft: (value: string) => void;
+  threadsRef: MutableRefObject<Map<string, ChatMessage[]>>;
+  abortRef: MutableRefObject<AbortController | null>;
+  activeThreadKeyRef: MutableRefObject<string>;
+  setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  setIsTyping: (v: boolean) => void;
+  setError: (e: string | null) => void;
+}
+
+export interface UseAssistantThreads {
+  conversations: ConversationSummary[];
+  conversationsLoading: boolean;
+  /** A next page of conversations exists on the server (cursor-paginated, #18). */
+  hasMoreConversations: boolean;
+  loadingMoreConversations: boolean;
+  /** Fetch the next (older) page of conversations and append. No-op at end. */
+  loadMoreConversations: () => void;
+  selectConversation: (id: string) => void;
+  newChat: () => Promise<void>;
+  send: (text: string) => Promise<void>;
+  /** Newer message pages remain on the server for the active conversation (#18). */
+  hasMoreMessages: boolean;
+  loadingMoreMessages: boolean;
+  /** Fetch the next (newer) page of messages and append. No-op at end. */
+  loadMoreMessages: () => void;
+  // Returns true if deleted (server-confirmed or aborted-mid-delete); false if the delete failed.
+  clear: () => Promise<boolean>;
+  ready: boolean;
+}
+
+export function useAssistantThreads({
+  mode,
+  resolving,
+  isTyping,
+  pageCtx,
+  activeConversationId,
+  setActiveConversationId,
+  setDraft,
+  threadsRef,
+  abortRef,
+  activeThreadKeyRef,
+  setMessages,
+  setIsTyping,
+  setError,
+}: UseAssistantThreadsArgs): UseAssistantThreads {
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+
+  // ─── Cursor pagination (#18) ───
+  // Refs hold live cursors (read inside loadMore without re-creating the callback each page).
+  const conversationsCursorRef = useRef<string | null>(null);
+  const [hasMoreConversations, setHasMoreConversations] = useState(false);
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
+
+  // Messages: oldest-first, cursor → newer; per-conversation cursor in a ref Map preserves pagination across switches.
+  const messageCursorsRef = useRef<Map<string, string | null>>(new Map());
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingMoreMessages, setLoadingMoreMessages] = useState(false);
+
+  // Refs guard "Load more" against double-fetch (the loadingMore* state is async, so two clicks in one cycle both pass).
+  const loadingMoreConvRef = useRef(false);
+  const loadingMoreMsgRef = useRef(false);
+  // Mirrors the load effect's active flag for loadMoreConversations (loadMoreMessages is guarded by activeThreadKeyRef).
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
+
+  // ───────── CHAT mode: load conversation list, pick/create the active one ─────────
+  useEffect(() => {
+    if (mode !== 'chat') return;
+    let active = true;
+    const controller = new AbortController();
+    setConversationsLoading(true);
+    setError(null);
+    void (async () => {
+      try {
+        const page = await listConversations({ signal: controller.signal });
+        if (!active) return;
+        const list = page.items;
+        setConversations(list);
+        conversationsCursorRef.current = page.nextCursor;
+        setHasMoreConversations(page.nextCursor !== null);
+        if (list.length === 0) {
+          const created = await createConversation(controller.signal);
+          if (!active) return;
+          const fresh: ConversationSummary = {
+            id: created.id,
+            title: null,
+            updated_at: nowIso(),
+          };
+          setConversations([fresh]);
+          threadsRef.current.set(created.id, []);
+          messageCursorsRef.current.set(created.id, null);
+          setActiveConversationId(created.id);
+          setMessages([]);
+        } else {
+          // Newest first; message hydration handled by the dedicated effect.
+          const newest = list[0];
+          if (newest) setActiveConversationId(newest.id);
+        }
+      } catch (e) {
+        if (active && !isAbort(e)) setError('Failed to load conversations');
+      } finally {
+        if (active) setConversationsLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [mode, threadsRef, setMessages, setActiveConversationId, setError]);
+
+  // ───────── CHAT mode: hydrate the active conversation's messages ─────────
+  useEffect(() => {
+    if (mode !== 'chat' || !activeConversationId) return;
+    abortRef.current?.abort();
+    setError(null);
+    setIsTyping(false);
+
+    const cached = threadsRef.current.get(activeConversationId);
+    if (cached) {
+      setMessages(cached);
+      // Restore this thread's pagination position from the per-conversation cursor.
+      setHasMoreMessages((messageCursorsRef.current.get(activeConversationId) ?? null) !== null);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    setIsTyping(true);
+    // Page 1 (oldest N); nextCursor points forward to newer pages (#18).
+    void fetchConversationMessages(activeConversationId, { signal: controller.signal })
+      .then((page) => {
+        if (!active) return;
+        const history = page.items;
+        threadsRef.current.set(activeConversationId, history);
+        messageCursorsRef.current.set(activeConversationId, page.nextCursor);
+        setMessages(history);
+        setHasMoreMessages(page.nextCursor !== null);
+      })
+      .catch((e) => {
+        if (active && !isAbort(e)) setError('Failed to load chat history');
+      })
+      .finally(() => {
+        if (active) setIsTyping(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [mode, activeConversationId, abortRef, threadsRef, setMessages, setIsTyping, setError]);
+
+  // Apply a chunk to thread k's placeholder; a switched-away thread touches only its cache (#19).
+  const appendChunk = useCallback(
+    (k: string, placeholderId: string, chunk: string) => {
+      if (activeThreadKeyRef.current === k) {
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === placeholderId ? { ...m, text: m.text + chunk } : m,
+          );
+          threadsRef.current.set(k, next);
+          return next;
+        });
+      } else {
+        const cached = threadsRef.current.get(k) ?? [];
+        threadsRef.current.set(
+          k,
+          cached.map((m) => (m.id === placeholderId ? { ...m, text: m.text + chunk } : m)),
+        );
+      }
+    },
+    [activeThreadKeyRef, threadsRef, setMessages],
+  );
+
+  /** Drop an empty placeholder left by an aborted/errored stream (#19). */
+  const dropEmptyPlaceholder = useCallback(
+    (k: string, placeholderId: string) => {
+      if (activeThreadKeyRef.current === k) {
+        setMessages((prev) => {
+          const next = prev.filter((m) => !(m.id === placeholderId && m.text === ''));
+          if (next.length !== prev.length) threadsRef.current.set(k, next);
+          return next;
+        });
+      } else {
+        const cached = threadsRef.current.get(k);
+        if (!cached) return;
+        const next = cached.filter((m) => !(m.id === placeholderId && m.text === ''));
+        if (next.length !== cached.length) threadsRef.current.set(k, next);
+      }
+    },
+    [activeThreadKeyRef, threadsRef, setMessages],
+  );
+
+  const send = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || isTyping || resolving) return;
+      if (mode !== 'chat') return;
+
+      // ───────── CHAT mode: stream over the active conversation ─────────
+      if (!activeConversationId) {
+        setError('No active conversation');
+        return;
+      }
+      setError(null);
+      const conversationId = activeConversationId;
+      const k = conversationId;
+      const userMsg: ChatMessage = { id: uuidv4(), role: 'user', text: trimmed };
+      setMessages((prev) => {
+        const next = [...prev, userMsg];
+        threadsRef.current.set(k, next);
+        return next;
+      });
+      setDraft('');
+      setIsTyping(true);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const placeholderId = uuidv4();
+      setMessages((prev) => {
+        const next = [
+          ...prev,
+          { id: placeholderId, role: 'assistant', text: '' } as ChatMessage,
+        ];
+        threadsRef.current.set(k, next);
+        return next;
+      });
+
+      try {
+        // Выводим каждый чанк сразу, как пришёл; переключение треда отменяет
+        // контроллер, а ref-гард (#19) направляет чанки в правильный кэш.
+        const ctx = buildChatContext(trimmed, pageCtx);
+        await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
+          if (controller.signal.aborted) return;
+          if (event.type === 'message' && typeof event.text === 'string') {
+            appendChunk(k, placeholderId, event.text);
+          } else if (event.type === 'error') {
+            setError(event.message || event.code || 'stream failed');
+            // Симметрично catch-abort: убираем пустой плейсхолдер (#19).
+            dropEmptyPlaceholder(k, placeholderId);
+          }
+          // 'ping' = heartbeat keepalive (no-op); 'done' resolves streamAssistantChat, isTyping cleared in finally.
+        });
+      } catch (e) {
+        if (!isAbort(e)) {
+          setError((e as Error)?.message ?? 'request failed');
+        }
+        // All three error paths (abort / in-band error event / thrown error) drop
+        // the empty placeholder symmetrically (#19); no-op if partial text arrived.
+        dropEmptyPlaceholder(k, placeholderId);
+      } finally {
+        // Drop the forward cursor: the optimistic pair is the newest tail, and
+        // server-persisted copies (server ids) must not render beside it.
+        messageCursorsRef.current.set(k, null);
+        if (activeThreadKeyRef.current === k) {
+          setIsTyping(false);
+          setHasMoreMessages(false);
+        }
+        if (abortRef.current === controller) abortRef.current = null;
+      }
+    },
+    [isTyping, resolving, mode, activeConversationId, pageCtx, setDraft, threadsRef, messageCursorsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setHasMoreMessages, setError, appendChunk, dropEmptyPlaceholder],
+  );
+
+  const selectConversation = useCallback(
+    (id: string) => {
+      if (mode !== 'chat') return;
+      abortRef.current?.abort();
+      setIsTyping(false);
+      setError(null);
+      setActiveConversationId(id);
+      // Message hydration (cache or fetch) is handled by the dedicated effect.
+    },
+    [mode, abortRef, setIsTyping, setError, setActiveConversationId],
+  );
+
+  const newChat = useCallback(async () => {
+    if (mode !== 'chat') return;
+    abortRef.current?.abort();
+    setIsTyping(false);
+    setError(null);
+    const controller = new AbortController();
+    // Register the create controller so a follow-up action can abort an in-flight create.
+    abortRef.current = controller;
+    try {
+      const created = await createConversation(controller.signal);
+      const fresh: ConversationSummary = {
+        id: created.id,
+        title: null,
+        updated_at: nowIso(),
+      };
+      setConversations((prev) => [fresh, ...prev]);
+      threadsRef.current.set(created.id, []);
+      messageCursorsRef.current.set(created.id, null);
+      setActiveConversationId(created.id);
+      setMessages([]);
+    } catch (e) {
+      if (!isAbort(e)) setError('Failed to create conversation');
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  }, [mode, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError]);
+
+  const clear = useCallback(async (): Promise<boolean> => {
+    if (mode !== 'chat') return false;
+    // Delete the active conversation, evict from cache, then pick the next (or create a fresh one).
+    if (!activeConversationId) return false;
+    abortRef.current?.abort();
+    setIsTyping(false);
+    setError(null);
+    const targetId = activeConversationId;
+    const controller = new AbortController();
+    try {
+      await deleteConversation(targetId, controller.signal);
+    } catch (e) {
+      if (!isAbort(e)) {
+        setError('Failed to delete conversation');
+        // Delete failed: conversation still exists server-side and in the list.
+        return false;
+      }
+      // Aborted mid-delete: still clean up locally so the UI is consistent.
+    }
+    threadsRef.current.delete(targetId);
+    messageCursorsRef.current.delete(targetId);
+    const remaining = conversations.filter((c) => c.id !== targetId);
+    setConversations(remaining);
+    if (remaining.length > 0) {
+      const next = remaining[0];
+      if (next) setActiveConversationId(next.id);
+    } else {
+      // Register the trailing create controller so a follow-up action can abort it.
+      abortRef.current = controller;
+      try {
+        const created = await createConversation(controller.signal);
+        const fresh: ConversationSummary = {
+          id: created.id,
+          title: null,
+          updated_at: nowIso(),
+        };
+        setConversations([fresh]);
+        threadsRef.current.set(created.id, []);
+        messageCursorsRef.current.set(created.id, null);
+        setActiveConversationId(created.id);
+        setMessages([]);
+      } catch (e) {
+        if (!isAbort(e)) setError('Failed to create conversation');
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+      }
+    }
+    return true;
+  }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError]);
+
+  const ready = activeConversationId !== null && !conversationsLoading;
+
+  // ─── Load more conversations (#18): append the next (older) page ───
+  const loadMoreConversations = useCallback(() => {
+    if (mode !== 'chat') return;
+    const cursor = conversationsCursorRef.current;
+    if (!cursor || loadingMoreConvRef.current) return;
+    loadingMoreConvRef.current = true;
+    setLoadingMoreConversations(true);
+    const controller = new AbortController();
+    void listConversations({ cursor, signal: controller.signal })
+      .then((page) => {
+        if (!mountedRef.current) return;
+        // Conversations are newest-first; pages go older → append at the end.
+        setConversations((prev) => {
+          const seen = new Set(prev.map((c) => c.id));
+          return [...prev, ...page.items.filter((c) => !seen.has(c.id))];
+        });
+        conversationsCursorRef.current = page.nextCursor;
+        setHasMoreConversations(page.nextCursor !== null);
+      })
+      .catch((e) => {
+        if (mountedRef.current && !isAbort(e)) setError('Failed to load more conversations');
+      })
+      .finally(() => {
+        loadingMoreConvRef.current = false;
+        if (mountedRef.current) setLoadingMoreConversations(false);
+      });
+  }, [mode, setConversations, setError]);
+
+  // ─── Load more messages (#18): append the next (newer) page ───
+  const loadMoreMessages = useCallback(() => {
+    if (mode !== 'chat' || !activeConversationId) return;
+    const cursor = messageCursorsRef.current.get(activeConversationId) ?? null;
+    if (!cursor || loadingMoreMsgRef.current) return;
+    loadingMoreMsgRef.current = true;
+    setLoadingMoreMessages(true);
+    const k = activeConversationId;
+    const controller = new AbortController();
+    void fetchConversationMessages(k, { cursor, signal: controller.signal })
+      .then((page) => {
+        // Messages are oldest-first; pages go newer → append at the bottom.
+        const cached = threadsRef.current.get(k) ?? [];
+        const seen = new Set(cached.map((m) => m.id));
+        const merged = [...cached, ...page.items.filter((m) => !seen.has(m.id))];
+        threadsRef.current.set(k, merged);
+        messageCursorsRef.current.set(k, page.nextCursor);
+        // Only the still-active thread owns the visible messages + flag (#19
+        // closure-race guard): a switched-away fetch still updates its cache.
+        if (activeThreadKeyRef.current === k) {
+          setMessages(merged);
+          setHasMoreMessages(page.nextCursor !== null);
+        }
+      })
+      .catch((e) => {
+        if (!isAbort(e)) setError('Failed to load more messages');
+      })
+      .finally(() => {
+        loadingMoreMsgRef.current = false;
+        setLoadingMoreMessages(false);
+      });
+  }, [mode, activeConversationId, activeThreadKeyRef, threadsRef, setMessages, setError]);
+
+  return {
+    conversations,
+    conversationsLoading,
+    hasMoreConversations,
+    loadingMoreConversations,
+    loadMoreConversations,
+    selectConversation,
+    newChat,
+    send,
+    hasMoreMessages,
+    loadingMoreMessages,
+    loadMoreMessages,
+    clear,
+    ready,
+  };
+}

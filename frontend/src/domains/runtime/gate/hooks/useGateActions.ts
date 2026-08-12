@@ -1,6 +1,6 @@
 /**
  * Срез 3/3 useGate: action-функции (approve / requestRework / startTakeover / continueTakeover /
- * submitInput / sendChatMessage) с общим submitting-state. Все POST идут через api/gateApi.ts
+ * submitInput) с общим submitting-state. Все POST идут через api/gateApi.ts
  * с idempotencyHeader(). Внутри — message.success/errorFrom + auto-refresh на ошибке и
  * onResolved-колбэк при успехе.
  */
@@ -10,7 +10,6 @@ import { Modal } from 'antd';
 import { isHumanForm, message, validateHumanForm } from '@shared/index';
 import {
   approveGate,
-  askAgent,
   reworkGate,
   submitInput as submitInputApi,
   takeoverEnd,
@@ -64,15 +63,6 @@ export interface UseGateActionsArgs {
   takeoverComment: string;
   takeoverExpectedRemoteHeadSha: string;
   takeoverStartMode: TakeoverStartMode;
-  // chat
-  chatInput: string;
-  chatModel: string;
-  chatSession: string;
-  setChatInput: (value: string) => void;
-  setChatLoading: (loading: boolean) => void;
-  setChatHistory: React.Dispatch<
-    React.SetStateAction<Array<{ id: string; role: string; content: string }>>
-  >;
   // takeover-panel control
   setTakeoverPanelMode: (mode: 'start' | 'continue' | null) => void;
   // refresh + onResolved
@@ -87,7 +77,6 @@ export interface UseGateActionsResult {
   startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
   continueTakeover: (allowUnchangedTakeover?: boolean) => Promise<boolean>;
   submitInput: () => Promise<void>;
-  sendChatMessage: () => Promise<void>;
 }
 
 export function useGateActions({
@@ -108,12 +97,6 @@ export function useGateActions({
   takeoverComment,
   takeoverExpectedRemoteHeadSha,
   takeoverStartMode,
-  chatInput,
-  chatModel,
-  chatSession,
-  setChatInput,
-  setChatLoading,
-  setChatHistory,
   setTakeoverPanelMode,
   refresh,
   onResolved,
@@ -327,34 +310,6 @@ export function useGateActions({
     refresh,
   ]);
 
-  const sendChatMessage = useCallback(async (): Promise<void> => {
-    const question = chatInput.trim();
-    if (!question || !gateId) return;
-    setChatInput('');
-    setChatLoading(true);
-    const stamp = Date.now();
-    setChatHistory((prev) => [
-      ...prev,
-      { id: `tmp-${stamp}`, role: 'user', content: question },
-    ]);
-    try {
-      const data = await askAgent(gateId, {
-        question,
-        ...(chatModel ? { model: chatModel } : {}),
-        ...(chatSession ? { sessionId: chatSession } : {}),
-      });
-      setChatHistory((prev) => [
-        ...prev,
-        { id: `tmp-agent-${Date.now()}`, role: 'agent', content: data.answer },
-      ]);
-    } catch (err) {
-      message.errorFrom(err, 'Failed to get answer');
-      setChatHistory((prev) => prev.filter((m) => m.id !== `tmp-${stamp}`));
-    } finally {
-      setChatLoading(false);
-    }
-  }, [chatInput, chatModel, chatSession, gateId, setChatHistory, setChatInput, setChatLoading]);
-
   return {
     submitting,
     approve,
@@ -362,6 +317,5 @@ export function useGateActions({
     startTakeover,
     continueTakeover,
     submitInput,
-    sendChatMessage,
   };
 }

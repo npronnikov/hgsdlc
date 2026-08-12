@@ -1,9 +1,8 @@
 /**
  * Срез 2/3 useGate: буфер правок по путям, rework-запросы, comments для всех action-форм,
  * rework-политика (keep/discard + session-policy), takeover-comment/SHA/panel-mode,
- * chat-history/model/session/input/loading + openChat/sendChat/changeSession, action-panel,
- * chat-decoration markers по диапазонам rework-запросов, default-focus-path/panel,
- * takeover-empty-state.
+ * action-panel, chat-decoration markers по диапазонам rework-запросов,
+ * default-focus-path/panel, takeover-empty-state.
  *
  * Принимает набор derived-примитивов от useGateRun (gate/run/changes/runScopeChanges/...) —
  * берёт из них ровно то, что нужно для своих мемоизаций, и не дублирует состояние.
@@ -11,10 +10,9 @@
  * Чисто state-слой (мутации делегированы в useGateActions, сеть — в api/gateApi.ts).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { message } from '@shared/index';
 import { matchesAnyEditablePath, matchesEditablePath } from '@domains/runtime/code';
-import { loadChatHistory, loadChatModels } from '../api/gateApi';
 import {
   artifactEditablePath,
   EMPTY_REQUEST_DRAFT,
@@ -24,9 +22,6 @@ import {
 } from '../model/gateUtils';
 import type {
   ActionPanelKind,
-  ChatMessage,
-  ChatModelOption,
-  ChatSessionOption,
   EditBufferEntry,
   Gate,
   GateArtifact,
@@ -51,7 +46,6 @@ export interface UseGateBufferArgs {
   requiredPaths: string[];
   isTakeoverInProgress: boolean;
   takeoverReviewHeadSha: string;
-  gateId?: string | null;
   selectedPath: string;
   focusFilePath: string;
   reworkDiscardUnavailableReason: string;
@@ -108,28 +102,6 @@ export interface UseGateBufferResult {
   setTakeoverPanelMode: React.Dispatch<React.SetStateAction<TakeoverPanelMode>>;
   takeoverStartMode: TakeoverStartMode;
   setTakeoverStartMode: (mode: TakeoverStartMode) => void;
-  // chat
-  chatOpen: boolean;
-  setChatOpen: (open: boolean) => void;
-  chatHistory: ChatMessage[];
-  setChatHistory: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
-  chatInput: string;
-  setChatInput: (value: string) => void;
-  chatModel: string;
-  setChatModel: React.Dispatch<React.SetStateAction<string>>;
-  chatModelOptions: ChatModelOption[];
-  chatSessionOptions: ChatSessionOption[];
-  chatSession: string;
-  setChatSession: (value: string) => void;
-  chatLoading: boolean;
-  chatBottomRef: React.RefObject<HTMLDivElement>;
-  // chat-loaders (используются useGateActions для preload+send)
-  loadChatModelsInternal: (sessionId?: string) => Promise<void>;
-  setChatModelOptions: React.Dispatch<React.SetStateAction<ChatModelOption[]>>;
-  setChatSessionOptions: React.Dispatch<React.SetStateAction<ChatSessionOption[]>>;
-  setChatLoading: (loading: boolean) => void;
-  openChat: () => Promise<void>;
-  changeChatSession: (sessionId: string) => Promise<void>;
   // derived markers
   reworkDecorations: { startLineNumber: number; message: string }[];
   defaultFocusPath: string;
@@ -150,7 +122,6 @@ export function useGateBuffer({
   requiredPaths,
   isTakeoverInProgress,
   takeoverReviewHeadSha,
-  gateId,
   selectedPath,
   focusFilePath,
   reworkDiscardUnavailableReason,
@@ -179,16 +150,6 @@ export function useGateBuffer({
   const [reworkSessionPolicy, setReworkSessionPolicy] = useState('new_session');
 
   const [activeActionPanel, setActiveActionPanel] = useState<ActionPanelKind>(null);
-
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState('');
-  const [chatModel, setChatModel] = useState('');
-  const [chatModelOptions, setChatModelOptions] = useState<ChatModelOption[]>([]);
-  const [chatSession, setChatSession] = useState('');
-  const [chatSessionOptions, setChatSessionOptions] = useState<ChatSessionOption[]>([]);
-  const [chatLoading, setChatLoading] = useState(false);
-  const chatBottomRef = useRef<HTMLDivElement>(null);
 
   // ── derived rework-policy ─────────────────────────────────────────────────────
 
@@ -336,74 +297,6 @@ export function useGateBuffer({
     setReworkRequests((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  // ── chat-loaders ──────────────────────────────────────────────────────────────
-
-  const loadChatModelsInternal = useCallback(
-    async (sessionId = '') => {
-      if (!gateId) {
-        return;
-      }
-      try {
-        const data = await loadChatModels(gateId, sessionId);
-        const modelOptions = Array.isArray(data?.available_models) ? data.available_models : [];
-        const sessionOptions = Array.isArray(data?.available_sessions) ? data.available_sessions : [];
-        const currentModelId = data?.current_model_id || '';
-        const currentSessionId = data?.current_session_id || sessionId || '';
-        setChatModelOptions(modelOptions);
-        setChatSessionOptions(sessionOptions);
-        if (currentSessionId) {
-          setChatSession(currentSessionId);
-        }
-        if (currentModelId) {
-          setChatModel((prev) => prev || currentModelId);
-        }
-      } catch {
-        setChatModelOptions([]);
-        setChatSessionOptions([]);
-      }
-    },
-    [gateId],
-  );
-
-  const openChat = useCallback(async () => {
-    setChatOpen(true);
-    if (!gateId) {
-      return;
-    }
-    if (chatHistory.length === 0) {
-      try {
-        const data = await loadChatHistory(gateId);
-        setChatHistory(data || []);
-      } catch {
-        // ignore, start with empty history
-      }
-    }
-    await loadChatModelsInternal();
-  }, [chatHistory.length, gateId, loadChatModelsInternal, setChatHistory]);
-
-  const changeChatSession = useCallback(
-    async (sessionId: string) => {
-      const nextSessionId = sessionId || '';
-      setChatSession(nextSessionId);
-      setChatModel('');
-      if (!gateId || !nextSessionId) {
-        return;
-      }
-      try {
-        await loadChatModelsInternal(nextSessionId);
-      } catch {
-        setChatModelOptions([]);
-      }
-    },
-    [gateId, loadChatModelsInternal],
-  );
-
-  useEffect(() => {
-    if (chatBottomRef.current) {
-      chatBottomRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [chatHistory]);
-
   // ── derived markers / focus / takeover-empty ─────────────────────────────────
 
   const producedArtifactFocus = useMemo(
@@ -509,26 +402,6 @@ export function useGateBuffer({
     setTakeoverPanelMode,
     takeoverStartMode,
     setTakeoverStartMode,
-    chatOpen,
-    setChatOpen,
-    chatHistory,
-    setChatHistory,
-    chatInput,
-    setChatInput,
-    chatModel,
-    setChatModel,
-    chatModelOptions,
-    chatSessionOptions,
-    chatSession,
-    setChatSession,
-    chatLoading,
-    setChatLoading,
-    chatBottomRef,
-    loadChatModelsInternal,
-    setChatModelOptions,
-    setChatSessionOptions,
-    openChat,
-    changeChatSession,
     reworkDecorations,
     defaultFocusPath,
     defaultWorkbenchPanel,

@@ -10,7 +10,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { CommentOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 import { TESTIDS } from '@shared/index';
 import type { ReworkRequest, SubmittingKind } from '../model/types';
 import { ReworkRequestList, ReworkPolicyControls } from './GateReworkPanel';
@@ -39,7 +39,6 @@ export interface GateActionRailProps {
   showPullDiff: boolean;
   submitting: SubmittingKind;
   loading: boolean;
-  onAskAgent: () => void;
   onPullDiff: () => void;
   onApproveOpen: () => void;
   onReworkOpen: () => void;
@@ -86,7 +85,6 @@ export function GateActionRail({
   showPullDiff,
   submitting,
   loading,
-  onAskAgent,
   onPullDiff,
   onApproveOpen,
   onReworkOpen,
@@ -140,9 +138,6 @@ export function GateActionRail({
           </Space>
           {!isGateWaitingForAnotherRole && (
             <Space className="human-approval-summary-actions">
-              <Button size="small" type="primary" icon={<CommentOutlined />} onClick={onAskAgent}>
-                Ask Agent
-              </Button>
               {isTakeoverInProgress && showPullDiff && (
                 <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>
                   Pull Diff

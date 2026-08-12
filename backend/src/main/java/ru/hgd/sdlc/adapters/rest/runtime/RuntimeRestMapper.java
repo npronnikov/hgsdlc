@@ -279,8 +279,8 @@ public class RuntimeRestMapper {
         );
     }
 
-    public RuntimeController.ChatMessageResponse toChatMessageResponse(GateChatMessageEntity msg) {
-        return new RuntimeController.ChatMessageResponse(msg.getId(), msg.getRole(), msg.getContent(), msg.getCreatedAt());
+    public RuntimeController.ChatMessageResponse toChatMessageResponse(GateChatMessageView msg) {
+        return new RuntimeController.ChatMessageResponse(msg.id(), msg.role(), msg.content(), msg.createdAt());
     }
 
     public RuntimeController.GateChatModelsResponse toGateChatModelsResponse(GateChatModelStateResult result) {
@@ -358,7 +358,8 @@ public class RuntimeRestMapper {
                                 process.command(),
                                 process.status()
                         ))
-                        .toList()
+                        .toList(),
+                snapshot.assistantLiveProcesses()
         );
     }
 

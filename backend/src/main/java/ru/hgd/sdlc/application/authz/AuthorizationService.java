@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.authz;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -30,7 +31,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Service
-public class AuthorizationService {
+public class AuthorizationService implements AuthorizeUseCase {
     private final ProjectRepository projectRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
@@ -54,6 +55,7 @@ public class AuthorizationService {
         this.teamRepository = teamRepository;
     }
 
+    @Override
     public void requireUsersManage(User user) {
         requireGlobalRole(user, GlobalRole.ADMIN, "User management requires admin access");
     }
@@ -64,6 +66,7 @@ public class AuthorizationService {
         }
     }
 
+    @Override
     public void requireSettingsView(User user) {
         requireAuthenticated(user, "Authentication is required to view settings");
     }
@@ -80,6 +83,18 @@ public class AuthorizationService {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit catalog");
     }
 
+    /**
+     * View gate for catalog entities (flow/skill/subagent) inlined into the
+     * assistant prompt. The catalog is global-read (the REST list endpoints
+     * return it to every authenticated user, with no per-team filter), so this
+     * is an authentication-only gate — it MUST still run before any per-entity
+     * fetch so an anonymous principal can never reach the use-cases.
+     */
+    @Override
+    public void requireCatalogView(User user) {
+        requireAuthenticated(user, "Authentication is required to view catalog");
+    }
+
     public void requireCatalogPublish(User user) {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can publish catalog");
     }
@@ -92,6 +107,7 @@ public class AuthorizationService {
         requirePlatformOperator(user, "Publication queue is available only to platform operators");
     }
 
+    @Override
     public List<Project> listAccessibleProjects(User user) {
         requireAuthenticated(user, "Authentication is required to view projects");
         if (isPlatformOperator(user)) {
@@ -184,6 +200,7 @@ public class AuthorizationService {
         throw new ForbiddenException("Actor is not allowed to create projects");
     }
 
+    @Override
     public Project requireProjectView(UUID projectId, User user) {
         return requireScopedProject(projectId, user, false, "Project not found: " + projectId);
     }
@@ -228,6 +245,7 @@ public class AuthorizationService {
         return project;
     }
 
+    @Override
     public RunEntity requireRunView(UUID runId, User user) {
         return requireScopedRun(runId, user);
     }
@@ -333,6 +351,7 @@ public class AuthorizationService {
         return gateRepository.findByStatusInAndProjectTeamIdOrderByOpenedAtAsc(statuses, requireTeamId(user));
     }
 
+    @Override
     public List<RunScheduleEntity> listAccessibleSchedules(User user, UUID projectId) {
         requireAuthenticated(user, "Authentication is required to view schedules");
         if (projectId != null) {
@@ -357,6 +376,7 @@ public class AuthorizationService {
                 .orElseThrow(() -> new NotFoundException("Default team not found"));
     }
 
+    @Override
     public boolean isPlatformOperator(User user) {
         return user != null && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR));
     }

@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.dashboard.port.in.OverviewQueryUseCase;
+import ru.hgd.sdlc.application.dashboard.result.OverviewResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.auth.User;
@@ -46,7 +47,7 @@ public class OverviewService implements OverviewQueryUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public OverviewData getOverview(User user) {
+    public OverviewResult getOverview(User user) {
         Instant now = Instant.now();
         List<FlowVersion> latestFlows = flowQueryUseCase.listLatest();
         List<GateInstanceEntity> scopedGateInbox = executionListUseCase.findGateInbox(user);
@@ -75,8 +76,8 @@ public class OverviewService implements OverviewQueryUseCase {
         Map<UUID, Project> projectsById = projectRepository.findAllById(extractProjectIds(latestRuns)).stream()
                 .collect(Collectors.toMap(Project::getId, Function.identity()));
 
-        List<RecentRunItem> recentRuns = latestRuns.stream()
-                .map((run) -> new RecentRunItem(
+        List<OverviewResult.RecentRunItem> recentRuns = latestRuns.stream()
+                .map((run) -> new OverviewResult.RecentRunItem(
                         run.getId(),
                         resolveProjectName(run.getProjectId(), projectsById),
                         run.getFlowCanonicalName(),
@@ -85,14 +86,14 @@ public class OverviewService implements OverviewQueryUseCase {
                 ))
                 .toList();
 
-        List<GateInboxItem> gateInbox = scopedGateInbox.stream()
+        List<OverviewResult.GateInboxItem> gateInbox = scopedGateInbox.stream()
                 .sorted(
                         Comparator
                                 .comparingInt(this::gatePriority)
                                 .thenComparing(GateInstanceEntity::getOpenedAt, Comparator.nullsLast(Comparator.naturalOrder()))
                 )
                 .limit(OVERVIEW_LIST_LIMIT)
-                .map((gate) -> new GateInboxItem(
+                .map((gate) -> new OverviewResult.GateInboxItem(
                         gate.getId(),
                         gate.getRunId(),
                         gate.getNodeId(),
@@ -103,7 +104,7 @@ public class OverviewService implements OverviewQueryUseCase {
                 ))
                 .toList();
 
-        Metrics metrics = new Metrics(
+        OverviewResult.Metrics metrics = new OverviewResult.Metrics(
                 activeRuns,
                 waitingGates,
                 awaitingDecisionGates,
@@ -114,7 +115,7 @@ public class OverviewService implements OverviewQueryUseCase {
                 medianGateWaitMinutes,
                 oldestAwaitingDecisionGateMinutes
         );
-        return new OverviewData(metrics, resolveHealth(metrics, now), recentRuns, gateInbox);
+        return new OverviewResult(metrics, resolveHealth(metrics, now), recentRuns, gateInbox);
     }
 
     private String resolveProjectName(UUID projectId, Map<UUID, Project> projectsById) {
@@ -161,80 +162,32 @@ public class OverviewService implements OverviewQueryUseCase {
         return Math.round((waits.get(middle - 1) + waits.get(middle)) / 2.0);
     }
 
-    private Health resolveHealth(Metrics metrics, Instant observedAt) {
+    private OverviewResult.Health resolveHealth(OverviewResult.Metrics metrics, Instant observedAt) {
         if (metrics.oldestAwaitingDecisionGateMinutes() >= BLOCKED_GATE_WAIT_THRESHOLD_MINUTES) {
-            return new Health(
+            return new OverviewResult.Health(
                     "blocked",
                     "Decision gate is waiting more than 2h",
                     observedAt
             );
         }
         if (metrics.failedRuns24h() > 0) {
-            return new Health(
+            return new OverviewResult.Health(
                     "degraded",
                     "There are failed runs in the last 24h",
                     observedAt
             );
         }
         if (metrics.awaitingDecisionGates() > 0) {
-            return new Health(
+            return new OverviewResult.Health(
                     "degraded",
                     "Some gates are waiting for human decision",
                     observedAt
             );
         }
-        return new Health(
+        return new OverviewResult.Health(
                 "healthy",
                 "No blocking signals detected",
                 observedAt
         );
-    }
-
-    public record OverviewData(
-            Metrics metrics,
-            Health health,
-            List<RecentRunItem> recentRuns,
-            List<GateInboxItem> gateInbox
-    ) {
-    }
-
-    public record Metrics(
-            long activeRuns,
-            long waitingGates,
-            long awaitingDecisionGates,
-            long publishedFlows,
-            long draftFlows,
-            long auditEvents24h,
-            long failedRuns24h,
-            long medianGateWaitMinutes,
-            long oldestAwaitingDecisionGateMinutes
-    ) {
-    }
-
-    public record Health(
-            String status,
-            String reason,
-            Instant observedAt
-    ) {
-    }
-
-    public record RecentRunItem(
-            UUID runId,
-            String project,
-            String flow,
-            String status,
-            Instant createdAt
-    ) {
-    }
-
-    public record GateInboxItem(
-            UUID gateId,
-            UUID runId,
-            String title,
-            String gateKind,
-            String status,
-            String role,
-            Instant openedAt
-    ) {
     }
 }

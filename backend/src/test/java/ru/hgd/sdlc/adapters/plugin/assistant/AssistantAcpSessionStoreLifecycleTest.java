@@ -1,0 +1,362 @@
+package ru.hgd.sdlc.adapters.plugin.assistant;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.SettingsService;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Regression coverage for the session-lifecycle surfaces fixed in ranks #1/#2/#3:
+ * getOrCreate reuse (no double-spawn), turn-aware LRU eviction, evict-on-delete,
+ * @PreDestroy shutdown, the ACP_ASSISTANT_BUSY refusal, and the per-user
+ * concurrent-turn cap. Uses the package-visible {@code SessionFactory} seam so no
+ * real OS process is spawned.
+ */
+class AssistantAcpSessionStoreLifecycleTest {
+
+    @TempDir
+    Path tempDir;
+
+    private final AtomicInteger sessionIdSeq = new AtomicInteger();
+
+    private AssistantAcpSessionStore newStore(int maxSessions, AssistantAcpSessionStore.SessionFactory factory) {
+        return newStore(maxSessions, mock(AcpProcessManager.class), factory);
+    }
+
+    private AssistantAcpSessionStore newStore(
+            int maxSessions, AcpProcessManager processManager, AssistantAcpSessionStore.SessionFactory factory
+    ) {
+        SettingsService settings = mock(SettingsService.class);
+        when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
+        when(settings.getAssistantCharsPerToken()).thenReturn(3);
+        when(settings.getAssistantMaxSessions()).thenReturn(maxSessions);
+        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
+        when(processManager.liveCount()).thenReturn(0);
+        return new AssistantAcpSessionStore(
+                mock(AgentTemplateLoader.class),
+                mock(ObjectMapper.class),
+                mock(PageSkillResolver.class),
+                settings,
+                processManager,
+                factory);
+    }
+
+    private AssistantAcpSessionStore.RawSession raw(AcpClientSideConnection connection) throws Exception {
+        return raw(connection, null);
+    }
+
+    private AssistantAcpSessionStore.RawSession raw(AcpClientSideConnection connection, Process process) throws Exception {
+        Path ws = Files.createDirectory(tempDir.resolve("ws-" + sessionIdSeq.incrementAndGet()));
+        return new AssistantAcpSessionStore.RawSession(connection, "sid-" + sessionIdSeq.get(), ws, process);
+    }
+
+    private static AcpClientSideConnection connection(boolean alive, boolean activeTurn) {
+        AcpClientSideConnection c = mock(AcpClientSideConnection.class);
+        when(c.isAlive()).thenReturn(alive);
+        when(c.hasActiveTurn()).thenReturn(activeTurn);
+        return c;
+    }
+
+    @Test
+    void reusesLiveSessionAndDoesNotDoubleSpawn() throws Exception {
+        AtomicInteger spawns = new AtomicInteger();
+        AcpClientSideConnection conn = connection(true, false);
+        AssistantAcpSessionStore store = newStore(2, key -> {
+            spawns.incrementAndGet();
+            return raw(conn);
+        });
+
+        TurnContext first = store.acquire("a");
+        assertTrue(first.freshlyCreated(), "first acquire creates the session");
+
+        TurnContext second = store.acquire("a");
+        assertFalse(second.freshlyCreated(), "second acquire reuses the live session");
+        assertEquals(1, spawns.get(), "the OS process is spawned exactly once for the key");
+    }
+
+    @Test
+    void evictsOldestIdleWhenCapReached() throws Exception {
+        AcpClientSideConnection connA = connection(true, false);
+        AcpClientSideConnection connB = connection(true, false);
+        AcpClientSideConnection connC = connection(true, false);
+        AssistantAcpSessionStore store = newStore(2, key -> raw(switch (key) {
+            case "a" -> connA;
+            case "b" -> connB;
+            case "c" -> connC;
+            default -> connection(true, false);
+        }));
+
+        store.acquire("a");
+        store.pinLastUsedMillisForTest("a", 1000L);
+        store.acquire("b");
+        store.pinLastUsedMillisForTest("b", 2000L);
+
+        store.acquire("c"); // cap is 2 -> oldest idle (a) must be evicted
+
+        assertFalse(store.hasSessionForTest("a"), "oldest session evicted");
+        assertTrue(store.hasSessionForTest("b"));
+        assertTrue(store.hasSessionForTest("c"));
+        verify(connA).close();
+    }
+
+    @Test
+    void busyWhenAllSessionsHaveActiveTurn() throws Exception {
+        AcpClientSideConnection connA = connection(true, true);
+        AcpClientSideConnection connB = connection(true, true);
+        AssistantAcpSessionStore store = newStore(2, key -> raw(switch (key) {
+            case "a" -> connA;
+            case "b" -> connB;
+            default -> connection(true, false);
+        }));
+
+        store.acquire("a");
+        store.acquire("b");
+
+        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("c"));
+        assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "refuse instead of killing an in-flight stream");
+    }
+
+    @Test
+    void evictOnDeleteConversationClosesAndClears() throws Exception {
+        AcpClientSideConnection conn = connection(true, false);
+        AssistantAcpSessionStore store = newStore(2, key -> raw(conn));
+
+        store.acquire("a");
+        assertTrue(store.hasSessionForTest("a"));
+
+        store.evict("a");
+
+        assertFalse(store.hasSessionForTest("a"));
+        verify(conn).close();
+        // dedup state is dropped together with the session
+        assertFalse(store.dedupFor("a").seen("anything"));
+    }
+
+    @Test
+    void preDestroyShutdownClosesAllSessions() throws Exception {
+        AcpClientSideConnection connA = connection(true, false);
+        AcpClientSideConnection connB = connection(true, false);
+        AssistantAcpSessionStore store = newStore(2, key -> raw("a".equals(key) ? connA : connB));
+
+        store.acquire("a");
+        store.acquire("b");
+
+        store.shutdown();
+
+        assertFalse(store.hasSessionForTest("a"));
+        assertFalse(store.hasSessionForTest("b"));
+        verify(connA).close();
+        verify(connB).close();
+    }
+
+    @Test
+    void perUserConcurrentTurnCapIsOne() {
+        AssistantAcpSessionStore store = newStore(2, key -> raw(connection(true, false)));
+
+        assertTrue(store.tryAcquireUserTurn("user-1"), "first turn for user is allowed");
+        assertFalse(store.tryAcquireUserTurn("user-1"), "second concurrent turn for same user is refused");
+        store.releaseUserTurn("user-1");
+        assertTrue(store.tryAcquireUserTurn("user-1"), "after release a new turn is allowed");
+
+        // independent users are not blocked by each other
+        assertTrue(store.tryAcquireUserTurn("user-2"));
+    }
+
+    @Test
+    void freshlyCreatedReportsColdEvenAfterDeadSessionReplacement() throws Exception {
+        AcpClientSideConnection dead = connection(false, false);
+        AcpClientSideConnection alive = connection(true, false);
+        AtomicInteger spawns = new AtomicInteger();
+        AssistantAcpSessionStore store = newStore(2, key -> {
+            spawns.incrementAndGet();
+            return raw(spawns.get() == 1 ? dead : alive);
+        });
+
+        TurnContext first = store.acquire("a");
+        assertTrue(first.freshlyCreated());
+
+        // The dead session is replaced on the next acquire -> freshlyCreated again
+        TurnContext second = store.acquire("a");
+        assertTrue(second.freshlyCreated(), "a dead session is treated as cold (re-created)");
+        verify(dead).close();
+    }
+
+    @Test
+    void spawnAndEvictAccountForAssistantLiveCount() throws Exception {
+        AcpProcessManager pm = mock(AcpProcessManager.class);
+        when(pm.liveCount()).thenReturn(0);
+        Process process = mock(Process.class);
+        AssistantAcpSessionStore store = newStore(2, pm, key -> raw(connection(true, false), process));
+
+        store.acquire("a");
+        verify(pm).incrementAssistantLiveCount();
+
+        store.evict("a");
+        verify(pm).decrementAssistantLiveCount();
+        verify(pm).destroyProcessTree(process);
+    }
+
+    @Test
+    void closeQuietKillsProcessTreeBeforeClosingConnection() throws Exception {
+        // Regression: destroyProcessTree snapshots descendants() of the LIVE bash parent. If
+        // connection.close() ran first it could terminate bash, emptying the tree so the agent child
+        // (claude/qwen/codex) escapes the kill — reparented to pid 1 with env creds — and deleteQuiet
+        // would then wipe files from under the live orphan. Verify kill precedes close.
+        AcpProcessManager pm = mock(AcpProcessManager.class);
+        when(pm.liveCount()).thenReturn(0);
+        Process process = mock(Process.class);
+        AcpClientSideConnection conn = connection(true, false);
+        AssistantAcpSessionStore store = newStore(2, pm, key -> raw(conn, process));
+
+        store.acquire("a");
+        store.evict("a");
+
+        InOrder order = inOrder(pm, conn);
+        order.verify(pm).destroyProcessTree(process);
+        order.verify(conn).close();
+        verify(pm).decrementAssistantLiveCount();
+    }
+
+    @Test
+    void deadSessionRespawnClearsDedupState() throws Exception {
+        // Regression: createOrGetSlow's dead branch must clear dedup in place. Without it the new
+        // wrap()->dedupStateFor(key) re-adopts the STALE offsets; on a cold respawn (includeHistory=true)
+        // every page_data block is seen()->skipped and skipped blocks never record(), so page_data is
+        // silently absent for the rest of the conversation.
+        AtomicInteger spawns = new AtomicInteger();
+        AcpClientSideConnection conn1 = connection(true, false);
+        AcpClientSideConnection conn2 = connection(true, false);
+        AssistantAcpSessionStore store = newStore(2, key -> {
+            spawns.incrementAndGet();
+            return raw(spawns.get() == 1 ? conn1 : conn2);
+        });
+
+        store.acquire("a").dedup().record("page-data-hash", 4096);
+        assertTrue(store.dedupFor("a").seen("page-data-hash"),
+                "block recorded into the session's shared dedup state");
+
+        when(conn1.isAlive()).thenReturn(false); // session dies
+
+        TurnContext respawned = store.acquire("a");
+        assertTrue(respawned.freshlyCreated(), "dead session is cold-replaced");
+        assertFalse(respawned.dedup().seen("page-data-hash"),
+                "respawn cleared dedup in place -> page_data block is re-fed, not seen as stale");
+        assertFalse(store.dedupFor("a").seen("page-data-hash"),
+                "dedupFor() agrees (single source of truth)");
+    }
+
+    @Test
+    void refusesWhenSharedAcpLiveCapacitySaturated() throws Exception {
+        AcpProcessManager pm = mock(AcpProcessManager.class);
+        when(pm.liveCount()).thenReturn(4); // run-path saturates the shared cap
+        SettingsService settings = mock(SettingsService.class);
+        when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
+        when(settings.getAssistantCharsPerToken()).thenReturn(3);
+        when(settings.getAssistantMaxSessions()).thenReturn(2);
+        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(4);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(
+                mock(AgentTemplateLoader.class),
+                mock(ObjectMapper.class),
+                mock(PageSkillResolver.class),
+                settings,
+                pm,
+                key -> raw(connection(true, false)));
+
+        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("a"));
+        assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "shared acp_max_live_processes gate refuses spawn");
+        verify(pm, never()).incrementAssistantLiveCount();
+    }
+
+    @Test
+    void resetDedupKeepsAcquireAndDedupForConsistentOnWarmSession() throws Exception {
+        AssistantAcpSessionStore store = newStore(2, key -> raw(connection(true, false)));
+
+        store.acquire("a");
+        store.dedupFor("a").record("hash-1", 100);
+        assertTrue(store.acquire("a").dedup().seen("hash-1"));
+
+        store.resetDedup("a");
+
+        assertFalse(store.acquire("a").dedup().seen("hash-1"),
+                "resetDedup clears the state the warm session observes via acquire()");
+        assertFalse(store.dedupFor("a").seen("hash-1"),
+                "and the map-based dedupFor() agrees (single source of truth)");
+    }
+
+    @Test
+    void concurrentAcquireColdKeySpawnsExactlyOnce() throws Exception {
+        int threads = 8;
+        AtomicInteger creates = new AtomicInteger();
+        AssistantAcpSessionStore store = newStore(threads, key -> {
+            creates.incrementAndGet();
+            return raw(connection(true, false));
+        });
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                store.acquire("shared-cold");
+                return null;
+            }));
+        }
+        ready.await();
+        start.countDown();
+        for (Future<?> f : futures) {
+            f.get();
+        }
+        pool.shutdown();
+
+        assertEquals(1, creates.get(), "concurrent cold acquire spawns the OS process exactly once");
+    }
+
+    @Test
+    void userTurnCounterIsReclaimedWhenItReturnsToZero() {
+        AssistantAcpSessionStore store = newStore(2, key -> raw(connection(true, false)));
+
+        store.tryAcquireUserTurn("lonely");
+        store.releaseUserTurn("lonely");
+
+        // A new acquire for the same user must succeed and not be blocked by a
+        // stale counter stuck at 1 — and a second acquire is refused (cap = 1),
+        // proving the counter is live (not leaked at its old value).
+        assertTrue(store.tryAcquireUserTurn("lonely"));
+        assertFalse(store.tryAcquireUserTurn("lonely"));
+        store.releaseUserTurn("lonely");
+    }
+}

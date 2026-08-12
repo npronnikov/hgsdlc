@@ -1,0 +1,266 @@
+import { apiRequest, streamAssistantChat, withIdempotencyKey, UNAUTHORIZED_EVENT } from '@shared/index';
+import type { StreamAssistantEvent } from '@shared/index';
+import { v4 as uuidv4 } from 'uuid';
+import type { ChatModelsResponse } from '@domains/runtime/gate';
+import type { ChatMessage, ConversationSummary, ChatContext, ChatChange, DerivedPageContext } from '../model';
+
+export type { ConversationSummary } from '../model';
+
+/** Newly-created conversation row — server returns just the id. */
+export interface ConversationCreated {
+  id: string;
+}
+
+interface ConversationMessageDto {
+  id?: string;
+  role: 'user' | 'agent' | string;
+  content: string;
+}
+
+// nextCursor is null at the end; backend carries it in the X-Next-Cursor header (body envelope as fallback).
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface PageOptions {
+  /** Opaque cursor returned by the previous page; omit for the first page. */
+  cursor?: string;
+  /** Page size hint; the backend may clamp it. */
+  limit?: number;
+  signal?: AbortSignal;
+}
+
+interface PageEnvelope<T> {
+  items?: T[];
+  nextCursor?: string | null;
+}
+
+const API_PREFIX = '/api';
+const TOKEN_KEY = 'authToken';
+/** Header carrying the opaque next-page cursor (absent at the end). */
+const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
+
+function appendPageParams(path: string, opts?: PageOptions): string {
+  if (!opts?.cursor && opts?.limit == null) return path;
+  const params = new URLSearchParams();
+  if (opts.cursor) params.set('cursor', opts.cursor);
+  if (opts.limit != null) params.set('limit', String(opts.limit));
+  return `${path}?${params.toString()}`;
+}
+
+// Unwrap the {status:'ok', data} advice envelope, then normalize bare array | {items, nextCursor}.
+function toPage<T>(res: unknown, mapItem?: (raw: unknown) => T): Page<T> {
+  const envelope = res as { status?: string; data?: unknown };
+  const body =
+    envelope && envelope.status === 'ok' && Object.prototype.hasOwnProperty.call(envelope, 'data')
+      ? envelope.data
+      : res;
+  if (Array.isArray(body)) {
+    return { items: mapItem ? body.map(mapItem) : (body as T[]), nextCursor: null };
+  }
+  const env = (body ?? {}) as PageEnvelope<T>;
+  const items = Array.isArray(env.items) ? env.items : [];
+  return { items: mapItem ? items.map(mapItem) : items, nextCursor: env.nextCursor ?? null };
+}
+
+// Raw fetch — apiRequest hides headers, but X-Next-Cursor carries the pagination cursor.
+async function fetchJsonWithHeaders(path: string, signal?: AbortSignal): Promise<Response> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${API_PREFIX}${path}`, { headers, signal });
+  if (!response.ok) {
+    if (response.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) {
+      localStorage.removeItem(TOKEN_KEY);
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const payload = (await response.json()) as {
+        status?: string;
+        error?: { code?: string; message?: string };
+      };
+      if (payload?.status === 'error') {
+        const code = payload.error?.code;
+        const message = payload.error?.message || response.statusText;
+        throw new Error(code ? `${code}: ${message}` : message);
+      }
+    }
+    const text = await response.text();
+    if (response.status === 401) {
+      throw new Error(text || '401-Unauthorized: user is not authorized');
+    }
+    throw new Error(text || response.statusText);
+  }
+  return response;
+}
+
+async function fetchPage<T>(
+  path: string,
+  mapItem: (raw: unknown) => T,
+  opts?: PageOptions,
+): Promise<Page<T>> {
+  const response = await fetchJsonWithHeaders(appendPageParams(path, opts), opts?.signal);
+  if (response.status === 204) return { items: [], nextCursor: null };
+  const raw: unknown = await response.json();
+  const headerCursor = response.headers.get(NEXT_CURSOR_HEADER);
+  const page = toPage<T>(raw, mapItem);
+  return { items: page.items, nextCursor: headerCursor ?? page.nextCursor };
+}
+
+const toChatMessage = (m: ConversationMessageDto): ChatMessage => ({
+  id: m.id || uuidv4(),
+  role: (m.role === 'user' ? 'user' : 'assistant') as ChatMessage['role'],
+  text: String(m.content ?? ''),
+});
+
+export async function listConversations(
+  opts?: PageOptions,
+): Promise<Page<ConversationSummary>> {
+  return fetchPage<ConversationSummary>(
+    '/assistant/conversations',
+    (raw) => raw as ConversationSummary,
+    opts,
+  );
+}
+
+/** Create an empty conversation row; returns its id. Title is auto-derived
+ *  server-side from the first user message. */
+export async function createConversation(signal?: AbortSignal): Promise<ConversationCreated> {
+  return apiRequest<ConversationCreated>('/assistant/conversations', {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    signal,
+  });
+}
+
+// Pages oldest→newest (forward cursor); maps server role 'agent' → 'assistant'.
+export async function fetchConversationMessages(
+  conversationId: string,
+  opts?: PageOptions,
+): Promise<Page<ChatMessage>> {
+  return fetchPage<ChatMessage>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}/messages`,
+    (raw) => toChatMessage(raw as ConversationMessageDto),
+    opts,
+  );
+}
+
+/** Owner-checked delete (cascades messages server side). 204 → null. */
+export async function deleteConversation(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await apiRequest<void>(`/assistant/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'DELETE',
+    signal,
+  });
+}
+
+// Streams NDJSON via raw fetch (apiRequest can't stream); Idempotency-Key is per-click.
+export async function streamAssistantMessage(
+  conversationId: string,
+  context: ChatContext,
+  signal: AbortSignal,
+  onEvent: (event: StreamAssistantEvent) => void,
+): Promise<void> {
+  return streamAssistantChat({
+    url: `/api/assistant/conversations/${encodeURIComponent(conversationId)}/chat/stream`,
+    body: context,
+    headers: withIdempotencyKey(),
+    signal,
+    onEvent,
+  });
+}
+
+export function buildChatContext(
+  message: string,
+  pageCtx: DerivedPageContext,
+  changes: ChatChange[] = [],
+): ChatContext {
+  return {
+    message,
+    ui: {
+      screen: pageCtx.screen,
+      route: pageCtx.route,
+      ...(pageCtx.mode ? { mode: pageCtx.mode } : {}),
+    },
+    entity_ids: pageCtx.entity_ids,
+    changes,
+  };
+}
+
+// ───────── GATE mode (ask-agent parity) ─────────
+// Wraps the same endpoints as the in-page "Ask agent" drawer; re-wrapped here to
+// keep the assistant domain self-contained and map the gate message shape.
+
+/** Selector data: available models + sessions + the current defaults. */
+export async function fetchGateChatModels(
+  gateId: string,
+  sessionId?: string,
+  signal?: AbortSignal,
+): Promise<ChatModelsResponse> {
+  const suffix = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+  return apiRequest<ChatModelsResponse>(`/gates/${gateId}/chat/models${suffix}`, { signal });
+}
+
+/** One turn against the run's agent session. Server persists both messages. */
+export interface AskGateParams {
+  question: string;
+  model?: string;
+  sessionId?: string;
+}
+
+export async function askGate(
+  gateId: string,
+  params: AskGateParams,
+  signal?: AbortSignal,
+): Promise<string> {
+  const res = await apiRequest<{ answer: string }>(`/gates/${gateId}/ask`, {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    body: {
+      question: params.question,
+      ...(params.model ? { model: params.model } : {}),
+      ...(params.sessionId ? { session_id: params.sessionId } : {}),
+    },
+    signal,
+  });
+  return res.answer;
+}
+
+interface GateHistoryMessage {
+  id?: string;
+  role: 'user' | 'agent' | string;
+  content: string;
+}
+
+/** Hydrate a gate's persisted chat, mapping gate shape -> assistant ChatMessage. */
+export async function fetchGateChat(
+  gateId: string,
+  signal?: AbortSignal,
+): Promise<ChatMessage[]> {
+  const history = await apiRequest<GateHistoryMessage[]>(`/gates/${gateId}/chat`, { signal });
+  return (Array.isArray(history) ? history : []).map((m) => ({
+    id: m.id || uuidv4(),
+    role: (m.role === 'user' ? 'user' : 'assistant') as ChatMessage['role'],
+    text: String(m.content ?? ''),
+  }));
+}
+
+/** Resolve the current gate id for a run (used for detection on gate tabs). */
+export async function fetchCurrentGateId(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  try {
+    const gate = await apiRequest<{ gate_id?: string } | null>(
+      `/runs/${runId}/gates/current`,
+      { signal },
+    );
+    return gate?.gate_id ?? null;
+  } catch {
+    return null;
+  }
+}

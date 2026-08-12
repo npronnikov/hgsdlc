@@ -107,6 +107,9 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected void resetRuntimeData() {
         List<String> statements = List.of(
+                "DELETE FROM gate_conversation_link",
+                "DELETE FROM assistant_chat_messages",
+                "DELETE FROM assistant_conversations",
                 "DELETE FROM publication_approvals",
                 "DELETE FROM publication_jobs",
                 "DELETE FROM publication_requests",

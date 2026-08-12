@@ -159,6 +159,46 @@ public class SettingsNormalizer {
         return maxLiveProcesses;
     }
 
+    public int normalizeAssistantMaxSessions(int maxSessions) {
+        if (maxSessions < 1) {
+            throw new ValidationException("assistant_max_sessions must be at least 1");
+        }
+        if (maxSessions > 64) {
+            throw new ValidationException("assistant_max_sessions must not exceed 64");
+        }
+        return maxSessions;
+    }
+
+    public int normalizeAssistantCharsPerToken(int charsPerToken) {
+        if (charsPerToken < 1) {
+            throw new ValidationException("assistant_chars_per_token must be at least 1");
+        }
+        if (charsPerToken > 20) {
+            throw new ValidationException("assistant_chars_per_token must not exceed 20");
+        }
+        return charsPerToken;
+    }
+
+    public int normalizeAssistantStalenessMarginTokens(int stalenessMarginTokens) {
+        if (stalenessMarginTokens < 1000) {
+            throw new ValidationException("assistant_staleness_margin_tokens must be at least 1000");
+        }
+        if (stalenessMarginTokens > 1000000) {
+            throw new ValidationException("assistant_staleness_margin_tokens must not exceed 1000000");
+        }
+        return stalenessMarginTokens;
+    }
+
+    public int normalizeAssistantTurnTimeoutSeconds(int turnTimeoutSeconds) {
+        if (turnTimeoutSeconds < 10) {
+            throw new ValidationException("assistant_turn_timeout_seconds must be at least 10");
+        }
+        if (turnTimeoutSeconds > 3600) {
+            throw new ValidationException("assistant_turn_timeout_seconds must not exceed 3600");
+        }
+        return turnTimeoutSeconds;
+    }
+
     public String normalizeCodingAgent(String codingAgent) {
         if (codingAgent == null || codingAgent.isBlank()) {
             throw new ValidationException("coding_agent is required");

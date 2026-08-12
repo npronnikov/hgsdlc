@@ -65,6 +65,10 @@ public class RuntimeSettingsAssembler {
                 normalizer.resolveAcpIdleTimeoutSeconds(str(all, SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, null)),
                 normalizer.resolveAcpGateIdleTimeoutSeconds(str(all, SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, null)),
                 intOr(all, SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, 4),
+                intOr(all, SettingsService.ASSISTANT_MAX_SESSIONS_KEY, 2),
+                intOr(all, SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY, 3),
+                intOr(all, SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY, 130000),
+                intOr(all, SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY, 180),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
                 promptLanguage(all),
                 launchCommand,
@@ -112,6 +116,50 @@ public class RuntimeSettingsAssembler {
             Integer acpIdleTimeoutSeconds,
             Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
+            Integer assistantMaxSessions,
+            Integer assistantCharsPerToken,
+            Integer assistantStalenessMarginTokens,
+            Boolean allowParallelRuns,
+            String promptLanguage,
+            String agentLaunchCommand,
+            String agentSettingsJson,
+            Boolean agentSettingsJsonEnabled,
+            Boolean agentLoginShellEnabled,
+            String actorId
+    ) {
+        return updateRuntimeSettings(
+                workspaceRoot,
+                codingAgent,
+                aiTimeoutSeconds,
+                acpIdleTimeoutSeconds,
+                acpGateIdleTimeoutSeconds,
+                acpMaxLiveProcesses,
+                assistantMaxSessions,
+                assistantCharsPerToken,
+                assistantStalenessMarginTokens,
+                null,
+                allowParallelRuns,
+                promptLanguage,
+                agentLaunchCommand,
+                agentSettingsJson,
+                agentSettingsJsonEnabled,
+                agentLoginShellEnabled,
+                actorId
+        );
+    }
+
+    @Transactional
+    public SettingsService.RuntimeSettings updateRuntimeSettings(
+            String workspaceRoot,
+            String codingAgent,
+            int aiTimeoutSeconds,
+            Integer acpIdleTimeoutSeconds,
+            Integer acpGateIdleTimeoutSeconds,
+            Integer acpMaxLiveProcesses,
+            Integer assistantMaxSessions,
+            Integer assistantCharsPerToken,
+            Integer assistantStalenessMarginTokens,
+            Integer assistantTurnTimeoutSeconds,
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
@@ -138,6 +186,26 @@ public class RuntimeSettingsAssembler {
                 : systemSettingStore.getAcpMaxLiveProcesses();
         SystemSetting acpMaxLiveProcessesSetting = systemSettingStore.updateAcpMaxLiveProcesses(
                 normalizedAcpMaxLiveProcesses, actorId);
+        int normalizedAssistantMaxSessions = assistantMaxSessions != null
+                ? assistantMaxSessions
+                : systemSettingStore.getAssistantMaxSessions();
+        SystemSetting assistantMaxSessionsSetting = systemSettingStore.updateAssistantMaxSessions(
+                normalizedAssistantMaxSessions, actorId);
+        int normalizedAssistantCharsPerToken = assistantCharsPerToken != null
+                ? assistantCharsPerToken
+                : systemSettingStore.getAssistantCharsPerToken();
+        SystemSetting assistantCharsPerTokenSetting = systemSettingStore.updateAssistantCharsPerToken(
+                normalizedAssistantCharsPerToken, actorId);
+        int normalizedAssistantStalenessMarginTokens = assistantStalenessMarginTokens != null
+                ? assistantStalenessMarginTokens
+                : systemSettingStore.getAssistantStalenessMarginTokens();
+        SystemSetting assistantStalenessMarginTokensSetting = systemSettingStore.updateAssistantStalenessMarginTokens(
+                normalizedAssistantStalenessMarginTokens, actorId);
+        int normalizedAssistantTurnTimeoutSeconds = assistantTurnTimeoutSeconds != null
+                ? assistantTurnTimeoutSeconds
+                : systemSettingStore.getAssistantTurnTimeoutSeconds();
+        SystemSetting assistantTurnTimeoutSetting = systemSettingStore.updateAssistantTurnTimeoutSeconds(
+                normalizedAssistantTurnTimeoutSeconds, actorId);
         boolean normalizedAllowParallelRuns = allowParallelRuns != null
                 ? allowParallelRuns
                 : systemSettingStore.isAllowParallelRuns();
@@ -168,6 +236,8 @@ public class RuntimeSettingsAssembler {
         systemSettingStore.latestOf(
                 workspaceSetting, codingAgentSetting, aiTimeoutSetting,
                 acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
+                assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
+                assistantTurnTimeoutSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
                 settingsJsonSetting, settingsJsonEnabledSetting,
                 loginShellEnabledSetting

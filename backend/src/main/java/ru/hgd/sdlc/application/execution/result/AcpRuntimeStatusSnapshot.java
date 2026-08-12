@@ -7,6 +7,7 @@ import java.util.UUID;
 public record AcpRuntimeStatusSnapshot(
         int maxLiveProcesses,
         int liveProcesses,
+        int assistantLiveProcesses,
         Map<String, Integer> byAgent,
         List<ProcessSnapshot> processes
 ) {

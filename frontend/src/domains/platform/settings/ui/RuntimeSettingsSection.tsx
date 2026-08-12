@@ -10,15 +10,17 @@
 
 import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
+import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes, LanguageSwitcher } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';
+import type { AcpStatus } from '../model';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
 interface RuntimeSettingsSectionProps {
   readOnly: boolean;
   codingAgentValue: string;
   onCodingAgentChange: (value: string) => void;
-  acpStatus: { live_processes: number; max_live_processes: number } | null;
+  acpStatus: AcpStatus | null;
   agentSettingsDefaults: string;
   monacoTheme: string;
   onLoadAgentCommandDefaults: () => void;
@@ -35,6 +37,7 @@ export function RuntimeSettingsSection({
   onLoadAgentCommandDefaults,
   onLoadAgentSettingsDefaults,
 }: RuntimeSettingsSectionProps): JSX.Element {
+  const { t } = useTranslation();
   // codingAgentValue/agentSettingsDefaults — используются только для документации
   // влияния кнопок load-defaults (callback'и в SettingsPage выполняют реальный setFieldValue).
   void codingAgentValue;
@@ -100,7 +103,27 @@ export function RuntimeSettingsSection({
                 ? `${acpStatus.live_processes}/${acpStatus.max_live_processes} live`
                 : 'status unavailable'}
             </Tag>
+            {acpStatus?.assistant_live_sessions != null && (
+              <Tag color="cyan" title="Live in-app assistant (chat) ACP sessions">
+                assistant {acpStatus.assistant_live_sessions}
+              </Tag>
+            )}
           </Space>
+        </SettingRow>
+        <SettingRow label={t('settings.assistantMaxSessionsLabel')} hint={t('settings.assistantMaxSessionsHint')}>
+          <Form.Item name="assistant_max_sessions" noStyle>
+            <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="2" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settings.assistantCharsPerTokenLabel')} hint={t('settings.assistantCharsPerTokenHint')}>
+          <Form.Item name="assistant_chars_per_token" noStyle>
+            <InputNumber min={1} max={20} style={{ width: 100 }} placeholder="3" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settings.assistantStalenessMarginLabel')} hint={t('settings.assistantStalenessMarginHint')}>
+          <Form.Item name="assistant_staleness_margin_tokens" noStyle>
+            <InputNumber min={1000} style={{ width: 120 }} placeholder="130000" />
+          </Form.Item>
         </SettingRow>
         <SettingRow label="Allow parallel runs" hint="If enabled, multiple runs can execute simultaneously (may cause merge conflicts)">
           <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">

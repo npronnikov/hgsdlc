@@ -1,0 +1,182 @@
+// Pure page-context model (no React/api). AssistantScreen values are the canonical contract with the backend.
+
+export enum AssistantScreen {
+  Overview = 'OVERVIEW',
+  Projects = 'PROJECTS',
+  ProjectSettings = 'PROJECT_SETTINGS',
+  Autonomy = 'AUTONOMY',
+  Flows = 'FLOWS',
+  FlowEditor = 'FLOW_EDITOR',
+  FlowDebug = 'FLOW_DEBUG',
+  Skills = 'SKILLS',
+  SkillEditor = 'SKILL_EDITOR',
+  Subagents = 'SUBAGENTS',
+  SubagentEditor = 'SUBAGENT_EDITOR',
+  Requests = 'REQUESTS',
+  ProductPipeline = 'PRODUCT_PIPELINE',
+  RunLaunch = 'RUN_LAUNCH',
+  Schedule = 'SCHEDULE',
+  RunConsole = 'RUN_CONSOLE',
+  GatesInbox = 'GATES_INBOX',
+  HumanGate = 'HUMAN_GATE',
+  AuditRuntime = 'AUDIT_RUNTIME',
+  AuditAgent = 'AUDIT_AGENT',
+  AuditReview = 'AUDIT_REVIEW',
+  PromptPackage = 'PROMPT_PACKAGE',
+  Artifacts = 'ARTIFACTS',
+  DeltaSummary = 'DELTA_SUMMARY',
+  Benchmark = 'BENCHMARK',
+  BenchmarkLab = 'BENCHMARK_LAB',
+  Settings = 'SETTINGS',
+  Users = 'USERS',
+  Unknown = 'UNKNOWN',
+}
+
+export interface EntityId {
+  type: string;
+  id: string;
+  version?: number;
+}
+
+export interface ChatChange {
+  entity: EntityId;
+  baseVersion?: number;
+  /** Opaque JSON diff — the backend decides the shape; frontend ships [] in v1. */
+  changes: unknown;
+  dirtyFields?: string[];
+  valid?: boolean;
+}
+
+export interface ChatModal {
+  type: string;
+  entityId?: string;
+}
+
+export interface ChatUi {
+  screen: AssistantScreen;
+  route: string;
+  mode?: 'view' | 'edit' | 'create';
+  tab?: string;
+  modal?: ChatModal;
+}
+
+export interface ChatContext {
+  message: string;
+  ui: ChatUi;
+  entity_ids: EntityId[];
+  changes: ChatChange[];
+}
+
+// URL-derived; mode is optional so subset-readers stay valid.
+export interface DerivedPageContext {
+  screen: AssistantScreen;
+  route: string;
+  mode?: 'view' | 'edit' | 'create';
+  entity_ids: EntityId[];
+}
+
+// route→screen contract; routeMeta.parity.test.ts enforces sync with routeMeta (dynamic editor routes use the prefix ladder below).
+export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
+  '/overview': AssistantScreen.Overview,
+  '/projects': AssistantScreen.Projects,
+  '/flows': AssistantScreen.Flows,
+  '/flow-editor': AssistantScreen.FlowEditor,
+  '/skills': AssistantScreen.Skills,
+  '/skill-editor': AssistantScreen.SkillEditor,
+  '/subagents': AssistantScreen.Subagents,
+  '/subagent-editor': AssistantScreen.SubagentEditor,
+  '/benchmark': AssistantScreen.Benchmark,
+  '/requests': AssistantScreen.Requests,
+  '/product-pipeline': AssistantScreen.ProductPipeline,
+  '/run-launch': AssistantScreen.RunLaunch,
+  '/schedule': AssistantScreen.Schedule,
+  '/run-console': AssistantScreen.RunConsole,
+  '/settings': AssistantScreen.Settings,
+  '/gates-inbox': AssistantScreen.GatesInbox,
+  '/human-gate': AssistantScreen.HumanGate,
+  '/gate-input': AssistantScreen.HumanGate,
+  '/gate-approval': AssistantScreen.HumanGate,
+  '/audit-runtime': AssistantScreen.AuditRuntime,
+  '/audit-agent': AssistantScreen.AuditAgent,
+  '/audit-review': AssistantScreen.AuditReview,
+  '/prompt-package': AssistantScreen.PromptPackage,
+  '/artifacts': AssistantScreen.Artifacts,
+  '/autonomy': AssistantScreen.Autonomy,
+  '/delta-summary': AssistantScreen.DeltaSummary,
+  '/users': AssistantScreen.Users,
+  '/flow-debug': AssistantScreen.FlowDebug,
+};
+
+// PURE: exact keys first, then the prefix ladder for dynamic sub-routes, else UNKNOWN.
+export function deriveAssistantScreen(pathname: string): AssistantScreen {
+  const exact = ROUTE_SCREEN_MAP[pathname];
+  if (exact) return exact;
+
+  if (pathname.startsWith('/skills/')) return AssistantScreen.SkillEditor;
+  if (pathname.startsWith('/subagents/')) return AssistantScreen.SubagentEditor;
+  if (pathname.startsWith('/flows/')) return AssistantScreen.FlowEditor;
+  if (pathname.startsWith('/benchmark/')) return AssistantScreen.BenchmarkLab;
+  if (/^\/projects\/[^/]+\/settings$/.test(pathname)) return AssistantScreen.ProjectSettings;
+  if (/^\/projects\/[^/]+\/autonomy$/.test(pathname)) return AssistantScreen.Autonomy;
+
+  return AssistantScreen.Unknown;
+}
+
+// PURE: editor ids from pathname SEG2, run/gate from query params; "create"/"lab" are route keywords, not ids.
+export function derivePageContext(pathname: string, search: string): DerivedPageContext {
+  const screen = deriveAssistantScreen(pathname);
+  const params = new URLSearchParams(search);
+  const entity_ids: EntityId[] = [];
+  let mode: 'view' | 'edit' | 'create' = 'view';
+
+  const segs = pathname.split('/').filter(Boolean);
+  const root = segs[0];
+  const seg2 = segs[1];
+  const seg3 = segs[2];
+
+  if (root === 'skills') {
+    if (seg2 === 'create') mode = 'create';
+    else if (seg2) {
+      mode = 'edit';
+      entity_ids.push({ type: 'SKILL', id: seg2 });
+    }
+  } else if (root === 'subagents') {
+    if (seg2 === 'create') mode = 'create';
+    else if (seg2) {
+      mode = 'edit';
+      entity_ids.push({ type: 'SUBAGENT', id: seg2 });
+    }
+  } else if (root === 'flows') {
+    if (seg2 === 'create') mode = 'create';
+    else if (seg2) {
+      mode = 'edit';
+      entity_ids.push({ type: 'FLOW', id: seg2 });
+    }
+  } else if (root === 'benchmark') {
+    // /benchmark/:caseId canonical; /benchmark/lab/:caseId is a legacy redirect,
+    // so 'lab'/'create' are route keywords, not ids.
+    if (seg2 && seg2 !== 'lab' && seg2 !== 'create') {
+      mode = 'edit';
+      entity_ids.push({ type: 'BENCHMARK_CASE', id: seg2 });
+    }
+  } else if (root === 'projects' && seg2 && (seg3 === 'settings' || seg3 === 'autonomy')) {
+    mode = 'edit';
+    entity_ids.push({ type: 'PROJECT', id: seg2 });
+  }
+
+  const runId = params.get('runId');
+  if (runId) entity_ids.push({ type: 'RUN', id: runId });
+
+  const gateId = params.get('gateId');
+  if (gateId) entity_ids.push({ type: 'GATE', id: gateId });
+
+  if (pathname === '/flow-debug') {
+    const raw = params.get('flowId');
+    if (raw) {
+      const flowId = raw.split('@')[0];
+      if (flowId) entity_ids.push({ type: 'FLOW', id: flowId });
+    }
+  }
+
+  return { screen, route: pathname, mode, entity_ids };
+}

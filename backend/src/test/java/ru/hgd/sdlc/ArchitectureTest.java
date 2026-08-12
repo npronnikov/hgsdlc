@@ -1,10 +1,16 @@
 package ru.hgd.sdlc;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaConstructor;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -15,6 +21,9 @@ class ArchitectureTest {
     private static final JavaClasses CLASSES = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages("ru.hgd.sdlc");
+
+    /** Max tolerated constructor parameter count in the assistant module (god-class prevention, #12). */
+    private static final int GOD_CLASS_CTOR_CEILING = 12;
 
     @Test
     void domainMustNotDependOnSpringJacksonOrOuterLayers() {
@@ -44,6 +53,36 @@ class ArchitectureTest {
                         "ru.hgd.sdlc.bootstrap..",
                         "jakarta.persistence..",
                         "org.springframework.web..")
+                .check(CLASSES);
+    }
+
+    /**
+     * God-class prevention for the assistant module (#12): no class may have a
+     * constructor with more than {@code GOD_CLASS_CTOR_CEILING} parameters. The
+     * original {@code AssistantPageContextService} had 17 collaborators before
+     * decomposition; this ceiling keeps a re-growth (re-accumulating injected
+     * collaborators in one class) from slipping through review unnoticed.
+     */
+    @Test
+    void assistantClassesMustStayBelowGodClassConstructorCeiling() {
+        int ceiling = GOD_CLASS_CTOR_CEILING;
+        ArchCondition<JavaClass> atMostCtorParams = new ArchCondition<JavaClass>(
+                "have at most " + ceiling + " constructor parameters (god-class prevention)") {
+            @Override
+            public void check(JavaClass clazz, ConditionEvents events) {
+                for (JavaConstructor ctor : clazz.getConstructors()) {
+                    int n = ctor.getRawParameterTypes().size();
+                    if (n > ceiling) {
+                        events.add(SimpleConditionEvent.violated(
+                                clazz, clazz.getSimpleName() + " constructor has " + n
+                                        + " parameters (> " + ceiling + ")"));
+                    }
+                }
+            }
+        };
+        classes()
+                .that().resideInAPackage("..application.assistant..")
+                .should(atMostCtorParams)
                 .check(CLASSES);
     }
 

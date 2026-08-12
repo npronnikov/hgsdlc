@@ -7,11 +7,21 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
 
 class RuntimeArchitectureTest {
     private static final JavaClasses RUNTIME_CLASSES = new ClassFileImporter()
             .importPackages("ru.hgd.sdlc");
+
+    // Only the assistant and execution modules — the two slices whose cycle A13
+    // breaks. Kept as a separate class set so the slice rule below is scoped to
+    // their relationship and is not tripped by unrelated pre-existing cycles
+    // between other application modules.
+    private static final JavaClasses ASSISTANT_EXECUTION = new ClassFileImporter()
+            .importPackages(
+                    "ru.hgd.sdlc.application.assistant",
+                    "ru.hgd.sdlc.application.execution");
 
     @Test
     void apiDependsOnlyOnRuntimeCommandAndQueryServices() {
@@ -72,6 +82,46 @@ class RuntimeArchitectureTest {
                 .should()
                 .onlyDependOnClassesThat(allowedDependencies)
                 .check(RUNTIME_CLASSES);
+    }
+
+    // --- Review A13: break the application.assistant <-> application.execution cycle ---
+
+    @Test
+    void executionSliceMustNotDependOnAssistantModule() {
+        // Execution must not reach into the assistant module at all. Gate-chat
+        // persistence flows through execution.port.out.GateChatStore (A13), and
+        // run-skill materialization flows through execution.port.out.
+        // RunSkillMaterializerPort implemented by an assistant-side adapter (WB) —
+        // so no application.execution class imports application.assistant.* or
+        // domain.assistant.*. Expanded from the former port.out+domain scope to the
+        // whole assistant module so any new execution->assistant edge fails fast.
+        noClasses()
+                .that()
+                .resideInAPackage("..application.execution..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "..application.assistant..",
+                        "..domain.assistant..")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
+    void assistantAndExecutionSlicesMustNotFormACycle() {
+        // Module-acyclicity guard (SlicesRuleDefinition) for the assistant<->
+        // execution cycle. Scoped to the two modules so unrelated pre-existing
+        // cycles elsewhere (execution<->authz, catalog<->publication, ...) do not
+        // trip it. assistant -> execution is the single legitimate direction
+        // (RunContextFetcher reads runtime query/node-execution data). The former
+        // execution -> assistant back-edges are gone: gate chat via the
+        // execution-owned GateChatStore (A13), and run-skill materialization via
+        // the execution-owned RunSkillMaterializerPort (WB) — so the slices are
+        // acyclic with no ignoreDependency grandfather clause.
+        SlicesRuleDefinition.slices()
+                .matching("ru.hgd.sdlc.application.(*)..")
+                .namingSlices("application[$1]")
+                .should().beFreeOfCycles()
+                .check(ASSISTANT_EXECUTION);
     }
 
     @Test

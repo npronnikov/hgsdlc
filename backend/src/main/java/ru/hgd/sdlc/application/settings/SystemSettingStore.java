@@ -18,6 +18,10 @@ public class SystemSettingStore {
     private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
+    private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;
+    private static final int DEFAULT_ASSISTANT_TURN_TIMEOUT_SECONDS = 180;
+    private static final int DEFAULT_ASSISTANT_CHARS_PER_TOKEN = 3;
+    private static final int DEFAULT_ASSISTANT_STALENESS_MARGIN_TOKENS = 130000;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
@@ -156,6 +160,50 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY);
     }
 
+    public int getAssistantMaxSessions() {
+        return repository.findById(SettingsService.ASSISTANT_MAX_SESSIONS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ASSISTANT_MAX_SESSIONS);
+    }
+
+    public Optional<SystemSetting> getAssistantMaxSessionsSetting() {
+        return repository.findById(SettingsService.ASSISTANT_MAX_SESSIONS_KEY);
+    }
+
+    public int getAssistantTurnTimeoutSeconds() {
+        return repository.findById(SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ASSISTANT_TURN_TIMEOUT_SECONDS);
+    }
+
+    public int getAssistantCharsPerToken() {
+        return repository.findById(SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ASSISTANT_CHARS_PER_TOKEN);
+    }
+
+    public Optional<SystemSetting> getAssistantCharsPerTokenSetting() {
+        return repository.findById(SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY);
+    }
+
+    public int getAssistantStalenessMarginTokens() {
+        return repository.findById(SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ASSISTANT_STALENESS_MARGIN_TOKENS);
+    }
+
+    public Optional<SystemSetting> getAssistantStalenessMarginTokensSetting() {
+        return repository.findById(SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY);
+    }
+
     public boolean isAllowParallelRuns() {
         return repository.findById(SettingsService.ALLOW_PARALLEL_RUNS_KEY)
                 .map(SystemSetting::getSettingValue)
@@ -288,6 +336,26 @@ public class SystemSettingStore {
     public SystemSetting updateAcpMaxLiveProcesses(int maxLiveProcesses, String actorId) {
         int normalized = normalizer.normalizeAcpMaxLiveProcesses(maxLiveProcesses);
         return upsert(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateAssistantMaxSessions(int maxSessions, String actorId) {
+        int normalized = normalizer.normalizeAssistantMaxSessions(maxSessions);
+        return upsert(SettingsService.ASSISTANT_MAX_SESSIONS_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateAssistantCharsPerToken(int charsPerToken, String actorId) {
+        int normalized = normalizer.normalizeAssistantCharsPerToken(charsPerToken);
+        return upsert(SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateAssistantStalenessMarginTokens(int stalenessMarginTokens, String actorId) {
+        int normalized = normalizer.normalizeAssistantStalenessMarginTokens(stalenessMarginTokens);
+        return upsert(SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateAssistantTurnTimeoutSeconds(int turnTimeoutSeconds, String actorId) {
+        int normalized = normalizer.normalizeAssistantTurnTimeoutSeconds(turnTimeoutSeconds);
+        return upsert(SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY, String.valueOf(normalized), actorId);
     }
 
     public SystemSetting updateAllowParallelRuns(boolean allowParallelRuns, String actorId) {
