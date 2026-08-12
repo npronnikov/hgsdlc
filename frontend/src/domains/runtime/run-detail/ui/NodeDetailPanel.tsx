@@ -79,11 +79,30 @@ function isPublishPhaseVisible(run: NodeDetailPanelProps['run']): boolean {
 }
 
 async function copyTextToClipboard(text: string): Promise<void> {
-  const clipboardWrite = navigator.clipboard?.writeText;
-  if (!clipboardWrite) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // permission denied / non-secure context → legacy fallback
+    }
+  }
+  if (typeof document.execCommand !== 'function') {
     throw new Error('Clipboard API is unavailable');
   }
-  await clipboardWrite.call(navigator.clipboard, text);
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    if (!document.execCommand('copy')) {
+      throw new Error('Clipboard API is unavailable');
+    }
+  } finally {
+    document.body.removeChild(textarea);
+  }
 }
 
 function NodeDetailPanelImpl({
