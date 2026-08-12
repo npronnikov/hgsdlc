@@ -3,6 +3,8 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -43,6 +45,7 @@ import java.util.UUID;
 
 @Service
 public class RunStepService {
+    private static final Logger log = LoggerFactory.getLogger(RunStepService.class);
     private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
     private static final String CAPACITY_REQUEUE_REASON = "capacity_requeue";
 
@@ -165,15 +168,25 @@ public class RunStepService {
                 return false;
             }
             if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)) {
-                if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+                try {
+                    if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+                        return true;
+                    }
+                    boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
+                    if (!transitioned) {
+                        failRun(run, ex.errorCode, ex.getMessage());
+                        return false;
+                    }
                     return true;
-                }
-                boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
-                if (!transitioned) {
-                    failRun(run, ex.errorCode, ex.getMessage());
+                } catch (NodeFailureException retryEx) {
+                    log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
+                    failRun(run, retryEx.errorCode, retryEx.getMessage());
+                    return false;
+                } catch (RuntimeException retryEx) {
+                    log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
+                    failRun(run, "RETRY_PATH_FAILED", retryEx.getMessage());
                     return false;
                 }
-                return true;
             }
             failRun(run, ex.errorCode, ex.getMessage());
             return false;
