@@ -296,6 +296,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   m.versionOptions = core.versionOptions; m.isEditing = core.isEditing;
   m.canManageCatalog = core.canManageCatalog;
   m.hasPublicationRequest = core.hasPublicationRequest;
+  m.skillKind = skillKind;
   isNewSkillRef.current = core.isNew;
 
   const hasDraft = core.versionOptions.some((item) => item.status === 'draft');

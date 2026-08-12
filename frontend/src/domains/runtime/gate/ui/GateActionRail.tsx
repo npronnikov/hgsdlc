@@ -248,7 +248,7 @@ export function GateActionRail({
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
                 <Text className="muted">Comment</Text>
                 <Input.TextArea
-                  rows={4}
+                  autoSize={{ minRows: 4, maxRows: 12 }}
                   data-testid={TESTIDS.gate.approveComment}
                   value={approveComment}
                   onChange={(event) => onApproveCommentChange(event.target.value)}
@@ -267,7 +267,7 @@ export function GateActionRail({
 
                 <Text className="muted">Instruction</Text>
                 <Input.TextArea
-                  rows={3}
+                  autoSize={{ minRows: 4, maxRows: 12 }}
                   data-testid={TESTIDS.gate.reworkInstruction}
                   value={reworkInstruction}
                   onChange={(event) => onReworkInstructionChange(event.target.value)}
@@ -289,7 +289,7 @@ export function GateActionRail({
 
                 <Text className="muted">Comment</Text>
                 <Input.TextArea
-                  rows={2}
+                  autoSize={{ minRows: 4, maxRows: 12 }}
                   value={reworkComment}
                   onChange={(event) => onReworkCommentChange(event.target.value)}
                 />

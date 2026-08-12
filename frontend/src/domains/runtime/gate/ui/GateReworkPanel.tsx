@@ -50,7 +50,7 @@ export function RequestReworkModal({
             {draft.selectedText || '—'}
           </pre>
           <Input.TextArea
-            rows={4}
+            autoSize={{ minRows: 4, maxRows: 12 }}
             value={draft.instruction}
             onChange={(event) =>
               onDraftChange((prev) => ({ ...prev, instruction: event.target.value }))
@@ -62,7 +62,7 @@ export function RequestReworkModal({
         <Space direction="vertical" size={10} style={{ width: '100%' }}>
           <Text>Rework will be requested for the whole file.</Text>
           <Input.TextArea
-            rows={4}
+            autoSize={{ minRows: 4, maxRows: 12 }}
             value={draft.instruction}
             onChange={(event) =>
               onDraftChange((prev) => ({ ...prev, instruction: event.target.value }))
