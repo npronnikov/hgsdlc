@@ -30,7 +30,12 @@
     "new_messages": "↓ {{count}} new",
     "typing": "Assistant is typing…",
     "jump_to_new": "Jump to newest",
-    "load_more": "Load more"
+    "load_more": "Load more",
+    "rename": "Rename",
+    "rename_title": "Rename conversation",
+    "rename_placeholder": "Conversation title",
+    "rename_error": "Failed to rename conversation",
+    "read_only": "Read-only — gate chat"
   },
   "brand": {
     "name": "SDLC",

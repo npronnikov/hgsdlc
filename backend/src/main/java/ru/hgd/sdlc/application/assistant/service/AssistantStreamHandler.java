@@ -109,6 +109,7 @@ public class AssistantStreamHandler {
         private final AssistantScreen screen;
         private final List<?> entityIds;
         private final long startedNanos;
+        private final String idempotencyKey;
         private final TurnRunner turnRunner;
         private final CancelRunner cancelRunner;
     }
@@ -175,7 +176,7 @@ public class AssistantStreamHandler {
             String stopReason = req.turnRunner.run(req.sessionKey, req.composedPrompt, listener);
             String reply = snapshot(out, collected);
             boolean persistOk = persistOnce(persisted,
-                    () -> chatService.saveAgentReply(req.conversationId, trimOrEmpty(reply), false));
+                    () -> chatService.saveAgentReply(req.conversationId, trimOrEmpty(reply), false, req.idempotencyKey));
             logTurnEvent("ok", req.userId, req.conversationId, req.screen,
                     req.entityIds == null ? 0 : req.entityIds.size(),
                     req.userMessage == null ? 0 : req.userMessage.length(),
@@ -196,7 +197,7 @@ public class AssistantStreamHandler {
             String note = gone ? INTERRUPTED_NOTE : safeErrorMessage(ex);
             String agentContent = joinPartial(reply, note);
             boolean persistOk = persistOnce(persisted,
-                    () -> chatService.saveAgentReply(req.conversationId, agentContent, errorFlag));
+                    () -> chatService.saveAgentReply(req.conversationId, agentContent, errorFlag, req.idempotencyKey));
             logRootCause(ex);
             logTurnEvent(gone ? "aborted" : "error", req.userId, req.conversationId, req.screen,
                     req.entityIds == null ? 0 : req.entityIds.size(),

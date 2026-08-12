@@ -38,13 +38,16 @@ export interface EntityId {
   version?: number;
 }
 
+/**
+ * Live (unsaved) editor state shipped to the assistant. Wire keys are camelCase
+ * and must match the backend `ChatChange` record exactly (frontend serializes
+ * object keys verbatim; there is no global snake_case strategy).
+ */
 export interface ChatChange {
-  entity: EntityId;
-  baseVersion?: number;
-  /** Opaque JSON diff — the backend decides the shape; frontend ships [] in v1. */
-  changes: unknown;
-  dirtyFields?: string[];
-  valid?: boolean;
+  /** Serialized graph the user is currently editing (may be unsaved / invalid). */
+  currentYaml?: string | null;
+  selectedNodeId?: string | null;
+  validationErrors?: string[];
 }
 
 export interface ChatModal {

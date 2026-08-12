@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
+import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillQueryUseCase;
@@ -182,7 +183,32 @@ public class CatalogPageContextResolver implements PageContextResolver {
         // YAML is structured: keep the HEAD (a truncated tail is invalid YAML). The
         // capHead marker "…[truncated]" signals the cut. tailOf is reserved for NODE_LOG.
         m.put("flowYaml", AssistantContextRender.redact(AssistantContextRender.capHead(v.getFlowYaml(), CONTENT_CAP)));
-        return List.of(new AssistantPageContextService.ContextBlock("FLOW", flowId, AssistantContextRender.json(objectMapper, m)));
+
+        List<AssistantPageContextService.ContextBlock> blocks = new ArrayList<>();
+        blocks.add(new AssistantPageContextService.ContextBlock("FLOW", flowId, AssistantContextRender.json(objectMapper, m)));
+
+        // Unsaved live editor state — only present when the Flow Editor ships its current
+        // (dirty) snapshot. Emitted as a SEPARATE block so the assistant sees both the
+        // saved baseline (above) and the in-flight edits on top; distinct source => the
+        // page_data dedup never collapses the two. Reuses the same head-cap + redaction
+        // path as the saved YAML so secrets are scrubbed and size stays bounded.
+        List<ChatChange> liveChanges = context.changes();
+        if (liveChanges != null && !liveChanges.isEmpty()) {
+            ChatChange live = liveChanges.stream()
+                    .filter(c -> c != null && c.currentYaml() != null && !c.currentYaml().isBlank())
+                    .findFirst()
+                    .orElse(null);
+            if (live != null) {
+                Map<String, Object> u = new LinkedHashMap<>();
+                u.put("flowId", flowId);
+                u.put("selectedNodeId", live.selectedNodeId());
+                u.put("validationErrors", live.validationErrors());
+                u.put("currentYaml", AssistantContextRender.redact(AssistantContextRender.capHead(live.currentYaml(), CONTENT_CAP)));
+                blocks.add(new AssistantPageContextService.ContextBlock(
+                        "FLOW_UNSAVED", flowId, AssistantContextRender.json(objectMapper, u)));
+            }
+        }
+        return blocks;
     }
 
     private List<AssistantPageContextService.ContextBlock> skillEditor(ChatContext context, User user) {

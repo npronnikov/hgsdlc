@@ -9,9 +9,11 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Duration;
@@ -69,7 +71,9 @@ public class AssistantChatService {
         // Serialize count-check-save per owner: cap must survive same-owner TOCTOU (#11).
         Object lock = createConversationLocks.computeIfAbsent(ownerUserId, k -> new Object());
         synchronized (lock) {
-            long active = conversationRepository.countByOwnerUserId(ownerUserId);
+            // The cap counts ASSISTANT conversations only; GATE chats must not exhaust a user's budget.
+            long active = conversationRepository.countByOwnerUserIdAndConversationKind(
+                    ownerUserId, ConversationKind.ASSISTANT);
             if (active >= MAX_CONVERSATIONS_PER_USER) {
                 throw new ConflictException(
                         "Conversation limit reached (" + MAX_CONVERSATIONS_PER_USER
@@ -80,6 +84,7 @@ public class AssistantChatService {
                     .id(UUID.randomUUID())
                     .ownerUserId(ownerUserId)
                     .title(PLACEHOLDER_TITLE)
+                    .conversationKind(ConversationKind.ASSISTANT)
                     .createdAt(now)
                     .updatedAt(now)
                     .build());
@@ -118,6 +123,33 @@ public class AssistantChatService {
         return conversation;
     }
 
+    // Owner-checked then kind-checked: posting into a GATE conversation from the assistant surface would leak
+    // messages into the gate agent's history. Reject with ConflictException so the assistant endpoints stay ASSISTANT-only.
+    @Transactional(readOnly = true)
+    public AssistantConversationEntity requireAssistantKind(UUID conversationId, UUID ownerUserId) {
+        AssistantConversationEntity conversation = requireOwnedConversation(conversationId, ownerUserId);
+        if (conversation.getConversationKind() != ConversationKind.ASSISTANT) {
+            throw new ConflictException("Gate conversations are read-only in the assistant");
+        }
+        return conversation;
+    }
+
+    // Owner-checked rename. Allowed for any kind (an owner may relabel their gate chat). Blank/over-long titles are rejected.
+    @Transactional
+    public AssistantConversationEntity renameConversation(UUID conversationId, UUID ownerUserId, String title) {
+        AssistantConversationEntity conversation = requireOwnedConversation(conversationId, ownerUserId);
+        String trimmed = TextUtil.trimToNull(title);
+        if (trimmed == null) {
+            throw new ValidationException("title must not be blank");
+        }
+        if (trimmed.length() > 120) {
+            throw new ValidationException("title must be at most 120 characters");
+        }
+        conversation.setTitle(trimmed);
+        conversation.setUpdatedAt(Instant.now());
+        return conversationRepository.save(conversation);
+    }
+
     @Transactional(readOnly = true)
     public Optional<String> findIdempotentReply(UUID conversationId, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -130,6 +162,7 @@ public class AssistantChatService {
     @Transactional
     public Optional<String> persistUserMessage(UUID conversationId, String message, String idempotencyKey) {
         String key = (idempotencyKey == null || idempotencyKey.isBlank()) ? null : idempotencyKey.trim();
+        String turnId = UUID.randomUUID().toString();
         try {
             chatMessageRepository.saveAndFlush(AssistantChatMessageEntity.builder()
                     .id(UUID.randomUUID())
@@ -137,6 +170,7 @@ public class AssistantChatService {
                     .role("user")
                     .content(message)
                     .idempotencyKey(key)
+                    .turnId(turnId)
                     .createdAt(Instant.now())
                     .build());
             touchConversationUpdatedAt(conversationId);
@@ -165,22 +199,34 @@ public class AssistantChatService {
 
     /** Persist the agent's reply (or a safe error note) AFTER the turn. */
     @Transactional
-    public void saveAgentReply(UUID conversationId, String agentContent) {
-        saveAgentReply(conversationId, agentContent, false);
+    public void saveAgentReply(UUID conversationId, String agentContent, String idempotencyKey) {
+        saveAgentReply(conversationId, agentContent, false, idempotencyKey);
     }
 
     // errorFlag=true marks a turn-failed error note: replay excludes it so a retry re-runs the agent.
+    // The reply is stamped with the SAME turnId as the keyed USER message (resolved by idempotencyKey) so replay
+    // binds to the exact turn and a later successful turn can never masquerade as this turn's reply.
     @Transactional
-    public void saveAgentReply(UUID conversationId, String agentContent, boolean errorFlag) {
+    public void saveAgentReply(UUID conversationId, String agentContent, boolean errorFlag, String idempotencyKey) {
+        String turnId = resolveTurnId(conversationId, idempotencyKey);
         chatMessageRepository.save(AssistantChatMessageEntity.builder()
                 .id(UUID.randomUUID())
                 .conversationId(conversationId)
                 .role("agent")
                 .content(agentContent == null ? "" : agentContent)
+                .idempotencyKey(null)
                 .errorFlag(errorFlag)
+                .turnId(turnId)
                 .createdAt(Instant.now())
                 .build());
         touchConversationUpdatedAt(conversationId);
+    }
+
+    private String resolveTurnId(UUID conversationId, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        return chatMessageRepository.findKeyedUserTurnId(conversationId, idempotencyKey).orElse(null);
     }
 
     // includeHistory re-feeds the thread ONLY on a cold/missing/dead ACP session (warm session holds it server-side).

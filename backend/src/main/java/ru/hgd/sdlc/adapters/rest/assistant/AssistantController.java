@@ -67,6 +67,7 @@ public class AssistantController {
                 .map(c -> new ConversationListItem(
                         c.getId().toString(),
                         c.getTitle(),
+                        kindCode(c.getConversationKind()),
                         c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString()))
                 .toList();
         return cursorResponse(items, page.nextCursor());
@@ -111,6 +112,22 @@ public class AssistantController {
         return ResponseEntity.noContent().build();
     }
 
+    // Owner-checked rename. Allowed for any kind (an owner may relabel a gate chat too).
+    @PostMapping("/conversations/{id}/rename")
+    public ConversationListItem renameConversation(
+            @PathVariable UUID id,
+            @RequestBody RenameConversationRequest request,
+            Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        String title = request == null ? null : request.title();
+        var conv = chatService.renameConversation(id, user.getId(), title);
+        return new ConversationListItem(
+                conv.getId().toString(),
+                conv.getTitle(),
+                kindCode(conv.getConversationKind()),
+                conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString());
+    }
+
     // -------------------- chat (non-stream fallback) --------------------
 
     @PostMapping("/conversations/{id}/chat")
@@ -120,8 +137,9 @@ public class AssistantController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        // Owner-check first (#9c): must precede warmth/dedup side effects.
-        chatService.requireOwnedConversation(id, user.getId());
+        // Owner-check + assistant-kind guard first (#9c): must precede warmth/dedup side effects.
+        // GATE conversations are read-only from the assistant surface (no leaking into the gate agent's history).
+        chatService.requireAssistantKind(id, user.getId());
         if (context == null || context.message() == null || context.message().isBlank()) {
             throw new ValidationException("message is required");
         }
@@ -154,14 +172,14 @@ public class AssistantController {
             Warmth warmth = resolveWarmth(id.toString());
             String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
             String reply = assistantAcpPort.ask(id.toString(), composed);
-            chatService.saveAgentReply(id, reply);
+            chatService.saveAgentReply(id, reply, idemKey);
             AssistantStreamHandler.logTurnEvent("ok", user.getId(), id, screen,
                     entityCount(context), message.length(), reply == null ? 0 : reply.length(),
                     (System.nanoTime() - started) / 1_000_000L, "end_turn", null);
             return new ChatResponse(reply == null ? "" : reply, Instant.now().toString());
         } catch (RuntimeException ex) {
             // Flag the error reply so idempotency excludes it — same-key retry re-runs the agent.
-            chatService.saveAgentReply(id, AssistantStreamHandler.safeErrorMessage(ex), true);
+            chatService.saveAgentReply(id, AssistantStreamHandler.safeErrorMessage(ex), true, idemKey);
             AssistantStreamHandler.logTurnEvent("error", user.getId(), id, screen,
                     entityCount(context), message.length(), 0,
                     (System.nanoTime() - started) / 1_000_000L, null, AssistantStreamHandler.errorCode(ex));
@@ -189,8 +207,9 @@ public class AssistantController {
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
 
-        // Owner-check first (#9c): clean 404/403 before any NDJSON byte.
-        chatService.requireOwnedConversation(id, user.getId());
+        // Owner-check + assistant-kind guard first (#9c): clean 404/403 before any NDJSON byte.
+        // GATE conversations are read-only from the assistant surface.
+        chatService.requireAssistantKind(id, user.getId());
         String message = context == null || context.message() == null ? null : context.message();
 
         if (message == null || message.isBlank()) {
@@ -233,6 +252,7 @@ public class AssistantController {
                         screen,
                         context.entityIds(),
                         started,
+                        idemKey,
                         (key, prompt, listener) -> assistantAcpPort.askStreaming(key, prompt, listener),
                         key -> assistantAcpPort.cancel(key)));
             } catch (Exception ex) {
@@ -283,6 +303,11 @@ public class AssistantController {
 
     private static AssistantScreen screenOf(ChatContext context) {
         return context != null && context.ui() != null ? context.ui().screen() : null;
+    }
+
+    // Stable wire token for the frontend (icon selection); never null — a legacy/missing kind reads as ASSISTANT.
+    private static String kindCode(ru.hgd.sdlc.domain.assistant.ConversationKind kind) {
+        return kind == ru.hgd.sdlc.domain.assistant.ConversationKind.GATE ? "GATE" : "ASSISTANT";
     }
 
     private static int entityCount(ChatContext context) {
@@ -341,8 +366,11 @@ public class AssistantController {
     public record ConversationListItem(
             @JsonProperty("id") String id,
             @JsonProperty("title") String title,
+            @JsonProperty("kind") String kind,
             @JsonProperty("updated_at") String updatedAt
     ) {}
+
+    public record RenameConversationRequest(@JsonProperty("title") String title) {}
 
     public record ChatMessageResponse(
             @JsonProperty("id") String id,

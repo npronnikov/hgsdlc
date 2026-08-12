@@ -1,8 +1,9 @@
-import { Button, Select, theme } from 'antd';
-import { DownOutlined, PlusOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import { Button, Input, Modal, Select, Space, theme } from 'antd';
+import { DownOutlined, EditOutlined, PlusOutlined, RobotOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import type { ConversationSummary } from '../model';
+import type { ConversationKind, ConversationSummary } from '../model';
 
 interface Props {
   conversations: ConversationSummary[];
@@ -11,6 +12,8 @@ interface Props {
   disabled: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
+  /** Rename affordance (ASSISTANT conversations only). Omit to hide the control. */
+  onRename?: (id: string, title: string) => Promise<boolean>;
   /** A next page of conversations exists on the server (#18). When true (and
    *  onLoadMore provided), a "Load more" footer is appended to the dropdown. */
   hasMore?: boolean;
@@ -18,7 +21,16 @@ interface Props {
   onLoadMore?: () => void;
 }
 
+interface ConvoOption {
+  value: string;
+  label: string;
+  kind: ConversationKind;
+  // Index sig lets this satisfy antd's BaseOptionType constraint (Select options).
+  [key: string]: unknown;
+}
+
 // Chat-mode switcher: Select of conversations + "New chat"; "Load more" footer fetches older pages (#18).
+// Each item is prefixed with a kind icon (ASSISTANT: robot, GATE: shield); ASSISTANT rows can be renamed.
 export function AssistantConversationBar({
   conversations,
   activeId,
@@ -26,6 +38,7 @@ export function AssistantConversationBar({
   disabled,
   onSelect,
   onNew,
+  onRename,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -33,12 +46,50 @@ export function AssistantConversationBar({
   const { t } = useTranslation();
   const { token } = theme.useToken();
 
-  const options = conversations.map((c) => ({
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+
+  const options: ConvoOption[] = conversations.map((c) => ({
     value: c.id,
     label: c.title?.trim() || t('assistant.untitled_chat'),
+    kind: c.kind,
   }));
 
+  const activeConv = conversations.find((c) => c.id === activeId) ?? null;
+  const canRename = !!activeConv && activeConv.kind === 'ASSISTANT' && !!onRename;
+
+  const renderKindIcon = (kind: ConversationKind) => {
+    const color = kind === 'GATE' ? token.colorTextTertiary : token.colorPrimary;
+    return kind === 'GATE'
+      ? <SafetyOutlined style={{ color }} />
+      : <RobotOutlined style={{ color }} />;
+  };
+
   const showLoadMore = hasMore && typeof onLoadMore === 'function';
+
+  const openRename = () => {
+    if (!activeConv) return;
+    setRenameValue(activeConv.title ?? '');
+    setRenameError(null);
+    setRenameOpen(true);
+  };
+
+  const submitRename = async () => {
+    if (!activeConv || !onRename) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    setRenameBusy(true);
+    setRenameError(null);
+    const ok = await onRename(activeConv.id, trimmed);
+    setRenameBusy(false);
+    if (ok) {
+      setRenameOpen(false);
+    } else {
+      setRenameError(t('assistant.rename_error'));
+    }
+  };
 
   return (
     <div
@@ -60,6 +111,23 @@ export function AssistantConversationBar({
             loading ? t('common.loading') : t('assistant.no_conversations')
           }
           options={options}
+          optionRender={(opt) => (
+            <Space size={6}>
+              {renderKindIcon((opt.data?.kind as ConversationKind) ?? 'ASSISTANT')}
+              <span>{opt.label}</span>
+            </Space>
+          )}
+          labelRender={(props) => {
+            // labelRender gets only {label,value}; resolve kind from the options list.
+            const matched = options.find((o) => o.value === String(props.value));
+            const kind = matched?.kind ?? 'ASSISTANT';
+            return (
+              <Space size={6}>
+                {renderKindIcon(kind)}
+                <span>{props.label}</span>
+              </Space>
+            );
+          }}
           style={{ flex: 1, minWidth: 0 }}
           dropdownRender={(menu) => (
             <>
@@ -83,6 +151,16 @@ export function AssistantConversationBar({
             </>
           )}
         />
+        {canRename && (
+          <Button
+            data-testid={TESTIDS.assistant.rename}
+            icon={<EditOutlined />}
+            onClick={openRename}
+            disabled={disabled}
+            aria-label={t('assistant.rename')}
+            title={t('assistant.rename')}
+          />
+        )}
         <Button
           data-testid={TESTIDS.assistant.newChat}
           icon={<PlusOutlined />}
@@ -93,6 +171,33 @@ export function AssistantConversationBar({
           {t('assistant.new_chat')}
         </Button>
       </div>
+
+      <Modal
+        open={renameOpen}
+        title={t('assistant.rename_title')}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        okButtonProps={{ loading: renameBusy, disabled: renameValue.trim().length === 0 }}
+        onCancel={() => setRenameOpen(false)}
+        onOk={submitRename}
+        destroyOnClose
+        maskClosable={!renameBusy}
+      >
+        <Input
+          data-testid={TESTIDS.assistant.renameInput}
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          placeholder={t('assistant.rename_placeholder')}
+          maxLength={120}
+          onPressEnter={submitRename}
+          disabled={renameBusy}
+        />
+        {renameError && (
+          <div style={{ marginTop: 8, fontSize: token.fontSizeSM, color: token.colorError }}>
+            {renameError}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

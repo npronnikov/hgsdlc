@@ -25,6 +25,9 @@ public interface AssistantChatMessageRepository {
     // createdAt of the keyed USER message; distinguishes in-flight (recent) from abandoned (stale, e.g. crash-orphaned row).
     Optional<Instant> findKeyedUserCreatedAt(UUID conversationId, String idempotencyKey);
 
+    // turnId stored on the keyed USER message; stamped onto the matching AGENT reply so replay is bound to the exact turn.
+    Optional<String> findKeyedUserTurnId(UUID conversationId, String idempotencyKey);
+
     // True if a prior keyed turn ended in a flagged error — retry may re-run immediately (no in-flight turn to race).
     boolean hasErrorAgentReplyByIdempotencyKey(UUID conversationId, String idempotencyKey);
 

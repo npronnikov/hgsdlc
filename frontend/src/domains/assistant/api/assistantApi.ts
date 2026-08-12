@@ -2,9 +2,9 @@ import { apiRequest, streamAssistantChat, withIdempotencyKey, UNAUTHORIZED_EVENT
 import type { StreamAssistantEvent } from '@shared/index';
 import { v4 as uuidv4 } from 'uuid';
 import type { ChatModelsResponse } from '@domains/runtime/gate';
-import type { ChatMessage, ConversationSummary, ChatContext, ChatChange, DerivedPageContext } from '../model';
+import type { ChatMessage, ConversationSummary, ConversationKind, ChatContext, ChatChange, DerivedPageContext } from '../model';
 
-export type { ConversationSummary } from '../model';
+export type { ConversationSummary, ConversationKind } from '../model';
 
 /** Newly-created conversation row — server returns just the id. */
 export interface ConversationCreated {
@@ -115,12 +115,18 @@ const toChatMessage = (m: ConversationMessageDto): ChatMessage => ({
   text: String(m.content ?? ''),
 });
 
+// Backend always emits kind (kindCode defaults to ASSISTANT); normalize defensively.
+const withKind = (raw: unknown): ConversationSummary => {
+  const r = raw as ConversationSummary;
+  return { ...r, kind: (r?.kind === 'GATE' ? 'GATE' : 'ASSISTANT') as ConversationKind };
+};
+
 export async function listConversations(
   opts?: PageOptions,
 ): Promise<Page<ConversationSummary>> {
   return fetchPage<ConversationSummary>(
     '/assistant/conversations',
-    (raw) => raw as ConversationSummary,
+    (raw) => withKind(raw),
     opts,
   );
 }
@@ -156,6 +162,19 @@ export async function deleteConversation(
     method: 'DELETE',
     signal,
   });
+}
+
+/** Owner-checked rename; server returns the updated ConversationListItem. */
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+  signal?: AbortSignal,
+): Promise<ConversationSummary> {
+  const res = await apiRequest<ConversationSummary>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}/rename`,
+    { method: 'POST', body: { title }, signal },
+  );
+  return withKind(res);
 }
 
 // Streams NDJSON via raw fetch (apiRequest can't stream); Idempotency-Key is per-click.

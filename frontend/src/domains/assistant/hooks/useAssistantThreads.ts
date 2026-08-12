@@ -7,9 +7,11 @@ import {
   deleteConversation,
   fetchConversationMessages,
   listConversations,
+  renameConversation as renameConversationApi,
 } from '../api';
 import type { ConversationSummary } from '../api';
 import type { ChatMessage, DerivedPageContext } from '../model';
+import { AssistantScreen, buildFlowEditorChanges } from '../model';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 
@@ -48,6 +50,8 @@ export interface UseAssistantThreads {
   loadMoreMessages: () => void;
   // Returns true if deleted (server-confirmed or aborted-mid-delete); false if the delete failed.
   clear: () => Promise<boolean>;
+  /** Owner-checked rename of a conversation; updates the local list. */
+  renameConversation: (id: string, title: string) => Promise<boolean>;
   ready: boolean;
 }
 
@@ -108,6 +112,7 @@ export function useAssistantThreads({
           const fresh: ConversationSummary = {
             id: created.id,
             title: null,
+            kind: 'ASSISTANT',
             updated_at: nowIso(),
           };
           setConversations([fresh]);
@@ -217,6 +222,10 @@ export function useAssistantThreads({
       const trimmed = text.trim();
       if (!trimmed || isTyping || resolving) return;
       if (mode !== 'chat') return;
+      // GATE conversations are read-only from the assistant surface; the input is
+      // disabled for them, this is a defensive net against any stray invocation.
+      const activeConv = conversations.find((c) => c.id === activeConversationId);
+      if (activeConv?.kind === 'GATE') return;
 
       // ───────── CHAT mode: stream over the active conversation ─────────
       if (!activeConversationId) {
@@ -250,7 +259,13 @@ export function useAssistantThreads({
       try {
         // Выводим каждый чанк сразу, как пришёл; переключение треда отменяет
         // контроллер, а ref-гард (#19) направляет чанки в правильный кэш.
-        const ctx = buildChatContext(trimmed, pageCtx);
+        // P1-4: on the Flow Editor, ship the LIVE (unsaved) editor snapshot
+        // published into the assistant store; on every other screen send [] so
+        // the backend keeps the saved-only behavior.
+        const changes = pageCtx.screen === AssistantScreen.FlowEditor
+          ? buildFlowEditorChanges()
+          : [];
+        const ctx = buildChatContext(trimmed, pageCtx, changes);
         await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
           if (controller.signal.aborted) return;
           if (event.type === 'message' && typeof event.text === 'string') {
@@ -280,7 +295,7 @@ export function useAssistantThreads({
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, activeConversationId, pageCtx, setDraft, threadsRef, messageCursorsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setHasMoreMessages, setError, appendChunk, dropEmptyPlaceholder],
+    [isTyping, resolving, mode, activeConversationId, conversations, pageCtx, setDraft, threadsRef, messageCursorsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setHasMoreMessages, setError, appendChunk, dropEmptyPlaceholder],
   );
 
   const selectConversation = useCallback(
@@ -308,6 +323,7 @@ export function useAssistantThreads({
       const fresh: ConversationSummary = {
         id: created.id,
         title: null,
+        kind: 'ASSISTANT',
         updated_at: nowIso(),
       };
       setConversations((prev) => [fresh, ...prev]);
@@ -356,6 +372,7 @@ export function useAssistantThreads({
         const fresh: ConversationSummary = {
           id: created.id,
           title: null,
+          kind: 'ASSISTANT',
           updated_at: nowIso(),
         };
         setConversations([fresh]);
@@ -371,6 +388,31 @@ export function useAssistantThreads({
     }
     return true;
   }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError]);
+
+  // Owner-checked rename; updates the local list in place. Returns true on success.
+  const renameConversation = useCallback(
+    async (id: string, title: string): Promise<boolean> => {
+      if (mode !== 'chat') return false;
+      const trimmed = title.trim();
+      if (!trimmed) return false;
+      const controller = new AbortController();
+      try {
+        const updated = await renameConversationApi(id, trimmed, controller.signal);
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === id
+              ? { ...c, title: updated.title, kind: updated.kind ?? c.kind, updated_at: updated.updated_at ?? c.updated_at }
+              : c,
+          ),
+        );
+        return true;
+      } catch (e) {
+        if (!isAbort(e)) setError('Failed to rename conversation');
+        return false;
+      }
+    },
+    [mode, setError],
+  );
 
   const ready = activeConversationId !== null && !conversationsLoading;
 
@@ -448,6 +490,7 @@ export function useAssistantThreads({
     loadingMoreMessages,
     loadMoreMessages,
     clear,
+    renameConversation,
     ready,
   };
 }

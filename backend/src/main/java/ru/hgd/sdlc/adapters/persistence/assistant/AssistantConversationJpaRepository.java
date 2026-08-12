@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 
 import java.time.Instant;
 import java.util.List;
@@ -14,6 +15,9 @@ public interface AssistantConversationJpaRepository extends JpaRepository<Assist
     List<AssistantConversationEntity> findByOwnerUserIdOrderByUpdatedAtDesc(UUID ownerUserId);
 
     long countByOwnerUserId(UUID ownerUserId);
+
+    // Only ASSISTANT conversations count toward the per-user cap; GATE chats are free.
+    long countByOwnerUserIdAndConversationKind(UUID ownerUserId, ConversationKind conversationKind);
 
     @Query("select c from AssistantConversationEntity c where c.ownerUserId = :owner "
             + "order by c.updatedAt desc, c.id desc")

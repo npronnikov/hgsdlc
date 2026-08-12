@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -246,13 +247,17 @@ class AssistantChatServiceTest {
     void saveAgentReplyErrorFlagPropagated() {
         UUID convId = UUID.randomUUID();
         when(chatMessageRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(chatMessageRepository.findKeyedUserTurnId(convId, "key-x"))
+                .thenReturn(Optional.of("turn-x"));
 
-        service.saveAgentReply(convId, "Assistant failed to respond.", true);
+        service.saveAgentReply(convId, "Assistant failed to respond.", true, "key-x");
 
         ArgumentCaptor<AssistantChatMessageEntity> cap = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
         verify(chatMessageRepository, times(1)).save(cap.capture());
         assertEquals(Boolean.TRUE, cap.getValue().getErrorFlag(),
                 "an error note must be flagged so idempotency excludes it");
+        assertEquals("turn-x", cap.getValue().getTurnId(),
+                "the reply must carry the keyed USER message's turnId so replay binds to the exact turn");
     }
 
     @Test
@@ -274,7 +279,7 @@ class AssistantChatServiceTest {
     @Test
     void createConversationRejectedAtCap() {
         UUID owner = UUID.randomUUID();
-        when(conversationRepository.countByOwnerUserId(owner))
+        when(conversationRepository.countByOwnerUserIdAndConversationKind(owner, ConversationKind.ASSISTANT))
                 .thenReturn((long) AssistantChatService.MAX_CONVERSATIONS_PER_USER);
 
         assertThrows(ConflictException.class, () -> service.createConversation(owner),
@@ -286,19 +291,62 @@ class AssistantChatServiceTest {
     @Test
     void createConversationSavesUnderCap() {
         UUID owner = UUID.randomUUID();
-        when(conversationRepository.countByOwnerUserId(owner))
+        when(conversationRepository.countByOwnerUserIdAndConversationKind(owner, ConversationKind.ASSISTANT))
                 .thenReturn((long) AssistantChatService.MAX_CONVERSATIONS_PER_USER - 1);
         when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         AssistantConversationEntity created = service.createConversation(owner);
 
         assertEquals(owner, created.getOwnerUserId());
+        assertEquals(ConversationKind.ASSISTANT, created.getConversationKind(),
+                "a new global conversation must be ASSISTANT-kind");
         verify(conversationRepository, times(1)).save(any());
+    }
+
+    @Test
+    void requireAssistantKindRejectsGateConversation() {
+        UUID owner = UUID.randomUUID();
+        UUID convId = UUID.randomUUID();
+        AssistantConversationEntity gate = AssistantConversationEntity.builder()
+                .id(convId).ownerUserId(owner).title("Gate chat")
+                .conversationKind(ConversationKind.GATE)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        when(conversationRepository.findById(convId)).thenReturn(Optional.of(gate));
+
+        assertThrows(ConflictException.class,
+                () -> service.requireAssistantKind(convId, owner),
+                "posting into a GATE conversation from the assistant surface must be rejected");
+    }
+
+    @Test
+    void renameConversationTrimsAndAppliesTitle() {
+        UUID owner = UUID.randomUUID();
+        UUID convId = UUID.randomUUID();
+        AssistantConversationEntity conv = conversation(convId, owner);
+        when(conversationRepository.findById(convId)).thenReturn(Optional.of(conv));
+        when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        AssistantConversationEntity renamed = service.renameConversation(convId, owner, "  new title  ");
+
+        assertEquals("new title", renamed.getTitle());
+        verify(conversationRepository, times(1)).save(conv);
+    }
+
+    @Test
+    void renameConversationRejectsBlankTitle() {
+        UUID owner = UUID.randomUUID();
+        UUID convId = UUID.randomUUID();
+        when(conversationRepository.findById(convId)).thenReturn(Optional.of(conversation(convId, owner)));
+
+        assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.renameConversation(convId, owner, "   "),
+                "a blank title must be rejected as validation");
     }
 
     private static AssistantConversationEntity conversation(UUID convId, UUID owner) {
         return AssistantConversationEntity.builder()
                 .id(convId).ownerUserId(owner).title("New chat")
+                .conversationKind(ConversationKind.ASSISTANT)
                 .createdAt(Instant.now()).updatedAt(Instant.now()).build();
     }
 
@@ -356,12 +404,42 @@ class AssistantChatServiceIdempotentReplayTest {
 
         // Turn 1: persist the keyed user message, then the matching agent reply.
         assertTrue(assistantChatService.persistUserMessage(conversationId, "hi", "replay-key").isEmpty());
-        assistantChatService.saveAgentReply(conversationId, "cached agent reply");
+        assistantChatService.saveAgentReply(conversationId, "cached agent reply", "replay-key");
 
         // Turn 2: same key replayed — the unique index conflicts; the recovery read returns the cached reply.
         Optional<String> reply = assistantChatService.persistUserMessage(conversationId, "hi again", "replay-key");
 
         assertTrue(reply.isPresent(), "idempotent replay must return the cached success reply");
         assertEquals("cached agent reply", reply.get());
+    }
+
+    @Test
+    void turnBoundReplayDoesNotReturnLaterSuccessfulTurnsAnswer() {
+        UUID conversationId = assistantChatService.createConversation(ownerUserId).getId();
+
+        // Turn K: keyed user message, then an ERROR-flagged agent reply (the agent failed this turn).
+        assertTrue(assistantChatService.persistUserMessage(conversationId, "question K", "key-K").isEmpty());
+        assistantChatService.saveAgentReply(conversationId, "K failed", true, "key-K");
+
+        // Turn L: a DIFFERENT key/question whose agent reply SUCCEEDS — strictly later in time.
+        assertTrue(assistantChatService.persistUserMessage(conversationId, "question L", "key-L").isEmpty());
+        assistantChatService.saveAgentReply(conversationId, "L answer", false, "key-L");
+
+        // Retry with key K: the prior turn errored, so persistUserMessage must signal re-run (empty) —
+        // it must NOT return L's success answer.
+        Optional<String> retryK =
+                assistantChatService.persistUserMessage(conversationId, "question K retry", "key-K");
+        assertTrue(retryK.isEmpty(),
+                "retry of a failed turn must re-run (empty), not surface a later successful turn's answer");
+
+        // The replay read itself is turn-bound: key K must NOT resolve to L's answer.
+        Optional<String> replyK = assistantChatService.findIdempotentReply(conversationId, "key-K");
+        assertTrue(replyK.isEmpty(),
+                "turn-bound replay must NOT return turn L's answer for idempotency key K");
+
+        // Sanity: key L still resolves to its own answer.
+        assertEquals("L answer",
+                assistantChatService.findIdempotentReply(conversationId, "key-L").orElseThrow(),
+                "key L must still replay to its own cached success reply");
     }
 }

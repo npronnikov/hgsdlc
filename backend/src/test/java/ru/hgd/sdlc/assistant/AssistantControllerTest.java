@@ -125,7 +125,7 @@ class AssistantControllerTest {
         assertEquals(0, count(events, "error"), "no error on the happy path");
         assertEquals("done", events[events.length - 1].get("type").asText(),
                 "done must be the terminal (last) line");
-        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false));
+        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false), any());
     }
 
     @Test
@@ -176,7 +176,7 @@ class AssistantControllerTest {
                 "client-facing message is the whitelisted text, never the raw root cause");
         assertEquals("error", events[events.length - 1].get("type").asText(),
                 "error is the terminal (last) line");
-        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(true));
+        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(true), any());
     }
 
     @Test
@@ -193,7 +193,7 @@ class AssistantControllerTest {
         assertEquals("error", events[0].get("type").asText());
         assertEquals("validation_error", events[0].get("code").asText());
         // No agent turn taken for a blank message.
-        verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean());
+        verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
     }
 
     /**
@@ -220,7 +220,7 @@ class AssistantControllerTest {
         assertEquals(0, count(events, "ping"), "no turn runs -> no heartbeat");
         assertEquals("done", events[events.length - 1].get("type").asText());
         verify(adapter, never()).askStreaming(anyString(), anyString(), any());
-        verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean());
+        verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
         // Replay short-circuits before warmth/prompt/persistUserMessage, so the
         // reservation is not touched and the agent is not started.
         verify(chatService, never()).persistUserMessage(any(), anyString(), any());
@@ -255,7 +255,7 @@ class AssistantControllerTest {
         assertEquals("done", events[events.length - 1].get("type").asText());
         verify(chatService, times(1)).persistUserMessage(any(), anyString(), any());
         verify(adapter, never()).askStreaming(anyString(), anyString(), any());
-        verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean());
+        verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
     }
 
     /**
@@ -340,7 +340,7 @@ class AssistantControllerTest {
         // The gone branch persists the partial reply exactly once as real agent
         // text (errorFlag=false); the heartbeat thread writes pings + cancels but
         // never persists, so there is a single reachable persist call-site.
-        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false));
+        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false), any());
     }
 
     // ---- harness helpers ----

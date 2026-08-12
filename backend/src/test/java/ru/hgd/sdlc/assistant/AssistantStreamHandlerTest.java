@@ -87,7 +87,7 @@ class AssistantStreamHandlerTest {
         assertEquals(1, count(events, "done"), "done emitted exactly once");
         assertEquals(0, count(events, "error"));
         assertEquals(0, count(events, "persist_failed"));
-        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false));
+        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false), eq("stream-key"));
     }
 
     @Test
@@ -109,7 +109,7 @@ class AssistantStreamHandlerTest {
                 error.get("message").asText(),
                 "client-facing message must be the whitelisted text, never the raw root cause");
         // error path -> error-flagged reply (excluded from idempotency cache).
-        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(true));
+        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(true), eq("stream-key"));
     }
 
     @Test
@@ -117,7 +117,7 @@ class AssistantStreamHandlerTest {
         UUID conv = UUID.randomUUID();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         doThrow(new RuntimeException("db down"))
-                .when(chatService).saveAgentReply(eq(conv), anyString(), anyBoolean());
+                .when(chatService).saveAgentReply(eq(conv), anyString(), anyBoolean(), anyString());
         TurnRunner runner = (key, prompt, listener) -> {
             listener.onMessage("partial");
             return "end_turn";
@@ -140,7 +140,7 @@ class AssistantStreamHandlerTest {
         UUID conv = UUID.randomUUID();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         doThrow(new RuntimeException("db down"))
-                .when(chatService).saveAgentReply(eq(conv), anyString(), anyBoolean());
+                .when(chatService).saveAgentReply(eq(conv), anyString(), anyBoolean(), anyString());
         TurnRunner runner = (key, prompt, listener) -> {
             throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "x");
         };
@@ -170,7 +170,7 @@ class AssistantStreamHandlerTest {
         assertEquals(0, count(events, "error"),
                 "a client-gone turn must NOT emit an error line (client already disconnected)");
         // partial real text -> NOT error-flagged (cacheable), tagged interrupted.
-        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false));
+        verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false), eq("stream-key"));
     }
 
     @Test
@@ -283,6 +283,7 @@ class AssistantStreamHandlerTest {
                 AssistantScreen.RUN_CONSOLE,
                 List.of(),
                 System.nanoTime(),
+                "stream-key",
                 runner,
                 cancel);
     }

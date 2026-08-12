@@ -94,6 +94,9 @@ export const TESTIDS = {
     sessionSelect: 'assistant-session-select', // session Select (AssistantToolbar, gate mode)
     empty: 'assistant-empty', // empty-state container
     newMessages: 'assistant-new-messages', // "↓ N new" jump-to-bottom badge (AssistantMessageList)
+    rename: 'assistant-rename', // rename Button in AssistantConversationBar (ASSISTANT only)
+    renameInput: 'assistant-rename-input', // Input inside the rename Modal
+    readOnly: 'assistant-read-only', // read-only notice shown when a GATE conversation is selected
   },
 } as const;
 

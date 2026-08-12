@@ -74,6 +74,14 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
     }
 
     @Override
+    public Optional<String> findKeyedUserTurnId(UUID conversationId, String idempotencyKey) {
+        if (idempotencyKey == null) {
+            return Optional.empty();
+        }
+        return repository.findKeyedUserTurnId(conversationId, idempotencyKey);
+    }
+
+    @Override
     public boolean hasErrorAgentReplyByIdempotencyKey(UUID conversationId, String idempotencyKey) {
         if (idempotencyKey == null) {
             return false;

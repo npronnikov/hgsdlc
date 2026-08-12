@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.assistant.port.out;
 
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 
 import java.time.Instant;
 import java.util.List;
@@ -25,6 +26,9 @@ public interface AssistantConversationRepository {
 
     /** Number of conversations owned by a user (active-conversation cap admission, #11). */
     long countByOwnerUserId(UUID ownerUserId);
+
+    /** Count of a user's conversations of the given kind (the cap counts ASSISTANT only, never GATE). */
+    long countByOwnerUserIdAndConversationKind(UUID ownerUserId, ConversationKind conversationKind);
 
     /** Drop gate_conversation_link rows pointing at this conversation (#6: avoid orphaned links FK-violating the next gate-ask). */
     void deleteGateLinksByConversationId(UUID conversationId);

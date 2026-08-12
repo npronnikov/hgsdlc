@@ -31,7 +31,12 @@
     "new_messages_one": "↓ {{count}} новое",
     "typing": "Ассистент печатает…",
     "jump_to_new": "Перейти к новым",
-    "load_more": "Загрузить ещё"
+    "load_more": "Загрузить ещё",
+    "rename": "Переименовать",
+    "rename_title": "Переименовать чат",
+    "rename_placeholder": "Название чата",
+    "rename_error": "Не удалось переименовать чат",
+    "read_only": "Только для чтения — чат гейта"
   },
   "brand": {
     "name": "SDLC",

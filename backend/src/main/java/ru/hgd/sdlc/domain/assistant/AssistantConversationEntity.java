@@ -2,6 +2,8 @@ package ru.hgd.sdlc.domain.assistant;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.*;
@@ -27,6 +29,11 @@ public class AssistantConversationEntity {
 
     @Column(length = 120)
     private String title;
+
+    // ASSISTANT counts toward the per-user conversation cap; GATE does not and is read-only from the assistant surface.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "conversation_kind", nullable = false)
+    private ConversationKind conversationKind;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

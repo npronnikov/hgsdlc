@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
+import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.service.AdminPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.AssistantPageContextService;
@@ -186,6 +187,65 @@ class AssistantPageContextServiceTest {
         assertFalse(json.contains("sk-ant-editorsecret"), "raw secret must be gone: " + json);
         // requireCatalogView is the gate (not requireCatalogEdit).
         verify(authorizationService).requireCatalogView(user);
+    }
+
+    // -------------------- FLOW editor: live unsaved state (changes) --------------------
+
+    @Test
+    void flowEditorInlinesUnsavedLiveStateWhenChangesPresent() {
+        User user = user();
+        String flowId = "f-1";
+        FlowVersion flow = FlowVersion.builder()
+                .flowId(flowId).canonicalName("f-1@0.1").version("0.1").title("My Flow")
+                .status(FlowStatus.DRAFT).lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude").scope("PLATFORM")
+                .flowYaml("id: f-1\nnodes:\n  - id: SAVED-MARKER\n    type: command\n").build();
+        when(flowQueryUseCase.getLatest(flowId)).thenReturn(flow);
+
+        ChatContext ctx = new ChatContext(
+                "q",
+                new ChatContext.UiContext(AssistantScreen.FLOW_EDITOR, "/flows/" + flowId, "edit", null),
+                List.of(new ChatContext.EntityId("FLOW", flowId)),
+                List.of(new ChatChange(
+                        "id: f-1\nnodes:\n  - id: UNSAVED-LIVE-MARKER\n    type: ai\n    instruction: |\n      secret: sk-ant-livekeyvalue\n",
+                        "node-a",
+                        List.of("DRAFT: missing required field"))));
+
+        List<AssistantPageContextService.ContextBlock> blocks =
+                service.resolve(AssistantScreen.FLOW_EDITOR, ctx, user);
+
+        assertEquals(2, blocks.size(), "expect saved FLOW + unsaved FLOW_UNSAVED blocks: " + blocks);
+        AssistantPageContextService.ContextBlock saved = blocks.get(0);
+        AssistantPageContextService.ContextBlock unsaved = blocks.get(1);
+        assertEquals("FLOW", saved.source(), "first block is the saved baseline: " + saved);
+        assertEquals("FLOW_UNSAVED", unsaved.source(), "second block is the live state: " + unsaved);
+        // Saved block still carries the persisted yaml; the live marker never leaks into it.
+        assertTrue(saved.body().contains("SAVED-MARKER"), "saved block keeps persisted yaml: " + saved.body());
+        assertFalse(saved.body().contains("UNSAVED-LIVE-MARKER"), "saved block must not show live edits: " + saved.body());
+        // Unsaved block carries the live yaml, selection, and validation errors; secrets are redacted.
+        assertTrue(unsaved.body().contains("UNSAVED-LIVE-MARKER"), "unsaved block has live yaml: " + unsaved.body());
+        assertTrue(unsaved.body().contains("node-a"), "unsaved block has selectedNodeId: " + unsaved.body());
+        assertTrue(unsaved.body().contains("DRAFT: missing required field"), "unsaved block has validationErrors: " + unsaved.body());
+        assertTrue(unsaved.body().contains("[REDACTED:password]"), "live yaml secret must be redacted: " + unsaved.body());
+        assertFalse(unsaved.body().contains("sk-ant-livekeyvalue"), "raw live secret must be gone: " + unsaved.body());
+    }
+
+    @Test
+    void flowEditorNoUnsavedBlockWhenChangesEmpty() {
+        User user = user();
+        String flowId = "f-1";
+        FlowVersion flow = FlowVersion.builder()
+                .flowId(flowId).canonicalName("f-1@0.1").version("0.1").title("My Flow")
+                .status(FlowStatus.DRAFT).lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .flowYaml("id: f-1\n").build();
+        when(flowQueryUseCase.getLatest(flowId)).thenReturn(flow);
+
+        // ctx() helper omits changes -> defaults to empty list -> no FLOW_UNSAVED block.
+        List<AssistantPageContextService.ContextBlock> blocks = service.resolve(AssistantScreen.FLOW_EDITOR,
+                ctx(AssistantScreen.FLOW_EDITOR, "/flows/" + flowId, new ChatContext.EntityId("FLOW", flowId)), user);
+
+        assertEquals(1, blocks.size(), "no live state => only the saved FLOW block: " + blocks);
+        assertEquals("FLOW", blocks.get(0).source());
     }
 
     // -------------------- SKILLS list --------------------

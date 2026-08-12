@@ -29,8 +29,16 @@ public final class PageDataFence {
         if (dedup != null && dedup.shouldSkip(hash, cappedBody.length())) {
             return;
         }
-        String open = "<page_data source=\"" + source + "\" id=\"" + (id == null ? "" : id) + "\">";
-        String fenced = open + cappedBody + PAGE_DATA_CLOSE;
+        // Escape attribute values and fenced body so attacker-controlled content
+        // (run.featureRequest, HUMAN_INPUT instructions, NODE_LOG agent output)
+        // cannot forge a `</page_data>` closer or inject attributes. Body keeps its
+        // JSON structural `"` intact; only <>& are neutralized there.
+        String open = "<page_data source=\""
+                + escapeAttr(String.valueOf(source))
+                + "\" id=\""
+                + escapeAttr(id == null ? "" : id)
+                + "\">";
+        String fenced = open + escapeBody(cappedBody) + PAGE_DATA_CLOSE;
         if (fenced.length() <= budget.remaining()) {
             blocks.append(fenced).append('\n');
             budget.consume(fenced.length());
@@ -45,6 +53,39 @@ public final class PageDataFence {
             budget.consume(marker.length());
         }
         budget.stop();
+    }
+
+    // Neutralize fence-break tokens in fenced JSON content: only <>& need escaping
+    // (they are not JSON structural chars), keeping `"` intact so the body stays valid JSON.
+    private static String escapeBody(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&' -> sb.append("&amp;");
+                case '<' -> sb.append("&lt;");
+                case '>' -> sb.append("&gt;");
+                default -> sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    // Attribute values are interpolated into a double-quoted attribute, so `"` must
+    // be escaped too (alongside <>&) to prevent attribute injection.
+    private static String escapeAttr(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&' -> sb.append("&amp;");
+                case '<' -> sb.append("&lt;");
+                case '>' -> sb.append("&gt;");
+                case '"' -> sb.append("&quot;");
+                default -> sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /** Total-budget tracker for {@link #appendBlock}. */

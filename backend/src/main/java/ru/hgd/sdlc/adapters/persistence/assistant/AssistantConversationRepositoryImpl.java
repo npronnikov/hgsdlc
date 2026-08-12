@@ -5,6 +5,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +53,11 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     @Override
     public long countByOwnerUserId(UUID ownerUserId) {
         return repository.countByOwnerUserId(ownerUserId);
+    }
+
+    @Override
+    public long countByOwnerUserIdAndConversationKind(UUID ownerUserId, ConversationKind conversationKind) {
+        return repository.countByOwnerUserIdAndConversationKind(ownerUserId, conversationKind);
     }
 
     @Override

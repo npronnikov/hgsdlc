@@ -21,7 +21,7 @@ public interface AssistantChatMessageJpaRepository extends JpaRepository<Assista
     @Query("select a.content from AssistantChatMessageEntity a "
             + "where a.conversationId = :cid and a.role = 'agent' "
             + "and (a.errorFlag is null or a.errorFlag = false) "
-            + "and a.createdAt >= (select u.createdAt from AssistantChatMessageEntity u "
+            + "and a.turnId = (select u.turnId from AssistantChatMessageEntity u "
             + "where u.conversationId = :cid and u.role = 'user' and u.idempotencyKey = :key) "
             + "order by a.createdAt asc")
     List<String> findAgentReplyByConversationIdAndIdempotencyKey(
@@ -32,9 +32,14 @@ public interface AssistantChatMessageJpaRepository extends JpaRepository<Assista
     Optional<Instant> findKeyedUserCreatedAt(
             @Param("cid") UUID conversationId, @Param("key") String idempotencyKey);
 
+    @Query("select u.turnId from AssistantChatMessageEntity u "
+            + "where u.conversationId = :cid and u.role = 'user' and u.idempotencyKey = :key")
+    Optional<String> findKeyedUserTurnId(
+            @Param("cid") UUID conversationId, @Param("key") String idempotencyKey);
+
     @Query("select count(a) > 0 from AssistantChatMessageEntity a "
             + "where a.conversationId = :cid and a.role = 'agent' and a.errorFlag = true "
-            + "and a.createdAt >= (select u.createdAt from AssistantChatMessageEntity u "
+            + "and a.turnId = (select u.turnId from AssistantChatMessageEntity u "
             + "where u.conversationId = :cid and u.role = 'user' and u.idempotencyKey = :key)")
     boolean hasErrorAgentReplyByIdempotencyKey(
             @Param("cid") UUID conversationId, @Param("key") String idempotencyKey);

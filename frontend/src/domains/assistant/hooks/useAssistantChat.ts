@@ -51,6 +51,8 @@ export interface UseAssistantChat {
   ready: boolean;
   selectConversation: (id: string) => void;
   newChat: () => void;
+  /** Owner-checked rename of a conversation; updates the local list. */
+  renameConversation: (id: string, title: string) => Promise<boolean>;
   /** Active thread key (gate:<id> | conversationId); changes on thread switch. */
   activeThreadKey: string;
 }
@@ -202,6 +204,7 @@ export function useAssistantChat({
     ready,
     selectConversation: threads.selectConversation,
     newChat: threads.newChat,
+    renameConversation: threads.renameConversation,
     activeThreadKey,
   };
 }

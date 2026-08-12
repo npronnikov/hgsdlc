@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { Rnd } from 'react-rnd';
 import { Button, theme } from 'antd';
-import { ClearOutlined, CloseOutlined } from '@ant-design/icons';
+import { ClearOutlined, CloseOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { AssistantMessageList } from './AssistantMessageList';
@@ -25,7 +25,12 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
   // In chat mode the trash button deletes the active conversation; in gate
   // mode it stays "clear local view" (unchanged behavior).
   const clearLabel = isChat ? t('assistant.delete_conversation') : t('assistant.clear');
-  const sendDisabled = chat.isTyping || assistantMode.resolving || !chat.ready;
+  // GATE conversations are read-only from the assistant surface (backend rejects posts).
+  const activeConversation = isChat
+    ? chat.conversations.find((c) => c.id === chat.activeConversationId) ?? null
+    : null;
+  const isActiveGate = !!activeConversation && activeConversation.kind === 'GATE';
+  const sendDisabled = chat.isTyping || assistantMode.resolving || !chat.ready || isActiveGate;
 
   // a11y (#23): return focus to the launcher button when the window closes, so
   // keyboard users aren't dropped onto the body after the input unmounts.
@@ -114,6 +119,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
                 disabled={chat.isTyping}
                 onSelect={chat.selectConversation}
                 onNew={chat.newChat}
+                onRename={chat.renameConversation}
                 hasMore={chat.hasMoreConversations}
                 loadingMore={chat.loadingMoreConversations}
                 onLoadMore={chat.loadMoreConversations}
@@ -142,6 +148,23 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
               contextHint={chat.contextHint}
               disabled={sendDisabled}
             />
+
+            {isChat && isActiveGate && (
+              <div
+                data-testid={TESTIDS.assistant.readOnly}
+                style={{
+                  padding: '6px 12px',
+                  fontSize: token.fontSizeSM,
+                  color: token.colorTextTertiary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <SafetyOutlined />
+                {t('assistant.read_only')}
+              </div>
+            )}
 
             <AssistantInput
               onSend={chat.send}

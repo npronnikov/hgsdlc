@@ -29,6 +29,7 @@ import {
   configureMonacoThemes,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
+import { setFlowEditorLiveState } from '@domains/assistant';
 
 import { FlowDirectionToggle } from '../../graph/FlowDirectionToggle';
 import { edgeTypes } from '../../graph/FlowEdge';
@@ -345,6 +346,23 @@ export function FlowEditorPage(): JSX.Element {
       : (rawFlowYaml || buildFlowYaml());
     setYamlEditorValue(viewYaml);
   }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml]);
+
+  // Publish the LIVE (unsaved) editor snapshot into the assistant store so the AI
+  // assistant sees the current edits, not the persisted flow (P1-4). Recompute the
+  // serialized yaml each render and gate the effect on its value so it only fires
+  // when the graph/meta/selection/validation actually changed. Cleared on unmount.
+  const liveFlowYaml = buildFlowYaml();
+  useEffect(() => {
+    setFlowEditorLiveState({
+      flowId: flowMeta.flowId || flowId || null,
+      currentYaml: liveFlowYaml,
+      selectedNodeId,
+      validationErrors,
+    });
+    return () => {
+      setFlowEditorLiveState(null);
+    };
+  }, [liveFlowYaml, selectedNodeId, validationErrors, flowMeta.flowId, flowId]);
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>

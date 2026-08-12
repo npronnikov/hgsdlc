@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.execution.GateConversationLink;
 
 import java.time.Instant;
@@ -50,6 +51,7 @@ public class GateChatStoreImpl implements GateChatStore {
                         .id(UUID.randomUUID())
                         .ownerUserId(ownerUserId)
                         .title(GATE_CHAT_TITLE)
+                        .conversationKind(ConversationKind.GATE)
                         .createdAt(now)
                         .updatedAt(now)
                         .build());

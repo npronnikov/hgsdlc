@@ -39,6 +39,10 @@ public class AssistantChatMessageEntity {
     @Column(name = "error_flag")
     private Boolean errorFlag;
 
+    // Binds a USER message and its AGENT reply to the same turn; replay matches on it instead of createdAt>= so a later successful turn never masquerades as a failed turn's reply.
+    @Column(name = "turn_id", length = 36)
+    private String turnId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }
