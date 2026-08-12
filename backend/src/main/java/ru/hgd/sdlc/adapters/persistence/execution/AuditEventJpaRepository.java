@@ -39,8 +39,6 @@ public interface AuditEventJpaRepository extends JpaRepository<AuditEventEntity,
 
     Optional<AuditEventEntity> findByIdAndRunId(UUID id, UUID runId);
 
-    Optional<AuditEventEntity> findFirstByRunIdOrderBySequenceNoDesc(UUID runId);
-
     Optional<AuditEventEntity> findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(UUID runId, String eventType);
 
     boolean existsByRunIdAndEventType(UUID runId, String eventType);

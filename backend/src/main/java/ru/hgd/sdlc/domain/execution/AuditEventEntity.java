@@ -27,7 +27,7 @@ public class AuditEventEntity {
     @Column(name = "gate_id")
     private UUID gateId;
 
-    @Column(name = "sequence_no", nullable = false)
+    @Column(name = "sequence_no", nullable = false, insertable = false)
     private long sequenceNo;
 
     @Column(name = "event_type", nullable = false, length = 128)

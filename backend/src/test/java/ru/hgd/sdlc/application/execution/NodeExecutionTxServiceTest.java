@@ -43,8 +43,6 @@ class NodeExecutionTxServiceTest {
                 .build();
         Mockito.when(nodeExecutionRepository.findByIdAndRunId(executionId, runId))
                 .thenReturn(Optional.of(execution));
-        Mockito.when(auditEventRepository.findFirstByRunIdOrderBySequenceNoDesc(runId))
-                .thenReturn(Optional.empty());
         Mockito.when(auditEventRepository.save(Mockito.any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 

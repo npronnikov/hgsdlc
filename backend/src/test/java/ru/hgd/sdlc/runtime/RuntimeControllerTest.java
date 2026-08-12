@@ -106,9 +106,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         RunEntity ownFailedRun = persistRun(ownProject, "overview-own-failed@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
         RunEntity foreignRun = persistRun(project, "overview-foreign@1.0", Instant.now().minusSeconds(60), RunStatus.RUNNING, false);
 
-        persistAuditEvent(ownActiveRun.getId(), 1L, Instant.now().minusSeconds(240), "run_started");
-        persistAuditEvent(ownFailedRun.getId(), 1L, Instant.now().minusSeconds(540), "run_failed");
-        persistAuditEvent(foreignRun.getId(), 1L, Instant.now().minusSeconds(30), "run_started");
+        persistAuditEvent(ownActiveRun.getId(), Instant.now().minusSeconds(240), "run_started");
+        persistAuditEvent(ownFailedRun.getId(), Instant.now().minusSeconds(540), "run_failed");
+        persistAuditEvent(foreignRun.getId(), Instant.now().minusSeconds(30), "run_started");
 
         var result = mockMvc.perform(get("/api/overview")
                         .header("Authorization", "Bearer " + teamToken))
@@ -1091,11 +1091,10 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         return runRepository.save(run);
     }
 
-    private void persistAuditEvent(UUID runId, long sequenceNo, Instant eventTime, String eventType) {
+    private void persistAuditEvent(UUID runId, Instant eventTime, String eventType) {
         auditEventRepository.save(AuditEventEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)
-                .sequenceNo(sequenceNo)
                 .eventType(eventType)
                 .eventTime(eventTime)
                 .actorType(ActorType.SYSTEM)

@@ -92,8 +92,6 @@ class RunStateTxServiceQueueTest {
         ExecutionAuditEventRepository auditRepository = Mockito.mock(ExecutionAuditEventRepository.class);
         ClockPort clockPort = Mockito.mock(ClockPort.class);
         Mockito.when(clockPort.now()).thenReturn(now);
-        Mockito.when(auditRepository.findFirstByRunIdOrderBySequenceNoDesc(Mockito.any()))
-                .thenReturn(Optional.empty());
         Mockito.when(auditRepository.save(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
         RunStateTxService service = new RunStateTxService(
                 runRepository,
