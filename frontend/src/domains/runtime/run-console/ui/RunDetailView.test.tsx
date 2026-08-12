@@ -56,7 +56,9 @@ vi.mock('@domains/runtime/run-detail', () => ({
 }));
 
 vi.mock('@domains/flow-editor/graph', () => ({
-  LiveGraph: () => <div>Live graph</div>,
+  LiveGraph: ({ initialDirection }: { initialDirection?: string }) => (
+    <div data-testid="live-graph" data-initial-direction={initialDirection || ''}>Live graph</div>
+  ),
 }));
 
 function buildRunResponse(): Record<string, unknown> {
@@ -200,6 +202,28 @@ describe('RunDetailView run summary', () => {
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(screen.queryByText('Retry node')).not.toBeInTheDocument();
+  });
+
+  it('opens the run flow graph in top-bottom direction', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return buildRunResponse();
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [];
+      }
+      if (path === '/settings/runtime') {
+        return { workspace_root: '/tmp/workspace' };
+      }
+      if (path === '/runs/run-1/audit/count') {
+        return { count: 0 };
+      }
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+
+    render(<RunDetailView runId="run-1" />);
+
+    expect(await screen.findByTestId('live-graph')).toHaveAttribute('data-initial-direction', 'TB');
   });
 });
 

@@ -667,6 +667,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           activeNodeId={run.current_node_id}
                           isActive={ACTIVE_RUN_STATUSES.includes(run.status)}
                           onNodeClick={handleNodeClick}
+                          initialDirection="TB"
                         />
                       ) : (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
