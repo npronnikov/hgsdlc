@@ -1,0 +1,97 @@
+---
+name: run-publish-codes
+description: "Поиск: **BY PUBLISH ERROR CODE** (git/PR pipeline). Разбор `run.status=publish_failed` по `run.publishErrorStep`"
+---
+
+# run-publish-codes — скилл разбора проблем
+
+Поиск: **BY PUBLISH ERROR CODE** (git/PR pipeline). Разбор `run.status=publish_failed` по `run.publishErrorStep` (`commit | push | create_pr | publish`) → `errorCode` → фикс. Шаг сужает причину быстрее, чем код отдельно: commit = локальный git/индекс/стратегия, push = sync/конфликт/защита ветки, create_pr = SCM-конфиг/API, publish = generic/рестарт/снапшот. Расширяет `run.md` «publish_failed→диагностика» конкретной картой шаг→код→фикс и действием Retry publish.
+
+## Что наблюдать
+Из page_data: `run.status`, `run.errorCode`, `run.errorMessage`, `run.publishErrorStep`, `run.publishMode`, `run.targetBranch`, `run.workBranch`; AUDIT `eventType` + payload (`step`, `error_code`, `reason`); terminal node-execution status. errorMessage — обрезанный git stderr (≤1000/2000); пейлоады аудита замаскированы (`***`) — ссылайся на лог publish (`.runtime/publish`) и backend-лог, не проси вставить замаскированное.
+
+## Решающая лестница (сигнал → смысл → действие)
+
+| Сигнал | Смысл | Действие |
+|---|---|---|
+| `status=publish_failed` | publish-пайплайн упал; граф уже `succeeded` | читай `errorCode` + `publishErrorStep` → каталог ниже; почти всегда Retry publish |
+| terminal node `succeeded` + `publish_failed` | упал ТОЛЬКО publish, исполнение цело | Retry publish, а НЕ «повторить ноду» / «восстановить ран» |
+| `status=waiting_publish` | publish в процессе/ждёт (`RunStatus` не меняется во время publish — есть отдельное `publishStatus`) | это не зависание; если пережил рестарт backend → станет `publish_failed` / `PUBLISH_INTERRUPTED` |
+| AUDIT `publish_failed {step, error_code}` | publish упал (НЕ `run_failed`) | `step` — главный ключ разбора |
+| AUDIT `publish_commit_skipped {reason=workspace_not_git_repository}` | LOCAL без git-worktree; run `completed` без коммита (НЕ ошибка) | пересоздать run с git-workspace или сменить publishMode |
+| после рестарта backend + `PUBLISH_INTERRUPTED` | `waiting_publish` пережил рестарт (RunLifecycleService.recoverActiveRuns) | Retry publish |
+
+## Главное правило Retry publish
+Все `publish_failed` / `waiting_publish` → Retry publish, **КРОМЕ логических блоков** (retry их не изменит — нужен re-launch с другой конфигурацией): `MULTIREPO_PR_UNSUPPORTED`, `UNSUPPORTED_PR_COMMIT_STRATEGY`, `PROJECT_NOT_FOUND`. Ещё три **конфиг-блока** требуют re-launch, потому что поле фиксируется при старте: `PUSH_REPO_URL_MISSING`, `REPO_URL_MISSING`, `FLOW_SNAPSHOT_INVALID`. Остальные конфиг-коды (`LOCAL_AUTH_INVALID`, `REMOTE_AUTH_MISSING`, `SCM_API_BASE_URL_MISSING`, `SCM_PROVIDER_MISSING`) читаются **live** при publish — правь Settings и сразу Retry.
+
+## Каталог: publishErrorStep → errorCode → фикс
+
+### step = commit
+
+| Код | Симптом / на что похоже | Почему | Что делать |
+|---|---|---|---|
+| `LOCAL_AUTH_INVALID` | «Runtime local git identity is empty» | пустые `localGitUsername`/`localGitEmail` → BranchSyncException → PublishException commit (RunBranchSyncService.configureLocalGitIdentity, RunPublishService) | Settings: заполнить local git username/email → Retry publish |
+| `GIT_COMMAND_FAILED` | errorMessage = обрезанный stderr git; step commit (config user) или push (BRANCH/PR push) | `runGitOrThrow` exit!=0 (RunBranchSyncService); для push — auth/remote-rejected | Retry publish; для push-отказа — валидный SCM-токен, work-ветка не должна быть принудительно изменена на remote |
+| `PUBLISH_STEP_FAILED` | «<op> failed with exit code N; stderr=…», op ∈ {final_add, final_soft_reset, final_commit, final_rev_parse} | `git add -A` / `reset --soft` / `commit` / `rev-parse` exit!=0 (RunPublishService.createFinalCommit): старый git, битый индекс, нет target_branch ref, pre-commit hook | обновить git на backend; проверить target_branch локально; отключить hooks в workspace → Retry publish |
+| `FINAL_COMMIT_SHA_MISSING` | «Failed to resolve final commit sha» (сразу после успешного commit) | `rev-parse HEAD` exit==0, но stdout пустой (RunPublishService) | Retry publish; при повторе — диагностировать git в workspace |
+| `WORKSPACE_REPOSITORY_MISSING` | «Selected repositories are missing git worktrees: <aliases>»; publishMode=LOCAL | MIX валидных и невалидных git-probe (RunPublishService.checkGitWorkspaces); все-невалидны → тихий skip, все-валидны → ок | восстановить ВСЕ worktrees → Retry publish; если workspace утерян — пересоздать run |
+| `MULTIREPO_PR_UNSUPPORTED` | «PR publishing is not supported for multi-repository runs»; publishMode=PR, репо >1 | createFinalCommits: PR=squash определён только для одного репо (RunPublishService) | **БЛОК**: сменить publishMode на BRANCH/DIRECT_PUSH/LOCAL или re-launch с одним репо |
+| `UNSUPPORTED_PR_COMMIT_STRATEGY` | «Unsupported pr_commit_strategy»; publishMode=PR | `pr_commit_strategy != SQUASH` (единственное значение enum PrCommitStrategy) (RunPublishService) | **БЛОК**: re-launch с `pr_commit_strategy=SQUASH` |
+
+### step = push  (преимущественно DIRECT_PUSH)
+
+| Код | Симптом | Почему | Что делать |
+|---|---|---|---|
+| `TARGET_SYNC_FAILED` | «Failed to fetch target branch»; AUDIT `publish_target_sync_started` без `…_finished` | `fetchBranch` упал — сеть/auth/ветки нет на remote (RunPublishService.fetchTargetBranch) | проверить remote, существование target_branch, токен → Retry publish |
+| `TARGET_BRANCH_MOVED` | «Target branch moved and is not ancestor of HEAD»; `publish_target_ff_check_passed` отсутствует | кто-то пушил в target между fetch и push (RunPublishService.ensureHeadContainsTarget) | ребейзить работу поверх нового target и Retry, либо PR/BRANCH; тот же retry провалится, пока HEAD не содержит target |
+| `TARGET_PUSH_REJECTED` | «…target branch changed» (non-fast-forward) ИЛИ «…remote policy» (branch protection) | `mapDirectPushError` парсит stderr push (RunPublishService) | non-ff гонка → Retry; branch-protection → снять protection либо PR/BRANCH |
+| `TARGET_PUSH_AUTH_FAILED` | «Push authentication failed»; stderr с authentication / permission denied / 403 | SCM-токен не годится для push (mapDirectPushError) | обновить `scm_api_token`, проверить write-доступ → Retry publish |
+| `PUSH_REPO_URL_MISSING` | «Repository repo_url is empty» | `repository.repoUrl` пуст при сборке push-команды (RunPublishService.buildPushCommand) | **БЛОК**: заполнить `repo_url` и re-launch (поле фиксируется при старте) |
+| `GIT_COMMAND_IO_FAILED` | «Failed to execute git command: Process timeout after Ns» / IO | IOException из ProcessExecutionPort, в т.ч. timeout (RunPublishService.runGit); наблюдаемый `publishErrorStep` чаще `publish`, реже commit/push через BranchSyncException | поднять `aiTimeoutSeconds` → Retry publish; не отменять run в момент publish |
+
+### step = create_pr  (publishMode=PR)
+
+| Код | Симптом | Почему | Что делать |
+|---|---|---|---|
+| `REPO_URL_MISSING` | «Repository repo_url is required for PR publishing» | `repoUrl` пуст перед парсингом owner/repo (RunPublishService.createOrFindPullRequest) | **БЛОК**: заполнить `repo_url` и re-launch |
+| `REMOTE_AUTH_MISSING` | «scm_api_token must be configured to create a pull request» | `providerConfig.apiToken` пуст (RunPublishService) | Settings: указать `scm_api_token` → Retry publish (читается live) |
+| `SCM_API_BASE_URL_MISSING` | «scm_api_base_url must be configured to create a pull request» | `normalizeScmApiBaseUrl` → null (RunPublishService) | Settings: указать `scm_api_base_url` (напр. `https://api.github.com`) → Retry publish |
+| `SCM_PROVIDER_MISSING` | «SCM provider must be selected for project before creating a pull request» | `project.scmProviderId==null` (RunPublishService.resolveRunScmProvider); код шага всегда create_pr, даже из direct_push | привязать SCM-провайдер к проекту → Retry publish |
+| `PR_CREATION_FAILED` | «PR creation failed: HTTP <code>…» / длина полей / IO | scmPrService ValidationException (RunPublishService); push УЖЕ прошёл (AUDIT `publish_push_succeeded`) | Retry publish безопасен (find-or-create по `pr_url`, повторный push не нужен); проверить права токена на PR, лимиты SCM; укоротить title/body (≤100 / ≤512) |
+| `PROJECT_NOT_FOUND` | «Project not found: <projectId>» | проект удалён/невалиден (RunPublishService.resolveRunScmProvider) | **БЛОК**: восстановить проект с тем же id, иначе — пушить ветку вручную вне платформы |
+
+### step = publish  (generic — не привязан к git-операции)
+
+| Код | Симптом | Почему | Что делать |
+|---|---|---|---|
+| `PUBLISH_INTERRUPTED` | «Publish interrupted by backend restart reconciliation; retry publish manually» | `recoverActiveRuns`: `waiting_publish` пережил рестарт → `markPublishFailed(publish, PUBLISH_INTERRUPTED)` (RunLifecycleService, PublishPipelineTxService) | Retry publish (идемпотентно по шагам: созданные коммиты/PR переиспользуются) |
+| `FLOW_SNAPSHOT_INVALID` | «Failed to parse flow snapshot: …» (рендер commit-message/PR-title/PR-body) | `flow_snapshot_json` не десериализуется в FlowModel (RunPublishService.parseFlowSnapshot) | **БЛОК**: re-launch (снапшот формируется при старте) |
+| `PUBLISH_FAILED` (fallback) | произвольный errorMessage; в логе backend stacktrace «Publish failed for run <id>» | `catch(Exception)` в `publishRunInternal`: всё, что не PublishException (RunPublishService). Напр. ValidationException «SCM username and API token are required for HTTPS repository URL» при branch/PR push по HTTPS без кредов (ScmGitAuthService.applyHttpAuth); `NoSuchElementException` (нет репо) | читать errorMessage как реальную причину: SCM-креды → Settings username+token → Retry; пустой список репо / NPE → re-launch или баг |
+
+## Тихие COMPLETED-ловушки (status=completed, НЕ publish_failed)
+
+| AUDIT | Симптом | Почему | Что делать |
+|---|---|---|---|
+| `publish_commit_skipped {reason=workspace_not_git_repository}` | run «завершён», `publish_commit_succeeded` НЕТ, коммита нет | publishMode=LOCAL, ВСЕ репозитории не прошли git-probe (RunPublishService) → `markPublishCommitSkipped` + `markPublishCompletedAndStop` | вводящий в заблуждение «успех без коммита»; если ожидался коммит — пересоздать run с git-workspace или сменить publishMode (branch/pr/direct_push) |
+
+## Симптом-карта частых жалоб
+
+| Жалоба | Куда смотреть |
+|---|---|
+| «публикация не идёт / висит» | status: `waiting_publish` = в процессе (НЕ зависло); `publish_failed` = упал → `errorCode`/`publishErrorStep` |
+| «после рестарта backend publish_failed» | `PUBLISH_INTERRUPTED` → Retry publish |
+| «ран завершён, но в репо ничего нет» | AUDIT `publish_commit_skipped` (LOCAL без git-worktree); иначе — publish упал на push/create_pr |
+| «publish упал на commit» | `LOCAL_AUTH_INVALID`, `GIT_COMMAND_FAILED`, `PUBLISH_STEP_FAILED`, `FINAL_COMMIT_SHA_MISSING`, `WORKSPACE_REPOSITORY_MISSING`, `MULTIREPO_PR_UNSUPPORTED`, `UNSUPPORTED_PR_COMMIT_STRATEGY` |
+| «publish упал на push (DIRECT_PUSH)» | `TARGET_SYNC_FAILED`, `TARGET_BRANCH_MOVED`, `TARGET_PUSH_REJECTED`, `TARGET_PUSH_AUTH_FAILED`, `PUSH_REPO_URL_MISSING`, `GIT_COMMAND_IO_FAILED` (timeout) |
+| «publish упал на create_pr (PR)» | `REPO_URL_MISSING`, `REMOTE_AUTH_MISSING`, `SCM_API_BASE_URL_MISSING`, `SCM_PROVIDER_MISSING`, `PR_CREATION_FAILED`, `PROJECT_NOT_FOUND` |
+| «publish упал, код не из списка» | `PUBLISH_FAILED` fallback — реальная причина в `errorMessage` и stacktrace лога backend |
+
+## Подводные камни
+- `publishErrorStep` сужает причину быстрее `errorCode`: всегда читай шаг первым. `step=publish` (generic) чаще всего — неперехваченный IOException/ValidationException, реальная причина только в `errorMessage`.
+- Retry publish НЕ помогает трём логическим блокам (`MULTIREPO_PR_UNSUPPORTED`, `UNSUPPORTED_PR_COMMIT_STRATEGY`, `PROJECT_NOT_FOUND`) и трём конфиг-блокам с полем, фиксируемым при старте (`PUSH_REPO_URL_MISSING`, `REPO_URL_MISSING`, `FLOW_SNAPSHOT_INVALID`) — нужен re-launch.
+- branch/PR push по HTTPS без кредов даёт **ошибочный** код `PUBLISH_FAILED` (generic, step=publish), а НЕ auth-код: errorMessage «SCM username and API token are required for HTTPS repository URL» — лечится Settings username+token (ScmGitAuthService).
+- DIRECT_PUSH принципиально race-prone против движущегося target: `TARGET_BRANCH_MOVED`/`TARGET_PUSH_REJECTED` могут повторяться — предпочитай PR/BRANCH для шаренных веток.
+- `PR_CREATION_FAILED` после AUDIT `publish_push_succeeded`: ветка уже в remote, retry безопасен (find-or-create по `pr_url`), повторный push не нужен.
+- `publishStatus` — отдельное поле; `RunStatus=waiting_publish` сохраняется и во время активного publish, поэтому «ждёт» ≠ «зависло».
+- `publish_commit_skipped` → status `completed` (НЕ `publish_failed`): это «успех без коммита», не падение — не предлагай Retry publish.
+

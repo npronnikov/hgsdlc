@@ -120,3 +120,138 @@ export async function apiRequestBlob(
 
   return response.blob();
 }
+
+/**
+ * NDJSON-streaming транспорт (сырой fetch + ReadableStream). В отличие от apiRequest,
+ * стримящий эндпоинт отдаёт 'application/x-ndjson' — по одному JSON-объекту на строку,
+ * с flush после каждой — и НЕ оборачивает их в конверт { status:'ok', data }. Каждая
+ * распарсенная строка передаётся в onEvent. Повторяет Bearer/401-логику apiRequest;
+ * отменяется через AbortSignal (переключение треда / кнопка stop).
+ *
+ * Ошибки, возникшие ПОСЛЕ того, как байты уже потекли, бэкенд присылает in-band
+ * строкой {"type":"error",...} (servlet-level JSON-error разрушил бы стрим), поэтому
+ * они проходят через onEvent, а не через throw.
+ */
+export interface StreamAssistantEvent {
+  type: string;
+  text?: string;
+  stopReason?: string;
+  code?: string;
+  message?: string;
+}
+
+export async function streamAssistantChat({
+  url,
+  body,
+  signal,
+  onEvent,
+  headers: extraHeaders,
+}: {
+  url: string;
+  body: unknown;
+  signal: AbortSignal;
+  onEvent: (event: StreamAssistantEvent) => void;
+  /** Extra request headers (e.g. Idempotency-Key); merged over the defaults. */
+  headers?: Record<string, string>;
+}): Promise<void> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...extraHeaders,
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    const path = url.startsWith(API_PREFIX) ? url.slice(API_PREFIX.length) : url;
+    if (response.status === 401) notifyUnauthorized(path);
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const payload = (await response.json()) as {
+        status?: string;
+        error?: { code?: string; message?: string };
+      };
+      if (payload?.status === 'error') {
+        const code = payload.error?.code;
+        const msg = payload.error?.message || response.statusText;
+        throw new Error(code ? `${code}: ${msg}` : msg);
+      }
+    }
+    const text = await response.text();
+    if (response.status === 401) {
+      throw new Error(text || '401-Unauthorized: user is not authorized');
+    }
+    throw new Error(text || response.statusText);
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/x-ndjson')) {
+    throw new Error(`Unexpected stream content-type: ${contentType || 'missing'}`);
+  }
+  if (!response.body) {
+    throw new Error('Stream response has no body');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  // Логический конец стрима: протокол шлёт явный терминал ({done} или {error}).
+  // Полагаться на закрытие транспорта НЕЛЬЗЯ — Vite-дев-прокси (и некоторые
+  // prod-прокси) не форвардят завершение chunked-ответа, и fetch-reader тогда
+  // никогда не получает read.done=true → Promise не резолвится, индикатор
+  // загрузки зависает. Поэтому заканчиваем по терминальному событию сами.
+  let finished = false;
+
+  const handleLine = (line: string): void => {
+    const trimmedLine = line.trim();
+    if (!trimmedLine) return;
+    let event: StreamAssistantEvent;
+    try {
+      event = JSON.parse(trimmedLine) as StreamAssistantEvent;
+    } catch {
+      // Пропускаем малформированную NDJSON-строку — строки самодостаточны.
+      return;
+    }
+    onEvent(event);
+    if (event.type === 'done' || event.type === 'error') {
+      finished = true;
+    }
+  };
+
+  try {
+    let read = await reader.read();
+    while (!read.done) {
+      buffer += decoder.decode(read.value, { stream: true });
+      let newlineIndex = buffer.indexOf('\n');
+      while (newlineIndex !== -1) {
+        handleLine(buffer.slice(0, newlineIndex));
+        buffer = buffer.slice(newlineIndex + 1);
+        if (finished) break;
+        newlineIndex = buffer.indexOf('\n');
+      }
+      if (finished) break;
+      read = await reader.read();
+    }
+    if (!finished) {
+      // Транспорт закрылся без явного терминала — дочищаем хвост байтов без
+      // завершающего '\n' (обрыв сети / усечённый стрим).
+      buffer += decoder.decode();
+      handleLine(buffer);
+    }
+  } finally {
+    // Отпускаем reader. Если закончили по {done}/{error}, а транспорт ещё висит
+    // (Vite-прокси), это разрывает fetch-стрим и даёт Promise разрешиться.
+    // На уже закрытом стриме (read.done) cancel() — безусловный no-op.
+    try {
+      await reader.cancel();
+    } catch {
+      // reader уже отпущен/отменён — игнорируем.
+    }
+  }
+}

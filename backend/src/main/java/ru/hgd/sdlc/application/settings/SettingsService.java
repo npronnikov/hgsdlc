@@ -29,6 +29,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
     public static final String ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_gate_idle_timeout_seconds";
     public static final String ACP_MAX_LIVE_PROCESSES_KEY = "runtime.acp_max_live_processes";
+    public static final String ASSISTANT_MAX_SESSIONS_KEY = "runtime.assistant_max_sessions";
+    public static final String ASSISTANT_TURN_TIMEOUT_SECONDS_KEY = "runtime.assistant_turn_timeout_seconds";
+    public static final String ASSISTANT_CHARS_PER_TOKEN_KEY = "runtime.assistant_chars_per_token";
+    public static final String ASSISTANT_STALENESS_MARGIN_TOKENS_KEY = "runtime.assistant_staleness_margin_tokens";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
@@ -92,6 +96,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.acpIdleTimeoutSeconds(),
                 command.acpGateIdleTimeoutSeconds(),
                 command.acpMaxLiveProcesses(),
+                command.assistantMaxSessions(),
+                command.assistantCharsPerToken(),
+                command.assistantStalenessMarginTokens(),
+                command.assistantTurnTimeoutSeconds(),
                 command.allowParallelRuns(),
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
@@ -212,6 +220,34 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getAcpMaxLiveProcessesSetting();
     }
 
+    public int getAssistantMaxSessions() {
+        return systemSettingStore.getAssistantMaxSessions();
+    }
+
+    public Optional<SystemSetting> getAssistantMaxSessionsSetting() {
+        return systemSettingStore.getAssistantMaxSessionsSetting();
+    }
+
+    public int getAssistantTurnTimeoutSeconds() {
+        return systemSettingStore.getAssistantTurnTimeoutSeconds();
+    }
+
+    public int getAssistantCharsPerToken() {
+        return systemSettingStore.getAssistantCharsPerToken();
+    }
+
+    public Optional<SystemSetting> getAssistantCharsPerTokenSetting() {
+        return systemSettingStore.getAssistantCharsPerTokenSetting();
+    }
+
+    public int getAssistantStalenessMarginTokens() {
+        return systemSettingStore.getAssistantStalenessMarginTokens();
+    }
+
+    public Optional<SystemSetting> getAssistantStalenessMarginTokensSetting() {
+        return systemSettingStore.getAssistantStalenessMarginTokensSetting();
+    }
+
     public boolean isAllowParallelRuns() {
         return systemSettingStore.isAllowParallelRuns();
     }
@@ -290,6 +326,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 null,
                 null,
                 null,
+                null,
+                null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -316,6 +355,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 workspaceRoot,
                 codingAgent,
                 aiTimeoutSeconds,
+                null,
+                null,
+                null,
                 null,
                 null,
                 null,
@@ -350,6 +392,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 acpIdleTimeoutSeconds,
                 null,
                 acpMaxLiveProcesses,
+                null,
+                null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -367,6 +412,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Integer acpIdleTimeoutSeconds,
             Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
+            Integer assistantMaxSessions,
+            Integer assistantCharsPerToken,
+            Integer assistantStalenessMarginTokens,
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
@@ -382,6 +430,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 acpIdleTimeoutSeconds,
                 acpGateIdleTimeoutSeconds,
                 acpMaxLiveProcesses,
+                assistantMaxSessions,
+                assistantCharsPerToken,
+                assistantStalenessMarginTokens,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -431,6 +482,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             int acpIdleTimeoutSeconds,
             int acpGateIdleTimeoutSeconds,
             int acpMaxLiveProcesses,
+            int assistantMaxSessions,
+            int assistantCharsPerToken,
+            int assistantStalenessMarginTokens,
+            int assistantTurnTimeoutSeconds,
             boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,

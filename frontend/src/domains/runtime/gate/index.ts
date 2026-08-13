@@ -16,8 +16,6 @@ export { GatePanel, type GatePanelProps } from './ui/GatePanel';
 export { default as GatePanelDefault } from './ui/GatePanel';
 export { GateActionRail, type GateActionRailProps } from './ui/GateActionRail';
 export { default as GateActionRailDefault } from './ui/GateActionRail';
-export { GateChat, type GateChatProps } from './ui/GateChat';
-export { default as GateChatDefault } from './ui/GateChat';
 export {
   RequestReworkModal,
   ReworkRequestList,
@@ -57,6 +55,8 @@ export {
   type ProducedArtifactFocus,
 } from './model/gateUtils';
 
+export { normalizeModelOptions, normalizeSessionOptions, type SelectOption } from './model/chatOptions';
+
 export type {
   EditorRange,
   GateArtifact,
@@ -66,7 +66,6 @@ export type {
   GatePayload,
   Gate,
   GateRun,
-  ChatMessage,
   ChatModelOption,
   ChatSessionOption,
   EditBufferEntry,
@@ -80,3 +79,5 @@ export type {
   TakeoverStartMode,
   SubmittingKind,
 } from './model/types';
+
+export type { ChatModelsResponse } from './api/gateApi';

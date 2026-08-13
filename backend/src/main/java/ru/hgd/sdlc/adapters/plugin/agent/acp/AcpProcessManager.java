@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
@@ -49,6 +50,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
     private final ConcurrentHashMap<UUID, AcpRunProcess> processes = new ConcurrentHashMap<>();
+    private final AtomicInteger assistantLiveProcessCount = new AtomicInteger();
     private volatile boolean shuttingDown;
 
     @Autowired
@@ -305,9 +307,14 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         for (AcpRuntimeStatusSnapshot.ProcessSnapshot process : processSnapshots) {
             byAgent.merge(process.codingAgent(), 1, Integer::sum);
         }
+        // liveProcesses = run-path only; assistantLiveProcesses = in-UI assistant
+        // agent processes (#1). Together they account for the full liveCount() the
+        // shared acp_max_live_processes knob is measured against, so the operator
+        // sees assistant usage that the capacity check already counts.
         return new AcpRuntimeStatusSnapshot(
                 settingsService.getAcpMaxLiveProcesses(),
                 processSnapshots.size(),
+                assistantLiveProcessCount.get(),
                 byAgent,
                 processSnapshots
         );
@@ -328,10 +335,42 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         persistProcessState(runId, process, status, process.process().pid());
     }
 
-    synchronized int liveCount() {
+    public synchronized int liveCount() {
         return (int) processes.values().stream()
                 .filter(process -> process.process().isAlive())
-                .count();
+                .count() + assistantLiveProcessCount.get();
+    }
+
+    /**
+     * Live assistant (in-UI) agent processes. Counted toward {@link #liveCount()}
+     * and the {@code acp_max_live_processes} knob so the run-path and the
+     * assistant share one operator capacity control.
+     */
+    public int assistantLiveCount() {
+        return assistantLiveProcessCount.get();
+    }
+
+    public void incrementAssistantLiveCount() {
+        assistantLiveProcessCount.incrementAndGet();
+    }
+
+    public void decrementAssistantLiveCount() {
+        assistantLiveProcessCount.updateAndGet(current -> Math.max(0, current - 1));
+    }
+
+    /**
+     * Terminate a process and its whole descendant tree (SIGTERM then
+     * SIGKILL after {@link #PROCESS_TERMINATION_WAIT}). Exposed so the
+     * assistant session store reuses the run-path's process-tree kill
+     * (fixes 0d8af47b/b20fbe76): a bare {@code process.destroy()} only
+     * signals the direct {@code bash} child, which does not forward
+     * SIGTERM to the spawned agent, leaving orphan agent processes.
+     */
+    public void destroyProcessTree(Process process) {
+        if (process == null) {
+            return;
+        }
+        terminateProcessTree(process.toHandle());
     }
 
     private void tryEvictLeastRecentlySeenIdleGateProcess(int maxLive) {

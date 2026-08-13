@@ -1,0 +1,52 @@
+---
+name: flow
+description: "Каталог и редактор флоу — навигация, lifecycle драфта, debug-run, публикация."
+---
+
+# flow — скилл помощника для страницы
+Экраны: FLOWS, FLOW_EDITOR, FLOW_DEBUG
+Назначение: Каталог и редактор флоу — навигация, lifecycle драфта, debug-run, публикация. Глубина по YAML: схема полей → flow-yaml, шаблоны в instruction → flow-freemarker, правила и коды ошибок → flow-validation.
+
+## Создание флоу
+- Новый флоу начинается с `/flows/create` (mode=create). В левой панели «Flow settings» обязательные поля помечены `*`: Coding agent, Name, Flow ID, Team code, Scope, Platform, Start node, Failure node.
+- Coding agent: `qwen | gigacode | claude | codex | opencode` — определяет исполнение и модель AI-ноды. Задаётся в форме создания (НЕ в теле YAML) и требуется при сохранении.
+- Flow ID становится `canonical_name` и БЛОКИРУЕТСЯ после первого save (меняется только в create). Выбирай стабильный kebab-id; переименовать нельзя.
+- Platform: `FRONT | BACK | DATA`. Scope: `organization` (публикация через PR-запрос) | `team` (прямая). Team code — команда-владелец.
+- Start node — любая нода. Failure node — ОБЯЗАТЕЛЬНО `terminal` (неявный сток unrecoverable-ошибок).
+- Опционально: Description, Tags, Flow kind (`analysis | code | delivery | full-cycle` — классификация флоу, НЕ kind нод), Risk level, guards (multirepository, stop-on-missing declared output / expected mutation).
+- Построй граф на canvas, затем Save. Save требует свежий Idempotency-Key на каждую попытку; первый save создаёт версию `0.1` как draft, которым ты владеешь (`canEditCurrentDraft=true`).
+
+## Редактирование и валидация графа
+- Маппинг цели→kind: `ai` (кодинг-агент), `command` (shell), `human_approval` (гейт approve/rework), `human_input` (гейт ввода), `terminal` (конец). Kind фиксирован при создании — сменить нельзя, только удалить и пересоздать.
+- Маршрутизация по kind: `ai`/`command` → `on_success`; `human_approval` → `on_approve` + `on_rework`; `human_input` → `on_submit`; `terminal` → без исходящих рёбер. Негистовая не-terminal нода без `on_success` — тупик, отметь его.
+- При соединении на canvas модалка «Select link type» показывает валидные route-метки для источника; выбери точную. Если у источника один route — он применяется по умолчанию без модалки.
+- Problems bar: декодируй пункт за пунктом и дай фикс — duplicate node id → переименуй; missing Name/Instruction → заполни; unreachable terminal → добавь путь к `terminal`; dangling edge → подключи цель или удали.
+- Полная матрица полей/handlers по kind и каноничный пример — см. flow-yaml. Правила отбраковки и runtime-коды — см. flow-validation. Шаблоны `${...}` в instruction — см. flow-freemarker.
+- YAML-редактор: Ctrl/Cmd+S применяет YAML и сохраняет одним действием; иначе дерево применяет само через ~900ms. Dirty guard хранит ручные правки над авто-применённым результатом — скажи пользователю сохраниться, а не отменять.
+- Node id уникальны. Как только id ссылается из ребра — rename блокируется; переподключи/удали ребро перед переименованием. Стабильная схема имён (глаголы шагов) спасает от боли с переименованием.
+- AI-нода: `model` — свободная строка, резолвится ACP (напр. `claude-opus-4-8`), плюс retry policy и skill/subagent/mcp refs. Не выдумывай model id — направь к тому, что отдаёт ACP-подключение пользователя.
+- Human-гейт: выбери allowed_roles (`ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TEAM_MEMBER`, default «Tech Approver»), напиши инструкцию гейта, задай transition target.
+
+## Lifecycle драфта и публикация
+- Редактирование требует owned draft с `canEditCurrentDraft=true`. Edit/Save/Publish заблокированы, если флоу опубликован или висит `draftForMajor`.
+- Из опубликованного флоу — вход «Create new version N» (заблокирован, если уже есть draft следующего major — открой тот draft).
+- Публикация по scope: team — напрямую; organization — publication request (minor/major). `hasPublicationRequest=true` блокирует Publish до решения запроса.
+
+## Debug-run
+- Выбери project И канонический `debugCanonicalName` (`flowId@version`), затем Run Draft.
+- Вкладка Gate появляется, пока установлен `run.current_gate`; следи за графом + timeline шагов.
+- Failed step vs crashed run — разные действия: Retry перезапускает упавшую ноду; Recover возобновляет упавший run. Проверь, где отказ — на одной ноде или на всём run.
+- Publish Draft внутри DEBUG разблокируется только после `runCompleted`; те же team-direct vs org-request правила, minor/major через dropdown.
+- С экрана FLOWS: Deprecate и Remove-draft — на карточках флоу; каталог использует Load-more, а не бесконечный скролл.
+
+## Подводные камни
+- Flow ID / `canonical_name` блокируется после первого save — подтверди id с пользователем до сохранения; переименовать позже нельзя.
+- Reused Idempotency-Key = no-op («ничего не произошло»), не ошибка — на каждую попытку нужен свежий ключ.
+- Не предлагай правки опубликованному/заблокированному флоу. Нужен owned draft (`canEditCurrentDraft=true`); из published единственный путь — «Create new version».
+- Kind фиксирован при создании — не предлагай переименовать kind; скажи удалить и пересоздать ноду.
+- `resource_version` — optimistic lock. 409 = флоу изменился под пользователем — перезагрузи и повтори; не подставляй старую версию.
+- Не двигай узлы через YAML — координаты это состояние редактора, не модель. Перемещение/выравнивание = canvas drag.
+- `hasPublicationRequest=true` отключает Publish и debug-Publish — разреши или отвергни pending request сначала; не говори «нажимай Publish ещё раз».
+- Run Draft требует `selectedProjectId` И `debugCanonicalName`. Если заблокирован — проверь селекторы, не граф.
+- «Create new version N» заблокирован, если есть draft следующего major — направь открыть существующий draft (он показан на карточке FLOWS).
+- Если вставленный пользователем id/version расходится с handle в промпте — верь промпту; канонический вид `flowId@version`, совпадай точно.

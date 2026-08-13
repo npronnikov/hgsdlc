@@ -9,7 +9,7 @@ const base = {
   isTakeoverInProgress: false, canStartTakeover: true, canContinueTakeover: false,
   showPullDiff: false,
   submitting: null, loading: false,
-  onAskAgent: vi.fn(), onPullDiff: vi.fn(), onApproveOpen: vi.fn(), onReworkOpen: vi.fn(),
+  onPullDiff: vi.fn(), onApproveOpen: vi.fn(), onReworkOpen: vi.fn(),
   onSubmitInput: vi.fn(), onTakeoverStart: vi.fn(), onTakeoverEnd: vi.fn(),
   activeActionPanel: null, onActionPanelClose: vi.fn(),
   approveComment: '', onApproveCommentChange: vi.fn(), onApprove: vi.fn(),

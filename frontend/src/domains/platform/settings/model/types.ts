@@ -22,6 +22,10 @@ export interface ScmProviderConfig {
 export interface AcpStatus {
   live_processes: number;
   max_live_processes: number;
+  /** Live assistant (in-app chat) ACP sessions — same capacity knob as run
+   *  processes once rank#1 unifies the runtimes. Optional: older backends omit
+   *  it, in which case the tag is hidden. */
+  assistant_live_sessions?: number;
 }
 
 export interface RuntimeSettingsData {
@@ -30,6 +34,9 @@ export interface RuntimeSettingsData {
   ai_timeout_seconds?: number;
   acp_idle_timeout_seconds?: number;
   acp_max_live_processes?: number;
+  assistant_max_sessions?: number;
+  assistant_chars_per_token?: number;
+  assistant_staleness_margin_tokens?: number;
   allow_parallel_runs?: boolean;
   prompt_language?: string;
   agent_launch_command?: string;
@@ -57,6 +64,9 @@ export interface SettingsFormValues {
   ai_timeout_seconds: number;
   acp_idle_timeout_seconds: number;
   acp_max_live_processes: number;
+  assistant_max_sessions: number;
+  assistant_chars_per_token: number;
+  assistant_staleness_margin_tokens: number;
   allow_parallel_runs: boolean;
   prompt_language: string;
   agent_launch_command: string;

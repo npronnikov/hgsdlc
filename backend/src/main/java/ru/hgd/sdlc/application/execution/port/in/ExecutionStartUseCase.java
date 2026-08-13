@@ -3,9 +3,9 @@ package ru.hgd.sdlc.application.execution.port.in;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.List;
@@ -46,7 +46,7 @@ public interface ExecutionStartUseCase {
             Consumer<GateAskStreamEvent> eventConsumer
     );
 
-    List<GateChatMessageEntity> getGateChatHistory(UUID gateId);
+    List<GateChatMessageView> getGateChatHistory(UUID gateId);
 
     GateChatModelStateResult getGateChatModelState(UUID gateId);
 

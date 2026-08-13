@@ -5,7 +5,7 @@
  *
  * Бонус TS-декомпозиции: граница ответственности разделена:
  *   - run:     загрузка + базовые gate-derived
- *   - buffer:  буфер правок, rework-запросы, comments, chat-state, derived-маркеры
+ *   - buffer:  буфер правок, rework-запросы, comments, derived-маркеры
  *   - actions: POST-мутации с submitting
  */
 
@@ -37,7 +37,6 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     requiredPaths: run.requiredPaths,
     isTakeoverInProgress: run.isTakeoverInProgress,
     takeoverReviewHeadSha: run.takeoverReview.headSha,
-    gateId,
     selectedPath: run.selectedPath,
     focusFilePath: run.focusFilePath,
     reworkDiscardUnavailableReason: run.reworkDiscardUnavailableReason,
@@ -63,12 +62,6 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     takeoverComment: buffer.takeoverComment,
     takeoverExpectedRemoteHeadSha: buffer.takeoverExpectedRemoteHeadSha,
     takeoverStartMode: buffer.takeoverStartMode,
-    chatInput: buffer.chatInput,
-    chatModel: buffer.chatModel,
-    chatSession: buffer.chatSession,
-    setChatInput: buffer.setChatInput,
-    setChatLoading: buffer.setChatLoading,
-    setChatHistory: buffer.setChatHistory,
     setTakeoverPanelMode: buffer.setTakeoverPanelMode,
     refresh: run.refresh,
     onResolved,
@@ -185,23 +178,6 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     setTakeoverExpectedRemoteHeadSha: buffer.setTakeoverExpectedRemoteHeadSha,
     takeoverPanelMode: buffer.takeoverPanelMode,
     setTakeoverPanelMode: buffer.setTakeoverPanelMode,
-    // chat
-    chatOpen: buffer.chatOpen,
-    setChatOpen: buffer.setChatOpen,
-    chatHistory: buffer.chatHistory,
-    chatInput: buffer.chatInput,
-    setChatInput: buffer.setChatInput,
-    chatModel: buffer.chatModel,
-    setChatModel: buffer.setChatModel,
-    chatModelOptions: buffer.chatModelOptions,
-    chatSession: buffer.chatSession,
-    setChatSession: buffer.setChatSession,
-    changeChatSession: buffer.changeChatSession,
-    chatSessionOptions: buffer.chatSessionOptions,
-    chatLoading: buffer.chatLoading,
-    openChat: buffer.openChat,
-    sendChatMessage: actions.sendChatMessage,
-    chatBottomRef: buffer.chatBottomRef,
     // submitting
     submitting: actions.submitting,
     // action-panel

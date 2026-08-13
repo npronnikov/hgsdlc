@@ -1,11 +1,11 @@
 package ru.hgd.sdlc.adapters.rest.dashboard;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.dashboard.OverviewService;
+import ru.hgd.sdlc.application.dashboard.result.OverviewResult;
 
 @Component
 public class OverviewRestMapper {
-    public OverviewController.OverviewResponse toOverviewResponse(OverviewService.OverviewData data) {
+    public OverviewController.OverviewResponse toOverviewResponse(OverviewResult data) {
         return new OverviewController.OverviewResponse(
                 new OverviewController.MetricsResponse(
                         data.metrics().activeRuns(),

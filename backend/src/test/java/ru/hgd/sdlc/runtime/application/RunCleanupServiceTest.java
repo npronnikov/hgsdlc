@@ -9,11 +9,11 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
@@ -38,7 +38,7 @@ class RunCleanupServiceTest {
 
     private ExecutionRunRepository runRepository;
     private ExecutionGateInstanceRepository gateInstanceRepository;
-    private ExecutionGateChatMessageRepository gateChatMessageRepository;
+    private GateChatStore gateChatStore;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ExecutionArtifactVersionRepository artifactVersionRepository;
     private ExecutionAuditEventRepository auditEventRepository;
@@ -56,7 +56,7 @@ class RunCleanupServiceTest {
     void setUp() {
         runRepository = Mockito.mock(ExecutionRunRepository.class);
         gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        gateChatMessageRepository = Mockito.mock(ExecutionGateChatMessageRepository.class);
+        gateChatStore = Mockito.mock(GateChatStore.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
@@ -73,7 +73,7 @@ class RunCleanupServiceTest {
         service = new RunCleanupService(
                 runRepository,
                 gateInstanceRepository,
-                gateChatMessageRepository,
+                gateChatStore,
                 nodeExecutionRepository,
                 artifactVersionRepository,
                 auditEventRepository,
@@ -157,7 +157,7 @@ class RunCleanupServiceTest {
         Assertions.assertEquals(1, result.candidateRunCount());
         Assertions.assertEquals(1, result.benchmarkReferenceCount());
         Assertions.assertEquals(1, result.workspaceDirectoryCount());
-        Mockito.verify(gateChatMessageRepository).deleteByGateIdIn(List.of(gateId));
+        Mockito.verify(gateChatStore).deleteByGateIds(List.of(gateId));
         Mockito.verify(webhookRepository).deleteRunDataByRunIds(List.of(oldRunId));
         Mockito.verify(auditEventRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(artifactVersionRepository).deleteByRunIdIn(List.of(oldRunId));

@@ -3,7 +3,6 @@ import { Alert, Card, Col, ConfigProvider, Row, Tag, Typography } from 'antd';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
 import { StatusTag } from '@shared/index';
 import { CodeChangesWorkbench } from '@domains/runtime/code';
-import GateChat from './GateChat';
 import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { RequestReworkModal } from './GateReworkPanel';
 import GateActionRail from './GateActionRail';
@@ -100,21 +99,6 @@ export function GatePanel({
     setTakeoverExpectedRemoteHeadSha,
     takeoverPanelMode,
     setTakeoverPanelMode,
-    chatOpen,
-    setChatOpen,
-    chatHistory,
-    chatInput,
-    setChatInput,
-    chatModel,
-    setChatModel,
-    chatModelOptions,
-    chatSession,
-    chatSessionOptions,
-    changeChatSession,
-    chatLoading,
-    openChat,
-    sendChatMessage,
-    chatBottomRef,
     submitting,
     activeActionPanel,
     setActiveActionPanel,
@@ -174,7 +158,6 @@ export function GatePanel({
           showPullDiff={isTakeoverInProgress && activeTakeoverMode === 'ide'}
           submitting={submitting}
           loading={loading}
-          onAskAgent={openChat}
           onPullDiff={refresh}
           onApproveOpen={() => setActiveActionPanel('approve')}
           onReworkOpen={() => setActiveActionPanel('rework')}
@@ -307,24 +290,6 @@ export function GatePanel({
               onTakeoverStarted?.({ mode: result.mode });
             }
           }}
-          getContainer={portalContainer || document.body}
-        />
-
-        <GateChat
-          open={chatOpen}
-          onClose={() => setChatOpen(false)}
-          history={chatHistory}
-          input={chatInput}
-          onInputChange={setChatInput}
-          model={chatModel}
-          modelOptions={chatModelOptions}
-          onModelChange={setChatModel}
-          session={chatSession}
-          sessionOptions={chatSessionOptions}
-          onSessionChange={changeChatSession}
-          loading={chatLoading}
-          onSend={sendChatMessage}
-          bottomRef={chatBottomRef}
           getContainer={portalContainer || document.body}
         />
       </div>

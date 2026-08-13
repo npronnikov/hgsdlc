@@ -173,3 +173,5 @@ databaseChangeLog:
       file: db/changelog/090-audit-event-sequence.sql
   - include:
       file: db/changelog/091-audit-event-time-index.sql
+  - include:
+      file: db/changelog/092-assistant.sql

@@ -13,7 +13,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.shared.*;
 
@@ -41,14 +43,36 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AcpProcessLimitReachedException.class)
     public ResponseEntity<ApiError> handleAcpProcessLimitReached(AcpProcessLimitReachedException ex) {
+        // Message routed through the ERROR_MESSAGES whitelist (never ex.getMessage(), which may be built
+        // from the cause and carry launch command / workspace / OS text) — same #5 sanitization as handleAcpRuntime.
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiError.of(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
+                .body(ApiError.of(ex.getErrorCode(), AssistantStreamHandler.safeErrorMessage(ex), ex.getDetails()));
     }
 
     @ExceptionHandler(CapacityUnavailableException.class)
     public ResponseEntity<ApiError> handleCapacityUnavailable(CapacityUnavailableException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(ApiError.of(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
+                .body(ApiError.of(ex.getErrorCode(), AssistantStreamHandler.safeErrorMessage(ex), ex.getDetails()));
+    }
+
+    @ExceptionHandler(AcpRuntimeException.class)
+    public ResponseEntity<ApiError> handleAcpRuntime(AcpRuntimeException ex) {
+        // ACP_ASSISTANT_BUSY carries retry_after_seconds in its details (#2): surface
+        // it as the standard HTTP Retry-After header so clients back off rather than
+        // hammer a saturated assistant pool, and preserve the specific error code.
+        String code = ex.getErrorCode() != null ? ex.getErrorCode() : "acp_error";
+        Map<String, Object> details = ex.getDetails();
+        long retryAfter = retryAfterSeconds(details);
+        var bodyBuilder = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE);
+        if (retryAfter > 0) {
+            bodyBuilder.header("Retry-After", Long.toString(retryAfter));
+        }
+        // Only echo client-safe detail keys back; the store may populate capacity
+        // internals (max_sessions / max_live_processes / live_processes) which are
+        // a real-time load signal an attacker must not read. Message is routed through the
+        // same ERROR_MESSAGES whitelist as the stream path — never the raw ex.getMessage(),
+        // which is built from the cause and may carry the launch command / workspace / OS text.
+        return bodyBuilder.body(ApiError.of(code, AssistantStreamHandler.safeErrorMessage(ex), clientSafeDetails(details)));
     }
 
     @ExceptionHandler(ForbiddenException.class)
@@ -105,5 +129,47 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiError> error(HttpStatus status, String code, String message) {
         return ResponseEntity.status(status).body(ApiError.of(code, message));
+    }
+
+    private static long retryAfterSeconds(Map<String, Object> details) {
+        if (details == null || details.isEmpty()) {
+            return 0;
+        }
+        Object value = details.get("retry_after_seconds");
+        if (value instanceof Number number) {
+            return Math.max(0, number.longValue());
+        }
+        if (value != null) {
+            try {
+                return Math.max(0, Long.parseLong(value.toString()));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Detail keys that are safe to echo to the client. Anything else (capacity
+     * internals such as max_sessions / max_live_processes / live_processes) is
+     * dropped from the response body and stays server-side.
+     */
+    private static final java.util.Set<String> CLIENT_SAFE_DETAIL_KEYS = java.util.Set.of("retry_after_seconds");
+
+    private static Map<String, Object> clientSafeDetails(Map<String, Object> details) {
+        if (details == null || details.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> safe = null;
+        for (String key : CLIENT_SAFE_DETAIL_KEYS) {
+            Object value = details.get(key);
+            if (value != null) {
+                if (safe == null) {
+                    safe = new HashMap<>();
+                }
+                safe.put(key, value);
+            }
+        }
+        return safe;
     }
 }

@@ -1,0 +1,23 @@
+package ru.hgd.sdlc.application.assistant.port.out;
+
+import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+
+public interface AssistantAcpPort {
+
+    String ask(String sessionKey, String message);
+
+    String askStreaming(String sessionKey, String message, AcpTurnListener listener);
+
+    void cancel(String sessionKey);
+
+    void evict(String sessionKey);
+
+    // Atomically resolve-or-create; freshlyCreated is the single cold-session signal.
+    TurnContext acquire(String sessionKey);
+
+    // Caller MUST pair a true result with releaseUserTurn in a finally.
+    boolean tryAcquireUserTurn(String userId);
+
+    void releaseUserTurn(String userId);
+}

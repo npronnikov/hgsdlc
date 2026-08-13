@@ -1,0 +1,71 @@
+package ru.hgd.sdlc.adapters.persistence.assistant;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Transactional
+@RequiredArgsConstructor
+public class AssistantConversationRepositoryImpl implements AssistantConversationRepository {
+    private final AssistantConversationJpaRepository repository;
+    private final GateConversationLinkJpaRepository gateConversationLinkRepository;
+
+    @Override
+    public AssistantConversationEntity save(AssistantConversationEntity conversation) {
+        return repository.save(conversation);
+    }
+
+    @Override
+    public Optional<AssistantConversationEntity> findById(UUID id) {
+        return repository.findById(id);
+    }
+
+    @Override
+    public List<AssistantConversationEntity> findByOwnerUserIdOrderByUpdatedAtDesc(UUID ownerUserId) {
+        return repository.findByOwnerUserIdOrderByUpdatedAtDesc(ownerUserId);
+    }
+
+    @Override
+    public void deleteById(UUID id) {
+        repository.deleteById(id);
+    }
+
+    @Override
+    public List<AssistantConversationEntity> findFirstPageByOwnerUserId(UUID ownerUserId, int limit) {
+        return repository.findFirstPageByOwnerUserId(ownerUserId, PageRequest.ofSize(bounded(limit)));
+    }
+
+    @Override
+    public List<AssistantConversationEntity> findPageByOwnerUserIdBefore(
+            UUID ownerUserId, Instant beforeUpdatedAt, UUID beforeId, int limit) {
+        return repository.findPageByOwnerUserIdBefore(
+                ownerUserId, beforeUpdatedAt, beforeId, PageRequest.ofSize(bounded(limit)));
+    }
+
+    @Override
+    public long countByOwnerUserId(UUID ownerUserId) {
+        return repository.countByOwnerUserId(ownerUserId);
+    }
+
+    @Override
+    public long countByOwnerUserIdAndConversationKind(UUID ownerUserId, ConversationKind conversationKind) {
+        return repository.countByOwnerUserIdAndConversationKind(ownerUserId, conversationKind);
+    }
+
+    @Override
+    public void deleteGateLinksByConversationId(UUID conversationId) {
+        gateConversationLinkRepository.deleteByConversationId(conversationId);
+    }
+
+    private static int bounded(int limit) {
+        return Math.max(1, Math.min(limit, 200));
+    }
+}

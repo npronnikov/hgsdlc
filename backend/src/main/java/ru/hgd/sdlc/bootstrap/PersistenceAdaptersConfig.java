@@ -18,6 +18,11 @@ import ru.hgd.sdlc.adapters.persistence.catalog.skill.TagJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.*;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
@@ -47,6 +52,8 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
@@ -162,10 +169,18 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ExecutionGateChatMessageRepository executionGateChatMessageRepository(
-            GateChatMessageJpaRepository gateChatMessageRepository
+    public AssistantConversationRepository assistantConversationRepository(
+            AssistantConversationJpaRepository assistantConversationRepository,
+            GateConversationLinkJpaRepository gateConversationLinkRepository
     ) {
-        return new GateChatMessageRepositoryImpl(gateChatMessageRepository);
+        return new AssistantConversationRepositoryImpl(assistantConversationRepository, gateConversationLinkRepository);
+    }
+
+    @Bean
+    public AssistantChatMessageRepository assistantChatMessageRepository(
+            AssistantChatMessageJpaRepository assistantChatMessageRepository
+    ) {
+        return new AssistantChatMessageRepositoryImpl(assistantChatMessageRepository);
     }
 
     @Bean

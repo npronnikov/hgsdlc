@@ -36,10 +36,21 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
     private static final String STUB_ASK_TURN_TEXT =
             "[e2e stub acp runtime] ask turn completed without invoking a coding agent";
 
+    /**
+     * Deterministic fake ACP session id stamped onto every AI node execution in the
+     * e2e profile. The real adapter obtains it from the agent's JSON-RPC handshake;
+     * the stub skips the protocol but still needs a non-null value so downstream
+     * consumers keying off {@code NodeExecution.agentSessionId} — notably gate-ask,
+     * which resolves its upstream session via {@code findAvailableAiSessionExecutions} —
+     * work without a real coding agent. Harmless everywhere else: the stub ignores it
+     * on ask turns / model load / cancel.
+     */
+    private static final String STUB_SESSION_ID = "e2e-stub-session";
+
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
         writeTurnLogs(request.stdoutPath(), request.stderrPath(), "node turn completed\n");
-        return new AcpTurnResult(null, null, STUB_STOP_REASON, STUB_NODE_TURN_TEXT);
+        return new AcpTurnResult(STUB_SESSION_ID, null, STUB_STOP_REASON, STUB_NODE_TURN_TEXT);
     }
 
     @Override

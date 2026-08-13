@@ -33,6 +33,9 @@ public abstract class CodingAgentPort {
     private final CatalogContentResolver catalogContentResolver;
     private final WorkspacePort workspacePort;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private RunSkillMaterializerPort runSkillMaterializer;
+
     public abstract String codingAgent();
 
     /**
@@ -75,6 +78,9 @@ public abstract class CodingAgentPort {
         createDirectoriesOrThrow(root);
         createDirectoriesOrThrow(skillsRoot);
         deleteDirectoryContents(skillsRoot);
+        if (runSkillMaterializer != null) {
+            runSkillMaterializer.materializeRunSkills(skillsRoot);
+        }
 
         List<SkillVersion> skills = resolveNodeSkills(flowModel, node);
         List<SubagentVersion> subagents = resolveNodeSubagents(flowModel, node);

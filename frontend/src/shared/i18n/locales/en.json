@@ -10,6 +10,33 @@
     "loading": "Loading...",
     "save": "Save"
   },
+  "assistant": {
+    "title": "AI Assistant",
+    "launch": "AI Assistant",
+    "placeholder": "Ask anything…",
+    "send": "Send",
+    "empty": "Ask a question to start the conversation",
+    "clear": "Clear chat",
+    "new_chat": "New chat",
+    "no_conversations": "No conversations",
+    "select_conversation": "Select conversation",
+    "untitled_chat": "Untitled",
+    "delete_conversation": "Delete conversation",
+    "session_placeholder": "Session",
+    "default_model": "Default model",
+    "no_sessions": "No upstream AI sessions",
+    "no_models_acp": "ACP runtime did not report models",
+    "no_models_chat": "No model (chat mode)",
+    "new_messages": "↓ {{count}} new",
+    "typing": "Assistant is typing…",
+    "jump_to_new": "Jump to newest",
+    "load_more": "Load more",
+    "rename": "Rename",
+    "rename_title": "Rename conversation",
+    "rename_placeholder": "Conversation title",
+    "rename_error": "Failed to rename conversation",
+    "read_only": "Read-only — gate chat"
+  },
   "brand": {
     "name": "SDLC",
     "tagline": "Control Tower",
@@ -104,5 +131,13 @@
   "shell": {
     "expandSidebar": "Expand sidebar",
     "collapseSidebar": "Collapse sidebar"
+  },
+  "settings": {
+    "assistantMaxSessionsLabel": "Assistant max sessions",
+    "assistantMaxSessionsHint": "Maximum simultaneous assistant ACP sessions",
+    "assistantCharsPerTokenLabel": "Assistant chars per token",
+    "assistantCharsPerTokenHint": "Characters-per-token ratio for assistant context accounting",
+    "assistantStalenessMarginLabel": "Assistant staleness margin",
+    "assistantStalenessMarginHint": "Token budget treated as stale margin for assistant context"
   }
 }

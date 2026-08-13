@@ -29,12 +29,14 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     private final ObjectMapper objectMapper;
     private final Path workspaceRoot;
+    private final Process process;
     private final AcpJsonRpcClient client;
     private final AtomicReference<TurnScope> activeTurn = new AtomicReference<>();
 
     public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.process = process;
         this.client = new AcpJsonRpcClient(
                 process,
                 objectMapper,
@@ -111,8 +113,40 @@ public class AcpClientSideConnection implements AutoCloseable {
         client.notify("session/cancel", Map.of("sessionId", sessionId));
     }
 
+    /**
+     * Abort the active turn (if any) by completing its pending
+     * {@code session/prompt} future exceptionally. The {@code prompt()} method,
+     * blocked on {@code .join()}, then throws and its catch fires a single
+     * {@code session/cancel} notify while its finally clears {@code activeTurn}.
+     * <p>
+     * Does NOT send {@code session/cancel} itself — {@code prompt()}'s catch
+     * already does that once; sending it here would double-notify. No-op when no
+     * turn is active.
+     *
+     * @param reason human-readable reason surfaced as the ACP error message
+     */
+    public void abortActiveTurn(String reason) {
+        if (activeTurn.get() == null) {
+            return;
+        }
+        client.abortPending(new AcpRuntimeException("ACP_CLIENT_GONE", reason));
+    }
+
     public boolean isAlive() {
         return client.isAlive();
+    }
+
+    public Process process() {
+        return process;
+    }
+
+    /**
+     * True while a {@code session/prompt} turn is in flight on this connection.
+     * Used by the session store's eviction to skip sessions mid-generation
+     * (killing an in-flight stream drops a half-finished reply on the floor).
+     */
+    public boolean hasActiveTurn() {
+        return activeTurn.get() != null;
     }
 
     private <T> T await(CompletableFuture<T> future) {
