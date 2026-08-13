@@ -49,8 +49,6 @@ dependencies {
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.1")
     implementation("com.networknt:json-schema-validator:1.0.87")
 
-    implementation("com.github.ben-manes.caffeine:caffeine")
-
     // Spring Shell for CLI
     implementation("org.springframework.shell:spring-shell-starter:3.2.0")
 
