@@ -12,7 +12,7 @@
         "terminal_status" : "completed"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 27
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -25,7 +25,7 @@
         "publish_commit_sha" : "<hex>"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 26
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -38,7 +38,7 @@
         "publish_mode" : "local"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 25
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -52,7 +52,7 @@
         "work_branch" : "run/<uuid>"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 24
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -66,7 +66,7 @@
         "node_kind" : "terminal"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 23
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -81,7 +81,7 @@
         "node_kind" : "terminal"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 22
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -95,7 +95,7 @@
         "transition" : "on_approve"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 21
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -109,7 +109,7 @@
         "node_kind" : "human_approval"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 20
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "test",
       "actor_type" : "human",
@@ -123,7 +123,7 @@
         "reviewed_artifact_version_ids" : [ ]
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 19
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -141,7 +141,7 @@
         } ]
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 18
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -155,7 +155,7 @@
         "gate_kind" : "human_approval"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 17
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -170,7 +170,7 @@
         "node_kind" : "human_approval"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 16
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -184,7 +184,7 @@
         "transition" : "on_success"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 15
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -198,7 +198,7 @@
         "node_kind" : "command"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 14
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -215,7 +215,7 @@
         "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 13
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -233,7 +233,7 @@
         "version_no" : 1
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 12
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -251,7 +251,7 @@
         "version_no" : 1
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 11
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -265,7 +265,7 @@
         "node_id" : "implement-change"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 10
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -283,7 +283,7 @@
         } ]
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 9
+      "sequence_no" : "<seq>"
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -298,10 +298,10 @@
         "node_kind" : "command"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 8
+      "sequence_no" : "<seq>"
     } ],
     "has_more" : true,
-    "next_cursor" : 8
+    "next_cursor" : "<seq>"
   },
   "meta" : {
     "timestamp" : "<instant>"

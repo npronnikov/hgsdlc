@@ -135,6 +135,8 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
+    List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId, Pageable pageable);
+
     @Query("""
             select r
             from RunEntity r
@@ -150,6 +152,24 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(
             @Param("projectId") UUID projectId,
             @Param("teamId") UUID teamId
+    );
+
+    @Query("""
+            select r
+            from RunEntity r
+            where r.projectId = :projectId
+              and exists (
+                  select 1
+                  from Project p
+                  where p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            order by r.createdAt desc
+            """)
+    List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(
+            @Param("projectId") UUID projectId,
+            @Param("teamId") UUID teamId,
+            Pageable pageable
     );
 
     @Query("""

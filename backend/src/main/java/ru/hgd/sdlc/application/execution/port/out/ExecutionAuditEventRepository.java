@@ -25,8 +25,6 @@ public interface ExecutionAuditEventRepository {
 
     Optional<AuditEventEntity> findByIdAndRunId(UUID id, UUID runId);
 
-    Optional<AuditEventEntity> findFirstByRunIdOrderBySequenceNoDesc(UUID runId);
-
     Optional<AuditEventEntity> findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(UUID runId, String eventType);
 
     boolean existsByRunIdAndEventType(UUID runId, String eventType);

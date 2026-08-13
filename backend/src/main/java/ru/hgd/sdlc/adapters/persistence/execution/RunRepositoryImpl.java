@@ -126,8 +126,18 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
+    public List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId, Pageable pageable) {
+        return repository.findByProjectIdOrderByCreatedAtDesc(projectId, pageable);
+    }
+
+    @Override
     public List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId) {
         return repository.findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(projectId, teamId);
+    }
+
+    @Override
+    public List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId, Pageable pageable) {
+        return repository.findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(projectId, teamId, pageable);
     }
 
     @Override

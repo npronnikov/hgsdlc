@@ -19,7 +19,10 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -95,11 +98,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public List<RunEntity> findRuns(int limit) {
-        List<RunEntity> runs = runRepository.findAllByOrderByCreatedAtDesc();
-        if (limit <= 0 || runs.size() <= limit) {
-            return runs;
-        }
-        return runs.subList(0, limit);
+        return runRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, Math.max(limit, 1)));
     }
 
     @Transactional(readOnly = true)
@@ -109,11 +108,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public List<RunEntity> findRunsByProject(UUID projectId, int limit) {
-        List<RunEntity> runs = runRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
-        if (limit <= 0 || runs.size() <= limit) {
-            return runs;
-        }
-        return runs.subList(0, limit);
+        return runRepository.findByProjectIdOrderByCreatedAtDesc(projectId, PageRequest.of(0, Math.max(limit, 1)));
     }
 
     @Override
@@ -130,6 +125,20 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
                 runId,
                 OPEN_GATE_STATUSES
         );
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, GateInstanceEntity> findCurrentGates(Collection<UUID> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, GateInstanceEntity> currentByRunId = new HashMap<>();
+        for (GateInstanceEntity gate : gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds)) {
+            if (OPEN_GATE_STATUSES.contains(gate.getStatus())) {
+                currentByRunId.putIfAbsent(gate.getRunId(), gate);
+            }
+        }
+        return currentByRunId;
     }
 
     @Transactional(readOnly = true)

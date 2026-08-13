@@ -28,16 +28,36 @@ describe('NodeDetailPanel user request copy', () => {
     document.body.innerHTML = '';
   });
 
-  it('does not use deprecated copy fallback when Clipboard API is unavailable', async () => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: undefined,
-    });
+  it('falls back to execCommand when Clipboard API is unavailable', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     const execCommand = vi.fn().mockReturnValue(true);
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      value: execCommand,
-    });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+
+    render(
+      <NodeDetailPanel
+        nodeModel={null}
+        runId="run-1"
+        run={{
+          status: 'running',
+          feature_request: 'Ship the fallback copy path',
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy full user request' }));
+
+    await waitFor(
+      () => expect(mocks.messageSuccess).toHaveBeenCalledWith('User request copied'),
+      { timeout: 500 },
+    );
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(mocks.messageErrorFrom).not.toHaveBeenCalled();
+  });
+
+  it('errors when neither Clipboard API nor execCommand can copy', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    const execCommand = vi.fn().mockReturnValue(false);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
 
     render(
       <NodeDetailPanel
@@ -59,7 +79,6 @@ describe('NodeDetailPanel user request copy', () => {
       ),
       { timeout: 500 },
     );
-    expect(execCommand).not.toHaveBeenCalled();
     expect(mocks.messageSuccess).not.toHaveBeenCalled();
   });
 });

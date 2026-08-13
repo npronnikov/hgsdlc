@@ -48,10 +48,6 @@ public class AuditEventRepositoryImpl implements ExecutionAuditEventRepository {
         return repository.findByIdAndRunId(id, runId);
     }
     @Override
-    public Optional<AuditEventEntity> findFirstByRunIdOrderBySequenceNoDesc(UUID runId) {
-        return repository.findFirstByRunIdOrderBySequenceNoDesc(runId);
-    }
-    @Override
     public Optional<AuditEventEntity> findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(UUID runId, String eventType) {
         return repository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, eventType);
     }

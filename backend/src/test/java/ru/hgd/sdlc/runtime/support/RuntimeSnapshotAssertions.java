@@ -77,6 +77,10 @@ public final class RuntimeSnapshotAssertions {
             // стабильным контрактом snapshot'а — маскируем, как uuid/checksum/path.
             return objectMapper.getNodeFactory().textNode("<size>");
         }
+        if ("sequence_no".equals(fieldName)
+                || (fieldName != null && fieldName.toLowerCase().contains("cursor"))) {
+            return objectMapper.getNodeFactory().textNode("<seq>");
+        }
         if (source.isObject()) {
             ObjectNode objectNode = objectMapper.createObjectNode();
             TreeSet<String> fieldNames = new TreeSet<>();

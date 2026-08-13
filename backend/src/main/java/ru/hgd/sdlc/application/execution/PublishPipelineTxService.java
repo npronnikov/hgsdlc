@@ -279,15 +279,11 @@ public class PublishPipelineTxService {
             String actorId,
             Object payload
     ) {
-        long nextSequence = auditEventRepository.findFirstByRunIdOrderBySequenceNoDesc(runId)
-                .map((event) -> event.getSequenceNo() + 1)
-                .orElse(1L);
         AuditEventEntity event = AuditEventEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)
                 .nodeExecutionId(nodeExecutionId)
                 .gateId(gateId)
-                .sequenceNo(nextSequence)
                 .eventType(eventType)
                 .eventTime(Instant.now())
                 .actorType(actorType)

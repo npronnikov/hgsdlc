@@ -74,8 +74,6 @@ class PublishPipelineTxServiceTest {
         }
         Mockito.when(nodeExecutionRepository.save(ArgumentMatchers.any(NodeExecutionEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
-        Mockito.when(auditEventRepository.findFirstByRunIdOrderBySequenceNoDesc(run.getId()))
-                .thenReturn(Optional.empty());
         Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
