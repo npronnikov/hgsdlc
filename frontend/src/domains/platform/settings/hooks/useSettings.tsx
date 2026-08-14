@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Modal, Typography, type FormInstance } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message, isFormValidationError } from '@shared/index';
 import {
   createScmProvider,
@@ -75,6 +76,7 @@ export interface UseSettingsResult {
 }
 
 export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
+  const { t } = useTranslation();
   const [formInstance, setFormInstance] = useState<FormInstance<SettingsFormValues> | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -115,7 +117,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       );
       formInstance?.setFieldsValue(values);
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load settings');
+      message.errorFrom(err as Error, t('settingsPage.failedLoadSettings'));
       const fallback = defaultSettingsFormValues('qwen');
       setInitialValues(fallback);
       setScmProviderOptions([]);
@@ -127,7 +129,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     } finally {
       setLoading(false);
     }
-  }, [formInstance]);
+  }, [formInstance, t]);
 
   useEffect(() => {
     void load();
@@ -179,14 +181,14 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         formInstance?.setFieldValue('agent_settings_json_enabled', false);
         setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
         setCommandAgent(String(codingAgentValue).trim().toLowerCase());
-        message.errorFrom(err as Error, 'Failed to load agent commands');
+        message.errorFrom(err as Error, t('settingsPage.failedLoadAgentCommands'));
       }
     };
     void loadAgentCommand();
     return () => {
       active = false;
     };
-  }, [codingAgentValue, commandAgent, formInstance, initialValues]);
+  }, [codingAgentValue, commandAgent, formInstance, initialValues, t]);
 
   const handleCodingAgentChange = useCallback((value: string) => {
     setCodingAgentValue(value);
@@ -203,14 +205,14 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         coding_agent: agent,
         agent_launch_command: values.agent_launch_command || defaultAgentLaunchCommand(agent),
       });
-      message.success('Settings saved');
+      message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
-      message.errorFrom(err as Error, 'Failed to save settings');
+      message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings]);
+  }, [formInstance, isReadOnlySettings, t]);
 
   const handleSaveCatalog = useCallback(async () => {
     if (isReadOnlySettings || !formInstance) return;
@@ -225,14 +227,14 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         local_git_username: values.local_git_username,
         local_git_email: values.local_git_email,
       });
-      message.success('Settings saved');
+      message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
-      message.errorFrom(err as Error, 'Failed to save settings');
+      message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings]);
+  }, [formInstance, isReadOnlySettings, t]);
 
   const runRepair = useCallback(
     async (mode: string) => {
@@ -241,23 +243,31 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         setSaving(true);
         const result = await repairCatalog(mode);
         const summary = [
-          `Status: ${result?.status || 'unknown'}`,
-          `Mode: ${result?.mode || 'unknown'}`,
-          `Scanned: skills=${result?.scanned_skills ?? 0}, subagents=${result?.scanned_subagents ?? 0}, flows=${result?.scanned_flows ?? 0}`,
-          `Merge: inserted=${result?.inserted ?? 0}, updated=${result?.updated ?? 0}, skipped=${result?.skipped ?? 0}`,
+          `${t('settingsPage.repairStatusLabel')}: ${result?.status || t('common.unknown')}`,
+          `${t('settingsPage.repairModeLabel')}: ${result?.mode || t('common.unknown')}`,
+          t('settingsPage.repairScannedSummary', {
+            skills: result?.scanned_skills ?? 0,
+            subagents: result?.scanned_subagents ?? 0,
+            flows: result?.scanned_flows ?? 0,
+          }),
+          t('settingsPage.repairMergeSummary', {
+            inserted: result?.inserted ?? 0,
+            updated: result?.updated ?? 0,
+            skipped: result?.skipped ?? 0,
+          }),
         ];
         const status = String(result?.status || '').toLowerCase();
         const errors = Array.isArray(result?.errors) ? result.errors : [];
         setRepairModalOpen(false);
         if (status === 'failed') {
-          message.error(result?.message || 'Catalog repair failed');
+          message.error(result?.message || t('settingsPage.catalogRepairFailed'));
         } else if (errors.length > 0 || status === 'completed_with_errors') {
           const errorPreview = errors
             .slice(0, 20)
             .map((e) => `- ${e.path}: ${e.message}`)
             .join('\n');
           Modal.warning({
-            title: 'Catalog repair completed with errors',
+            title: t('settingsPage.catalogRepairCompletedWithErrors'),
             width: 880,
             content: (
               <div>
@@ -266,23 +276,23 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
                   {errorPreview}
                 </pre>
                 {errors.length > 20 && (
-                  <Text type="secondary">Showing first 20 of {errors.length} errors.</Text>
+                  <Text type="secondary">{t('settingsPage.repairShowingErrors', { count: errors.length })}</Text>
                 )}
               </div>
             ),
           });
         } else if (status === 'running') {
-          message.warning(result?.message || 'Catalog repair is already running');
+          message.warning(result?.message || t('settingsPage.catalogRepairAlreadyRunning'));
         } else {
-          message.success(result?.message || 'Catalog repair completed');
+          message.success(result?.message || t('settingsPage.catalogRepairCompleted'));
         }
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to repair catalog');
+        message.errorFrom(err as Error, t('settingsPage.failedRepairCatalog'));
       } finally {
         setSaving(false);
       }
     },
-    [isReadOnlySettings],
+    [isReadOnlySettings, t],
   );
 
   const openProviderModal = useCallback((provider: ScmProviderConfig | null) => {
@@ -316,13 +326,13 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         }
         setProviderModalOpen(false);
         setEditingProvider(null);
-        message.success('SCM provider saved');
+        message.success(t('settingsPage.scmProviderSaved'));
       } catch (err) {
         if (isFormValidationError(err)) return;
-        message.errorFrom(err as Error, 'Failed to save SCM provider');
+        message.errorFrom(err as Error, t('settingsPage.failedSaveScmProvider'));
       }
     },
-    [editingProvider, formInstance, isReadOnlySettings],
+    [editingProvider, formInstance, isReadOnlySettings, t],
   );
 
   const openDeleteProviderModal = useCallback(
@@ -342,12 +352,12 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
           catalog: formInstance?.getFieldValue('catalog_scm_provider_id') === provider.id,
         });
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to load SCM provider usage');
+        message.errorFrom(err as Error, t('settingsPage.failedLoadScmProviderUsage'));
       } finally {
         setDeleteProviderLoading(false);
       }
     },
-    [formInstance, isReadOnlySettings],
+    [formInstance, isReadOnlySettings, t],
   );
 
   const cancelDeleteProvider = useCallback(() => {
@@ -367,14 +377,14 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       if (formInstance.getFieldValue('catalog_scm_provider_id') === deleteProviderTarget.id) {
         formInstance.setFieldValue('catalog_scm_provider_id', '');
       }
-      message.success('SCM provider deleted');
+      message.success(t('settingsPage.scmProviderDeleted'));
       cancelDeleteProvider();
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to delete SCM provider');
+      message.errorFrom(err as Error, t('settingsPage.failedDeleteScmProvider'));
     } finally {
       setDeleteProviderLoading(false);
     }
-  }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings]);
+  }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings, t]);
 
   const loadAgentCommandDefaults = useCallback(() => {
     formInstance?.setFieldValue(

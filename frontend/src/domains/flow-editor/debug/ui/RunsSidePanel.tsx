@@ -7,6 +7,7 @@
 
 import { Button, Card, List, Space, Typography, Badge } from 'antd';
 import { EyeInvisibleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import { ACTIVE_RUN_STATUSES, runStatusColor } from '../lib/flowDebuggerFormat';
 import { RunListElapsed } from './RunListElapsed';
@@ -39,10 +40,11 @@ export function RunsSidePanel({
   onRefresh,
   onHide,
 }: RunsSidePanelProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Card className="flow-debugger-side-card flow-debugger-side-card--runs">
       <div className="flow-debugger-panel-head">
-        <Text strong style={{ fontSize: 12 }}>Runs</Text>
+        <Text strong style={{ fontSize: 12 }}>{t('flowDebug.panelRuns')}</Text>
         <Space size={4}>
           <Button size="small" type="text" icon={<ReloadOutlined />} onClick={onRefresh} />
           <Button
@@ -51,8 +53,8 @@ export function RunsSidePanel({
             size="small"
             icon={<EyeInvisibleOutlined />}
             onClick={onHide}
-            title="Hide"
-            aria-label="Hide runs panel"
+            title={t('flowDebug.hide')}
+            aria-label={t('flowDebug.ariaHideRunsPanel')}
           />
         </Space>
       </div>
@@ -60,7 +62,7 @@ export function RunsSidePanel({
         <List
           size="small"
           dataSource={runs}
-          locale={{ emptyText: 'No runs yet' }}
+          locale={{ emptyText: t('flowDebug.emptyNoRuns') }}
           renderItem={(r) => {
             const isRunActive = (ACTIVE_RUN_STATUSES as readonly string[]).includes(String(r.status || ''));
             const borderColor = ['waiting_gate', 'human_takeover', 'waiting_publish'].includes(String(r.status || ''))

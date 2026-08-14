@@ -8,6 +8,7 @@
 
 import type { CSSProperties } from 'react';
 import { Modal, Select, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { useProductPipeline } from '../hooks';
 import { IdeaStage } from './IdeaStage';
 import { FlowGenerationStage } from './FlowGenerationStage';
@@ -15,6 +16,7 @@ import { RequirementsStage } from './RequirementsStage';
 import { RunStage, type CurrentGate as CurrentGateProps } from './RunStage';
 
 export function ProductPipelinePage(): JSX.Element {
+  const { t } = useTranslation();
   const pipeline = useProductPipeline();
   const {
     isRunLayoutActive,
@@ -83,10 +85,10 @@ export function ProductPipelinePage(): JSX.Element {
   return (
     <div className={`vp-pipeline-shell ${isRunLayoutActive ? 'is-running' : ''}`} ref={shellRef}>
       <Modal
-        title="Start product pipeline run?"
+        title={t('pipeline.startRunTitle')}
         open={launchConfirmOpen}
-        okText="Start run"
-        cancelText="Cancel"
+        okText={t('pipeline.startRun')}
+        cancelText={t('common.cancel')}
         onOk={confirmLaunch}
         onCancel={() => setLaunchConfirmOpen(false)}
         confirmLoading={launching}
@@ -94,17 +96,17 @@ export function ProductPipelinePage(): JSX.Element {
       >
         <div className="vp-launch-confirm">
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">Project</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmProject')}</Typography.Text>
             <Typography.Text>{selectedProjectRecord?.name || selectedProject || '—'}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">Flow</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmFlow')}</Typography.Text>
             <Typography.Text>
               {selectedFlowRecord?.title || selectedFlowRecord?.canonical_name || selectedFlow || '—'}
             </Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">Repository</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmRepository')}</Typography.Text>
             {launchRepositories.length > 1 ? (
               <Select
                 value={launchRepository?.alias}
@@ -117,20 +119,20 @@ export function ProductPipelinePage(): JSX.Element {
             )}
           </div>
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">Target branch</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmTargetBranch')}</Typography.Text>
             <Typography.Text>{launchRepository?.default_branch || 'main'}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">Publish</Typography.Text>
-            <Typography.Text>Branch</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmPublish')}</Typography.Text>
+            <Typography.Text>{t('pipeline.publishModeBranch')}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">Gates</Typography.Text>
-            <Typography.Text>Product owner gates only</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmGates')}</Typography.Text>
+            <Typography.Text>{t('pipeline.gatesProductOwnerOnly')}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
-            <Typography.Text type="secondary">AI session</Typography.Text>
-            <Typography.Text>Isolated attempt sessions</Typography.Text>
+            <Typography.Text type="secondary">{t('pipeline.confirmAiSession')}</Typography.Text>
+            <Typography.Text>{t('pipeline.aiSessionIsolated')}</Typography.Text>
           </div>
         </div>
       </Modal>

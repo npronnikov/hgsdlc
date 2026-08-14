@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { matchesAnyEditablePath, matchesEditablePath } from '@domains/runtime/code';
 import {
@@ -128,6 +129,7 @@ export function useGateBuffer({
   reworkDiscardAvailable,
   isIsolatedAttemptSessionMode,
 }: UseGateBufferArgs): UseGateBufferResult {
+  const { t } = useTranslation();
   const [gateBuffer, setGateBuffer] = useState<EditBufferEntry>({});
   const [approveComment, setApproveComment] = useState('');
   const [reworkComment, setReworkComment] = useState('');
@@ -196,9 +198,9 @@ export function useGateBuffer({
   useEffect(() => {
     if (discardBlockedByRequests && !keepChanges) {
       setKeepChanges(true);
-      message.info('Discard to checkpoint was disabled because Rework requests are present.');
+      message.info(t('gate.discardDisabledByRequests'));
     }
-  }, [discardBlockedByRequests, keepChanges]);
+  }, [discardBlockedByRequests, keepChanges, t]);
 
   useEffect(() => {
     if (forceKeepChanges && !keepChanges) {
@@ -208,11 +210,11 @@ export function useGateBuffer({
 
   const handleKeepChangesToggle = (checked: boolean) => {
     if (!checked && forceKeepChanges) {
-      message.warning(reworkDiscardBlockedReason);
+      message.warning(t(reworkDiscardBlockedReason));
       return;
     }
     if (!checked && !effectiveDiscardAvailable) {
-      message.warning(reworkDiscardBlockedReason);
+      message.warning(t(reworkDiscardBlockedReason));
       return;
     }
     setKeepChanges(checked);
@@ -250,7 +252,7 @@ export function useGateBuffer({
   const openAddRequestFromContext = useCallback(
     (ctx: GateContextMenuContext) => {
       if (!selectedPath) {
-        message.warning('Select a file first');
+        message.warning(t('gate.selectFileFirst'));
         return;
       }
       const hasSelection = !!(ctx?.selectedText && ctx?.range);
@@ -267,14 +269,14 @@ export function useGateBuffer({
       );
       setAddRequestModalOpen(true);
     },
-    [selectedPath],
+    [selectedPath, t],
   );
 
   const addReworkRequest = useCallback(() => {
     setRequestDraft((draft) => {
       const instruction = (draft.instruction || '').trim();
       if (!instruction) {
-        message.warning('Instruction is required');
+        message.warning(t('gate.instructionRequired'));
         return draft;
       }
       const request: ReworkRequest = {
@@ -288,10 +290,10 @@ export function useGateBuffer({
       };
       setReworkRequests((prev) => [...prev, request]);
       setAddRequestModalOpen(false);
-      message.success('Rework request added');
+      message.success(t('gate.reworkRequestAdded'));
       return { ...EMPTY_REQUEST_DRAFT };
     });
-  }, [selectedPath]);
+  }, [selectedPath, t]);
 
   const removeReworkRequest = useCallback((id: string) => {
     setReworkRequests((prev) => prev.filter((item) => item.id !== id));

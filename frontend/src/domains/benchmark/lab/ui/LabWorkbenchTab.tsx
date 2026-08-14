@@ -16,6 +16,7 @@ import { createPortal } from 'react-dom';
 import { Badge, Button, Card, Input, Modal, Space, Tabs, Typography } from 'antd';
 import type { TabsProps } from 'antd';
 import { CompressOutlined, ExpandOutlined, EyeInvisibleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import type {
   LabBenchRun,
   LabContextMenuState,
@@ -91,6 +92,7 @@ interface LabWorkbenchTabProps {
 }
 
 export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     selectedRun,
     isWorkbenchFullscreen,
@@ -145,7 +147,7 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
   const tabItems: TabsProps['items'] = [
     {
       key: 'graph',
-      label: 'Graph',
+      label: t('benchmark.tabGraph'),
       children: (
         <GraphTabContent
           selectedRun={selectedRun}
@@ -163,7 +165,7 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
       label: (
         <Space size={4}>
           <Badge status="processing" />
-          <span>{`Results${fileComparison.length > 0 ? ` (${diffFiles.length} changed)` : ''}`}</span>
+          <span>{fileComparison.length > 0 ? t('benchmark.tabResultsWithChanges', { count: diffFiles.length }) : t('benchmark.tabResults')}</span>
         </Space>
       ),
       children: (
@@ -183,7 +185,7 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
     }] : []),
     {
       key: 'edit-a',
-      label: 'Edit Run A skill',
+      label: t('benchmark.tabEditRunASkill'),
       children: (
         <EditTabContent
           skillContent={skillContentA}
@@ -198,7 +200,7 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
     },
     {
       key: 'edit-b',
-      label: 'Edit Run B skill',
+      label: t('benchmark.tabEditRunBSkill'),
       children: (
         <EditTabContent
           skillContent={skillContentB}
@@ -220,7 +222,7 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
         size="small"
         title={(
           <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-            <Text strong style={{ fontSize: 12 }}>Workbench</Text>
+            <Text strong style={{ fontSize: 12 }}>{t('benchmark.panelWorkbench')}</Text>
             <Space size={4}>
               <Button
                 className="flow-debugger-hide-btn"
@@ -228,8 +230,8 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
                 size="small"
                 icon={isWorkbenchFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                 onClick={onToggleFullscreen}
-                title={isWorkbenchFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                aria-label={isWorkbenchFullscreen ? 'Exit fullscreen for workbench panel' : 'Fullscreen workbench panel'}
+                title={isWorkbenchFullscreen ? t('benchmark.exitFullscreen') : t('benchmark.fullscreen')}
+                aria-label={isWorkbenchFullscreen ? t('benchmark.exitFullscreenWorkbenchAria') : t('benchmark.fullscreenWorkbenchAria')}
               />
               <Button
                 className="flow-debugger-hide-btn"
@@ -237,8 +239,8 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
                 size="small"
                 icon={<EyeInvisibleOutlined />}
                 onClick={onHide}
-                aria-label="Hide workbench panel"
-                title="Hide workbench panel"
+                aria-label={t('benchmark.hideWorkbenchPanel')}
+                title={t('benchmark.hideWorkbenchPanel')}
               />
             </Space>
           </div>
@@ -259,7 +261,7 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
               disabled={!canOpenReviewPanel}
               className="bench-lab-workbench-action-btn"
             >
-              {String(selectedRun?.status || '').toUpperCase() === 'COMPLETED' ? 'Review Report' : 'Review Panel'}
+              {String(selectedRun?.status || '').toUpperCase() === 'COMPLETED' ? t('benchmark.reviewReport') : t('benchmark.reviewPanel')}
             </Button>
           )}
           tabBarStyle={{ marginBottom: 0, paddingLeft: 12, paddingRight: 12 }}
@@ -286,19 +288,19 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
               }
             }}
           >
-            {contextMenuCommentExists ? 'Edit line comment' : 'Add line comment'}
+            {contextMenuCommentExists ? t('benchmark.editLineComment') : t('benchmark.addLineComment')}
           </Button>
         </div>,
         portalContainer,
       )}
 
       <Modal
-        title="Line comment"
+        title={t('benchmark.lineCommentTitle')}
         open={!!lineCommentDraft}
         getContainer={portalContainer || document.body}
         onCancel={() => onLineCommentDraftChange(null)}
         onOk={onSaveLineCommentDraft}
-        okText="Save"
+        okText={t('common.save')}
         okButtonProps={{ disabled: !canEditReview }}
       >
         <Space direction="vertical" size={10} style={{ width: '100%' }}>
@@ -310,9 +312,9 @@ export function LabWorkbenchTab(props: LabWorkbenchTabProps): JSX.Element {
             value={lineCommentDraft?.text || ''}
             onChange={(event) => onLineCommentDraftChange((prev) => (prev ? { ...prev, text: event.target.value } : prev))}
             disabled={!canEditReview}
-            placeholder="Describe issue or note"
+            placeholder={t('benchmark.placeholderDescribeIssue')}
           />
-          <Text type="secondary">Leave empty and save to remove comment.</Text>
+          <Text type="secondary">{t('benchmark.leaveEmptyToRemove')}</Text>
         </Space>
       </Modal>
     </div>

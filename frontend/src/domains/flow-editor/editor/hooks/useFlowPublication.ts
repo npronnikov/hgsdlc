@@ -11,6 +11,7 @@
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 import {
   message,
@@ -87,40 +88,41 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   } = deps;
 
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [publishDialogOpen, setPublishDialogOpen] = useState<boolean>(false);
   const [publishVariant, setPublishVariant] = useState<'minor' | 'major'>('minor');
 
   const saveFlow = useCallback(async (opts: SaveFlowArgs): Promise<boolean> => {
     const { publish, release = false, replacementConfirmed = false, flowYamlOverride } = opts;
     if (!canManageCatalog) {
-      message.error('Only ADMIN and FLOW_CONFIGURATOR can edit flows');
+      message.error(t('flowEditor.toastOnlyAdminCanEdit'));
       return false;
     }
     const publication = (flowMeta.publicationStatus || '').toLowerCase();
     const isLockedAfterPublicationRequest = currentStatus === 'draft'
       && LOCKED_PUBLICATION_STATUSES.has(publication);
     if (!isCreateMode && isLockedAfterPublicationRequest) {
-      message.error('Editing is locked after publication request');
+      message.error(t('flowEditor.toastEditingLocked'));
       return false;
     }
     if (!flowMeta.flowId) {
-      message.error('Flow ID is required');
+      message.error(t('flowEditor.toastFlowIdRequired'));
       return false;
     }
     if (!flowMeta.title.trim()) {
-      message.error('Name is required');
+      message.error(t('flowEditor.toastNameRequired'));
       return false;
     }
     if (!flowMeta.startNodeId.trim()) {
-      message.error('Start node is required');
+      message.error(t('flowEditor.toastStartNodeRequired'));
       return false;
     }
     if (!flowMeta.failureNodeId.trim()) {
-      message.error('Failure node is required');
+      message.error(t('flowEditor.toastFailureNodeRequired'));
       return false;
     }
     if (!flowMeta.codingAgent.trim()) {
-      message.error('coding_agent is required');
+      message.error(t('flowEditor.toastCodingAgentRequired'));
       return false;
     }
     const normalizedFlowId = flowMeta.flowId.trim();
@@ -130,10 +132,10 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
         if (hasPublishedOrganizationConflict(versions)) {
           const confirmed = await new Promise<boolean>((resolve) => {
             Modal.confirm({
-              title: 'Replace organization flow?',
+              title: t('flowEditor.modalReplaceOrgTitle'),
               content: buildOrganizationReplacementConfirmText('flow', normalizedFlowId),
-              okText: 'Publish anyway',
-              cancelText: 'Cancel',
+              okText: t('flowEditor.modalPublishAnyway'),
+              cancelText: t('common.cancel'),
               onOk: () => resolve(true),
               onCancel: () => resolve(false),
             });
@@ -191,8 +193,8 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       setResourceVersion(response.resource_version ?? effectiveVersion);
       setRawFlowYaml(flowYaml);
       message.success(publish
-        ? (response.scope === 'team' ? 'Published' : 'Publication requested')
-        : 'Draft saved');
+        ? (response.scope === 'team' ? t('flowEditor.toastPublished') : t('flowEditor.toastPublicationRequested'))
+        : t('flowEditor.toastDraftSaved'));
       const savedFlowId = response.flow_id || normalizedFlowId;
       if (savedFlowId) {
         void loadFlowVersions(savedFlowId);
@@ -203,14 +205,14 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       }
       return true;
     } catch (err) {
-      message.error(toRussianError((err as { message?: string })?.message, (err as { message?: string })?.message || 'Failed to save Flow'));
+      message.error(toRussianError((err as { message?: string })?.message, (err as { message?: string })?.message || t('flowEditor.toastFailedSaveFlow')));
       return false;
     }
   }, [
     canManageCatalog, flowMeta, isCreateMode, flowId, resourceVersion,
     baseVersion, flowVersion, buildFlowYaml, setFlowMeta, setFlowVersion,
     setCurrentStatus, currentStatus, setBaseVersion, setResourceVersion,
-    setRawFlowYaml, loadFlowVersions, navigate,
+    setRawFlowYaml, loadFlowVersions, navigate, t,
   ]);
 
   const openPublishDialog = useCallback((): void => {
@@ -233,23 +235,23 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       return;
     }
     Modal.confirm({
-      title: 'Delete draft flow?',
-      content: `Flow ${flowMeta.flowId}@${flowVersion} will be removed.`,
-      okText: 'Delete',
+      title: t('flowEditor.modalDeleteDraftTitle'),
+      content: t('flowEditor.modalDeleteDraftContent', { flowId: flowMeta.flowId, version: flowVersion }),
+      okText: t('common.delete'),
       okButtonProps: { danger: true },
-      cancelText: 'Cancel',
+      cancelText: t('common.cancel'),
       onOk: async () => {
         const currentFlowId = flowMeta.flowId;
         try {
           await deleteDraftApi(currentFlowId, flowVersion);
-          message.success('Draft deleted');
+          message.success(t('flowEditor.toastDraftDeleted'));
           navigate('/flows');
         } catch (err) {
-          message.error(toRussianError((err as { message?: string })?.message, 'Failed to delete Flow draft'));
+          message.error(toRussianError((err as { message?: string })?.message, t('flowEditor.toastFailedDeleteDraft')));
         }
       },
     });
-  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate]);
+  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, t]);
 
   return {
     publishDialogOpen,

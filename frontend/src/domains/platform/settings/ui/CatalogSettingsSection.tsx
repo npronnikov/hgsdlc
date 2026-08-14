@@ -4,6 +4,7 @@
  */
 
 import { Form, Input, Select, Switch } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { ScmProviderConfig } from '../model';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
@@ -14,17 +15,18 @@ interface CatalogSettingsSectionProps {
 export function CatalogSettingsSection({
   scmProviderConfigs,
 }: CatalogSettingsSectionProps): JSX.Element {
+  const { t } = useTranslation();
   return (
-    <SettingSection title="Repository" desc="Remote git repository used for catalog synchronization." last>
-      <SettingRow label="SCM provider" required>
+    <SettingSection title={t('settingsPage.repository')} desc={t('settingsPage.catalogRepoDesc')} last>
+      <SettingRow label={t('settingsPage.scmProvider')} required>
         <Form.Item
           name="catalog_scm_provider_id"
-          rules={[{ required: true, message: 'Select SCM provider' }]}
+          rules={[{ required: true, message: t('settingsPage.selectScmProvider') }]}
           style={{ marginBottom: 0 }}
         >
           <Select
             style={{ width: 260 }}
-            placeholder="Select provider"
+            placeholder={t('settingsPage.selectProvider')}
             options={scmProviderConfigs.map((provider) => ({
               value: provider.id,
               label: provider.name,
@@ -32,19 +34,19 @@ export function CatalogSettingsSection({
           />
         </Form.Item>
       </SettingRow>
-      <SettingRowExpanded label="Repository URL" hint="Remote git repository that stores published catalog versions">
+      <SettingRowExpanded label={t('settingsPage.repositoryUrl')} hint={t('settingsPage.catalogRepoUrlHint')}>
         <Form.Item name="catalog_repo_url" noStyle>
           <Input placeholder="git@github.com:org/catalog.git" />
         </Form.Item>
       </SettingRowExpanded>
-      <SettingRow label="Default branch" hint="Branch used for catalog synchronization and publication">
+      <SettingRow label={t('settingsPage.defaultBranch')} hint={t('settingsPage.catalogBranchHint')}>
         <Form.Item name="catalog_default_branch" noStyle>
           <Input style={{ width: 180 }} placeholder="main" />
         </Form.Item>
       </SettingRow>
-      <SettingRow label="Verify checksum" hint="If off, checksum mismatches are ignored during catalog repair">
+      <SettingRow label={t('settingsPage.verifyChecksum')} hint={t('settingsPage.verifyChecksumHint')}>
         <Form.Item name="catalog_verify_checksum" noStyle valuePropName="checked">
-          <Switch checkedChildren="On" unCheckedChildren="Off" />
+          <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
         </Form.Item>
       </SettingRow>
     </SettingSection>

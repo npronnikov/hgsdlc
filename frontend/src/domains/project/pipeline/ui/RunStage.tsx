@@ -10,6 +10,7 @@
 
 import { useState } from 'react';
 import { Button, Input, Space, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import {
   HumanFormViewer,
   isHumanForm,
@@ -17,13 +18,14 @@ import {
   message,
 } from '@shared/index';
 import {
-  STAGE_ROTATING_MESSAGES,
   useGateActions,
   type RunRecord,
   type GateSubmitInputArtifact,
 } from '../hooks';
 
 const { Title, Text } = Typography;
+
+const STAGE_MESSAGE_KEY_COUNT = 10;
 
 interface ArtifactPayload {
   artifact_key: string;
@@ -61,6 +63,7 @@ export interface RunStageProps {
 }
 
 export function RunStage(props: RunStageProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     activeRunId,
     currentNodeTitle,
@@ -77,24 +80,29 @@ export function RunStage(props: RunStageProps): JSX.Element {
   } = props;
   const gateActions = useGateActions();
 
+  const stageMessages: string[] = [];
+  for (let i = 0; i < STAGE_MESSAGE_KEY_COUNT; i += 1) {
+    stageMessages.push(t(`pipeline.stageMsg${i}`));
+  }
+
   if (!activeRunId) {
-    return renderStageSkeleton('Spinning up delivery pipeline', 'Submitting run request…');
+    return renderStageSkeleton(t('pipeline.spinningUp'), t('pipeline.submittingRunRequest'), t);
   }
 
   const rotatingProgressMessage = isFlowFinished
-    ? 'Flow completed, you can watch results now'
-    : STAGE_ROTATING_MESSAGES[progressMessageIndex % STAGE_ROTATING_MESSAGES.length];
+    ? t('pipeline.flowCompleted')
+    : stageMessages[progressMessageIndex % stageMessages.length];
 
   return (
     <div className={`vp-center-panel vp-live-run-panel ${showsInlineHumanInputPanel ? 'is-human-input' : ''}`}>
-      <Text className="vp-stage-kicker">Pipeline status</Text>
+      <Text className="vp-stage-kicker">{t('pipeline.pipelineStatus')}</Text>
       <Title level={3} className="vp-stage-title">
-        {currentNodeTitle || 'Spinning up delivery pipeline'}
+        {currentNodeTitle || t('pipeline.spinningUp')}
       </Title>
       <Text className="vp-stage-live-text">{statusText}</Text>
       <Text className="vp-live-run-meta mono">
         {currentProjectName ? `${currentProjectName} · ` : ''}
-        Run {activeRunId.slice(0, 12)}
+        {t('pipeline.runMeta', { id: activeRunId.slice(0, 12) })}
         {elapsedRunTimeLabel ? ` · ${elapsedRunTimeLabel}` : ''}
       </Text>
 
@@ -116,10 +124,10 @@ export function RunStage(props: RunStageProps): JSX.Element {
   );
 }
 
-function renderStageSkeleton(title: string, dynamicText: string): JSX.Element {
+function renderStageSkeleton(title: string, dynamicText: string, t: (key: string) => string): JSX.Element {
   return (
     <div className="vp-center-panel vp-center-panel-skeleton">
-      <Text className="vp-stage-kicker">Pipeline status</Text>
+      <Text className="vp-stage-kicker">{t('pipeline.pipelineStatus')}</Text>
       <Title level={3} className="vp-stage-title">
         {title}
       </Title>
@@ -151,6 +159,7 @@ function ProductOwnerInputGatePanel({
     },
   ) => Promise<void>;
 }): JSX.Element {
+  const { t } = useTranslation();
   const artifacts = gate?.payload?.human_input_artifacts || [];
   const [currentIndex, setCurrentIndex] = useState(0);
   const [editedByPath, setEditedByPath] = useState<Record<string, string>>({});
@@ -212,12 +221,12 @@ function ProductOwnerInputGatePanel({
       await onSubmitInput(gate.gate_id, {
         expected_gate_version: gate.resource_version || 0,
         artifacts: artifactPayload,
-        comment: 'submitted from product pipeline',
+        comment: t('pipeline.inputSubmittedComment'),
       });
-      message.success('Input submitted');
+      message.success(t('pipeline.inputSubmitted'));
       onDone();
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to submit input');
+      message.errorFrom(err as Error, t('pipeline.failedSubmitInput'));
     } finally {
       setSubmitting(false);
     }
@@ -227,7 +236,7 @@ function ProductOwnerInputGatePanel({
     return (
       <div className="vp-inline-gate-panel">
         <Button type="primary" loading={submitting} onClick={submitInput}>
-          Submit input
+          {t('pipeline.submitInput')}
         </Button>
       </div>
     );
@@ -264,10 +273,10 @@ function ProductOwnerInputGatePanel({
         />
       )}
       <Space className="vp-inline-gate-actions">
-        {currentIndex > 0 && <Button onClick={() => setCurrentIndex((i) => i - 1)}>Prev</Button>}
+        {currentIndex > 0 && <Button onClick={() => setCurrentIndex((i) => i - 1)}>{t('pipeline.prev')}</Button>}
         {currentIndex < artifacts.length - 1 && (
           <Button type="default" onClick={() => setCurrentIndex((i) => i + 1)}>
-            Next
+            {t('pipeline.next')}
           </Button>
         )}
         {currentIndex === artifacts.length - 1 && (
@@ -276,9 +285,9 @@ function ProductOwnerInputGatePanel({
             disabled={!canSubmit}
             loading={submitting}
             onClick={submitInput}
-            title={formValidationError || (!allEdited ? 'Edit all artifacts first' : undefined)}
+            title={formValidationError || (!allEdited ? t('pipeline.editAllArtifactsFirst') : undefined)}
           >
-            Submit input
+            {t('pipeline.submitInput')}
           </Button>
         )}
       </Space>
@@ -302,6 +311,7 @@ function ProductOwnerApprovalGatePanel({
     },
   ) => Promise<void>;
 }): JSX.Element {
+  const { t } = useTranslation();
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -314,10 +324,10 @@ function ProductOwnerApprovalGatePanel({
         comment,
         reviewed_artifact_version_ids: [],
       });
-      message.success('Approved');
+      message.success(t('pipeline.approved'));
       onDone();
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to approve gate');
+      message.errorFrom(err as Error, t('pipeline.failedApproveGate'));
     } finally {
       setSubmitting(false);
     }
@@ -331,13 +341,13 @@ function ProductOwnerApprovalGatePanel({
       <Input.TextArea
         value={comment}
         onChange={(e) => setComment(e.target.value)}
-        placeholder="Comment (optional)"
+        placeholder={t('pipeline.commentOptional')}
         autoSize={{ minRows: 2, maxRows: 4 }}
         className="vp-inline-gate-textarea"
       />
       <div className="vp-inline-gate-actions">
         <Button type="primary" loading={submitting} onClick={approve}>
-          Approve
+          {t('common.approve')}
         </Button>
       </div>
     </div>

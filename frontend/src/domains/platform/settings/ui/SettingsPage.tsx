@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
@@ -41,6 +42,7 @@ type ActiveSection =
   | 'System Cleanup';
 
 export function SettingsPage(): JSX.Element {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -131,7 +133,7 @@ export function SettingsPage(): JSX.Element {
                   loading={saving}
                   disabled={isReadOnlySettings}
                 >
-                  Repair Catalog
+                  {t('settingsPage.repairCatalog')}
                 </Button>
               )}
               {activeSection === 'Git Settings' && (
@@ -139,7 +141,7 @@ export function SettingsPage(): JSX.Element {
                   onClick={() => handleOpenProviderModal(null)}
                   disabled={isReadOnlySettings}
                 >
-                  Add SCM provider
+                  {t('settingsPage.addScmProvider')}
                 </Button>
               )}
               <Button
@@ -154,7 +156,7 @@ export function SettingsPage(): JSX.Element {
                 loading={saving}
                 disabled={isReadOnlySettings}
               >
-                Save
+                {t('common.save')}
               </Button>
             </Space>
           </div>
@@ -166,7 +168,7 @@ export function SettingsPage(): JSX.Element {
               onClick={() => setApiKeyCreateOpen(true)}
               disabled={isReadOnlySettings}
             >
-              Generate API Key
+              {t('settingsPage.generateApiKey')}
             </Button>
           </div>
         )}
@@ -174,21 +176,21 @@ export function SettingsPage(): JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-subnav">
-          {SETTINGS_SECTIONS.map(({ key }) => (
+          {SETTINGS_SECTIONS.map(({ key, titleKey }) => (
             <div
               key={key}
               className={`settings-subnav-item${activeSection === key ? ' active' : ''}`}
               onClick={() => setActiveSection(key as ActiveSection)}
             >
-              {key}
+              {t(titleKey)}
             </div>
           ))}
         </nav>
 
         <div className="settings-content">
           <div className="settings-section-header">
-            <h1>{activeSection}</h1>
-            <p>{sectionMeta?.desc}</p>
+            <h1>{sectionMeta ? t(sectionMeta.titleKey) : activeSection}</h1>
+            {sectionMeta && <p>{t(sectionMeta.descKey)}</p>}
           </div>
 
           {!loading && initialValues && (
@@ -270,7 +272,11 @@ export function SettingsPage(): JSX.Element {
             activeSection !== 'System Cleanup' &&
             activeSection !== 'Webhooks Settings' &&
             activeSection !== 'MCP Servers' && (
-              <div className="settings-stub">{activeSection} · coming soon</div>
+              <div className="settings-stub">
+                {t('settingsPage.sectionComingSoon', {
+                  section: sectionMeta ? t(sectionMeta.titleKey) : activeSection,
+                })}
+              </div>
             )}
         </div>
       </div>
@@ -283,7 +289,7 @@ export function SettingsPage(): JSX.Element {
         readOnly={isReadOnlySettings}
       />
       <Modal
-        title={editingProvider ? 'Edit SCM provider' : 'Add SCM provider'}
+        title={editingProvider ? t('settingsPage.editScmProvider') : t('settingsPage.addScmProvider')}
         open={providerModalOpen}
         onCancel={() => {
           setProviderModalOpen(false);
@@ -300,21 +306,21 @@ export function SettingsPage(): JSX.Element {
             }
           })();
         }}
-        okText={editingProvider ? 'Save' : 'Add'}
+        okText={editingProvider ? t('common.save') : t('settingsPage.add')}
         okButtonProps={{ disabled: isReadOnlySettings }}
       >
         <Form form={providerForm} layout="vertical" disabled={isReadOnlySettings}>
           <Form.Item
-            label="Name"
+            label={t('settingsPage.name')}
             name="name"
-            rules={[{ required: true, message: 'Enter provider name' }]}
+            rules={[{ required: true, message: t('settingsPage.enterProviderName') }]}
           >
             <Input placeholder="GitHub Enterprise" />
           </Form.Item>
           <Form.Item
-            label="SCM provider"
+            label={t('settingsPage.scmProvider')}
             name="scm_provider"
-            rules={[{ required: true, message: 'Select SCM provider' }]}
+            rules={[{ required: true, message: t('settingsPage.selectScmProvider') }]}
           >
             <Select
               options={scmProviderOptions.map((provider) => ({
@@ -332,42 +338,42 @@ export function SettingsPage(): JSX.Element {
               }}
             />
           </Form.Item>
-          <Form.Item label="API base URL" name="api_base_url">
+          <Form.Item label={t('settingsPage.apiUrl')} name="api_base_url">
             <Input
               placeholder={selectedProviderTypeOption?.default_api_base_url || 'https://api.github.com'}
             />
           </Form.Item>
-          <Form.Item label="SCM username" name="username">
+          <Form.Item label={t('settingsPage.scmUsername')} name="username">
             <Input placeholder="git-bot" />
           </Form.Item>
-          <Form.Item label="API token" name="api_token">
+          <Form.Item label={t('settingsPage.apiToken')} name="api_token">
             <Input.Password
-              placeholder={editingProvider?.token_masked ? 'Saved token' : 'API token'}
+              placeholder={editingProvider?.token_masked ? t('settingsPage.savedToken') : t('settingsPage.apiToken')}
               visibilityToggle={!editingProvider}
             />
           </Form.Item>
         </Form>
       </Modal>
       <Modal
-        title="Delete SCM provider"
+        title={t('settingsPage.deleteScmProvider')}
         open={Boolean(deleteProviderTarget)}
         onCancel={cancelDeleteProvider}
         onOk={() => void confirmDeleteProvider()}
-        okText="Delete"
+        okText={t('common.delete')}
         okButtonProps={{ danger: true, loading: deleteProviderLoading, disabled: isReadOnlySettings }}
-        cancelText="Cancel"
+        cancelText={t('common.cancel')}
         confirmLoading={deleteProviderLoading}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <Text>
-            Delete SCM provider <Text strong>{deleteProviderTarget?.name}</Text>?
+            {t('settingsPage.deleteScmProviderConfirm', { name: deleteProviderTarget?.name })}
           </Text>
           <Text type="warning">
-            After deletion, assign another provider before running affected projects or publishing the catalog.
+            {t('settingsPage.deleteScmProviderWarning')}
           </Text>
           {deleteProviderUsage.projects.length > 0 && (
             <div>
-              <Text strong>Projects using this provider:</Text>
+              <Text strong>{t('settingsPage.projectsUsingProvider')}</Text>
               <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
                 {deleteProviderUsage.projects.map((project) => (
                   <li key={project.id}>{project.name || project.id}</li>
@@ -375,12 +381,12 @@ export function SettingsPage(): JSX.Element {
               </ul>
             </div>
           )}
-          {deleteProviderUsage.catalog && <Text>Catalog Settings uses this provider.</Text>}
+          {deleteProviderUsage.catalog && <Text>{t('settingsPage.catalogUsesProvider')}</Text>}
           {!deleteProviderLoading &&
             deleteProviderUsage.projects.length === 0 &&
             !deleteProviderUsage.catalog && (
               <Text type="secondary">
-                No projects or catalog settings currently use this provider.
+                {t('settingsPage.noProviderUsage')}
               </Text>
             )}
         </div>

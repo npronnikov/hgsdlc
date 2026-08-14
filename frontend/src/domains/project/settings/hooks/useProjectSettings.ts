@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Form } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
   type Project,
@@ -26,15 +27,18 @@ const MAIN_REPOSITORY_ALIAS = 'main';
 export const PROJECT_SETTINGS_SECTIONS = [
   {
     key: 'Repositories',
-    desc: 'Source repositories available to flows and runtime workspaces.',
+    titleKey: 'projectSettings.sectionRepositories',
+    descKey: 'projectSettings.descRepositories',
   },
   {
     key: 'Commit message templates',
-    desc: 'Publication and human approval commit templates for this project.',
+    titleKey: 'projectSettings.sectionCommitTemplates',
+    descKey: 'projectSettings.descCommitTemplates',
   },
   {
     key: 'Project rules',
-    desc: 'Runtime rules materialized for this project.',
+    titleKey: 'projectSettings.sectionProjectRules',
+    descKey: 'projectSettings.descProjectRules',
   },
 ] as const;
 
@@ -87,6 +91,7 @@ export function normalizeRepositories(values: {
 }
 
 export function useProjectSettings(projectId: string | undefined): ProjectSettingsHook {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [repositoryForm] = Form.useForm();
   const [activeSection, setActiveSection] = useState<string>(COMMIT_TEMPLATES_SECTION);
@@ -127,14 +132,14 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         setDefaultFlags(state.defaultFlags);
       } catch (err) {
         if (isActive && !isActive()) return;
-        message.errorFrom(err as Error, 'Failed to load project settings');
+        message.errorFrom(err as Error, t('projectSettings.failedLoadSettings'));
       } finally {
         if (!isActive || isActive()) {
           setLoading(false);
         }
       }
     },
-    [form, repositoryForm],
+    [form, repositoryForm, t],
   );
 
   useEffect(() => {
@@ -170,14 +175,14 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     [selectedRepositoryProvider, watchedRepositories],
   );
 
-  const repositoryUrlFieldPathsWithValues = (): (string | number)[][] => {
+  const repositoryUrlFieldPathsWithValues = useCallback((): (string | number)[][] => {
     const rows = (repositoryForm.getFieldValue('repositories') as { repo_url?: string }[]) || [];
     return rows
       .map((repository, index) =>
         String(repository?.repo_url || '').trim() ? ['repositories', index, 'repo_url'] : null,
       )
       .filter(Boolean) as (string | number)[][];
-  };
+  }, [repositoryForm]);
 
   const revalidateRepositoryUrls = useCallback(() => {
     const paths = repositoryUrlFieldPathsWithValues();
@@ -187,17 +192,17 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     setTimeout(() => {
       repositoryForm.validateFields(paths).catch(() => {});
     }, 0);
-  }, [repositoryForm]);
+  }, [repositoryForm, repositoryUrlFieldPathsWithValues]);
 
   const validateRepositoryUrlForProvider = useCallback(
     (_: unknown, value: string): Promise<void> => {
       const provider = scmProviders.find(
         (item) => item.id === repositoryForm.getFieldValue('scm_provider_id'),
       );
-      const validation = validateRepositoryMatchesProvider(value, toScmProviderLike(provider));
+      const validation = validateRepositoryMatchesProvider(value, toScmProviderLike(provider), t);
       return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
     },
-    [repositoryForm, scmProviders],
+    [repositoryForm, scmProviders, t],
   );
 
   useEffect(() => {
@@ -232,14 +237,14 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
             (saved as { human_approval_commit_message_is_default?: boolean }).human_approval_commit_message_is_default,
           ),
         });
-        message.success('Project settings saved');
+        message.success(t('projectSettings.settingsSaved'));
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to save project settings');
+        message.errorFrom(err as Error, t('projectSettings.failedSaveSettings'));
       } finally {
         setSaving(false);
       }
     },
-    [projectId],
+    [projectId, t],
   );
 
   const saveRepositories = useCallback(
@@ -273,14 +278,14 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
           scm_provider_id: saved?.scm_provider_id || undefined,
           repositories: repositoriesForForm(saved),
         });
-        message.success('Project repositories saved');
+        message.success(t('projectSettings.repositoriesSaved'));
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to save project repositories');
+        message.errorFrom(err as Error, t('projectSettings.failedSaveRepositories'));
       } finally {
         setSaving(false);
       }
     },
-    [project, projectId, repositoryForm],
+    [project, projectId, repositoryForm, t],
   );
 
   return {

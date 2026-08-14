@@ -9,6 +9,7 @@
 
 import { Alert, Button, Card, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { useTranslation } from 'react-i18next';
 import {
   CheckOutlined,
   CloseOutlined,
@@ -34,6 +35,7 @@ function formatTs(value: string): string {
 
 export function RequestsPage(): JSX.Element {
   const vm = useRequests();
+  const { t } = useTranslation();
 
   if (!vm.canModerate) {
     return (
@@ -41,8 +43,8 @@ export function RequestsPage(): JSX.Element {
         <Alert
           type="warning"
           showIcon
-          message="Access denied"
-          description="Approver role is required to review publication requests."
+          message={t('catalog.accessDenied')}
+          description={t('catalog.accessDeniedDesc')}
         />
       </div>
     );
@@ -50,7 +52,7 @@ export function RequestsPage(): JSX.Element {
 
   const columns: ColumnsType<PublicationRequestRow> = [
     {
-      title: 'Request',
+      title: t('catalog.colRequest'),
       key: 'request',
       render: (_: unknown, row) => (
         <div className="requests-entity-cell">
@@ -58,19 +60,19 @@ export function RequestsPage(): JSX.Element {
           <div className="requests-entity-meta">
             <Tag className="requests-type-tag">{String(row.entityType || 'entity').toUpperCase()}</Tag>
             <span className="mono">v{row.version}</span>
-            <span className="mono">by {row.author || 'unknown'}</span>
+            <span className="mono">{t('catalog.byAuthor', { author: row.author || t('common.unknown') })}</span>
           </div>
         </div>
       ),
     },
     {
-      title: 'Publication',
+      title: t('catalog.colPublication'),
       key: 'status',
       width: 180,
       render: (_: unknown, row) => <StatusTag value={row.status || 'draft'} />,
     },
     {
-      title: 'Approvals',
+      title: t('catalog.colApprovals'),
       key: 'approvals',
       width: 130,
       render: (_: unknown, row) => (
@@ -82,27 +84,27 @@ export function RequestsPage(): JSX.Element {
       ),
     },
     {
-      title: 'Updated',
+      title: t('catalog.colUpdated'),
       dataIndex: 'updatedAt',
       key: 'updated_at',
       width: 190,
       render: (value: string) => <span className="mono">{formatTs(value)}</span>,
     },
     {
-      title: 'Action',
+      title: t('catalog.colAction'),
       key: 'action',
       width: 220,
       render: (_: unknown, row) => {
         if (row.status === 'pending_approval') {
           return (
             <Space>
-              <Button size="small" type="default" danger onClick={() => vm.openRejectDialog(row)} icon={<CloseOutlined />}>Reject</Button>
-              <Button size="small" type="default" onClick={() => { void vm.approve(row); }} icon={<CheckOutlined />}>Approve</Button>
+              <Button size="small" type="default" danger onClick={() => vm.openRejectDialog(row)} icon={<CloseOutlined />}>{t('common.reject')}</Button>
+              <Button size="small" type="default" onClick={() => { void vm.approve(row); }} icon={<CheckOutlined />}>{t('common.approve')}</Button>
             </Space>
           );
         }
         if (row.status === 'failed') {
-          return <Button size="small" onClick={() => { void vm.retry(row); }} icon={<RedoOutlined />}>Retry</Button>;
+          return <Button size="small" onClick={() => { void vm.retry(row); }} icon={<RedoOutlined />}>{t('common.retry')}</Button>;
         }
         return <Text type="secondary">—</Text>;
       },
@@ -118,7 +120,7 @@ export function RequestsPage(): JSX.Element {
               allowClear
               value={vm.searchText}
               onChange={(event) => vm.setSearchText(event.target.value)}
-              placeholder="Search id, canonical, author, branch"
+              placeholder={t('catalog.searchRequests')}
               prefix={<SearchOutlined />}
               style={{ width: 280 }}
             />
@@ -127,35 +129,38 @@ export function RequestsPage(): JSX.Element {
               style={{ width: 220 }}
               value={vm.statusFilter}
               onChange={(value) => vm.setStatusFilter(value || null)}
-              options={STATUS_OPTIONS as unknown as { value: string; label: string }[]}
-              placeholder="Filter by status"
+              options={STATUS_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              }))}
+              placeholder={t('catalog.filterByStatus')}
               optionLabelProp="label"
               optionFilterProp="label"
             />
-            <Button onClick={() => { void vm.reload(); }} loading={vm.loading} icon={<ReloadOutlined />}>Refresh</Button>
+            <Button onClick={() => { void vm.reload(); }} loading={vm.loading} icon={<ReloadOutlined />}>{t('common.refresh')}</Button>
           </Space>
         </div>
       </HeaderActionsPortal>
 
       <div className="requests-summary-grid">
         <Card className="requests-summary-card" hoverable size="small">
-          <div className="card-label">Total</div>
+          <div className="card-label">{t('catalog.summaryTotal')}</div>
           <div className="requests-summary-value">{vm.stats.total}</div>
         </Card>
         <Card className="requests-summary-card requests-summary-card-pending" hoverable size="small">
-          <div className="card-label">Need Approval</div>
+          <div className="card-label">{t('catalog.summaryNeedApproval')}</div>
           <div className="requests-summary-value">{vm.stats.pendingApproval}</div>
         </Card>
         <Card className="requests-summary-card requests-summary-card-progress" hoverable size="small">
-          <div className="card-label">Publishing</div>
+          <div className="card-label">{t('catalog.summaryPublishing')}</div>
           <div className="requests-summary-value">{vm.stats.publishing}</div>
         </Card>
         <Card className="requests-summary-card requests-summary-card-failed" hoverable size="small">
-          <div className="card-label">Failed</div>
+          <div className="card-label">{t('catalog.summaryFailed')}</div>
           <div className="requests-summary-value">{vm.stats.failed}</div>
         </Card>
         <Card className="requests-summary-card requests-summary-card-success" hoverable size="small">
-          <div className="card-label">Published</div>
+          <div className="card-label">{t('catalog.summaryPublished')}</div>
           <div className="requests-summary-value">{vm.stats.published}</div>
         </Card>
       </div>
@@ -176,52 +181,52 @@ export function RequestsPage(): JSX.Element {
                 <div className="requests-expanded">
                   <div className="requests-expanded-grid">
                     <div className="requests-expanded-item">
-                      <span className="requests-expanded-label">Pipeline status</span>
-                      <span>{row.jobStatus ? <StatusTag value={row.jobStatus} /> : <Text type="secondary">No job yet</Text>}</span>
+                      <span className="requests-expanded-label">{t('catalog.pipelineStatus')}</span>
+                      <span>{row.jobStatus ? <StatusTag value={row.jobStatus} /> : <Text type="secondary">{t('catalog.noJob')}</Text>}</span>
                     </div>
                     <div className="requests-expanded-item">
-                      <span className="requests-expanded-label">Pipeline step</span>
+                      <span className="requests-expanded-label">{t('catalog.pipelineStep')}</span>
                       <span className="mono">{row.jobStep || '—'}</span>
                     </div>
                     <div className="requests-expanded-item">
-                      <span className="requests-expanded-label">Attempt</span>
+                      <span className="requests-expanded-label">{t('catalog.attempt')}</span>
                       <span className="mono">{row.attemptNo ?? 0}</span>
                     </div>
                     <div className="requests-expanded-item">
-                      <span className="requests-expanded-label">Commit</span>
+                      <span className="requests-expanded-label">{t('catalog.commit')}</span>
                       <span className="mono">{row.commitSha || '—'}</span>
                     </div>
                     {hasPrData && (
                       <div className="requests-expanded-item">
-                        <span className="requests-expanded-label">Branch</span>
+                        <span className="requests-expanded-label">{t('catalog.branch')}</span>
                         <span className="mono" title={row.branchName || ''}>{row.branchName || '—'}</span>
                       </div>
                     )}
                     {hasPrData && (
                       <div className="requests-expanded-item">
-                        <span className="requests-expanded-label">Pull request</span>
+                        <span className="requests-expanded-label">{t('catalog.pullRequest')}</span>
                         <span>
                           {row.prUrl ? (
-                            <a href={row.prUrl} target="_blank" rel="noreferrer">PR #{row.prNumber || 'open'}</a>
+                            <a href={row.prUrl} target="_blank" rel="noreferrer">{t('catalog.prLink', { number: row.prNumber || t('catalog.openState') })}</a>
                           ) : (
-                            <Text type="secondary">No PR</Text>
+                            <Text type="secondary">{t('catalog.noPr')}</Text>
                           )}
                         </span>
                       </div>
                     )}
                     <div className="requests-expanded-item">
-                      <span className="requests-expanded-label">Created at</span>
+                      <span className="requests-expanded-label">{t('catalog.createdAt')}</span>
                       <span className="mono">{formatTs(row.createdAt)}</span>
                     </div>
                     <div className="requests-expanded-item">
-                      <span className="requests-expanded-label">Updated at</span>
+                      <span className="requests-expanded-label">{t('catalog.updatedAt')}</span>
                       <span className="mono">{formatTs(row.updatedAt)}</span>
                     </div>
                   </div>
 
                   {errorText && (
                     <div className="requests-expanded-error">
-                      <span className="requests-expanded-label">Last error</span>
+                      <span className="requests-expanded-label">{t('catalog.lastError')}</span>
                       <Tooltip title={errorText}>
                         <div className="requests-error-text">{String(errorText)}</div>
                       </Tooltip>
@@ -234,20 +239,20 @@ export function RequestsPage(): JSX.Element {
         />
       </Card>
       <Modal
-        title="Reject publication request"
+        title={t('catalog.rejectTitle')}
         open={vm.rejectModalOpen}
         onCancel={vm.closeRejectDialog}
         onOk={() => { void vm.confirmReject(); }}
-        okText="Reject"
-        cancelText="Cancel"
+        okText={t('common.reject')}
+        cancelText={t('common.cancel')}
         okButtonProps={{ danger: true, disabled: !vm.rejectTarget }}
       >
         <div className="requests-expanded-reason">
-          <span className="requests-expanded-label">Reason</span>
+          <span className="requests-expanded-label">{t('catalog.reason')}</span>
           <Input.TextArea
             autoFocus
             rows={4}
-            placeholder="Explain why this publication request is rejected"
+            placeholder={t('catalog.rejectReasonPlaceholder')}
             value={vm.rejectReason}
             onChange={(event) => vm.setRejectReason(event.target.value)}
           />

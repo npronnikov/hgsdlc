@@ -14,6 +14,7 @@
 
 import { useMemo } from 'react';
 import { Button, Card, Input, Modal, Space, Tree, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import {
   DeleteOutlined,
   FileAddOutlined,
@@ -78,6 +79,7 @@ export function SkillFilesPanel(props: SkillFilesPanelProps): JSX.Element {
     onCancelCreateFile,
     onConfirmCreateFile,
   } = props;
+  const { t } = useTranslation();
 
   const fileTreeData = useMemo<TreeNode[]>(() => {
     const folderMap = new Map<string, TreeNode>();
@@ -142,28 +144,28 @@ export function SkillFilesPanel(props: SkillFilesPanelProps): JSX.Element {
     <>
       <Card className="skill-files-panel">
         <div className="skill-files-card-header">
-          <Title level={5} style={{ margin: 0 }}>Files</Title>
+          <Title level={5} style={{ margin: 0 }}>{t('catalog.files')}</Title>
           <Space size={6}>
             <Button
               size="small"
               icon={<FolderAddOutlined />}
               onClick={onCreateFolderClick}
               disabled={!isEditing}
-              title="Create folder"
+              title={t('catalog.createFolder')}
             />
             <Button
               size="small"
               icon={<FileAddOutlined />}
               onClick={onCreateFileClick}
               disabled={!isEditing}
-              title="Create file"
+              title={t('catalog.createFile')}
             />
             <Button
               size="small"
               icon={<DeleteOutlined />}
               onClick={onRemoveSelectedNode}
               disabled={!isEditing || selectedTreeKey === 'file:SKILL.md'}
-              title="Delete selected file or folder"
+              title={t('catalog.deleteSelectedNode')}
             />
           </Space>
         </div>
@@ -186,14 +188,14 @@ export function SkillFilesPanel(props: SkillFilesPanelProps): JSX.Element {
         </div>
       </Card>
       <Modal
-        title="Create folder"
+        title={t('catalog.createFolder')}
         open={createFolderModalOpen}
         onCancel={onCancelCreateFolder}
         onOk={() => onConfirmCreateFolder(newFolderPath)}
-        okText="Create"
-        cancelText="Cancel"
+        okText={t('common.create')}
+        cancelText={t('common.cancel')}
       >
-        <Text className="muted">Folder path (any valid folder name or nested path)</Text>
+        <Text className="muted">{t('catalog.folderPathHint')}</Text>
         <Input
           className="dialog-input"
           value={newFolderPath}
@@ -203,14 +205,14 @@ export function SkillFilesPanel(props: SkillFilesPanelProps): JSX.Element {
         />
       </Modal>
       <Modal
-        title="Create file"
+        title={t('catalog.createFile')}
         open={createFileModalOpen}
         onCancel={onCancelCreateFile}
         onOk={() => onConfirmCreateFile(newFilePath)}
-        okText="Create"
-        cancelText="Cancel"
+        okText={t('common.create')}
+        cancelText={t('common.cancel')}
       >
-        <Text className="muted">File path (must be inside a folder, `SKILL.md` stays at root)</Text>
+        <Text className="muted">{t('catalog.filePathHint')}</Text>
         <Input
           className="dialog-input"
           value={newFilePath}

@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { recoverRun, retryPublish } from '../api';
 
@@ -28,6 +29,7 @@ export function useRunPublishActions({
 }: UseRunPublishActionsArgs): UseRunPublishActionsResult {
   const [retryPublishLoading, setRetryPublishLoading] = useState(false);
   const [recoverRunLoading, setRecoverRunLoading] = useState(false);
+  const { t } = useTranslation();
 
   const handleRetryPublish = useCallback(async (): Promise<void> => {
     if (!runId) {
@@ -36,16 +38,16 @@ export function useRunPublishActions({
     setRetryPublishLoading(true);
     try {
       await retryPublish(runId);
-      message.success('Publish retry requested');
+      message.success(t('runInfo.publishRetryRequested'));
       if (onRunUpdated) {
         await onRunUpdated();
       }
     } catch (err) {
-      message.errorFrom(err, 'Failed to retry publish');
+      message.errorFrom(err, t('runInfo.failedToRetryPublish'));
     } finally {
       setRetryPublishLoading(false);
     }
-  }, [onRunUpdated, runId]);
+  }, [onRunUpdated, runId, t]);
 
   const handleRecoverRun = useCallback(async (): Promise<void> => {
     if (!runId) {
@@ -54,16 +56,16 @@ export function useRunPublishActions({
     setRecoverRunLoading(true);
     try {
       await recoverRun(runId);
-      message.success('Run recovery requested');
+      message.success(t('runInfo.runRecoveryRequested'));
       if (onRunUpdated) {
         await onRunUpdated();
       }
     } catch (err) {
-      message.errorFrom(err, 'Failed to recover run');
+      message.errorFrom(err, t('runInfo.failedToRecoverRun'));
     } finally {
       setRecoverRunLoading(false);
     }
-  }, [onRunUpdated, runId]);
+  }, [onRunUpdated, runId, t]);
 
   return {
     retryPublishLoading,

@@ -7,6 +7,7 @@
  */
 
 import { List, Select, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 import type { CatalogItem } from '../../lib/types';
@@ -37,13 +38,13 @@ function renderItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.El
   );
 }
 
-function renderMcpItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.Element {
+function renderMcpItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>, disabledLabel: string): JSX.Element {
   const server = catalog.find((entry) => entry.canonical === ref);
   return (
     <List.Item className="linked-item">
       <div className="linked-rule-row">
         <span className="mono linked-rule-name">{ref}</span>
-        {server && server.enabled === false ? <Text type="secondary">disabled</Text> : null}
+        {server && server.enabled === false ? <Text type="secondary">{disabledLabel}</Text> : null}
       </div>
       {server?.description && (
         <Text type="secondary" className="linked-rule-description">
@@ -55,6 +56,7 @@ function renderMcpItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX
 }
 
 export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.Element | null {
+  const { t } = useTranslation();
   const {
     selectedNode, selectedNodeKind,
     isReadOnly,
@@ -68,7 +70,7 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
   } = editor;
 
   if (selectedNodeKind !== 'ai') {
-    return <div className="flow-panel-empty">No runtime settings for this node type.</div>;
+    return <div className="flow-panel-empty">{t('flowEditor.emptyNoRuntimeSettings')}</div>;
   }
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
@@ -77,8 +79,8 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
     <>
       <div className="flow-section linked-block">
         <div className="linked-header">
-          <Title level={5}>Linked skills</Title>
-          <Text className="muted">AI only</Text>
+          <Title level={5}>{t('flowEditor.titleLinkedSkills')}</Title>
+          <Text className="muted">{t('flowEditor.labelAiOnly')}</Text>
         </div>
         <Select
           mode="multiple"
@@ -86,18 +88,18 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           value={(data.skillRefs as string[]) || []}
           disabled={isReadOnly}
           onChange={(value: string[]) => updateSelectedNode({ skillRefs: value })}
-          placeholder="Select skills"
+          placeholder={t('flowEditor.phSelectSkills')}
         />
         <List
           dataSource={(data.skillRefs as string[]) || []}
-          locale={{ emptyText: 'No linked skills' }}
+          locale={{ emptyText: t('flowEditor.emptyNoLinkedSkills') }}
           renderItem={(ref: string) => renderItemRow(ref, skillsCatalog)}
         />
       </div>
       <div className="flow-section linked-block">
         <div className="linked-header">
-          <Title level={5}>Linked subagents</Title>
-          <Text className="muted">AI only</Text>
+          <Title level={5}>{t('flowEditor.titleLinkedSubagents')}</Title>
+          <Text className="muted">{t('flowEditor.labelAiOnly')}</Text>
         </div>
         <Select
           mode="multiple"
@@ -105,18 +107,18 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           value={(data.subagentRefs as string[]) || []}
           disabled={isReadOnly}
           onChange={(value: string[]) => updateSelectedNode({ subagentRefs: value })}
-          placeholder="Select subagents"
+          placeholder={t('flowEditor.phSelectSubagents')}
         />
         <List
           dataSource={(data.subagentRefs as string[]) || []}
-          locale={{ emptyText: 'No linked subagents' }}
+          locale={{ emptyText: t('flowEditor.emptyNoLinkedSubagents') }}
           renderItem={(ref: string) => renderItemRow(ref, subagentsCatalog)}
         />
       </div>
       <div className="flow-section linked-block">
         <div className="linked-header">
-          <Title level={5}>MCP refs</Title>
-          <Text className="muted">AI only</Text>
+          <Title level={5}>{t('flowEditor.titleMcpRefs')}</Title>
+          <Text className="muted">{t('flowEditor.labelAiOnly')}</Text>
         </div>
         <Select
           mode="tags"
@@ -124,12 +126,12 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           value={(data.mcpRefs as string[]) || []}
           disabled={isReadOnly}
           onChange={(value: string[]) => updateSelectedNode({ mcpRefs: value })}
-          placeholder="Select or enter MCP server names"
+          placeholder={t('flowEditor.phSelectMcp')}
         />
         <List
           dataSource={(data.mcpRefs as string[]) || []}
-          locale={{ emptyText: 'No MCP refs' }}
-          renderItem={(ref: string) => renderMcpItemRow(ref, mcpServersCatalog)}
+          locale={{ emptyText: t('flowEditor.emptyNoMcpRefs') }}
+          renderItem={(ref: string) => renderMcpItemRow(ref, mcpServersCatalog, t('flowEditor.mcpDisabled'))}
         />
       </div>
     </>

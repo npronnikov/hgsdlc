@@ -17,6 +17,7 @@
 import { useMemo, useRef, type UIEvent } from 'react';
 import Editor from '@monaco-editor/react';
 import { Card, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -47,6 +48,7 @@ export interface SkillContentEditorProps {
 
 export function SkillContentEditor(props: SkillContentEditorProps): JSX.Element {
   const { isEditing, editorValue, selectedFilePath, onEditorValueChange } = props;
+  const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
 
@@ -122,7 +124,7 @@ export function SkillContentEditor(props: SkillContentEditorProps): JSX.Element 
       {isEditing ? (
         <div className="editor-split">
           <div className="editor-pane">
-            <Text strong>Source</Text>
+            <Text strong>{t('catalog.source')}</Text>
             <div className="editor-pane-body">
               <Editor
                 height="100%"
@@ -154,7 +156,7 @@ export function SkillContentEditor(props: SkillContentEditorProps): JSX.Element 
             </div>
           </div>
           <div className="editor-pane">
-            <Text strong>Preview</Text>
+            <Text strong>{t('catalog.preview')}</Text>
             <div
               className="editor-pane-body markdown-preview"
               ref={previewRef}
@@ -166,7 +168,7 @@ export function SkillContentEditor(props: SkillContentEditorProps): JSX.Element 
         </div>
       ) : (
         <div className="editor-pane">
-          <Text className="muted">Preview</Text>
+          <Text className="muted">{t('catalog.preview')}</Text>
           <div className="editor-pane-body markdown-preview">
             {previewNodes}
           </div>

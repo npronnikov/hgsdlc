@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
 
@@ -19,15 +20,15 @@ import {
 
 export interface ProjectRulesTemplateOption {
   key: string;
-  label: string;
+  labelKey: string;
 }
 
 export const PROJECT_RULES_TEMPLATE_OPTIONS: ProjectRulesTemplateOption[] = [
-  { key: 'claude', label: 'Claude bootstrap template' },
-  { key: 'qwen', label: 'Qwen bootstrap template' },
-  { key: 'gigacode', label: 'Gigacode bootstrap template' },
-  { key: 'codex', label: 'Codex bootstrap template' },
-  { key: 'opencode', label: 'OpenCode bootstrap template' },
+  { key: 'claude', labelKey: 'projectSettings.bootstrapTemplateClaude' },
+  { key: 'qwen', labelKey: 'projectSettings.bootstrapTemplateQwen' },
+  { key: 'gigacode', labelKey: 'projectSettings.bootstrapTemplateGigacode' },
+  { key: 'codex', labelKey: 'projectSettings.bootstrapTemplateCodex' },
+  { key: 'opencode', labelKey: 'projectSettings.bootstrapTemplateOpencode' },
 ];
 
 export interface UseProjectRulesResult {
@@ -45,6 +46,7 @@ export interface UseProjectRulesResult {
 }
 
 export function useProjectRules(projectId: string | undefined): UseProjectRulesResult {
+  const { t } = useTranslation();
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [templateLoading, setTemplateLoading] = useState<boolean>(false);
@@ -72,7 +74,7 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
         setLoadedTemplateTargetFile('');
       } catch (err) {
         if (!active) return;
-        message.errorFrom(err, 'Failed to load project rules');
+        message.errorFrom(err, t('projectSettings.failedLoadRules'));
       } finally {
         if (active) setLoading(false);
       }
@@ -81,7 +83,7 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, [projectId, t]);
 
   const saveProjectRules = useCallback(async (): Promise<void> => {
     if (!projectId) return;
@@ -94,13 +96,13 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
       setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
       setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown);
       setResourceVersion(state.resource_version);
-      message.success('Project rules saved');
+      message.success(t('projectSettings.rulesSaved'));
     } catch (err) {
-      message.errorFrom(err, 'Failed to save project rules');
+      message.errorFrom(err, t('projectSettings.failedSaveRules'));
     } finally {
       setSaving(false);
     }
-  }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown]);
+  }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown, t]);
 
   const loadRulesTemplate = useCallback(async (provider: string): Promise<void> => {
     if (!projectId) return;
@@ -108,17 +110,16 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
     try {
       const tpl = await getProjectRulesTemplate(projectId, provider);
       setRulesBootstrapMarkdown(tpl.template);
-      setLoadedTemplateLabel(
-        PROJECT_RULES_TEMPLATE_OPTIONS.find((item) => item.key === provider)?.label ?? '',
-      );
+      const optionLabelKey = PROJECT_RULES_TEMPLATE_OPTIONS.find((item) => item.key === provider)?.labelKey;
+      setLoadedTemplateLabel(optionLabelKey ? t(optionLabelKey) : '');
       setLoadedTemplateTargetFile(tpl.target_file ?? '');
-      message.success('Bootstrap template loaded');
+      message.success(t('projectSettings.bootstrapTemplateLoaded'));
     } catch (err) {
-      message.errorFrom(err, 'Failed to load rules template');
+      message.errorFrom(err, t('projectSettings.failedLoadTemplate'));
     } finally {
       setTemplateLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, t]);
 
   return {
     loading,

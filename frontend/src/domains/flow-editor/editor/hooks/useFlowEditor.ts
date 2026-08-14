@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
 import { useAuth } from '@shared/index';
@@ -156,6 +157,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const navigate = useNavigate();
+  const { t } = useTranslation();
 
   const [flowMeta, setFlowMetaState] = useState<FlowMetadata>(emptyFlow);
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -268,8 +270,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- validation (derived) ----
   const validationErrors = useMemo(
-    () => validateFlow(nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog),
-    [nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog],
+    () => validateFlow(nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t),
+    [nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t],
   );
 
   // ---- loadFlow: перезагрузка flow с бэка. Используется useEffect'ом на смене
@@ -292,10 +294,10 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       nodesSlice.setSelectedNodeId(parsedNodes[0]?.id ?? null);
       return true;
     } catch (err) {
-      message.errorFrom(err, 'Failed to load flow');
+      message.errorFrom(err, t('flowEditor.toastFailedLoadFlow'));
       return false;
     }
-  }, [graphDirection, nodesSlice, versionsSlice, yamlSlice]);
+  }, [graphDirection, nodesSlice, versionsSlice, yamlSlice, t]);
 
   // ---- loadFlow on flowId/create-mode change ----
   useEffect(() => {

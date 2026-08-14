@@ -7,6 +7,8 @@
  * Repositories. Здесь — единственный источник (frontend/ дублировал их в 2 местах).
  */
 
+import type { TFunction } from 'i18next';
+
 interface ProviderLike {
   api_base_url?: string | null;
   apiBaseUrl?: string | null;
@@ -69,6 +71,7 @@ export function providerRepositoryHosts(provider: ProviderLike | null | undefine
 export function validateRepositoryMatchesProvider(
   repoUrl: string | null | undefined,
   provider: ProviderLike | null | undefined,
+  t?: TFunction,
 ): ValidationResult {
   const value = String(repoUrl || '').trim();
   if (!value || !provider) {
@@ -80,17 +83,20 @@ export function validateRepositoryMatchesProvider(
       valid: false,
       repositoryHost: '',
       allowedHosts: [],
-      message: 'Repository URL must include a host.',
+      message: t?.('projects.scmRepoUrlNoHost') ?? 'Repository URL must include a host.',
     };
   }
   const allowedHosts = providerRepositoryHosts(provider);
-  const providerName = provider?.name || 'selected provider';
+  const providerName =
+    provider?.name || t?.('projects.scmSelectedProviderFallback') || 'selected provider';
   if (allowedHosts.length === 0) {
     return {
       valid: false,
       repositoryHost,
       allowedHosts,
-      message: `Selected SCM provider "${providerName}" must have API base URL to validate repository host.`,
+      message:
+        t?.('projects.scmProviderNoApiBase', { provider: providerName }) ??
+        `Selected SCM provider "${providerName}" must have API base URL to validate repository host.`,
     };
   }
   if (allowedHosts.includes(repositoryHost)) {
@@ -100,7 +106,13 @@ export function validateRepositoryMatchesProvider(
     valid: false,
     repositoryHost,
     allowedHosts,
-    message: `Repository host ${repositoryHost} does not match selected SCM provider "${providerName}" hosts: ${allowedHosts.join(', ')}.`,
+    message:
+      t?.('projects.scmProviderHostMismatch', {
+        host: repositoryHost,
+        provider: providerName,
+        hosts: allowedHosts.join(', '),
+      }) ??
+      `Repository host ${repositoryHost} does not match selected SCM provider "${providerName}" hosts: ${allowedHosts.join(', ')}.`,
   };
 }
 

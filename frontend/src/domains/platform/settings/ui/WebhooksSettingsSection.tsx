@@ -7,10 +7,11 @@
 import { useState } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useWebhooks } from '../hooks';
 import {
-  HOOK_NAME_RULES,
+  buildHookNameRules,
   HTTP_METHOD_OPTIONS,
   OUTBOUND_EVENT_OPTIONS,
 } from '../lib';
@@ -27,6 +28,7 @@ interface WebhooksSettingsSectionProps {
 }
 
 export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     settings,
     setSettings,
@@ -97,9 +99,9 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
 
   const deleteOutbound = (record: OutboundWebhook): void => {
     Modal.confirm({
-      title: 'Delete outgoing hook?',
-      content: `Hook "${record.name}" will be removed from the catalog.`,
-      okText: 'Delete',
+      title: t('settingsPage.deleteOutgoingHookTitle'),
+      content: t('settingsPage.deleteOutgoingHookContent', { name: record.name }),
+      okText: t('common.delete'),
       okButtonProps: { danger: true },
       onOk: () => removeOutbound(record),
     });
@@ -107,24 +109,24 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
 
   const deleteInbound = (record: InboundWebhook): void => {
     Modal.confirm({
-      title: 'Delete incoming hook?',
-      content: `Hook "${record.name}" will stop accepting receiver calls.`,
-      okText: 'Delete',
+      title: t('settingsPage.deleteIncomingHookTitle'),
+      content: t('settingsPage.deleteIncomingHookContent', { name: record.name }),
+      okText: t('common.delete'),
       okButtonProps: { danger: true },
       onOk: () => removeInbound(record),
     });
   };
 
   const outboundColumns: ColumnsType<OutboundWebhook> = [
-    { title: 'Name', dataIndex: 'name' },
-    { title: 'Event', dataIndex: 'event' },
-    { title: 'Method', dataIndex: 'method' },
+    { title: t('settingsPage.name'), dataIndex: 'name' },
+    { title: t('settingsPage.event'), dataIndex: 'event' },
+    { title: t('settingsPage.method'), dataIndex: 'method' },
     { title: 'URL', dataIndex: 'url', ellipsis: true },
-    { title: 'Header', dataIndex: 'header_name' },
+    { title: t('settingsPage.header'), dataIndex: 'header_name' },
     {
-      title: 'Header value',
+      title: t('settingsPage.headerValue'),
       render: (_value: unknown, row: OutboundWebhook) =>
-        row.token_masked ? <Tag>masked</Tag> : '—',
+        row.token_masked ? <Tag>{t('settingsPage.masked')}</Tag> : '—',
     },
     {
       title: '',
@@ -132,10 +134,10 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
       render: (_value: unknown, row: OutboundWebhook) => (
         <Space size={6}>
           <Button size="small" onClick={() => openOutboundModal(row)} disabled={readOnly}>
-            Edit
+            {t('common.edit')}
           </Button>
           <Button size="small" danger onClick={() => deleteOutbound(row)} disabled={readOnly}>
-            Delete
+            {t('common.delete')}
           </Button>
         </Space>
       ),
@@ -143,12 +145,12 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
   ];
 
   const inboundColumns: ColumnsType<InboundWebhook> = [
-    { title: 'Name', dataIndex: 'name' },
+    { title: t('settingsPage.name'), dataIndex: 'name' },
     { title: 'URL', dataIndex: 'inbound_url' },
     {
-      title: 'Auth',
+      title: t('settingsPage.auth'),
       render: (_value: unknown, row: InboundWebhook) =>
-        row.require_api_key ? <Tag color="blue">API key</Tag> : <Tag>Public</Tag>,
+        row.require_api_key ? <Tag color="blue">{t('settingsPage.apiKeyTag')}</Tag> : <Tag>{t('settingsPage.publicLabel')}</Tag>,
     },
     {
       title: '',
@@ -156,10 +158,10 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
       render: (_value: unknown, row: InboundWebhook) => (
         <Space size={6}>
           <Button size="small" onClick={() => openInboundModal(row)} disabled={readOnly}>
-            Edit
+            {t('common.edit')}
           </Button>
           <Button size="small" danger onClick={() => deleteInbound(row)} disabled={readOnly}>
-            Delete
+            {t('common.delete')}
           </Button>
         </Space>
       ),
@@ -176,13 +178,13 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
             onClick={() => void saveSettings()}
             disabled={readOnly}
           >
-            Save
+            {t('common.save')}
           </Button>
         </div>
       </HeaderActionsPortal>
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <SettingSection title="Settings" desc="Global webhook switches.">
-          <SettingRow label="Inbound hook" hint="If off, incoming webhook calls are rejected.">
+        <SettingSection title={t('settingsPage.settingsTitle')} desc={t('settingsPage.globalWebhookSwitches')}>
+          <SettingRow label={t('settingsPage.inboundHook')} hint={t('settingsPage.inboundHookHint')}>
             <Switch
               checked={settings.inbound_enabled}
               onChange={(checked) =>
@@ -192,8 +194,8 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
             />
           </SettingRow>
           <SettingRow
-            label="Outbound hook"
-            hint="If off, run events are not sent to configured outbound hooks."
+            label={t('settingsPage.outboundHook')}
+            hint={t('settingsPage.outboundHookHint')}
           >
             <Switch
               checked={settings.outbound_enabled}
@@ -205,10 +207,10 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
           </SettingRow>
         </SettingSection>
 
-        <SettingSection title="Outgoing hooks" desc="Run events sent to external URLs.">
+        <SettingSection title={t('settingsPage.outgoingHooks')} desc={t('settingsPage.outgoingHooksDesc')}>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
             <Button onClick={() => openOutboundModal()} disabled={readOnly}>
-              Add outgoing hook
+              {t('settingsPage.addOutgoingHook')}
             </Button>
           </div>
           <Table<OutboundWebhook>
@@ -221,10 +223,10 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
           />
         </SettingSection>
 
-        <SettingSection title="Incoming hooks" desc="Receiver URLs for CI systems.">
+        <SettingSection title={t('settingsPage.incomingHooks')} desc={t('settingsPage.incomingHooksDesc')}>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
             <Button onClick={() => openInboundModal()} disabled={readOnly}>
-              Add incoming hook
+              {t('settingsPage.addIncomingHook')}
             </Button>
           </div>
           <Table<InboundWebhook>
@@ -237,7 +239,7 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
           />
         </SettingSection>
         <Modal
-          title={editingOutbound ? 'Edit outgoing hook' : 'Add outgoing hook'}
+          title={editingOutbound ? t('settingsPage.editOutgoingHook') : t('settingsPage.addOutgoingHook')}
           open={outboundModalOpen}
           onCancel={() => {
             setOutboundModalOpen(false);
@@ -245,26 +247,26 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
             outboundForm.resetFields();
           }}
           onOk={() => void handleOutboundSubmit()}
-          okText={editingOutbound ? 'Save' : 'Add'}
+          okText={editingOutbound ? t('common.save') : t('settingsPage.add')}
           okButtonProps={{ disabled: readOnly }}
         >
           <Form form={outboundForm} layout="vertical" disabled={readOnly}>
-            <Form.Item label="Name" name="name" rules={[...HOOK_NAME_RULES]}>
+            <Form.Item label={t('settingsPage.name')} name="name" rules={buildHookNameRules(t)}>
               <Input placeholder="hook-name" />
             </Form.Item>
-            <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}>
+            <Form.Item label={t('settingsPage.displayName')} name="display_name" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item label="Event" name="event" rules={[{ required: true }]}>
+                <Form.Item label={t('settingsPage.event')} name="event" rules={[{ required: true }]}>
                   <Select
                     options={OUTBOUND_EVENT_OPTIONS.map((value) => ({ value, label: value }))}
                   />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
-                <Form.Item label="Method" name="method" rules={[{ required: true }]}>
+                <Form.Item label={t('settingsPage.method')} name="method" rules={[{ required: true }]}>
                   <Select
                     options={HTTP_METHOD_OPTIONS.map((value) => ({ value, label: value }))}
                   />
@@ -276,13 +278,13 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
             </Form.Item>
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item label="Header name" name="header_name">
+                <Form.Item label={t('settingsPage.headerName')} name="header_name">
                   <Input placeholder="Authorization" />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
                 <Form.Item
-                  label="Header value"
+                  label={t('settingsPage.headerValue')}
                   name="token"
                   dependencies={['header_name']}
                   rules={[
@@ -293,14 +295,14 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
                         if (!headerName || token) {
                           return Promise.resolve();
                         }
-                        return Promise.reject(new Error('Enter header value when header name is set'));
+                        return Promise.reject(new Error(t('settingsPage.enterHeaderValue')));
                       },
                     }),
                   ]}
                 >
                   <Input.Password
                     placeholder={
-                      editingOutbound?.token_masked ? 'Leave empty to clear header value' : ''
+                      editingOutbound?.token_masked ? t('settingsPage.leaveEmptyToClear') : ''
                     }
                   />
                 </Form.Item>
@@ -309,7 +311,7 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
           </Form>
         </Modal>
         <Modal
-          title={editingInbound ? 'Edit incoming hook' : 'Add incoming hook'}
+          title={editingInbound ? t('settingsPage.editIncomingHook') : t('settingsPage.addIncomingHook')}
           open={inboundModalOpen}
           onCancel={() => {
             setInboundModalOpen(false);
@@ -317,17 +319,17 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
             inboundForm.resetFields();
           }}
           onOk={() => void handleInboundSubmit()}
-          okText={editingInbound ? 'Save' : 'Add'}
+          okText={editingInbound ? t('common.save') : t('settingsPage.add')}
           okButtonProps={{ disabled: readOnly }}
         >
           <Form form={inboundForm} layout="vertical" disabled={readOnly}>
-            <Form.Item label="Name" name="name" rules={[...HOOK_NAME_RULES]}>
+            <Form.Item label={t('settingsPage.name')} name="name" rules={buildHookNameRules(t)}>
               <Input placeholder="hook-name" />
             </Form.Item>
-            <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}>
+            <Form.Item label={t('settingsPage.displayName')} name="display_name" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
-            <Form.Item label="Require API key" name="require_api_key" valuePropName="checked">
+            <Form.Item label={t('settingsPage.requireApiKey')} name="require_api_key" valuePropName="checked">
               <Switch />
             </Form.Item>
           </Form>

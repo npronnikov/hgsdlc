@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { canCreateProject, useAuth, isAdmin, isFlowConfigurator, message } from '@shared/index';
 import {
   type Project,
@@ -122,6 +123,7 @@ export interface ProjectsState {
 }
 
 export function useProjects(): ProjectsState {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const canAssignTeam = Boolean(isAdmin(user) || isFlowConfigurator(user));
   const canCreate = Boolean(canCreateProject(user));
@@ -145,11 +147,11 @@ export function useProjects(): ProjectsState {
       const providersData = await listScmProviderConfigs().catch(() => [] as ScmProviderConfig[]);
       setScmProviders(providersData);
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load projects');
+      message.errorFrom(err as Error, t('projects.failedLoadProjects'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     load();
@@ -193,31 +195,31 @@ export function useProjects(): ProjectsState {
           };
           const response = await apiUpdateProject(editingProject.id, updatePayload);
           setProjects((prev) => prev.map((item) => (item.id === response.id ? response : item)));
-          message.success('Project updated');
+          message.success(t('projects.projectUpdated'));
         } else {
           const response = await apiCreateProject(payload);
           setProjects((prev) => [response, ...prev]);
-          message.success('Project created');
+          message.success(t('projects.projectCreated'));
         }
         setIsModalOpen(false);
         setEditingProject(null);
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to save project');
+        message.errorFrom(err as Error, t('projects.failedSaveProject'));
       } finally {
         setSubmitting(false);
       }
     },
-    [editingProject],
+    [editingProject, t],
   );
 
   const archive = useCallback(
     async (project: Project) => {
       Modal.confirm({
-        title: `Mark project "${project.name}" inactive?`,
-        content: 'Project will be hidden from active list but preserved in history.',
-        okText: 'Mark inactive',
+        title: t('projects.markInactiveTitle', { name: project.name }),
+        content: t('projects.markInactiveContent'),
+        okText: t('projects.markInactive'),
         okButtonProps: { danger: true },
-        cancelText: 'Cancel',
+        cancelText: t('common.cancel'),
         onOk: async () => {
           try {
             await apiArchiveProject(project.id);
@@ -226,14 +228,14 @@ export function useProjects(): ProjectsState {
                 item.id === project.id ? { ...item, status: 'archived' } : item,
               ),
             );
-            message.success('Project marked inactive');
+            message.success(t('projects.projectMarkedInactive'));
           } catch (err) {
-            message.errorFrom(err as Error, 'Failed to mark project inactive');
+            message.errorFrom(err as Error, t('projects.failedMarkInactive'));
           }
         },
       });
     },
-    [],
+    [t],
   );
 
   return {

@@ -6,6 +6,8 @@
  * панели редактора — функциональность (обзор и навигация по нодам) сохранена.
  */
 
+import { useTranslation } from 'react-i18next';
+
 import { NODE_KIND_META } from '../../graph';
 
 interface FlowOutlineNode {
@@ -20,13 +22,14 @@ export interface FlowOutlineProps {
 }
 
 export function FlowOutline({ nodes, selectedNodeId, onSelectNode }: FlowOutlineProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div className="flow-outline">
       <div className="flow-outline-count">
-        {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'}
+        {t('flowEditor.nodesCount', { count: nodes.length })}
       </div>
       {nodes.length === 0 ? (
-        <div className="flow-panel-empty">No nodes in this flow.</div>
+        <div className="flow-panel-empty">{t('flowEditor.emptyNoNodes')}</div>
       ) : (
         <div className="flow-outline-list">
           {nodes.map((node) => {

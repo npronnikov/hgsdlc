@@ -6,6 +6,7 @@
  * Все функции чистые, без зависимостей от state/form.
  */
 
+import type { TFunction } from 'i18next';
 import {
   projectRepositories,
   repositoryAliases,
@@ -18,22 +19,28 @@ const DEFAULT_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UT
 export const EDITING_FLOW_SENTINEL = '__current_schedule_flow__';
 export const SCHEDULE_DEFAULT_TIMEZONE = DEFAULT_TIMEZONE;
 
-export const SCHEDULE_STATUS_OPTIONS: NamedOption[] = [
-  { value: 'active', label: 'Active' },
-  { value: 'paused', label: 'Paused' },
-];
+export function scheduleStatusOptions(t: TFunction): NamedOption[] {
+  return [
+    { value: 'active', label: t('schedule.statusActive') },
+    { value: 'paused', label: t('schedule.statusPaused') },
+  ];
+}
 
-export const OVERLAP_LABELS: Record<string, string> = {
-  skip: 'Skip if run is active',
-  queue_one: 'Queue one pending window',
-  start_anyway: 'Start anyway (parallel)',
-};
+export function overlapLabels(t: TFunction): Record<string, string> {
+  return {
+    skip: t('schedule.overlapSkip'),
+    queue_one: t('schedule.overlapQueue'),
+    start_anyway: t('schedule.overlapStartAnyway'),
+  };
+}
 
-export const GATE_MODE_LABELS: Record<string, string> = {
-  skip_all_gates: 'Skip all gates',
-  require_all_gates: 'Require all gates',
-  require_po_gates_only: 'Require PO gates only',
-};
+export function gateModeLabels(t: TFunction): Record<string, string> {
+  return {
+    skip_all_gates: t('schedule.gateSkipAll'),
+    require_all_gates: t('schedule.gateRequireAll'),
+    require_po_gates_only: t('schedule.gateRequirePo'),
+  };
+}
 
 export function statusColor(status: string | undefined): string {
   if (status === 'active') return 'processing';

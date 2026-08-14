@@ -11,6 +11,7 @@
 
 import { useMemo } from 'react';
 import { Card, Input, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { splitMarkdownFrontmatter } from '../../lib/frontmatter';
@@ -28,6 +29,7 @@ export interface SubagentContentEditorProps {
 
 export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.Element {
   const { isEditing, codingAgent, subagentId, definitionContent, onDefinitionContentChange } = props;
+  const { t } = useTranslation();
   const isCodex = codingAgent === 'codex';
 
   const previewContent = useMemo(() => splitMarkdownFrontmatter(definitionContent), [definitionContent]);
@@ -38,7 +40,7 @@ export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.El
 
   const sourceBlock = (
     <div className="editor-pane">
-      <Text strong>Source</Text>
+      <Text strong>{t('catalog.source')}</Text>
       <div className="editor-pane-body">
         <Input.TextArea
           value={definitionContent}
@@ -58,7 +60,7 @@ export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.El
 
   const previewBlock = (
     <div className="editor-pane">
-      <Text strong>Preview</Text>
+      <Text strong>{t('catalog.preview')}</Text>
       <div className="editor-pane-body markdown-preview">
         {isCodex ? (
           <pre className="frontmatter-block">{definitionContent || ''}</pre>

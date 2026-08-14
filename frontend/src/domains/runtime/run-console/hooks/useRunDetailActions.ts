@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Modal } from 'antd';
 import { message } from '@shared/index';
 import { cancelRun, recoverRun, retryPublish, retryRun } from '../api';
@@ -28,6 +29,7 @@ export function useRunDetailActions({
   runId,
   onAfterMutation,
 }: UseRunDetailActionsArgs): UseRunDetailActionsResult {
+  const { t } = useTranslation();
   const [recovering, setRecovering] = useState(false);
 
   const cancelRunAction = async (): Promise<void> => {
@@ -35,17 +37,17 @@ export function useRunDetailActions({
       await cancelRun(runId);
       await onAfterMutation();
     } catch (err) {
-      message.errorFrom(err, 'Failed to cancel run');
+      message.errorFrom(err, t('runConsole.cancelRunFailed'));
     }
   };
 
   const retryPublishAction = async (): Promise<void> => {
     try {
       await retryPublish(runId);
-      message.success('Publish retry requested');
+      message.success(t('runConsole.publishRetryRequested'));
       await onAfterMutation();
     } catch (err) {
-      message.errorFrom(err, 'Failed to retry publish');
+      message.errorFrom(err, t('runConsole.retryPublishFailed'));
     }
   };
 
@@ -53,10 +55,10 @@ export function useRunDetailActions({
     try {
       setRecovering(true);
       await recoverRun(runId);
-      message.success('Run recovery requested');
+      message.success(t('runConsole.runRecoveryRequested'));
       await onAfterMutation();
     } catch (err) {
-      message.errorFrom(err, 'Failed to recover run');
+      message.errorFrom(err, t('runConsole.recoverRunFailed'));
     } finally {
       setRecovering(false);
     }
@@ -64,17 +66,17 @@ export function useRunDetailActions({
 
   const retryNodeAction = (): void => {
     Modal.confirm({
-      title: 'Retry failed node from checkpoint?',
-      content: 'Runtime will reset workspace to the node pre-attempt checkpoint and start a new attempt on the same failed node.',
-      okText: 'Retry',
-      cancelText: 'Cancel',
+      title: t('runConsole.retryNodeTitle'),
+      content: t('runConsole.retryNodeContent'),
+      okText: t('common.retry'),
+      cancelText: t('common.cancel'),
       onOk: async (): Promise<void> => {
         try {
           await retryRun(runId);
-          message.success('Retry requested');
+          message.success(t('runConsole.retryRequested'));
           await onAfterMutation();
         } catch (err) {
-          message.errorFrom(err, 'Failed to retry');
+          message.errorFrom(err, t('runConsole.retryFailed'));
         }
       },
     });

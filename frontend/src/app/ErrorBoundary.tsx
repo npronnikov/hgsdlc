@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Button, Result } from 'antd';
+import { i18n } from '@shared/index';
 
 /**
  * Перенос frontend/src/components/ErrorBoundary.jsx: корневой error boundary.
@@ -37,11 +38,11 @@ export class ErrorBoundary extends Component<Props, State> {
         <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
           <Result
             status="error"
-            title="Что-то пошло не так"
-            subTitle={this.state.error?.message || 'Произошла непредвиденная ошибка интерфейса.'}
+            title={i18n.t('errors.boundaryTitle')}
+            subTitle={this.state.error?.message || i18n.t('errors.boundaryBody')}
             extra={(
               <Button type="primary" onClick={this.handleReload}>
-                Перезагрузить
+                {i18n.t('errors.reload')}
               </Button>
             )}
           />

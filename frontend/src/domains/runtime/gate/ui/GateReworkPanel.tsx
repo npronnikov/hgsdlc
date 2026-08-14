@@ -10,6 +10,7 @@ import {
   Typography,
 } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { DISCARD_DESTRUCTIVE_WARNING, formatRange } from '../model/gateUtils';
 import type { RequestDraft, ReworkRequest, SubmittingKind } from '../model/types';
 
@@ -33,19 +34,20 @@ export function RequestReworkModal({
   onCancel,
   getContainer,
 }: RequestReworkModalProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Modal
-      title="Request Rework"
+      title={t('gate.requestReworkTitle')}
       open={open}
       getContainer={getContainer}
       onCancel={onCancel}
       onOk={onOk}
-      okText="Add request"
+      okText={t('gate.addRequest')}
       okButtonProps={{ disabled: !(draft.instruction || '').trim() }}
     >
       {draft.scope === 'selection' ? (
         <Space direction="vertical" size={10} style={{ width: '100%' }}>
-          <Text>Rework will be requested only for the selected code fragment.</Text>
+          <Text>{t('gate.reworkSelection')}</Text>
           <pre className="code-block" style={{ margin: 0, maxHeight: 220, overflow: 'auto' }}>
             {draft.selectedText || '—'}
           </pre>
@@ -55,19 +57,19 @@ export function RequestReworkModal({
             onChange={(event) =>
               onDraftChange((prev) => ({ ...prev, instruction: event.target.value }))
             }
-            placeholder="Describe what should be reworked in this fragment"
+            placeholder={t('gate.reworkSelectionPlaceholder')}
           />
         </Space>
       ) : (
         <Space direction="vertical" size={10} style={{ width: '100%' }}>
-          <Text>Rework will be requested for the whole file.</Text>
+          <Text>{t('gate.reworkFile')}</Text>
           <Input.TextArea
             autoSize={{ minRows: 4, maxRows: 12 }}
             value={draft.instruction}
             onChange={(event) =>
               onDraftChange((prev) => ({ ...prev, instruction: event.target.value }))
             }
-            placeholder="Describe what should be reworked in the file"
+            placeholder={t('gate.reworkFilePlaceholder')}
           />
         </Space>
       )}
@@ -85,6 +87,7 @@ export function ReworkRequestList({
   requests,
   onRemove,
 }: ReworkRequestListProps): JSX.Element {
+  const { t } = useTranslation();
   const items = requests.map((request, idx) => ({
     key: request.id,
     label: `#${idx + 1} • ${request.path} • ${request.scope}`,
@@ -102,9 +105,11 @@ export function ReworkRequestList({
     ),
     children: (
       <Space direction="vertical" size={8} style={{ width: '100%' }}>
-        {request.range && <Text type="secondary">Range: {formatRange(request.range)}</Text>}
+        {request.range && (
+          <Text type="secondary">{t('gate.range')}: {formatRange(request.range)}</Text>
+        )}
         <Text>
-          <Text strong>Instruction:</Text> {request.instruction}
+          <Text strong>{t('gate.instruction')}:</Text> {request.instruction}
         </Text>
         {request.selectedText && (
           <pre className="code-block" style={{ margin: 0, maxHeight: 220, overflow: 'auto' }}>
@@ -116,7 +121,7 @@ export function ReworkRequestList({
   }));
 
   if (requests.length === 0) {
-    return <Text type="secondary">No rework requests added yet.</Text>;
+    return <Text type="secondary">{t('gate.noReworkRequests')}</Text>;
   }
   return <Collapse items={items} />;
 }
@@ -149,46 +154,49 @@ export function ReworkPolicyControls({
   effectiveSessionPolicy,
   isSharedRunSessionMode,
 }: ReworkPolicyControlsProps): JSX.Element {
+  const { t } = useTranslation();
   const isDiscardPolicy = reworkMode === 'discard';
   return (
     <>
-      <Text className="muted">Changes handling policy</Text>
+      <Text className="muted">{t('gate.changesHandlingPolicy')}</Text>
       <div style={{ display: 'grid', gap: 6 }}>
         <Tag color={isDiscardPolicy ? 'orange' : 'blue'} style={{ width: 'fit-content' }}>
-          {isDiscardPolicy ? 'Discard to checkpoint' : 'Keep changes'}
+          {isDiscardPolicy ? t('gate.discardToCheckpoint') : t('gate.keepChanges')}
         </Tag>
         <Switch
           checked={keepChanges}
           onChange={onKeepChangesToggle}
           disabled={submitting !== null}
-          checkedChildren="Keep"
-          unCheckedChildren="Discard"
+          checkedChildren={t('gate.keep')}
+          unCheckedChildren={t('gate.discard')}
           style={{ width: 'fit-content' }}
         />
-        {reworkDiscardBlocked && <Text type="danger">{reworkDiscardBlockedReason}</Text>}
+        {reworkDiscardBlocked && <Text type="danger">{t(reworkDiscardBlockedReason)}</Text>}
         {!reworkDiscardBlocked && isDiscardPolicy && (
-          <Text type="warning">{DISCARD_DESTRUCTIVE_WARNING}</Text>
+          <Text type="warning">{t(DISCARD_DESTRUCTIVE_WARNING)}</Text>
         )}
       </div>
 
-      <Text className="muted">Session policy</Text>
+      <Text className="muted">{t('gate.sessionPolicy')}</Text>
       {showSessionPolicySelector ? (
         <Select
           value={reworkSessionPolicy}
           onChange={onSessionPolicyChange}
           disabled={submitting !== null}
           options={[
-            { value: 'resume_previous_session', label: 'Resume Previous Session' },
-            { value: 'new_session', label: 'Start New Session' },
+            { value: 'resume_previous_session', label: t('gate.resumePreviousSession') },
+            { value: 'new_session', label: t('gate.startNewSession') },
           ]}
         />
       ) : (
         <div style={{ display: 'grid', gap: 6 }}>
           <Tag style={{ width: 'fit-content' }}>
-            {effectiveSessionPolicy === 'new_session' ? 'Start New Session' : 'Resume Previous Session'}
+            {effectiveSessionPolicy === 'new_session'
+              ? t('gate.startNewSession')
+              : t('gate.resumePreviousSession')}
           </Tag>
           {keepChanges && isSharedRunSessionMode && (
-            <Text type="secondary">Session mode is fixed at run level.</Text>
+            <Text type="secondary">{t('gate.sessionModeFixedRunLevel')}</Text>
           )}
         </div>
       )}

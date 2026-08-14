@@ -45,13 +45,13 @@ export function RuntimeSettingsSection({
 
   return (
     <>
-      <SettingSection title="Agent" desc="Coding agent selection and workspace path.">
-        <SettingRow label="Workspace root" hint="Absolute path on the server where runtime creates the run workspace">
+      <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
+        <SettingRow label={t('settingsPage.workspaceRoot')} hint={t('settingsPage.workspaceRootHint')}>
           <Form.Item name="workspace_root" noStyle rules={[{ required: true }]}>
             <Input style={{ width: 280 }} placeholder="/tmp/workspace" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="Coding agent" hint="Must match the flow's coding_agent setting">
+        <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
           <Form.Item name="coding_agent" noStyle>
             <Select
               style={{ width: 180 }}
@@ -66,46 +66,46 @@ export function RuntimeSettingsSection({
             />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="Prompt language" hint="Language used for AI prompt headers and instructions">
+        <SettingRow label={t('settingsPage.promptLanguage')} hint={t('settingsPage.promptLanguageHint')}>
           <Form.Item name="prompt_language" noStyle>
             <Select
               style={{ width: 180 }}
               options={[
-                { value: 'en', label: 'English' },
-                { value: 'ru', label: 'Russian' },
+                { value: 'en', label: t('settingsPage.langEnglish') },
+                { value: 'ru', label: t('settingsPage.langRussian') },
               ]}
             />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="Interface language" hint="App interface language — applies immediately">
+        <SettingRow label={t('settingsPage.interfaceLanguage')} hint={t('settingsPage.interfaceLanguageHint')}>
           <LanguageSwitcher />
         </SettingRow>
       </SettingSection>
 
-      <SettingSection title="Execution" desc="Timeout and parallelism controls.">
-        <SettingRow label="AI timeout" hint="Maximum wait time for AI node and command execution (seconds)">
+      <SettingSection title={t('settingsPage.executionTitle')} desc={t('settingsPage.executionDesc')}>
+        <SettingRow label={t('settingsPage.aiTimeout')} hint={t('settingsPage.aiTimeoutHint')}>
           <Form.Item name="ai_timeout_seconds" noStyle>
             <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="ACP idle timeout" hint="Seconds to keep an idle ACP process alive while a run waits at a human gate">
+        <SettingRow label={t('settingsPage.acpIdleTimeout')} hint={t('settingsPage.acpIdleTimeoutHint')}>
           <Form.Item name="acp_idle_timeout_seconds" noStyle>
             <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="ACP live process limit" hint="Maximum live ACP server processes in this backend JVM">
+        <SettingRow label={t('settingsPage.acpLiveProcessLimit')} hint={t('settingsPage.acpLiveProcessLimitHint')}>
           <Space size={10}>
             <Form.Item name="acp_max_live_processes" noStyle>
               <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
             </Form.Item>
             <Tag color={acpStatus ? 'processing' : 'default'}>
               {acpStatus
-                ? `${acpStatus.live_processes}/${acpStatus.max_live_processes} live`
-                : 'status unavailable'}
+                ? t('settingsPage.acpLiveStatus', { live: acpStatus.live_processes, max: acpStatus.max_live_processes })
+                : t('settingsPage.acpStatusUnavailable')}
             </Tag>
             {acpStatus?.assistant_live_sessions != null && (
-              <Tag color="cyan" title="Live in-app assistant (chat) ACP sessions">
-                assistant {acpStatus.assistant_live_sessions}
+              <Tag color="cyan" title={t('settingsPage.assistantLiveSessionsTitle')}>
+                {t('settingsPage.assistantLiveCount', { count: acpStatus.assistant_live_sessions })}
               </Tag>
             )}
           </Space>
@@ -125,9 +125,9 @@ export function RuntimeSettingsSection({
             <InputNumber min={1000} style={{ width: 120 }} placeholder="130000" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="Allow parallel runs" hint="If enabled, multiple runs can execute simultaneously (may cause merge conflicts)">
+        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
           <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
-            <Switch checkedChildren="On" unCheckedChildren="Off" />
+            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
           </Form.Item>
         </SettingRow>
       </SettingSection>
@@ -139,10 +139,10 @@ export function RuntimeSettingsSection({
         }}
       >
         <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: 'var(--danger)' }}>
-          Danger Zone
+          {t('settingsPage.dangerZone')}
         </h3>
         <p style={{ margin: '0 0 16px', color: 'var(--text-muted)', fontSize: 12.5 }}>
-          Override agent launch commands and settings file. Misconfiguration here will break all runs.
+          {t('settingsPage.dangerZoneDesc')}
         </p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
           <div>
@@ -155,9 +155,9 @@ export function RuntimeSettingsSection({
               }}
             >
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>Agent Commands</div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentCommands')}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Shell commands used to launch the coding agent
+                  {t('settingsPage.agentCommandsHint')}
                 </div>
               </div>
               <Button
@@ -166,18 +166,18 @@ export function RuntimeSettingsSection({
                 disabled={readOnly}
                 onClick={onLoadAgentCommandDefaults}
               >
-                Load Defaults
+                {t('settingsPage.loadDefaults')}
               </Button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <SettingRow label="Load login profile" hint="On: use `bash -lc` (loads login profile). Off: use `bash -c` only.">
+              <SettingRow label={t('settingsPage.loadLoginProfile')} hint={t('settingsPage.loadLoginProfileHint')}>
                 <Form.Item name="agent_login_shell_enabled" noStyle valuePropName="checked">
-                  <Switch checkedChildren="On" unCheckedChildren="Off" />
+                  <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
                 </Form.Item>
               </SettingRow>
               <SettingRowExpanded
-                label="Launch command"
-                hint="ACP server command; prompt and model are sent through ACP, not shell placeholders"
+                label={t('settingsPage.launchCommand')}
+                hint={t('settingsPage.launchCommandHint')}
               >
                 <Form.Item
                   name="agent_launch_command"
@@ -208,9 +208,9 @@ export function RuntimeSettingsSection({
               }}
             >
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>Agent Settings JSON</div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentSettingsJson')}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Written to .qwen/settings.json, .claude/settings.json, .gigacode/settings.json, .codex/settings.json, or opencode.json inside the run workspace
+                  {t('settingsPage.agentSettingsJsonHint')}
                 </div>
               </div>
               <Button
@@ -219,7 +219,7 @@ export function RuntimeSettingsSection({
                 disabled={readOnly}
                 onClick={onLoadAgentSettingsDefaults}
               >
-                Load Defaults
+                {t('settingsPage.loadDefaults')}
               </Button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -240,7 +240,7 @@ export function RuntimeSettingsSection({
                   />
                 </Form.Item>
               </div>
-              <SettingRow label="Enable settings.json initialization" hint="Copies agent settings to the run workspace on startup">
+              <SettingRow label={t('settingsPage.enableSettingsInit')} hint={t('settingsPage.enableSettingsInitHint')}>
                 <Form.Item name="agent_settings_json_enabled" noStyle valuePropName="checked">
                   <Switch />
                 </Form.Item>

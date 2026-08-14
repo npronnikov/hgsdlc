@@ -7,6 +7,7 @@
  */
 
 import { Spin } from 'antd';
+import { useTranslation } from 'react-i18next';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '@shared/index';
 import { useNodeExecutionLog } from '../hooks/useNodeExecutionLog';
@@ -18,6 +19,7 @@ export interface NodeLogViewerProps {
 }
 
 export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme }: NodeLogViewerProps): JSX.Element {
+  const { t } = useTranslation();
   const { content, running } = useNodeExecutionLog({ runId, nodeExecutionId });
 
   return (
@@ -25,7 +27,7 @@ export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme }: NodeLogVi
       <Editor
         height="100%"
         language="plaintext"
-        value={content || (running ? 'Waiting for log...' : '(no log)')}
+        value={content || (running ? t('runInfo.waitingForLog') : t('runInfo.noLog'))}
         beforeMount={configureMonacoThemes}
         theme={monacoTheme}
         options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}

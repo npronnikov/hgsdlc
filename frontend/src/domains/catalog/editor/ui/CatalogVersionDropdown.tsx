@@ -11,6 +11,7 @@
  */
 
 import { Select } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { formatStatusLabel } from '@shared/index';
 import type { CatalogVersionEntry } from '../model/types';
 import type { CatalogResourceKind } from '../hooks/useCatalogEditor';
@@ -32,9 +33,10 @@ export function CatalogVersionDropdown(props: CatalogVersionDropdownProps): JSX.
     versionOptions,
     disabled,
     onChange,
-    placeholder = 'Version',
     className = 'rule-version-select',
   } = props;
+  const { t } = useTranslation();
+  const placeholder = props.placeholder ?? t('catalog.version');
   const options = versionOptions.map((item) => ({
     value: item.value,
     label: kind === 'skill'

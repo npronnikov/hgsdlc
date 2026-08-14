@@ -14,6 +14,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
 import {
@@ -128,6 +129,7 @@ class SubagentEditorMirror {
 
 export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorApi {
   const { subagentIdParam, isCreateRoute } = args;
+  const { t } = useTranslation();
 
   // resource-specific state
   const [definitionContent, setDefinitionContent] = useState<string>(defaultDefinition('qwen'));
@@ -146,8 +148,8 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     loadVersions: (id) => listSubagentVersions(id),
     fetchVersion: (id, version) => fetchSubagentVersion(id, version),
     loadTags: () => listSubagentTags(),
-    loadErrorMessage: 'Failed to load subagent',
-    versionErrorMessage: 'Failed to load version',
+    loadErrorMessage: t('catalog.loadSubagentFailed'),
+    versionErrorMessage: t('catalog.loadVersionFailed'),
     defaultCodingAgent: 'qwen',
     defaultScope: 'team',
     defaultPlatformCode: 'FRONT',
@@ -179,27 +181,27 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     validateBeforeSave: () => {
       const m = mirrorRef.current;
       if (!m.name.trim()) {
-        message.error('Name is required');
+        message.error(t('catalog.nameRequired'));
         return false;
       }
       if (!m.description.trim()) {
-        message.error('Description is required');
+        message.error(t('catalog.descriptionRequired'));
         return false;
       }
       if (!m.resourceId.trim()) {
-        message.error('subagent_id is required');
+        message.error(t('catalog.subagentIdRequired'));
         return false;
       }
       if (!m.codingAgent) {
-        message.error('coding_agent is required');
+        message.error(t('catalog.codingAgentIdRequired'));
         return false;
       }
       if (!m.teamCode.trim()) {
-        message.error('team_code is required');
+        message.error(t('catalog.teamCodeIdRequired'));
         return false;
       }
       if (!definitionContentRef.current.trim()) {
-        message.error('definition_content is required');
+        message.error(t('catalog.definitionContentRequired'));
         return false;
       }
       return true;
@@ -232,13 +234,13 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
         setSaving(false);
       }
     },
-    publishSuccessMessage: () => 'Publication request created',
-    saveSuccessMessage: 'Subagent saved',
+    publishSuccessMessage: () => t('catalog.publicationRequestCreated'),
+    saveSuccessMessage: t('catalog.subagentSaved'),
     // Порт SubagentEditor.jsx:322-324: errorFrom показывает причину с бэкенда +
     // разный fallback для publish/save (skill использует toRussianError — там saveErrorRussianTitle).
     onSaveError: (err, publish) => message.errorFrom(
       err,
-      publish ? 'Failed to publish subagent' : 'Failed to save subagent',
+      publish ? t('catalog.publishSubagentFailed') : t('catalog.saveSubagentFailed'),
     ),
     confirmOrganizationReplace: (subagentIdValue, versionOptions) => (
       new Promise<boolean>((resolve) => {
@@ -247,10 +249,10 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
           return;
         }
         Modal.confirm({
-          title: 'Replace organization subagent?',
-          content: `A published organization Subagent with ID "${subagentIdValue}" already exists. Publishing the team Subagent with the same ID may replace it as the current catalog version. Continue?`,
-          okText: 'Replace',
-          cancelText: 'Cancel',
+          title: t('catalog.replaceOrgSubagentTitle'),
+          content: t('catalog.replaceOrgSubagentContent', { id: subagentIdValue }),
+          okText: t('catalog.replace'),
+          cancelText: t('common.cancel'),
           onOk: () => resolve(true),
           onCancel: () => resolve(false),
         });
@@ -307,10 +309,10 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
         const snapshot = await loadSubagent(core.selectedResourceId);
         core.applySnapshot(snapshot);
       } catch (err) {
-        message.errorFrom(err, 'Failed to load subagent');
+        message.errorFrom(err, t('catalog.loadSubagentFailed'));
       }
     }
-  }, [core]);
+  }, [core, t]);
 
   // LOCKED_PUBLICATION_STATUSES экспортируется из hook-файла для сохранения контракта
   // (потребители subagent отдельные, но единый источник определений здесь).

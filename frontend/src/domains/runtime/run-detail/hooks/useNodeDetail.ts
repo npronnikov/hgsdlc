@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   fetchAiExecutionDetails,
   fetchArtifactContent,
@@ -68,6 +69,7 @@ export function useNodeDetail({
   isAiNode,
   isArtifactsTabEligibleNode,
 }: UseNodeDetailArgs): UseNodeDetailResult {
+  const { t } = useTranslation();
   // AI execution details state.
   const [renderedPrompt, setRenderedPrompt] = useState('');
   const [promptLoading, setPromptLoading] = useState(false);
@@ -151,7 +153,7 @@ export function useNodeDetail({
           data.skillRefs.map(async (skillRef): Promise<LoadedSkill> => {
             const parsed = parseCanonicalSkillRef(skillRef);
             if (!parsed) {
-              return makeErroredSkill(skillRef, `Invalid canonical skill ref: ${skillRef}`);
+              return makeErroredSkill(skillRef, t('runInfo.invalidSkillRef', { ref: skillRef }));
             }
             return loadSkillContent(parsed);
           }),
@@ -161,8 +163,8 @@ export function useNodeDetail({
         }
       } catch (err) {
         if (!cancelled) {
-          setPromptError((err as Error)?.message || 'Failed to load prompt');
-          setSkillsError((err as Error)?.message || 'Failed to load skills');
+          setPromptError((err as Error)?.message || t('runInfo.failedToLoadPrompt'));
+          setSkillsError((err as Error)?.message || t('runInfo.failedToLoadSkills'));
         }
       } finally {
         if (!cancelled) {
@@ -176,7 +178,7 @@ export function useNodeDetail({
     return () => {
       cancelled = true;
     };
-  }, [isAiNode, nodeExecution?.node_execution_id, runId]);
+  }, [isAiNode, nodeExecution?.node_execution_id, runId, t]);
 
   // Load node artifacts (only for artifacts-eligible nodes with producedArtifacts).
   useEffect(() => {
@@ -204,7 +206,7 @@ export function useNodeDetail({
         setNodeArtifacts(filtered);
       } catch (err) {
         if (!cancelled) {
-          setArtifactsError((err as Error)?.message || 'Failed to load artifacts');
+          setArtifactsError((err as Error)?.message || t('runInfo.failedToLoadArtifacts'));
         }
       } finally {
         if (!cancelled) {
@@ -216,7 +218,7 @@ export function useNodeDetail({
     return () => {
       cancelled = true;
     };
-  }, [isArtifactsTabEligibleNode, producedArtifacts.length, runId, selectedNodeId]);
+  }, [isArtifactsTabEligibleNode, producedArtifacts.length, runId, selectedNodeId, t]);
 
   const producedArtifactRows = useMemo(
     () => buildProducedArtifactRows(producedArtifacts, nodeArtifacts),
@@ -266,7 +268,7 @@ export function useNodeDetail({
         setSelectedArtifactContent(content);
       } catch (err) {
         if (!cancelled) {
-          setArtifactContentError((err as Error)?.message || 'Failed to load artifact content');
+          setArtifactContentError((err as Error)?.message || t('runInfo.failedToLoadArtifactContent'));
         }
       } finally {
         if (!cancelled) {
@@ -278,7 +280,7 @@ export function useNodeDetail({
     return () => {
       cancelled = true;
     };
-  }, [runId, selectedProducedArtifactRow?.artifact?.artifact_version_id]);
+  }, [runId, selectedProducedArtifactRow?.artifact?.artifact_version_id, t]);
 
   return {
     renderedPrompt,

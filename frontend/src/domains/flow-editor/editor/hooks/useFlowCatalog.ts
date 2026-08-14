@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
 
@@ -31,6 +32,7 @@ export interface UseFlowCatalogResult {
 }
 
 export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCatalogResult {
+  const { t } = useTranslation();
   const [skillsCatalog, setSkillsCatalog] = useState<CatalogItem[]>([]);
   const [subagentsCatalog, setSubagentsCatalog] = useState<CatalogItem[]>([]);
   const [mcpServersCatalog, setMcpServersCatalog] = useState<CatalogItem[]>([]);
@@ -46,12 +48,12 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        message.errorFrom(err, 'Failed to load catalog');
+        message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [t]);
 
   const skillOptions = useMemo<SelectOption[]>(() => {
     const filtered = skillsCatalog.filter(
@@ -93,7 +95,7 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
         setMcpServersCatalog(mcpServers);
       })
       .catch((err: unknown) => {
-        message.errorFrom(err, 'Failed to load catalog');
+        message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
       });
   };
 

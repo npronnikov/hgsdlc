@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Card, Empty, Input, List, Space, Typography } from 'antd';
 import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag } from '@shared/index';
@@ -14,6 +15,7 @@ const { Title } = Typography;
  * последний открытый runId из localStorage (для повторного использования с Run Console).
  */
 export function AuditRuntimePage(): JSX.Element {
+  const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId') || readLastRunId();
   const { events } = useRunAuditEvents({ runId });
@@ -34,18 +36,18 @@ export function AuditRuntimePage(): JSX.Element {
   }, [events, filter]);
 
   if (!runId) {
-    return <Empty description="Add runId: /audit-runtime?runId=..." />;
+    return <Empty description={t('audit.addRunIdRuntime')} />;
   }
 
   return (
     <div>
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Runtime Audit</Title>
+        <Title level={3} style={{ margin: 0 }}>{t('route.auditRuntime')}</Title>
       </div>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
-            <Input placeholder="Filter by event" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <Input placeholder={t('audit.eventFilter')} value={filter} onChange={(e) => setFilter(e.target.value)} />
           </Space>
         </div>
       </HeaderActionsPortal>
@@ -56,7 +58,7 @@ export function AuditRuntimePage(): JSX.Element {
             <List.Item>
               <List.Item.Meta
                 title={item.event_type}
-                description={`${item.actor_type} · seq ${item.sequence_no}`}
+                description={`${item.actor_type} · ${t('audit.seqLabel')} ${item.sequence_no}`}
               />
               <StatusTag value={item.actor_type} />
             </List.Item>

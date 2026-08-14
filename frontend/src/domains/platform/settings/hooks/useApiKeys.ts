@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { createApiKey, listApiKeys, revokeApiKey, listActiveProjects } from '../api';
 import type { ApiKey } from '../model';
@@ -24,6 +25,7 @@ export interface UseApiKeysResult {
 }
 
 export function useApiKeys(): UseApiKeysResult {
+  const { t } = useTranslation();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [keysLoading, setKeysLoading] = useState(true);
   const [projectsById, setProjectsById] = useState<Record<string, string>>({});
@@ -45,11 +47,11 @@ export function useApiKeys(): UseApiKeysResult {
       }
       setProjectsById(map);
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load API keys');
+      message.errorFrom(err as Error, t('settingsPage.failedLoadApiKeys'));
     } finally {
       setKeysLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -72,15 +74,15 @@ export function useApiKeys(): UseApiKeysResult {
       setRevoking(id);
       try {
         await revokeApiKey(id);
-        message.success('API key revoked');
+        message.success(t('settingsPage.apiKeyRevoked'));
         await load();
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to revoke key');
+        message.errorFrom(err as Error, t('settingsPage.failedRevokeKey'));
       } finally {
         setRevoking(null);
       }
     },
-    [load],
+    [load, t],
   );
 
   const loadActiveProjects = useCallback(async () => listActiveProjects(), []);

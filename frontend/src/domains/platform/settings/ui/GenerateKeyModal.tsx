@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Button, DatePicker, Form, Input, Modal, Select } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { createApiKey, listActiveProjects } from '../hooks';
 
@@ -27,6 +28,7 @@ export function GenerateKeyModal({
   onCreated,
   readOnly,
 }: GenerateKeyModalProps): JSX.Element {
+  const { t } = useTranslation();
   const [form] = Form.useForm<GenerateKeyFormValues>();
   const [loading, setLoading] = useState(false);
   const [flows, setFlows] = useState<{ id: string; name?: string }[]>([]);
@@ -52,7 +54,7 @@ export function GenerateKeyModal({
       return;
     }
     if (!selectedFlows.length) {
-      message.error('Select at least one allowed flow');
+      message.error(t('settingsPage.selectAtLeastOneFlow'));
       return;
     }
     setLoading(true);
@@ -64,7 +66,7 @@ export function GenerateKeyModal({
       });
       onCreated(result?.api_key || result?.key?.api_key || '');
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to create API key');
+      message.errorFrom(err as Error, t('settingsPage.failedToCreateApiKey'));
     } finally {
       setLoading(false);
     }
@@ -77,12 +79,12 @@ export function GenerateKeyModal({
 
   return (
     <Modal
-      title="Generate API Key"
+      title={t('settingsPage.generateApiKey')}
       open={open}
       onCancel={onClose}
       footer={[
         <Button key="cancel" onClick={onClose}>
-          Cancel
+          {t('common.cancel')}
         </Button>,
         <Button
           key="create"
@@ -93,18 +95,18 @@ export function GenerateKeyModal({
             void handleSubmit();
           }}
         >
-          Generate
+          {t('settingsPage.generate')}
         </Button>,
       ]}
     >
       <Form form={form} layout="vertical" style={{ marginTop: 12 }} disabled={readOnly}>
-        <Form.Item label="Name" name="name" rules={[{ required: true, message: 'Name is required' }]}>
-          <Input placeholder="CI pipeline key" />
+        <Form.Item label={t('settingsPage.name')} name="name" rules={[{ required: true, message: t('settingsPage.nameRequired') }]}>
+          <Input placeholder={t('settingsPage.ciPipelineKeyPlaceholder')} />
         </Form.Item>
         <Form.Item
-          label="Expires at"
+          label={t('settingsPage.expiresAt')}
           name="expires_at"
-          rules={[{ required: true, message: 'Expiry date is required' }]}
+          rules={[{ required: true, message: t('settingsPage.expiryRequired') }]}
         >
           <DatePicker
             style={{ width: '100%' }}
@@ -113,9 +115,9 @@ export function GenerateKeyModal({
           />
         </Form.Item>
         <Form.Item
-          label="Allowed projects"
+          label={t('settingsPage.allowedProjects')}
           required
-          help={!selectedFlows.length ? 'At least one project must be selected' : undefined}
+          help={!selectedFlows.length ? t('settingsPage.atLeastOneProject') : undefined}
           validateStatus={!selectedFlows.length ? 'warning' : undefined}
         >
           <Select
@@ -125,7 +127,7 @@ export function GenerateKeyModal({
             options={flowOptions}
             value={selectedFlows}
             onChange={setSelectedFlows}
-            placeholder="Select allowed projects…"
+            placeholder={t('settingsPage.selectAllowedProjects')}
             style={{ width: '100%' }}
             filterOption={(input, opt) =>
               String(opt?.label ?? '').toLowerCase().includes(input.toLowerCase())

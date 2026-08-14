@@ -10,6 +10,7 @@
 
 import { Button, Input, Modal, Select, Space, Typography } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import type {
   LabBenchCase,
   LabProjectRef,
@@ -41,11 +42,14 @@ interface BenchmarkRunConfigDialogProps {
   onStart: () => Promise<boolean>;
 }
 
-function versionOptions(versions: LabSkillVersion[]): Array<{ value: string; label: string }> {
+function versionOptions(
+  versions: LabSkillVersion[],
+  t: (key: string, options?: Record<string, unknown>) => string,
+): Array<{ value: string; label: string }> {
   return (versions || [])
     .map((v) => ({
       value: v.version_id || '',
-      label: `${resolveReadableVersion(v) || 'Unknown version'} (${String(v.status || 'unknown')})`,
+      label: `${resolveReadableVersion(v) || t('benchmark.unknownVersion')} (${String(v.status || 'unknown')})`,
     }))
     .filter((option) => option.value);
 }
@@ -68,15 +72,16 @@ export function BenchmarkRunConfigDialog({
   onVersionBChange,
   onStart,
 }: BenchmarkRunConfigDialogProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Modal
-      title="Run Benchmark"
+      title={t('benchmark.runBenchmark')}
       open={open}
       onCancel={onClose}
       width={560}
       footer={(
         <Space>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             type="primary"
             icon={<PlayCircleOutlined />}
@@ -89,16 +94,16 @@ export function BenchmarkRunConfigDialog({
               }
             }}
           >
-            Run Comparison
+            {t('benchmark.runComparison')}
           </Button>
         </Space>
       )}
     >
       <div className="bench-lab-form">
         <div className="bench-lab-form-row">
-          <Text type="secondary" className="bench-lab-form-label">Project</Text>
+          <Text type="secondary" className="bench-lab-form-label">{t('benchmark.fieldProject')}</Text>
           <Select
-            placeholder="Select project"
+            placeholder={t('benchmark.placeholderSelectProject')}
             value={projectId || undefined}
             options={projects.map((project) => {
               const repo = project.repositories?.[0];
@@ -113,24 +118,24 @@ export function BenchmarkRunConfigDialog({
           />
         </div>
         <div className="bench-lab-form-row">
-          <Text type="secondary" className="bench-lab-form-label">Instruction</Text>
+          <Text type="secondary" className="bench-lab-form-label">{t('benchmark.fieldInstruction')}</Text>
           <Input.TextArea
             className="bench-lab-instruction"
             value={instruction}
             onChange={(e) => onInstructionChange(e.target.value)}
             autoSize={{ minRows: 4, maxRows: 10 }}
-            placeholder="Task for the coding agent…"
+            placeholder={t('benchmark.placeholderTaskForAgent')}
           />
         </div>
         {benchCase?.artifact_type && benchCase?.artifact_id && (
           <div className="bench-lab-form-row">
             <Text type="secondary" className="bench-lab-form-label">
-              Version A <span className="bench-lab-artifact-badge">{benchCase.artifact_id}</span>
+              {t('benchmark.versionA')} <span className="bench-lab-artifact-badge">{benchCase.artifact_id}</span>
             </Text>
             <Select
               value={resolveEffectiveVersionId(versionAId, versionsA) || undefined}
               onChange={(v) => onVersionAChange(v || null)}
-              options={versionOptions(versionsA)}
+              options={versionOptions(versionsA, t)}
               className="dialog-input"
             />
           </div>
@@ -138,12 +143,12 @@ export function BenchmarkRunConfigDialog({
         {benchCase?.artifact_type && benchCase?.artifact_id_b && (
           <div className="bench-lab-form-row">
             <Text type="secondary" className="bench-lab-form-label">
-              Version B <span className="bench-lab-artifact-badge">{benchCase.artifact_id_b}</span>
+              {t('benchmark.versionB')} <span className="bench-lab-artifact-badge">{benchCase.artifact_id_b}</span>
             </Text>
             <Select
               value={resolveEffectiveVersionId(versionBId, versionsB) || undefined}
               onChange={(v) => onVersionBChange(v || null)}
-              options={versionOptions(versionsB)}
+              options={versionOptions(versionsB, t)}
               className="dialog-input"
             />
           </div>

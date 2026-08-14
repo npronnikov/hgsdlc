@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Button, Dropdown, Space, Spin } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
+import { useTranslation } from 'react-i18next';
 
 import {
   configureMonacoThemes,
@@ -48,6 +49,7 @@ export interface ProjectRulesSectionProps {
 }
 
 export function ProjectRulesSection({ projectId, embedded = true }: ProjectRulesSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const {
@@ -76,7 +78,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
                 loading={saving}
                 disabled={loading || templateLoading}
               >
-                Save
+                {t('common.save')}
               </Button>
             </Space>
           </div>
@@ -91,16 +93,16 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
         ) : (
           <>
             <section className="project-rules-settings-section project-rules-editor-section">
-              <h3>Bootstrap template</h3>
-              <p>Editable project instructions placed before the generated repository rules section.</p>
+              <h3>{t('projectSettings.bootstrapTemplate')}</h3>
+              <p>{t('projectSettings.bootstrapDesc')}</p>
               <div className="project-rules-setting-row project-rules-editor-row">
                 <div className="project-rules-setting-row-header">
                   <div>
                     <div className="project-rules-setting-label">
-                      {loadedTemplateTargetFile ? `Editor · ${loadedTemplateTargetFile}` : 'Editor'}
+                      {loadedTemplateTargetFile ? t('projectSettings.editorWithFile', { file: loadedTemplateTargetFile }) : t('projectSettings.editor')}
                     </div>
                     <div className="project-rules-setting-hint">
-                      Edit bootstrap instructions or load a provider-specific starting template.
+                      {t('projectSettings.editorHint')}
                     </div>
                   </div>
                   <div className="project-rules-editor-actions">
@@ -110,7 +112,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
                     <Dropdown
                       trigger={['click']}
                       menu={{
-                        items: PROJECT_RULES_TEMPLATE_OPTIONS.map((item) => ({ key: item.key, label: item.label })),
+                        items: PROJECT_RULES_TEMPLATE_OPTIONS.map((item) => ({ key: item.key, label: t(item.labelKey) })),
                         onClick: ({ key }) => {
                           void loadRulesTemplate(key);
                         },
@@ -121,7 +123,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
                         loading={templateLoading}
                         disabled={loading || saving}
                       >
-                        Load bootstrap template
+                        {t('projectSettings.loadBootstrapTemplate')}
                       </Button>
                     </Dropdown>
                   </div>
@@ -142,7 +144,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
 
             <section className="project-rules-settings-section">
               <div className="project-rules-generated-section-header">
-                <h3>Generated repository rules section</h3>
+                <h3>{t('projectSettings.generatedSectionTitle')}</h3>
                 <Button
                   size="small"
                   icon={<DownOutlined className={generatedSectionOpen ? 'is-open' : ''} />}
@@ -150,16 +152,15 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
                   aria-controls="project-rules-generated-section"
                   onClick={() => setGeneratedSectionOpen((open) => !open)}
                 >
-                  {generatedSectionOpen ? 'Hide generated section' : 'Show generated section'}
+                  {generatedSectionOpen ? t('projectSettings.hideGeneratedSection') : t('projectSettings.showGeneratedSection')}
                 </Button>
               </div>
               <p>
-                This section is added by runtime and cannot be edited here. Preview uses repositories configured for this project.
-                At runtime, this section includes only repositories selected for the run.
+                {t('projectSettings.generatedSectionDesc')}
               </p>
               {generatedSectionOpen ? (
                 <pre id="project-rules-generated-section" className="project-rules-generated-preview">
-                  {generatedRepositoryRulesMarkdown || '## Repository rules\n\nNo repositories configured.'}
+                  {generatedRepositoryRulesMarkdown || t('projectSettings.generatedSectionEmpty')}
                 </pre>
               ) : null}
             </section>

@@ -15,6 +15,7 @@ import { Button, Card, Space, Switch, Tag, Typography } from 'antd';
 
 const { Text } = Typography;
 import { CompressOutlined, ExpandOutlined, EyeInvisibleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { NodeDetailPanel } from '@domains/runtime/run-detail';
 
 import {
@@ -67,6 +68,8 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
     nodeExecutions,
     onRunUpdated,
   } = props;
+
+  const { t } = useTranslation();
 
   const clampInfoPanelHeight = useCallback((height: number): number => {
     const containerHeight = centerColumnRef.current?.clientHeight || 0;
@@ -197,7 +200,7 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
   const infoPanelTitle = infoScope === 'node' && selectedNode ? (
     <Space size={8} wrap>
       <Text strong style={{ fontSize: 13, lineHeight: 1.2 }}>
-        Node: {(selectedNode.data as { title?: string } | undefined)?.title || String(selectedNode.id ?? '')}
+        {t('flowDebug.infoNodeTitle', { title: (selectedNode.data as { title?: string } | undefined)?.title || String(selectedNode.id ?? '') })}
       </Text>
       <Tag>{(selectedNode.data as { nodeKind?: string } | undefined)?.nodeKind || '—'}</Tag>
       {(selectedNodeExec as { status?: string } | null)?.status && (
@@ -206,7 +209,7 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
         </Tag>
       )}
     </Space>
-  ) : 'Information (Flow)';
+  ) : t('flowDebug.infoPanelFlowTitle');
 
   return (
     <>
@@ -215,7 +218,7 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
           className="run-console-panel-resizer"
           role="separator"
           aria-orientation="horizontal"
-          aria-label="Resize information panel"
+          aria-label={t('flowDebug.ariaResizeInfoPanel')}
           tabIndex={0}
           onMouseDown={startInfoPanelResize}
           onDoubleClick={resetInfoPanelHeight}
@@ -237,8 +240,8 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
                   checked={infoScope === 'node'}
                   onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
                   disabled={!selectedNode}
-                  checkedChildren="Node"
-                  unCheckedChildren="Flow"
+                  checkedChildren={t('flowDebug.infoScopeNode')}
+                  unCheckedChildren={t('flowDebug.infoScopeFlow')}
                   style={{ width: 'fit-content' }}
                 />
                 <Button
@@ -247,8 +250,8 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
                   size="small"
                   icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                   onClick={() => { void toggleInfoFullscreen(); }}
-                  title={isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                  aria-label={isInfoFullscreen ? 'Exit fullscreen for information panel' : 'Fullscreen information panel'}
+                  title={isInfoFullscreen ? t('flowDebug.exitFullscreen') : t('flowDebug.fullscreen')}
+                  aria-label={isInfoFullscreen ? t('flowDebug.ariaExitFullscreenInfo') : t('flowDebug.ariaFullscreenInfo')}
                 />
                 <Button
                   className="flow-debugger-hide-btn"
@@ -256,8 +259,8 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
                   size="small"
                   icon={<EyeInvisibleOutlined />}
                   onClick={hidePanel}
-                  title="Hide"
-                  aria-label="Hide information panel"
+                  title={t('flowDebug.hide')}
+                  aria-label={t('flowDebug.ariaHideInfoPanel')}
                 />
               </Space>
             </div>

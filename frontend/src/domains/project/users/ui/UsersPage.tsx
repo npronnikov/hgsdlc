@@ -16,6 +16,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Card, Empty, Select, Space, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { TESTIDS, isFormValidationError } from '@shared/index';
 import { useUsersPage, roleOptions, TEAM_ROLES, GLOBAL_ROLES } from '../hooks';
@@ -26,6 +27,7 @@ import { UserFormSection, PasswordFormSection } from './UserFormSection';
 import { TeamFormSection } from './TeamFormSection';
 
 export function UsersPage(): JSX.Element {
+  const { t } = useTranslation();
   const page = useUsersPage();
   const {
     loading,
@@ -143,8 +145,8 @@ export function UsersPage(): JSX.Element {
   }, []);
 
   const userColumns = useMemo(
-    () => buildUserColumns(handleUserAction, isSelf),
-    [handleUserAction, isSelf],
+    () => buildUserColumns(handleUserAction, isSelf, t),
+    [handleUserAction, isSelf, t],
   );
 
   return (
@@ -156,8 +158,8 @@ export function UsersPage(): JSX.Element {
               value={workspaceMode}
               onChange={(v) => setWorkspaceMode(v as 'team' | 'global')}
               options={[
-                { value: 'team', label: 'Team workspace' },
-                { value: 'global', label: 'Global accounts' },
+                { value: 'team', label: t('users.workspaceTeam') },
+                { value: 'global', label: t('users.workspaceGlobal') },
               ]}
               style={{ width: 160 }}
             />
@@ -167,9 +169,9 @@ export function UsersPage(): JSX.Element {
                 setTeamStatusFilter(v as 'active' | 'archived' | 'all')
               }
               options={[
-                { value: 'active', label: 'Active teams' },
-                { value: 'archived', label: 'Archived teams' },
-                { value: 'all', label: 'All teams' },
+                { value: 'active', label: t('users.filterActiveTeams') },
+                { value: 'archived', label: t('users.filterArchivedTeams') },
+                { value: 'all', label: t('users.filterAllTeams') },
               ]}
               style={{ width: 150 }}
             />
@@ -178,7 +180,7 @@ export function UsersPage(): JSX.Element {
               onClick={openCreateTeam}
               data-testid={TESTIDS.admin.newTeam}
             >
-              New team
+              {t('users.newTeam')}
             </Button>
             <Button
               type="primary"
@@ -186,7 +188,7 @@ export function UsersPage(): JSX.Element {
               onClick={openCreateUser}
               data-testid={TESTIDS.admin.newUser}
             >
-              New user
+              {t('users.newUser')}
             </Button>
           </Space>
         </div>
@@ -218,25 +220,25 @@ export function UsersPage(): JSX.Element {
                       <div>
                         <div className="users-summary-title">{selectedTeam.name}</div>
                         <div className="users-summary-subtitle">
-                          {selectedTeam.default_team ? <span>Default team</span> : null}
-                          <span>status: {selectedTeam.status}</span>
+                          {selectedTeam.default_team ? <span>{t('users.defaultTeam')}</span> : null}
+                          <span>{t('users.status')}: {selectedTeam.status}</span>
                         </div>
                       </div>
                       <div className="users-summary-stats">
                         <div className="users-summary-stat">
-                          <span className="users-summary-stat-label">Users</span>
+                          <span className="users-summary-stat-label">{t('users.statUsers')}</span>
                           <span className="users-summary-stat-value">
                             {selectedTeamStats.users}
                           </span>
                         </div>
                         <div className="users-summary-stat">
-                          <span className="users-summary-stat-label">Owners</span>
+                          <span className="users-summary-stat-label">{t('users.statOwners')}</span>
                           <span className="users-summary-stat-value">
                             {selectedTeamStats.owners}
                           </span>
                         </div>
                         <div className="users-summary-stat">
-                          <span className="users-summary-stat-label">Projects</span>
+                          <span className="users-summary-stat-label">{t('users.statProjects')}</span>
                           <span className="users-summary-stat-value">
                             {selectedTeamStats.projects}
                           </span>
@@ -248,14 +250,14 @@ export function UsersPage(): JSX.Element {
                   <div className="users-main-grid">
                     <Card
                       className="users-table-card"
-                      title="Team users"
+                      title={t('users.teamUsers')}
                       extra={
                         <Space size={8}>
                           <Select
                             value={teamRoleFilter}
                             onChange={setTeamRoleFilter}
                             options={[
-                              { value: 'all', label: 'All roles' },
+                              { value: 'all', label: t('users.allRoles') },
                               ...roleOptions(TEAM_ROLES),
                             ]}
                             style={{ width: 140 }}
@@ -266,9 +268,9 @@ export function UsersPage(): JSX.Element {
                               setUserStatusFilter(v as 'all' | 'active' | 'disabled')
                             }
                             options={[
-                              { value: 'all', label: 'All statuses' },
-                              { value: 'active', label: 'Active' },
-                              { value: 'disabled', label: 'Disabled' },
+                              { value: 'all', label: t('users.allStatuses') },
+                              { value: 'active', label: t('users.statusActive') },
+                              { value: 'disabled', label: t('users.statusDisabled') },
                             ]}
                             style={{ width: 140 }}
                           />
@@ -282,20 +284,20 @@ export function UsersPage(): JSX.Element {
                         loading={loading}
                         pagination={false}
                         size="middle"
-                        locale={{ emptyText: 'No users in this team' }}
+                        locale={{ emptyText: t('users.noUsersInTeam') }}
                         onRow={(() => ({ 'data-testid': TESTIDS.admin.userRow })) as never}
                       />
                     </Card>
 
                     <Card
                       className="users-context-card"
-                      title="Projects"
+                      title={t('users.statProjects')}
                       extra={<Tag>{selectedTeamProjects.length}</Tag>}
                     >
                       {selectedTeamProjects.length === 0 ? (
                         <Empty
                           image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="No linked projects"
+                          description={t('users.noLinkedProjects')}
                         />
                       ) : (
                         <div className="users-project-list">
@@ -310,8 +312,8 @@ export function UsersPage(): JSX.Element {
                                   {primaryRepository?.repo_url || '—'}
                                 </div>
                                 <div className="users-project-meta">
-                                  <span>branch: {primaryRepository?.default_branch || '—'}</span>
-                                  <span>status: {project.status}</span>
+                                  <span>{t('users.branch')}: {primaryRepository?.default_branch || '—'}</span>
+                                  <span>{t('users.status')}: {project.status}</span>
                                 </div>
                               </div>
                             );
@@ -323,7 +325,7 @@ export function UsersPage(): JSX.Element {
                 </>
               ) : (
                 <Card className="users-empty-card">
-                  <Empty description="Select a team to manage users" />
+                  <Empty description={t('users.selectTeamToManage')} />
                 </Card>
               )
             ) : (
@@ -331,24 +333,24 @@ export function UsersPage(): JSX.Element {
                 <Card className="users-summary-card users-summary-card--compact" loading={loading}>
                   <div className="users-summary-header">
                     <div>
-                      <div className="users-summary-title">Global accounts</div>
+                      <div className="users-summary-title">{t('users.globalAccounts')}</div>
                       <div className="users-summary-subtitle">
-                        <span>Admins and platform operators outside team scope</span>
+                        <span>{t('users.globalAccountsSubtitle')}</span>
                       </div>
                     </div>
                     <div className="users-summary-stats">
                       <div className="users-summary-stat">
-                        <span className="users-summary-stat-label">Accounts</span>
+                        <span className="users-summary-stat-label">{t('users.statAccounts')}</span>
                         <span className="users-summary-stat-value">{globalUsers.length}</span>
                       </div>
                       <div className="users-summary-stat">
-                        <span className="users-summary-stat-label">Admins</span>
+                        <span className="users-summary-stat-label">{t('users.statAdmins')}</span>
                         <span className="users-summary-stat-value">
                           {globalUsers.filter((u) => u.global_role === 'ADMIN').length}
                         </span>
                       </div>
                       <div className="users-summary-stat">
-                        <span className="users-summary-stat-label">Configurators</span>
+                        <span className="users-summary-stat-label">{t('users.statConfigurators')}</span>
                         <span className="users-summary-stat-value">
                           {
                             globalUsers.filter((u) => u.global_role === 'FLOW_CONFIGURATOR')
@@ -363,14 +365,14 @@ export function UsersPage(): JSX.Element {
                 <div className="users-main-grid">
                   <Card
                     className="users-table-card"
-                    title="Global users"
+                    title={t('users.globalUsers')}
                     extra={
                       <Space size={8}>
                         <Select
                           value={globalRoleFilter}
                           onChange={setGlobalRoleFilter}
                           options={[
-                            { value: 'all', label: 'All roles' },
+                            { value: 'all', label: t('users.allRoles') },
                             ...roleOptions(GLOBAL_ROLES),
                           ]}
                           style={{ width: 160 }}
@@ -381,9 +383,9 @@ export function UsersPage(): JSX.Element {
                             setUserStatusFilter(v as 'all' | 'active' | 'disabled')
                           }
                           options={[
-                            { value: 'all', label: 'All statuses' },
-                            { value: 'active', label: 'Active' },
-                            { value: 'disabled', label: 'Disabled' },
+                            { value: 'all', label: t('users.allStatuses') },
+                            { value: 'active', label: t('users.statusActive') },
+                            { value: 'disabled', label: t('users.statusDisabled') },
                           ]}
                           style={{ width: 140 }}
                         />
@@ -397,18 +399,18 @@ export function UsersPage(): JSX.Element {
                       loading={loading}
                       pagination={false}
                       size="middle"
-                      locale={{ emptyText: 'No global users' }}
+                      locale={{ emptyText: t('users.noGlobalUsers') }}
                       onRow={(() => ({ 'data-testid': TESTIDS.admin.userRow })) as never}
                     />
                   </Card>
 
                   <Card
                     className="users-context-card"
-                    title="Visible teams"
+                    title={t('users.visibleTeams')}
                     extra={<Tag>{visibleTeams.length}</Tag>}
                   >
                     {visibleTeams.length === 0 ? (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No teams" />
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('users.noTeams')} />
                     ) : (
                       <div className="users-project-list">
                         {visibleTeams.map((team) => {
@@ -423,11 +425,11 @@ export function UsersPage(): JSX.Element {
                             <div key={team.id} className="users-project-item">
                               <div className="users-project-name">{team.name}</div>
                               {team.default_team ? (
-                                <div className="users-project-meta">Default team</div>
+                                <div className="users-project-meta">{t('users.defaultTeam')}</div>
                               ) : null}
                               <div className="users-project-meta">
-                                <span>{stats.users} users</span>
-                                <span>{stats.projects} projects</span>
+                                <span>{t('users.countUsers', { count: stats.users })}</span>
+                                <span>{t('users.countProjects', { count: stats.projects })}</span>
                               </div>
                             </div>
                           );

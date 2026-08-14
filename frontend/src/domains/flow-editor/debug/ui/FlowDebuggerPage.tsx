@@ -28,6 +28,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Alert, Badge, Spin, Tag, Typography, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   getFirstEnabledPublishMode,
   getMonacoThemeName,
@@ -57,6 +58,7 @@ const { Text } = Typography;
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
 
 export function FlowDebuggerPage(): JSX.Element {
+  const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [searchParams] = useSearchParams();
@@ -177,10 +179,10 @@ export function FlowDebuggerPage(): JSX.Element {
     : null;
 
   const tabs: Array<{ key: CenterTab; label: ReactNode }> = [
-    { key: 'graph', label: 'Graph' },
-    ...(selectedRunId ? [{ key: 'code' as const, label: 'Code' as ReactNode }] : []),
+    { key: 'graph', label: t('flowDebug.panelGraph') },
+    ...(selectedRunId ? [{ key: 'code' as const, label: t('flowDebug.tabCode') as ReactNode }] : []),
     ...(gateTab ? [gateTab] : []),
-    { key: 'edit', label: 'Edit Draft' },
+    { key: 'edit', label: t('flowDebug.tabEditDraft') },
   ];
 
   return (

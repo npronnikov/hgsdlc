@@ -16,6 +16,7 @@ import {
   ExpandOutlined,
   EyeInvisibleOutlined,
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { HumanGatePanel } from '@domains/runtime/run-detail';
 
 import type { NodeExecutionLike, RunLike } from '../hooks/useRunPolling';
@@ -60,11 +61,13 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
     baseFlowId, draftVersion, monacoTheme, onDraftSaved, onDraftDirtyChange,
   } = props;
 
+  const { t } = useTranslation();
+
   return (
     <div ref={graphPanelRef} className="flow-debugger-graph-shell">
       <Card className="flow-debugger-center-card">
         <div className="flow-debugger-panel-head">
-          <Text strong style={{ fontSize: 12 }}>Graph</Text>
+          <Text strong style={{ fontSize: 12 }}>{t('flowDebug.panelGraph')}</Text>
           <Space size={4}>
             <Button
               className="flow-debugger-hide-btn"
@@ -72,8 +75,8 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
               size="small"
               icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
               onClick={() => { void toggleGraphFullscreen(); }}
-              title={isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-              aria-label={isGraphFullscreen ? 'Exit fullscreen for graph panel' : 'Fullscreen graph panel'}
+              title={isGraphFullscreen ? t('flowDebug.exitFullscreen') : t('flowDebug.fullscreen')}
+              aria-label={isGraphFullscreen ? t('flowDebug.ariaExitFullscreenGraph') : t('flowDebug.ariaFullscreenGraph')}
             />
             <Button
               className="flow-debugger-hide-btn"
@@ -81,8 +84,8 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
               size="small"
               icon={<EyeInvisibleOutlined />}
               onClick={onHideGraph}
-              title="Hide"
-              aria-label="Hide graph panel"
+              title={t('flowDebug.hide')}
+              aria-label={t('flowDebug.ariaHideGraphPanel')}
             />
           </Space>
         </div>

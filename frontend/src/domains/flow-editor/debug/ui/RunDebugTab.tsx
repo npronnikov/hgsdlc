@@ -11,6 +11,7 @@
  */
 
 import { Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { LiveGraph } from '@domains/flow-editor/graph';
 
 import type { NodeExecutionLike, RunLike } from '../hooks/useRunPolling';
@@ -32,6 +33,7 @@ export function RunDebugTab({
   selectedRunId,
   onNodeClick,
 }: RunDebugTabProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ flex: 1, minHeight: 0 }}>
@@ -46,7 +48,7 @@ export function RunDebugTab({
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
             <Text type="secondary">
-              {selectedRunId ? 'Loading run...' : 'Select a project above and click Run Draft to begin'}
+              {selectedRunId ? t('flowDebug.loadingRun') : t('flowDebug.emptySelectProjectRun')}
             </Text>
           </div>
         )}

@@ -9,6 +9,7 @@
 
 import { Button, Input, InputNumber, Select, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import { DEFAULT_AI_ROUTING_TYPE, DEFAULT_REWORK } from '../../lib';
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
@@ -32,6 +33,7 @@ export interface NodeTransitionsProps {
 }
 
 export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element | null {
+  const { t } = useTranslation();
   const {
     selectedNode, selectedNodeKind,
     isReadOnly, nodeIdOptions, nodes,
@@ -97,10 +99,10 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
 
   return (
     <div className="flow-section">
-      <Title level={5}>Transitions</Title>
+      <Title level={5}>{t('flowEditor.titleTransitions')}</Title>
       {selectedNodeKind === 'ai' && (
         <div className="transition-block">
-          <Text className="muted">Routing type</Text>
+          <Text className="muted">{t('flowEditor.labelRoutingType')}</Text>
           <div className="field-control">
             <Select
               value={aiRoutingType}
@@ -139,8 +141,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                   disabled={isReadOnly}
                   allowClear
                   options={nodeIdOptions}
-                  placeholder="Select node"
-                  title="Transition node on success."
+                  placeholder={t('flowEditor.phSelectNode')}
+                  title={t('flowEditor.tipOnSuccessStatic')}
                   onChange={(value: string) => updateSelectedNode({ onSuccess: value || '' })}
                 />
               </div>
@@ -156,8 +158,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                     disabled={isReadOnly}
                     allowClear
                     options={nodeIdOptions}
-                    placeholder="Select node"
-                    title="Transition node when route=on_success."
+                    placeholder={t('flowEditor.phSelectNode')}
+                    title={t('flowEditor.tipOnSuccessDynamic')}
                     onChange={(value: string) => updateSelectedNode({ onSuccess: value || '' })}
                   />
                 </div>
@@ -170,8 +172,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                     disabled={isReadOnly}
                     allowClear
                     options={nodeIdOptions}
-                    placeholder="Select node"
-                    title="Transition node when route=on_rework."
+                    placeholder={t('flowEditor.phSelectNode')}
+                    title={t('flowEditor.tipOnReworkDynamic')}
                     onChange={(value: string) => {
                       const current = (data.onRework as { transition?: string; maxLoopCount?: number | null; keepChanges?: boolean | null; sessionPolicy?: string } | undefined) || DEFAULT_REWORK;
                       updateSelectedNode({
@@ -190,7 +192,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                     value={((data.onRework as { maxLoopCount?: number | null } | undefined) || DEFAULT_REWORK).maxLoopCount ?? null}
                     disabled={isReadOnly}
                     style={{ width: '100%' }}
-                    placeholder="max_loop_count (optional)"
+                    placeholder={t('flowEditor.phMaxLoopCount')}
                     onChange={(value) => {
                       const normalized = Number.isInteger(value as number) && (value as number) > 0 ? (value as number) : null;
                       const current = (data.onRework as { transition?: string; maxLoopCount?: number | null; keepChanges?: boolean | null; sessionPolicy?: string } | undefined) || DEFAULT_REWORK;
@@ -204,16 +206,16 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                   />
                 </div>
               </div>
-              <Text type="secondary">Additional dynamic routes can be configured in the Dynamic handlers section.</Text>
+              <Text type="secondary">{t('flowEditor.hintDynamicRoutes')}</Text>
             </>
           )}
         </>
       )}
       {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
         <div className="transition-block">
-          <Text className="muted">Dynamic handlers</Text>
+          <Text className="muted">{t('flowEditor.labelDynamicHandlers')}</Text>
           <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-            Add custom `on_*` handlers used by route from step-summary.
+            {t('flowEditor.hintCustomHandlers')}
           </Text>
           <div className="context-list">
             {dynamicAiHandlers.map((handler, index) => {
@@ -222,7 +224,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
               return (
                 <div key={`custom-handler-${index}`} className="context-row">
                   <div className="context-row-header">
-                    <Text className="muted">Handler #{index + 1}</Text>
+                    <Text className="muted">{t('flowEditor.labelHandlerN', { n: index + 1 })}</Text>
                     <Button
                       size="small"
                       type="default"
@@ -238,7 +240,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                       value={(handler?.name as string) || ''}
                       disabled={isReadOnly}
                       placeholder="on_rework"
-                      title="Custom route name, e.g. on_rework"
+                      title={t('flowEditor.tipHandlerName')}
                       status={isReserved ? 'error' : ''}
                       onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
                       onBlur={(event) => {
@@ -247,14 +249,14 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                       }}
                     />
                     {isReserved && (
-                      <Text type="danger">System handler name is not allowed for dynamic routes.</Text>
+                      <Text type="danger">{t('flowEditor.errReservedHandler')}</Text>
                     )}
                     <Select
                       value={(handler?.transition as string) || undefined}
                       disabled={isReadOnly}
                       allowClear
                       options={nodeIdOptions}
-                      placeholder="Select transition target"
+                      placeholder={t('flowEditor.phSelectTransitionTarget')}
                       onChange={(value: string) => upsertAiCustomHandler(index, { transition: value || '' })}
                     />
                     <InputNumber
@@ -264,7 +266,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                       value={(handler?.maxLoopCount as number | null) ?? null}
                       disabled={isReadOnly}
                       style={{ width: '100%' }}
-                      placeholder="max_loop_count (optional)"
+                      placeholder={t('flowEditor.phMaxLoopCount')}
                       onChange={(value) => {
                         const normalized = Number.isInteger(value as number) && (value as number) > 0 ? (value as number) : null;
                         upsertAiCustomHandler(index, { maxLoopCount: normalized });
@@ -276,7 +278,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                         disabled={isReadOnly}
                         allowClear
                         options={SESSION_POLICY_OPTIONS}
-                        placeholder="session_policy (optional)"
+                        placeholder={t('flowEditor.phSessionPolicy')}
                         onChange={(value: string) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
                       />
                     )}
@@ -290,7 +292,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
               disabled={isReadOnly}
               onClick={addAiCustomHandler}
             >
-              Add handler
+              {t('flowEditor.btnAddHandler')}
             </Button>
           </div>
         </div>
@@ -305,8 +307,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                 disabled={isReadOnly}
                 allowClear
                 options={nodeIdOptions}
-                placeholder="Select node"
-                title="Transition node after user input."
+                placeholder={t('flowEditor.phSelectNode')}
+                title={t('flowEditor.tipOnSubmit')}
                 onChange={(value: string) => updateSelectedNode({ onSubmit: value || '' })}
               />
             </div>
@@ -319,8 +321,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                 disabled={isReadOnly}
                 allowClear
                 options={nodeIdOptions}
-                placeholder="Select node"
-                title="Transition node on rework."
+                placeholder={t('flowEditor.phSelectNode')}
+                title={t('flowEditor.tipOnReworkHumanInput')}
                 onChange={(value: string) => {
                   const current = (data.onRework as { transition?: string; maxLoopCount?: number | null; keepChanges?: boolean | null; sessionPolicy?: string } | undefined) || DEFAULT_REWORK;
                   updateSelectedNode({
@@ -345,8 +347,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                 disabled={isReadOnly}
                 allowClear
                 options={nodeIdOptions}
-                placeholder="Select node"
-                title="Transition node after approve."
+                placeholder={t('flowEditor.phSelectNode')}
+                title={t('flowEditor.tipOnApprove')}
                 onChange={(value: string) => updateSelectedNode({ onApprove: value || '' })}
               />
             </div>
@@ -359,8 +361,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                 disabled={isReadOnly}
                 allowClear
                 options={nodeIdOptions}
-                placeholder="Select node"
-                title="Transition node on rework."
+                placeholder={t('flowEditor.phSelectNode')}
+                title={t('flowEditor.tipOnReworkHumanInput')}
                 onChange={(value: string) => {
                   const current = (data.onRework as { transition?: string; maxLoopCount?: number | null; keepChanges?: boolean | null; sessionPolicy?: string } | undefined) || DEFAULT_REWORK;
                   updateSelectedNode({
@@ -376,7 +378,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
               className="field-control"
               style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
             >
-              <Text type="secondary">Rework transition target for this gate.</Text>
+              <Text type="secondary">{t('flowEditor.tipOnReworkGate')}</Text>
             </div>
           </div>
         </>

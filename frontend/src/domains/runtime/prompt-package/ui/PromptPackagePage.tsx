@@ -5,15 +5,17 @@
  */
 
 import { Card, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { StatusTag } from '@shared/index';
 
 const { Title } = Typography;
 
 export function PromptPackagePage(): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div>
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Prompt Package</Title>
+        <Title level={3} style={{ margin: 0 }}>{t('route.promptPackage')}</Title>
         <StatusTag value="AI" />
       </div>
       <Card>

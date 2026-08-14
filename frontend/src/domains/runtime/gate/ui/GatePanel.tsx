@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Card, Col, ConfigProvider, Row, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
 import { StatusTag } from '@shared/index';
 import { CodeChangesWorkbench } from '@domains/runtime/code';
@@ -29,6 +30,7 @@ export function GatePanel({
   onOpenCodeTab,
   onTakeoverStarted,
 }: GatePanelProps): JSX.Element {
+  const { t } = useTranslation();
   const g = useGate({ runId, gateId, onResolved });
   const {
     gate,
@@ -131,14 +133,14 @@ export function GatePanel({
         {!compact && (
           <HeaderBreadcrumbChipsPortal>
             <StatusTag value={gate?.status || 'awaiting'} />
-            {selectedIsEditable && <Tag color="green">Editable</Tag>}
+            {selectedIsEditable && <Tag color="green">{t('gate.editable')}</Tag>}
           </HeaderBreadcrumbChipsPortal>
         )}
         {!compact && (
           <div className="page-header">
             <div>
               <Title level={3} style={{ margin: 0 }}>
-                Human Gate
+                {t('route.humanGate')}
               </Title>
             </div>
           </div>
@@ -213,7 +215,7 @@ export function GatePanel({
                     type="error"
                     showIcon
                     message={gateRoleWarningText}
-                    description={`Only ${gateAssigneeRoleLabel} can continue this gate.`}
+                    description={t('gate.onlyRoleCanContinue', { role: gateAssigneeRoleLabel })}
                     style={{ maxWidth: 560 }}
                   />
                 </div>

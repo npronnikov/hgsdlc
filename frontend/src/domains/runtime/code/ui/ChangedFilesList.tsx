@@ -1,4 +1,5 @@
 import { Empty, Tag, Tooltip } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { changeStatusMeta, formatChangeStat } from '../model/codeReview';
 import type { CodeChange, CodeRepositoryGroup } from '../model/types';
 
@@ -23,10 +24,11 @@ export default function ChangedFilesList({
   dirtyPaths,
   actionPaths,
 }: ChangedFilesListProps): JSX.Element {
+  const { t } = useTranslation();
   if (!changes || changes.length === 0) {
     return (
       <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No changes" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('code.noChanges')} />
       </div>
     );
   }
@@ -51,12 +53,12 @@ export default function ChangedFilesList({
                 background: 'var(--surface)',
               }}
             >
-              {group.alias || 'workspace'}
+              {group.alias || t('code.workspaceFallback')}
             </div>
           )}
           {(group.changes || []).map((change) => {
-            const meta = changeStatusMeta(change.status);
-            const stat = formatChangeStat(change);
+            const meta = changeStatusMeta(change.status, t);
+            const stat = formatChangeStat(change, t);
             const active = change.path === selectedPath;
             const dirty = !!dirtyPaths && dirtyPaths.has(change.path);
             const action = !!actionPaths && actionPaths.has(change.path);
@@ -91,7 +93,7 @@ export default function ChangedFilesList({
                 }}
               >
                 {action && (
-                  <Tooltip title="Ожидает вашего действия">
+                  <Tooltip title={t('code.waitsYourAction')}>
                     <span
                       data-testid="action-badge"
                       style={{
@@ -133,14 +135,14 @@ export default function ChangedFilesList({
                   {displayPath}
                 </span>
                 {change.produced && (
-                  <Tooltip title="Объявлен как produced_artifact во flow">
+                  <Tooltip title={t('code.producedArtifactHint')}>
                     <Tag color="purple" style={{ flexShrink: 0, marginInlineEnd: 0, lineHeight: '16px' }}>
-                      artifact
+                      {t('code.artifactTag')}
                     </Tag>
                   </Tooltip>
                 )}
                 {dirty && (
-                  <Tooltip title="Несохранённые правки — уйдут при Submit input">
+                  <Tooltip title={t('code.dirtyEditsHint')}>
                     <span
                       data-testid="dirty-badge"
                       style={{ flexShrink: 0, width: 8, height: 8, borderRadius: '50%', background: '#faad14' }}

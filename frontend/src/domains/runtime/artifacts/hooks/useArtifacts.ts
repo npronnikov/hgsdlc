@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { loadArtifacts, type Artifact } from '../api';
 
@@ -17,6 +18,7 @@ export interface UseArtifactsResult {
 }
 
 export function useArtifacts(runId: string | null): UseArtifactsResult {
+  const { t } = useTranslation();
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -30,13 +32,13 @@ export function useArtifacts(runId: string | null): UseArtifactsResult {
         const data = await loadArtifacts(runId);
         setArtifacts(data || []);
       } catch (err) {
-        message.errorFrom(err, 'Failed to load artifacts');
+        message.errorFrom(err, t('inbox.loadArtifactsFailed'));
       } finally {
         setLoading(false);
       }
     };
     void load();
-  }, [runId]);
+  }, [runId, t]);
 
   return { artifacts, loading };
 }

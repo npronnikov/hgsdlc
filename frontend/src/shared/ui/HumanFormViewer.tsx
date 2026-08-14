@@ -1,4 +1,5 @@
 import { Checkbox, Form, Input, InputNumber, Radio, Select, Typography } from 'antd';
+import { i18n } from '@shared/i18n';
 
 /**
  * Перенос frontend/src/components/HumanFormViewer.jsx. Рендер/валидация human-form
@@ -52,7 +53,7 @@ export function validateHumanForm(form: HumanFormPayload | null | undefined): st
     return false;
   });
   if (missing.length === 0) return null;
-  return `Required: ${missing.map((f) => f.label || f.id).join(', ')}`;
+  return i18n.t('humanForm.requiredFields', { fields: missing.map((f) => f.label || f.id).join(', ') });
 }
 
 interface FieldInputProps {

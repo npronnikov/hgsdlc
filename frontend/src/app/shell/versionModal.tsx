@@ -103,10 +103,10 @@ export function VersionModal({ open, onClose }: VersionModalProps): JSX.Element 
         />
       ) : appVersion ? (
         <div className="app-version-content">
-          <section className="app-version-summary" aria-label="Application version">
+          <section className="app-version-summary" aria-label={t('version.appVersionSectionAria')}>
             <div className="app-version-field">
               <span className="app-version-label">{t('version.application')}</span>
-              <strong>{appVersion.version || 'unknown'}</strong>
+              <strong>{appVersion.version || t('common.unknown')}</strong>
             </div>
             <div className="app-version-field">
               <span className="app-version-label">{t('version.nightly')}</span>
@@ -115,7 +115,7 @@ export function VersionModal({ open, onClose }: VersionModalProps): JSX.Element 
             <div className="app-version-field app-version-commit">
               <span className="app-version-label">{t('version.buildCommit')}</span>
               <div className="app-version-commit-line">
-                <code>{appVersion.commit_sha_short || 'unknown'}</code>
+                <code>{appVersion.commit_sha_short || t('common.unknown')}</code>
                 <Button
                   type="text"
                   size="small"
@@ -129,7 +129,7 @@ export function VersionModal({ open, onClose }: VersionModalProps): JSX.Element 
               </div>
             </div>
           </section>
-          <section className="app-version-release-notes" aria-label="Release notes">
+          <section className="app-version-release-notes" aria-label={t('version.releaseNotesSectionAria')}>
             <Title level={5}>{t('version.releaseNotesTitle')}</Title>
             <div className="app-version-markdown">
               <ReactMarkdown>{appVersion.release_notes || t('version.noReleaseNotes')}</ReactMarkdown>

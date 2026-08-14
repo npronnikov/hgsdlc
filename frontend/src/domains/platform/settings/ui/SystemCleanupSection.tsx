@@ -4,6 +4,7 @@
  */
 
 import { Button, DatePicker, Descriptions, Space } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { useSystemCleanup } from '../hooks';
 import { SettingRowExpanded, SettingSection } from './SettingSection';
 
@@ -12,6 +13,7 @@ interface SystemCleanupSectionProps {
 }
 
 export function SystemCleanupSection({ readOnly }: SystemCleanupSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     purgeCutoff,
     setPurgeCutoff,
@@ -24,13 +26,13 @@ export function SystemCleanupSection({ readOnly }: SystemCleanupSectionProps): J
 
   return (
     <SettingSection
-      title="Cleanup"
-      desc="Preview and permanently delete old runs with their dependent benchmark references and any existing workspace directories."
+      title={t('settingsPage.cleanup')}
+      desc={t('settingsPage.cleanupDesc')}
       last
     >
       <SettingRowExpanded
-        label="Delete old runs"
-        hint="This operation is destructive. Preview first, then confirm deletion."
+        label={t('settingsPage.deleteOldRuns')}
+        hint={t('settingsPage.deleteOldRunsHint')}
         action={
           <Space>
             <Button
@@ -38,7 +40,7 @@ export function SystemCleanupSection({ readOnly }: SystemCleanupSectionProps): J
               loading={previewLoading}
               disabled={readOnly || !purgeCutoff || purgeLoading}
             >
-              Preview
+              {t('settingsPage.preview')}
             </Button>
             <Button
               danger
@@ -52,7 +54,7 @@ export function SystemCleanupSection({ readOnly }: SystemCleanupSectionProps): J
                 previewLoading
               }
             >
-              Delete
+              {t('common.delete')}
             </Button>
           </Space>
         }
@@ -67,13 +69,13 @@ export function SystemCleanupSection({ readOnly }: SystemCleanupSectionProps): J
           />
           {purgePreview && (
             <Descriptions column={1} bordered size="small">
-              <Descriptions.Item label="Runs to delete">
+              <Descriptions.Item label={t('settingsPage.runsToDelete')}>
                 {purgePreview.candidate_run_count}
               </Descriptions.Item>
-              <Descriptions.Item label="Benchmark refs to delete">
+              <Descriptions.Item label={t('settingsPage.benchmarkRefsToDelete')}>
                 {purgePreview.benchmark_reference_count}
               </Descriptions.Item>
-              <Descriptions.Item label="Workspace directories">
+              <Descriptions.Item label={t('settingsPage.workspaceDirectories')}>
                 {purgePreview.workspace_directory_count}
               </Descriptions.Item>
             </Descriptions>

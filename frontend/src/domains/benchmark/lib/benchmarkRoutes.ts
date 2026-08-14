@@ -5,6 +5,8 @@
  * (LiveGraph перенесён в @domains/flow-editor/graph; NodeDetailPanel — в runtime/run-detail.)
  */
 
+import type { TFunction } from 'i18next';
+
 export function benchmarkLabPath(caseId: string | null | undefined): string {
   const value = String(caseId || '').trim();
   return value ? `/benchmark/${value}` : '/benchmark';
@@ -69,6 +71,7 @@ interface BenchmarkCaseLike {
 export function resolveBenchmarkLabProjectLabel(
   benchmarkCase: BenchmarkCaseLike | null | undefined,
   projects: ProjectLike[] = [],
+  t?: TFunction,
 ): string {
   const projectId = String(benchmarkCase?.project_id || '').trim();
   const project = projects.find((item) => String(item?.id || '') === projectId);
@@ -85,15 +88,19 @@ export function resolveBenchmarkLabProjectLabel(
   }
   const artifactA = String(benchmarkCase?.artifact_id || '').trim();
   const artifactB = String(benchmarkCase?.artifact_id_b || '').trim();
-  return `${artifactA || 'Artifact A'} vs ${artifactB || 'Control'}`;
+  const artifactALabel = artifactA || t?.('benchmark.artifactAFallback') || 'Artifact A';
+  const artifactBLabel = artifactB || t?.('benchmark.controlFallback') || 'Control';
+  return `${artifactALabel} ${t?.('benchmark.vs') || 'vs'} ${artifactBLabel}`;
 }
 
 export function buildBenchmarkLabBreadcrumbLabels(
   benchmarkCase: BenchmarkCaseLike | null | undefined,
   projects: ProjectLike[] = [],
+  t?: TFunction,
 ): string[] {
   const projectLabel = benchmarkCase
-    ? resolveBenchmarkLabProjectLabel(benchmarkCase, projects)
+    ? resolveBenchmarkLabProjectLabel(benchmarkCase, projects, t)
     : null;
-  return ['Benchmark Lab', projectLabel].filter(Boolean) as string[];
+  const labLabel = t?.('route.benchmarkLab') || 'Benchmark Lab';
+  return [labLabel, projectLabel].filter(Boolean) as string[];
 }

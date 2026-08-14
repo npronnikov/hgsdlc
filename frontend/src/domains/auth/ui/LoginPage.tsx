@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Alert, Button, Card, Form, Input, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@shared/auth/AuthContext';
 import { markJustLoggedIn } from '@shared/lib/loginTransition';
 
@@ -19,11 +20,11 @@ const BRAND_TARGET_Y = 18;
  * и бренд-fly-анимация (переход в сайдбар) перенесены без изменения логики.
  */
 
-const HERO_PHRASES = [
-  'A new era of human-AI collaboration',
-  'Where humans and AI build together',
-  'Intelligent flows, human control',
-  'Develop smarter with AI at your side',
+const HERO_PHRASE_KEYS = [
+  'login.heroPhrase1',
+  'login.heroPhrase2',
+  'login.heroPhrase3',
+  'login.heroPhrase4',
 ] as const;
 
 type AnimPhase = 'idle' | 'fade-out' | 'fly';
@@ -95,10 +96,15 @@ interface FlyRect {
 }
 
 export function LoginPage(): JSX.Element {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { user, login } = useAuth();
   const [error, setError] = useState<string | null>(null);
-  const typedText = useTypingAnimation(HERO_PHRASES);
+  const heroPhrases = useMemo(
+    () => HERO_PHRASE_KEYS.map((key) => t(key)),
+    [t],
+  );
+  const typedText = useTypingAnimation(heroPhrases);
   const brandMarkRef = useRef<HTMLDivElement | null>(null);
   const [animPhase, setAnimPhase] = useState<AnimPhase>('idle');
   const [flyRect, setFlyRect] = useState<FlyRect | null>(null);
@@ -132,7 +138,7 @@ export function LoginPage(): JSX.Element {
       }, 1100);
     } catch (err) {
       animatingRef.current = false;
-      setError(err instanceof Error ? err.message : 'Login failed');
+      setError(err instanceof Error ? err.message : t('login.loginFailed'));
     }
   };
 
@@ -161,29 +167,29 @@ export function LoginPage(): JSX.Element {
           <div className="brand">
             <div className="brand-row">
               <div className="brand-mark" ref={brandMarkRef}>HG</div>
-              <Title level={2} style={{ margin: 0 }}>SDLC Platform</Title>
+              <Title level={2} style={{ margin: 0 }}>{t('login.productTitle')}</Title>
             </div>
-            <Text type="secondary">Managed flow execution for Git-based engineering work</Text>
+            <Text type="secondary">{t('login.subtitle')}</Text>
           </div>
           <Card>
             <Form layout="vertical" onFinish={handleFinish}>
               <Form.Item
-                label="Username"
+                label={t('login.usernameLabel')}
                 name="username"
-                rules={[{ required: true, message: 'Enter username' }]}
+                rules={[{ required: true, message: t('login.usernameRequired') }]}
               >
                 <Input placeholder="admin" />
               </Form.Item>
               <Form.Item
-                label="Password"
+                label={t('login.passwordLabel')}
                 name="password"
-                rules={[{ required: true, message: 'Enter password' }]}
+                rules={[{ required: true, message: t('login.passwordRequired') }]}
               >
                 <Input.Password placeholder="admin" />
               </Form.Item>
               {error && <Alert type="error" message={error} style={{ marginBottom: 12 }} />}
               <Button htmlType="submit" block>
-                Sign in
+                {t('login.submit')}
               </Button>
             </Form>
           </Card>
@@ -191,18 +197,18 @@ export function LoginPage(): JSX.Element {
         <div className="login-bg">
           <div className="login-grid"></div>
           <div className="login-hero">
-            <p className="login-hero-kicker">Human Guided Development</p>
+            <p className="login-hero-kicker">{t('login.heroKicker')}</p>
             <h1 className="login-hero-title">
               <span className="login-hero-typing">{typedText}</span>
               <span className="login-hero-cursor" aria-hidden />
             </h1>
             <p className="login-hero-subtext">
-              Controlled AI runtime with versioned flows, transparent execution, and human approval gates.
+              {t('login.heroSubtext')}
             </p>
             <div className="login-hero-points" aria-hidden>
-              <span className="login-hero-point">Controlled runtime</span>
-              <span className="login-hero-point">Versioned flows</span>
-              <span className="login-hero-point">Human approval</span>
+              <span className="login-hero-point">{t('login.heroPointControlled')}</span>
+              <span className="login-hero-point">{t('login.heroPointVersioned')}</span>
+              <span className="login-hero-point">{t('login.heroPointApproval')}</span>
             </div>
           </div>
         </div>

@@ -10,16 +10,17 @@
  */
 
 import { Input, Select, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 
 const { Text } = Typography;
 
 const ROLE_OPTIONS = [
-  { value: 'ADMIN', label: 'Admin' },
-  { value: 'FLOW_CONFIGURATOR', label: 'Flow Configurator' },
-  { value: 'PRODUCT_OWNER', label: 'Product Owner' },
-  { value: 'TEAM_MEMBER', label: 'Team Member' },
+  { value: 'ADMIN', labelKey: 'flowEditor.roleAdmin' },
+  { value: 'FLOW_CONFIGURATOR', labelKey: 'flowEditor.roleFlowConfigurator' },
+  { value: 'PRODUCT_OWNER', labelKey: 'flowEditor.roleProductOwner' },
+  { value: 'TEAM_MEMBER', labelKey: 'flowEditor.roleTeamMember' },
 ];
 
 const requiredLabel = (label: string): string => `${label} *`;
@@ -29,6 +30,7 @@ export interface NodeBasicFieldsProps {
 }
 
 export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     selectedNode, selectedNodeKind,
     nodeIdDraft, setNodeIdDraft, canEditNodeId,
@@ -37,16 +39,17 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
   } = editor;
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
+  const roleOptions = ROLE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
 
   return (
     <>
       <div data-inspector-tab-section="general">
-        <Text className="muted">{requiredLabel('Node ID')}</Text>
+        <Text className="muted">{requiredLabel(t('flowEditor.fieldNodeId'))}</Text>
         <div className="field-control">
           <Input
             value={nodeIdDraft}
             disabled={!canEditNodeId}
-            title="Unique node identifier within the flow."
+            title={t('flowEditor.tipNodeId')}
             onChange={(event) => {
               if (!canEditNodeId) {
                 return;
@@ -69,35 +72,35 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
         </div>
       </div>
       <div data-inspector-tab-section="general">
-        <Text className="muted">{requiredLabel('Name')}</Text>
+        <Text className="muted">{requiredLabel(t('flowEditor.fieldName'))}</Text>
         <div className="field-control">
           <Input
             value={data.title as string}
             disabled={isReadOnly}
-            title="Short display name of the node."
+            title={t('flowEditor.tipNodeName')}
             onChange={(event) => updateSelectedNode({ title: event.target.value })}
           />
         </div>
       </div>
       <div data-inspector-tab-section="general">
-        <Text className="muted">Description</Text>
+        <Text className="muted">{t('flowEditor.fieldDescription')}</Text>
         <div className="field-control">
           <Input.TextArea
             rows={2}
             value={data.description as string}
             disabled={isReadOnly}
-            title="Description of the node purpose."
+            title={t('flowEditor.tipNodeDescription')}
             onChange={(event) => updateSelectedNode({ description: event.target.value })}
           />
         </div>
       </div>
       <div data-inspector-tab-section="general">
-        <Text className="muted">{requiredLabel('Node type')}</Text>
+        <Text className="muted">{requiredLabel(t('flowEditor.fieldNodeType'))}</Text>
         <div className="field-control">
           <Select
             value={(data.nodeKind || data.type) as string}
             disabled
-            title="Node type is set when node is created and cannot be changed."
+            title={t('flowEditor.tipNodeType')}
             onChange={(value: string) => {
               updateSelectedNode({
                 nodeKind: value,
@@ -114,55 +117,55 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
               });
             }}
             options={[
-              { value: 'ai', label: 'AI Executor' },
-              { value: 'command', label: 'Shell Command' },
-              { value: 'human_input', label: 'Human Input Gate' },
-              { value: 'human_approval', label: 'Human Approval Gate' },
-              { value: 'terminal', label: 'Stop Flow' },
+              { value: 'ai', label: t('flowEditor.nodeTypeAi') },
+              { value: 'command', label: t('flowEditor.nodeTypeCommand') },
+              { value: 'human_input', label: t('flowEditor.nodeTypeHumanInput') },
+              { value: 'human_approval', label: t('flowEditor.nodeTypeHumanApproval') },
+              { value: 'terminal', label: t('flowEditor.nodeTypeTerminal') },
             ]}
           />
         </div>
       </div>
       {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && (
         <div data-inspector-tab-section="general">
-          <Text className="muted">Approve/Input role</Text>
+          <Text className="muted">{t('flowEditor.fieldApproveInputRole')}</Text>
           <div className="field-control">
             <Select
               value={(data.allowedRoles as string[] | undefined)?.[0] || undefined}
-              options={ROLE_OPTIONS}
+              options={roleOptions}
               disabled={isReadOnly}
               allowClear
-              placeholder="User role to pass gate"
-              title="User role to pass gate"
+              placeholder={t('flowEditor.phUserRolePassGate')}
+              title={t('flowEditor.tipUserRolePassGate')}
               onChange={(value: string) => updateSelectedNode({ allowedRoles: value ? [value] : [] })}
             />
           </div>
-          <Text type="secondary" style={{ marginTop: 4, display: 'block', fontSize: 12, textAlign: 'right' }}>Tech Approver by default</Text>
+          <Text type="secondary" style={{ marginTop: 4, display: 'block', fontSize: 12, textAlign: 'right' }}>{t('flowEditor.techApproverDefault')}</Text>
         </div>
       )}
 
       {selectedNodeKind === 'ai' && (
         <>
           <div className="node-inspector-instruction-field" data-inspector-tab-section="instruction">
-            <Text className="muted">Instruction</Text>
+            <Text className="muted">{t('flowEditor.fieldInstruction')}</Text>
             <div className="field-control">
               <Input.TextArea
                 className="node-inspector-instruction-editor"
                 rows={3}
                 value={data.instruction as string}
                 disabled={isReadOnly}
-                title="Instruction for the AI node."
+                title={t('flowEditor.tipAiInstruction')}
                 onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
               />
             </div>
           </div>
           <div data-inspector-tab-section="runtime">
-            <Text className="muted">Model (optional)</Text>
+            <Text className="muted">{t('flowEditor.fieldModelOptional')}</Text>
             <div className="field-control">
               <Input
                 value={(data.model as string) || ''}
                 disabled={isReadOnly}
-                placeholder="e.g. claude-opus-4-8 - sent through ACP"
+                placeholder={t('flowEditor.phModelExample')}
                 onChange={(event) => updateSelectedNode({ model: event.target.value || null })}
               />
             </div>
@@ -172,14 +175,14 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
 
       {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && (
         <div className="node-inspector-instruction-field" data-inspector-tab-section="instruction">
-          <Text className="muted">Instruction for gate</Text>
+          <Text className="muted">{t('flowEditor.fieldInstructionForGate')}</Text>
           <div className="field-control">
             <Input.TextArea
               className="node-inspector-instruction-editor"
               rows={3}
               value={data.instruction as string}
               disabled={isReadOnly}
-              title="Instruction text shown to the user at the human gate step."
+              title={t('flowEditor.tipGateInstruction')}
               onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
             />
           </div>
@@ -188,7 +191,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
 
       {selectedNodeKind === 'command' && (
         <div className="flow-section node-inspector-instruction-field" data-inspector-tab-section="instruction">
-          <Text className="muted">Bash commands</Text>
+          <Text className="muted">{t('flowEditor.fieldBashCommands')}</Text>
           <div className="field-control">
             <Input.TextArea
               className="node-inspector-instruction-editor"
@@ -196,7 +199,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
               value={data.instruction as string}
               placeholder={'#!/usr/bin/env bash\nset -euo pipefail\necho "Hello"'}
               disabled={isReadOnly}
-              title="Commands executed by the command node."
+              title={t('flowEditor.tipBashCommands')}
               onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
             />
           </div>
@@ -205,7 +208,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
 
       {selectedNodeKind === 'terminal' && (
         <div className="flow-panel-empty" data-inspector-tab-section="instruction">
-          This node type has no instruction.
+          {t('flowEditor.emptyTerminalNoInstruction')}
         </div>
       )}
     </>

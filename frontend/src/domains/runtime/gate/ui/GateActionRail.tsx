@@ -11,7 +11,9 @@ import {
   Typography,
 } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
+import { takeoverModeLabel } from '../model/gateUtils';
 import type { ReworkRequest, SubmittingKind } from '../model/types';
 import { ReworkRequestList, ReworkPolicyControls } from './GateReworkPanel';
 
@@ -116,15 +118,16 @@ export function GateActionRail({
   isSharedRunSessionMode,
   getContainer,
 }: GateActionRailProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <>
       <Card className="human-approval-summary" data-testid={TESTIDS.gate.summaryCard}>
         <div className="human-approval-summary-row">
           <Space size={16} wrap>
-            <Text strong>{summary.files_changed || 0} files changed</Text>
+            <Text strong>{t('gate.filesChanged', { count: summary.files_changed || 0 })}</Text>
             <Text style={{ color: '#16a34a' }}>+{summary.added_lines || 0}</Text>
             <Text style={{ color: '#dc2626' }}>-{summary.removed_lines || 0}</Text>
-            <Tag>{summary.status_label || (isInput ? 'Awaiting input' : 'Ready for review')}</Tag>
+            <Tag>{summary.status_label || (isInput ? t('gate.awaitingInput') : t('gate.readyForReview'))}</Tag>
             {totalFiles > 0 && (
               <span className="hg-viewed-progress">
                 <Progress
@@ -140,7 +143,7 @@ export function GateActionRail({
             <Space className="human-approval-summary-actions">
               {isTakeoverInProgress && showPullDiff && (
                 <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>
-                  Pull Diff
+                  {t('gate.pullDiff')}
                 </Button>
               )}
               {isApproval && !isTakeoverInProgress && (
@@ -150,7 +153,7 @@ export function GateActionRail({
                   data-testid={TESTIDS.gate.approveOpen}
                   onClick={onApproveOpen}
                 >
-                  Approve
+                  {t('common.approve')}
                 </Button>
               )}
               {isInput && (
@@ -161,7 +164,7 @@ export function GateActionRail({
                   loading={submitting === 'submit'}
                   type="primary"
                 >
-                  Submit input
+                  {t('gate.submitInput')}
                 </Button>
               )}
               {canUseRework && !isTakeoverInProgress && (
@@ -172,7 +175,7 @@ export function GateActionRail({
                   data-testid={TESTIDS.gate.reworkOpen}
                   onClick={onReworkOpen}
                 >
-                  Rework
+                  {t('gate.rework')}
                 </Button>
               )}
               {canStartTakeover && (
@@ -180,14 +183,14 @@ export function GateActionRail({
                   trigger={['click']}
                   menu={{
                     items: [
-                      { key: 'local', label: 'Browser Editor' },
-                      { key: 'ide', label: 'External IDE' },
+                      { key: 'local', label: t(takeoverModeLabel('local')) },
+                      { key: 'ide', label: t(takeoverModeLabel('ide')) },
                     ] as unknown as MenuProps['items'],
                     onClick: ({ key }) => onTakeoverStart(key as 'local' | 'ide'),
                   }}
                 >
                   <Button size="small" data-testid={TESTIDS.gate.takeoverStart}>
-                    Human Takeover
+                    {t('gate.humanTakeover')}
                   </Button>
                 </Dropdown>
               )}
@@ -198,7 +201,7 @@ export function GateActionRail({
                   data-testid={TESTIDS.gate.takeoverEnd}
                   onClick={onTakeoverEnd}
                 >
-                  End Takeover
+                  {t('gate.endTakeover')}
                 </Button>
               )}
             </Space>
@@ -209,7 +212,9 @@ export function GateActionRail({
       <Drawer
         data-testid={TESTIDS.gate.actionDrawer}
         title={
-          activeActionPanel === 'approve' ? 'Approve Project Changes' : 'Request Project Rework'
+          activeActionPanel === 'approve'
+            ? t('gate.approveProjectChanges')
+            : t('gate.requestProjectRework')
         }
         placement="right"
         width={460}
@@ -220,28 +225,27 @@ export function GateActionRail({
         <div className="human-gate-drawer-content">
           <div className="human-gate-drawer-body">
             <div className="human-gate-drawer-hero">
-              <Text className="human-gate-drawer-kicker">Current action</Text>
+              <Text className="human-gate-drawer-kicker">{t('gate.currentAction')}</Text>
               <Text className="human-gate-drawer-title">
                 {activeActionPanel === 'approve'
-                  ? 'You are approving this human gate.'
-                  : 'You are requesting rework for this human gate.'}
+                  ? t('gate.approvingGate')
+                  : t('gate.requestingRework')}
               </Text>
               {activeActionPanel === 'rework' && keepChanges && (
                 <Text className="human-gate-drawer-alert is-danger">
-                  Attention! All current changes will be committed; next gates will show only
-                  requested modifications.
+                  {t('gate.approveKeepAlert')}
                 </Text>
               )}
               {activeActionPanel === 'rework' && !keepChanges && (
                 <Text className="human-gate-drawer-alert is-warning">
-                  Attention! Changes will be rolled back to the latest checkpoint before rework.
+                  {t('gate.reworkDiscardAlert')}
                 </Text>
               )}
             </div>
 
             {activeActionPanel === 'approve' && (
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                <Text className="muted">Comment</Text>
+                <Text className="muted">{t('gate.comment')}</Text>
                 <Input.TextArea
                   autoSize={{ minRows: 4, maxRows: 12 }}
                   data-testid={TESTIDS.gate.approveComment}
@@ -255,12 +259,12 @@ export function GateActionRail({
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
                 {canUseRework && (
                   <>
-                    <Text className="muted">Rework requests</Text>
+                    <Text className="muted">{t('gate.reworkRequestsLabel')}</Text>
                     <ReworkRequestList requests={reworkRequests} onRemove={onRemoveReworkRequest} />
                   </>
                 )}
 
-                <Text className="muted">Instruction</Text>
+                <Text className="muted">{t('gate.instruction')}</Text>
                 <Input.TextArea
                   autoSize={{ minRows: 4, maxRows: 12 }}
                   data-testid={TESTIDS.gate.reworkInstruction}
@@ -282,7 +286,7 @@ export function GateActionRail({
                   isSharedRunSessionMode={isSharedRunSessionMode}
                 />
 
-                <Text className="muted">Comment</Text>
+                <Text className="muted">{t('gate.comment')}</Text>
                 <Input.TextArea
                   autoSize={{ minRows: 4, maxRows: 12 }}
                   value={reworkComment}
@@ -300,7 +304,7 @@ export function GateActionRail({
                 onClick={onApprove}
                 loading={submitting === 'approve'}
               >
-                Approve
+                {t('common.approve')}
               </Button>
             )}
             {activeActionPanel === 'rework' && (
@@ -311,7 +315,7 @@ export function GateActionRail({
                 loading={submitting === 'rework'}
                 disabled={!canSubmitRework}
               >
-                Request rework
+                {t('gate.requestReworkBtn')}
               </Button>
             )}
           </div>

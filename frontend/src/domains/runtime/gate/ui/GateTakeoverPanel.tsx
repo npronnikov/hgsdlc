@@ -1,4 +1,5 @@
 import { Button, Drawer, Empty, Input, Space, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { shortSha, takeoverModeLabel } from '../model/gateUtils';
 import type { SubmittingKind, TakeoverPanelConfig } from '../model/types';
@@ -6,14 +7,8 @@ import type { SubmittingKind, TakeoverPanelConfig } from '../model/types';
 const { Text } = Typography;
 
 const TAKEOVER_MODE_WARNING: Record<string, string[]> = {
-  local: [
-    'Runtime-scope artifacts can be edited only in Browser Editor.',
-    'Changes stay inside the run workspace and do not require commit or push.',
-  ],
-  ide: [
-    'Runtime-scope artifacts cannot be edited in External IDE.',
-    'Use Browser Editor if you need to change runtime-scope artifacts.',
-  ],
+  local: ['gate.takeoverWarnLocal1', 'gate.takeoverWarnLocal2'],
+  ide: ['gate.takeoverWarnIde1', 'gate.takeoverWarnIde2'],
 };
 
 export interface GateTakeoverPanelProps {
@@ -48,11 +43,12 @@ export function GateTakeoverPanel({
   onSubmit,
   getContainer,
 }: GateTakeoverPanelProps): JSX.Element {
+  const { t } = useTranslation();
   const effectiveTakeoverMode = takeoverMode || (payload?.takeover_mode as string) || '';
   const modeWarning = TAKEOVER_MODE_WARNING[effectiveTakeoverMode] || null;
   return (
     <Drawer
-      title={config?.drawerTitle || 'Human Takeover'}
+      title={t(config?.drawerTitle || 'gate.humanTakeover')}
       placement="right"
       width={460}
       getContainer={getContainer}
@@ -62,20 +58,22 @@ export function GateTakeoverPanel({
       <div className="human-gate-drawer-content">
         <div className="human-gate-drawer-body">
           <div className="human-gate-drawer-hero">
-            <Text className="human-gate-drawer-kicker">{config?.kicker || 'Current action'}</Text>
+            <Text className="human-gate-drawer-kicker">
+              {t(config?.kicker || 'gate.currentAction')}
+            </Text>
             <Text className="human-gate-drawer-title">
-              {config?.title || 'Human takeover action'}
+              {t(config?.title || 'gate.humanTakeoverAction')}
             </Text>
             {config?.description && (
-              <Text className="human-gate-drawer-copy">{config.description}</Text>
+              <Text className="human-gate-drawer-copy">{t(config.description)}</Text>
             )}
-            {config?.followUp && <Text className="human-gate-drawer-copy">{config.followUp}</Text>}
+            {config?.followUp && <Text className="human-gate-drawer-copy">{t(config.followUp)}</Text>}
           </div>
 
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             {payload.takeover_branch ? (
               <>
-                <Text className="muted">Takeover branch</Text>
+                <Text className="muted">{t('gate.takeoverBranch')}</Text>
                 <Tag className="mono" style={{ width: 'fit-content' }}>
                   {String(payload.takeover_branch)}
                 </Tag>
@@ -84,7 +82,7 @@ export function GateTakeoverPanel({
 
             {(payload.takeover_base_head_sha || takeoverReview.baseHeadSha) ? (
               <>
-                <Text className="muted">Base HEAD</Text>
+                <Text className="muted">{t('gate.baseHead')}</Text>
                 <Tag className="mono" style={{ width: 'fit-content' }}>
                   {shortSha(
                     String(payload.takeover_base_head_sha || '') || takeoverReview.baseHeadSha,
@@ -95,15 +93,15 @@ export function GateTakeoverPanel({
 
             {effectiveTakeoverMode && (
               <>
-                <Text className="muted">Mode</Text>
+                <Text className="muted">{t('gate.mode')}</Text>
                 <Tag style={{ width: 'fit-content' }}>
-                  {takeoverModeLabel(effectiveTakeoverMode)}
+                  {t(takeoverModeLabel(effectiveTakeoverMode))}
                 </Tag>
                 {modeWarning && (
                   <Space direction="vertical" size={4} style={{ width: '100%' }}>
                     {modeWarning.map((line) => (
                       <Text key={line} className="human-gate-drawer-alert is-danger">
-                        {line}
+                        {t(line)}
                       </Text>
                     ))}
                   </Space>
@@ -113,24 +111,21 @@ export function GateTakeoverPanel({
 
             {config?.showExpectedRemoteHeadSha && (
               <>
-                <Text className="muted">Expected remote HEAD SHA</Text>
+                <Text className="muted">{t('gate.expectedRemoteHeadSha')}</Text>
                 <Input
                   value={expectedRemoteHeadSha}
                   onChange={(event) => onExpectedRemoteHeadShaChange(event.target.value)}
-                  placeholder={takeoverReview.headSha || 'Optional verification SHA'}
+                  placeholder={takeoverReview.headSha || t('gate.optionalVerificationSha')}
                 />
-                <Text type="secondary">
-                  Optional. Use this to verify that the remote branch still points to the commit you
-                  reviewed.
-                </Text>
+                <Text type="secondary">{t('gate.expectedShaHint')}</Text>
               </>
             )}
 
-            <Text className="muted">Comment</Text>
+            <Text className="muted">{t('gate.comment')}</Text>
             <Input.TextArea
               value={comment}
               onChange={(event) => onCommentChange(event.target.value)}
-              placeholder="Comment for takeover audit trail"
+              placeholder={t('gate.takeoverCommentPlaceholder')}
               autoSize={{ minRows: 2, maxRows: 4 }}
             />
           </Space>
@@ -149,7 +144,7 @@ export function GateTakeoverPanel({
             }}
             loading={submitting === config?.submitAction}
           >
-            {config?.submitText || 'Confirm'}
+            {t(config?.submitText || 'common.confirm')}
           </Button>
         </div>
       </div>
@@ -169,13 +164,14 @@ export function GateTakeoverEmptyDiff({
   onOpenCodeTab,
   takeoverMode,
 }: GateTakeoverEmptyDiffProps): JSX.Element {
+  const { t } = useTranslation();
   const isLocalTakeover = takeoverMode === 'local';
   const codeTabLabel = onOpenCodeTab ? (
     <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={onOpenCodeTab}>
-      Code tab
+      {t('gate.codeTab')}
     </Button>
   ) : (
-    <Text strong>Code tab</Text>
+    <Text strong>{t('gate.codeTab')}</Text>
   );
 
   return (
@@ -187,17 +183,13 @@ export function GateTakeoverEmptyDiff({
         image={Empty.PRESENTED_IMAGE_SIMPLE}
         description={
           <Space direction="vertical" size={6} style={{ maxWidth: 520 }}>
-            <Text strong>Diff is empty for now</Text>
+            <Text strong>{t('gate.diffEmpty')}</Text>
             {isLocalTakeover ? (
               <Text type="secondary">
-                Edit files directly in the {codeTabLabel} to start making changes. No commit or push
-                is needed during Browser Editor takeover.
+                {t('gate.emptyDiffLocalPrefix')} {codeTabLabel} {t('gate.emptyDiffLocalSuffix')}
               </Text>
             ) : (
-              <Text type="secondary">
-                Make changes in the remote repository, commit and push them, then click Pull Diff
-                here to load the latest changes.
-              </Text>
+              <Text type="secondary">{t('gate.emptyDiffIdeText')}</Text>
             )}
           </Space>
         }

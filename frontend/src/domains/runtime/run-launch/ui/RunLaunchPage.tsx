@@ -22,6 +22,7 @@
 
 import { Button, Card, Col, Form, Row, Tag } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useRunLaunch } from '../hooks';
 import { RepoSection } from './RepoSection';
@@ -30,6 +31,7 @@ import { ParamsSection } from './ParamsSection';
 import { ReviewSection } from './ReviewSection';
 
 export function RunLaunchPage(): JSX.Element {
+  const { t } = useTranslation();
   const vm = useRunLaunch();
   const { form, launching, canLaunch, handleLaunch, handleLaunchShortcut, launchConfig } = vm;
 
@@ -44,7 +46,7 @@ export function RunLaunchPage(): JSX.Element {
             loading={launching}
             disabled={!canLaunch}
           >
-            Launch
+            {t('runLaunch.launchButton')}
           </Button>
         </div>
       </HeaderActionsPortal>
@@ -54,17 +56,17 @@ export function RunLaunchPage(): JSX.Element {
             <Card className="run-launch-form-card">
               <Form layout="vertical" form={form} onKeyDown={handleLaunchShortcut}>
                 <div className="run-launch-section">
-                  <div className="run-launch-section-title">Launch Parameters</div>
+                  <div className="run-launch-section-title">{t('runLaunch.launchParameters')}</div>
                   <RepoSection vm={vm} />
                   <FlowSection vm={vm} />
                   <ParamsSection vm={vm} />
                 </div>
                 <div className="run-launch-section run-launch-section-params">
-                  <div className="run-launch-section-title">Flow Parameters</div>
+                  <div className="run-launch-section-title">{t('runLaunch.flowParameters')}</div>
                   <div className="run-launch-meta">
                     <div className="run-launch-param-section">
                       <div className="run-launch-param-header">
-                        <div>Expected skills</div>
+                        <div>{t('runLaunch.expectedSkills')}</div>
                         <Tag>{(launchConfig?.skills || []).length}</Tag>
                       </div>
                       <div className="mono flow-preview-list">
@@ -75,7 +77,7 @@ export function RunLaunchPage(): JSX.Element {
                     </div>
                     <div className="run-launch-param-section">
                       <div className="run-launch-param-header">
-                        <div>Expected subagents</div>
+                        <div>{t('runLaunch.expectedSubagents')}</div>
                         <Tag>{(launchConfig?.subagents || []).length}</Tag>
                       </div>
                       <div className="mono flow-preview-list">

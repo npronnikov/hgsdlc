@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { Empty } from 'antd';
+import { useTranslation } from 'react-i18next';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import type * as MonacoTypes from 'monaco-editor';
 import {
@@ -50,7 +51,7 @@ export interface DiffViewerProps {
   content?: string | null;
   binary?: boolean;
   tooLarge?: boolean;
-  emptyText?: string;
+  emptyText?: string | null;
   readOnly?: boolean;
   onChange?: (value: string | undefined) => void;
   decorations?: CodeDecoration[];
@@ -67,14 +68,16 @@ export default function DiffViewer({
   content,
   binary = false,
   tooLarge = false,
-  emptyText = 'Select a file to view',
+  emptyText,
   readOnly = true,
   onChange,
   decorations,
   onContextMenu,
 }: DiffViewerProps): JSX.Element {
+  const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
+  const resolvedEmptyText = emptyText ?? t('code.selectFileToView');
   // file-режим (Editor) держит редактор напрямую в editorRef; diff-режим (DiffEditor) держит
   // ту же ссылку, но указывающую на МОДИФИЦИРОВАННУЮ панель (getModifiedEditor()) — так декорации
   // и right-click-выделение применяются к правой (modified) стороне диффа, паритет с удалённым
@@ -182,10 +185,10 @@ export default function DiffViewer({
   );
 
   if (binary) {
-    return <Placeholder text="Binary file — preview not available" />;
+    return <Placeholder text={t('code.binaryNoPreview')} />;
   }
   if (tooLarge) {
-    return <Placeholder text="File is too large to display" />;
+    return <Placeholder text={t('code.fileTooLarge')} />;
   }
 
   // Гейт-возможности (декорации и/или контекстное меню) — общий флаг для file- и diff-режима,
@@ -196,7 +199,7 @@ export default function DiffViewer({
 
   if (mode === 'file') {
     if (content == null) {
-      return <Placeholder text={emptyText} />;
+      return <Placeholder text={resolvedEmptyText} />;
     }
     return (
       <div
@@ -227,7 +230,7 @@ export default function DiffViewer({
 
   if (diffMode === 'patch') {
     if (!patch) {
-      return <Placeholder text="No textual diff for this file" />;
+      return <Placeholder text={t('code.noTextualDiff')} />;
     }
     return (
       <pre className="hg-patch-content" style={{ margin: 0, padding: 12, overflow: 'auto', height: '100%' }}>
@@ -237,7 +240,7 @@ export default function DiffViewer({
   }
 
   if (!patch && (originalContent || '') === (modifiedContent || '')) {
-    return <Placeholder text="No changes in this file" />;
+    return <Placeholder text={t('code.noChangesInFile')} />;
   }
 
   // Паритет с удалённым монолитом (HumanGatePanel): декорации/right-click-меню на diff-вкладке

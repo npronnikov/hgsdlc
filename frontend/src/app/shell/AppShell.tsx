@@ -150,15 +150,15 @@ export function AppShell(): JSX.Element {
           ? t('route.humanInputGate')
           : t('route.humanGate');
   const meta = routeMeta[location.pathname]
-    || (isProjectAutonomyRoute ? { title: t('route.projectAutonomy'), menuKey: '/projects' } : null)
-    || (isProjectSettingsRoute ? { title: t('route.projectSettings'), menuKey: '/projects' } : null)
-    || (isSkillEditorRoute ? { title: t('route.skills'), menuKey: '/skills' } : null)
-    || (isSubagentEditorRoute ? { title: t('route.subagents'), menuKey: '/subagents' } : null)
-    || (isFlowEditorRoute ? { title: t('route.flows'), menuKey: '/flows' } : null)
-    || (isBenchmarkLabRoute ? { title: t('route.benchmarkLab'), menuKey: '/benchmark' } : null)
-    || { title: t('route.overview'), menuKey: '/overview' };
+    || (isProjectAutonomyRoute ? { title: 'route.projectAutonomy', menuKey: '/projects' } : null)
+    || (isProjectSettingsRoute ? { title: 'route.projectSettings', menuKey: '/projects' } : null)
+    || (isSkillEditorRoute ? { title: 'route.skills', menuKey: '/skills' } : null)
+    || (isSubagentEditorRoute ? { title: 'route.subagents', menuKey: '/subagents' } : null)
+    || (isFlowEditorRoute ? { title: 'route.flows', menuKey: '/flows' } : null)
+    || (isBenchmarkLabRoute ? { title: 'route.benchmarkLab', menuKey: '/benchmark' } : null)
+    || { title: 'route.overview', menuKey: '/overview' };
   const selectedKey = meta.menuKey;
-  const title = meta.title;
+  const title = t(meta.title);
   const initials = user?.username ? user.username.slice(0, 2).toUpperCase() : t('brand.logoFallback');
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
   const showSubagentIdCrumb = isSubagentEditorRoute && subagentIdFromPath && subagentIdFromPath !== 'create';
@@ -321,7 +321,7 @@ export function AppShell(): JSX.Element {
         motionQuery.removeListener(handleMotionPreferenceChange);
       }
     };
-  }, [user?.username]);
+  }, [user]);
 
   useEffect(() => {
     if (!logoAnimation || typeof window === 'undefined') {

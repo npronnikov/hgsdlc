@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { NavigateFunction } from 'react-router-dom';
 import { Button, Card, Empty, Input, Select, Space, Table } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
@@ -40,6 +41,7 @@ export function RunListView({
   initialProjectFilter,
   initialSearchText,
 }: RunListViewProps): JSX.Element {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const { runs, projects, loading, reload } = useRunList();
   const [searchText, setSearchText] = useState(initialSearchText || '');
@@ -96,11 +98,11 @@ export function RunListView({
   const statusOptions = useMemo(() => {
     const set = new Set(runs.map((run) => run.status).filter(Boolean));
     return [
-      { value: 'active', label: 'Active (created/running/waiting)' },
-      { value: 'failed_group', label: 'Failed Group (failed/publish_failed/cancelled)' },
+      { value: 'active', label: t('runConsole.statusActive') },
+      { value: 'failed_group', label: t('runConsole.statusFailedGroup') },
       ...Array.from(set).map((value) => ({ value, label: formatStatusLabel(value) })),
     ];
-  }, [runs]);
+  }, [runs, t]);
 
   const projectOptions = useMemo(() => projects.map((project) => ({
     value: project.id,
@@ -124,7 +126,7 @@ export function RunListView({
 
   const columns = [
     {
-      title: 'Run',
+      title: t('runConsole.colRun'),
       key: 'run',
       render: (_: unknown, run: any): ReactNode => {
         const projectName = resolveRunProjectName(run);
@@ -140,7 +142,7 @@ export function RunListView({
       },
     },
     {
-      title: 'Started',
+      title: t('runConsole.colStarted'),
       dataIndex: 'created_at',
       key: 'created_at',
       width: 180,
@@ -148,14 +150,14 @@ export function RunListView({
       render: (value: string): ReactNode => <span className="mono">{formatDate(value)}</span>,
     },
     {
-      title: 'Project',
+      title: t('runConsole.colProject'),
       dataIndex: 'project_name',
       key: 'project_name',
       width: 220,
       responsive: ['xl' as Breakpoint],
     },
     {
-      title: 'Branch',
+      title: t('runConsole.colBranch'),
       dataIndex: 'target_branch',
       key: 'target_branch',
       width: 140,
@@ -163,7 +165,7 @@ export function RunListView({
       render: (value: string): ReactNode => <span className="mono">{value || '—'}</span>,
     },
     {
-      title: 'Node',
+      title: t('runConsole.colNode'),
       dataIndex: 'current_node_id',
       key: 'current_node_id',
       width: 170,
@@ -171,14 +173,14 @@ export function RunListView({
       render: (value: string): ReactNode => <span className="mono">{value || '—'}</span>,
     },
     {
-      title: 'Status',
+      title: t('runConsole.colStatus'),
       dataIndex: 'status',
       key: 'status',
       width: 140,
       render: (value: string): ReactNode => <StatusTag value={value} />,
     },
     {
-      title: 'Publish',
+      title: t('runConsole.colPublish'),
       dataIndex: 'publish_status',
       key: 'publish_status',
       width: 140,
@@ -196,7 +198,7 @@ export function RunListView({
               allowClear
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
-              placeholder="Search run id, flow, branch, node"
+              placeholder={t('runConsole.searchPlaceholder')}
               prefix={<SearchOutlined />}
               style={{ width: 320 }}
             />
@@ -205,7 +207,7 @@ export function RunListView({
               value={statusFilter}
               onChange={(value: string | undefined) => setStatusFilter(value || null)}
               options={statusOptions}
-              placeholder="Status"
+              placeholder={t('runConsole.colStatus')}
               optionFilterProp="label"
               style={{ width: 180 }}
             />
@@ -214,41 +216,41 @@ export function RunListView({
               value={projectFilter}
               onChange={(value: string | undefined) => setProjectFilter(value || null)}
               options={projectOptions}
-              placeholder="Project"
+              placeholder={t('runConsole.colProject')}
               optionFilterProp="label"
               style={{ width: 220 }}
             />
-            <Button onClick={() => void reload()} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
+            <Button onClick={() => void reload()} loading={loading} icon={<ReloadOutlined />}>{t('common.refresh')}</Button>
           </Space>
         </div>
       </HeaderActionsPortal>
 
       <div className="run-console-summary-grid">
         <Card className="run-console-summary-card" hoverable size="small">
-          <div className="card-label">Total Runs</div>
+          <div className="card-label">{t('runConsole.totalRuns')}</div>
           <div className="run-console-summary-value">{stats.total}</div>
         </Card>
         <Card className="run-console-summary-card run-console-summary-card-active" hoverable size="small">
-          <div className="card-label">Active</div>
+          <div className="card-label">{t('runConsole.active')}</div>
           <div className="run-console-summary-value">{stats.active}</div>
         </Card>
         <Card className="run-console-summary-card run-console-summary-card-waiting" hoverable size="small">
-          <div className="card-label">Waiting Gate</div>
+          <div className="card-label">{t('runConsole.waitingGate')}</div>
           <div className="run-console-summary-value">{stats.waitingGate}</div>
         </Card>
         <Card className="run-console-summary-card run-console-summary-card-failed" hoverable size="small">
-          <div className="card-label">Publish Failed</div>
+          <div className="card-label">{t('runConsole.publishFailed')}</div>
           <div className="run-console-summary-value">{stats.publishFailed}</div>
         </Card>
         <Card className="run-console-summary-card run-console-summary-card-success" hoverable size="small">
-          <div className="card-label">Completed</div>
+          <div className="card-label">{t('runConsole.completed')}</div>
           <div className="run-console-summary-value">{stats.completed}</div>
         </Card>
       </div>
 
       <Card className="run-console-list-table-card run-console-list-table-card--full-height">
         {rows.length === 0 ? (
-          <Empty description="No runs match current filters" />
+          <Empty description={t('runConsole.noRunsMatch')} />
         ) : (
           <Table
             rowKey="run_id"

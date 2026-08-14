@@ -8,6 +8,7 @@
 
 import { Button, Card, List, Space, Tag, Typography } from 'antd';
 import { EyeInvisibleOutlined, RedoOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { formatDate } from '@shared/index';
 import { ACTIVE_BENCHMARK_RUN_STATUSES } from '@domains/benchmark/lib';
 import type { LabBenchRun } from '../model';
@@ -32,13 +33,14 @@ export function LabRunsTab({
   onSelectRun,
   onRerun,
 }: LabRunsTabProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Card
       className="bench-lab-card bench-lab-card--runs"
       size="small"
       title={(
         <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-          <Text strong style={{ fontSize: 12 }}>Runs</Text>
+          <Text strong style={{ fontSize: 12 }}>{t('benchmark.panelRuns')}</Text>
           <Space size={4}>
             <Button
               className="flow-debugger-hide-btn"
@@ -46,8 +48,8 @@ export function LabRunsTab({
               size="small"
               icon={<EyeInvisibleOutlined />}
               onClick={onHide}
-              aria-label="Hide runs panel"
-              title="Hide runs panel"
+              aria-label={t('benchmark.hideRunsPanel')}
+              title={t('benchmark.hideRunsPanel')}
             />
           </Space>
         </div>
@@ -57,7 +59,7 @@ export function LabRunsTab({
         <List
           size="small"
           dataSource={runs}
-          locale={{ emptyText: 'No runs yet' }}
+          locale={{ emptyText: t('benchmark.noRunsYet') }}
           renderItem={(run, idx) => {
             const isSelected = run.id === selectedRunId;
             const normalizedStatus = String(run.status || '').toUpperCase();
@@ -85,16 +87,16 @@ export function LabRunsTab({
                       className={`status-chip ${isCompleted ? 'status-chip-ok' : 'status-chip-neutral'}`}
                       style={{ margin: 0 }}
                     >
-                      {isCompleted ? 'Completed' : 'Not completed'}
+                      {isCompleted ? t('benchmark.completedTag') : t('benchmark.notCompletedTag')}
                     </Tag>
                     {run.source_run_id && (
-                      <Tag color={BENCH_LAB_RUN_CHIP_COLORS.rerun} style={{ margin: 0, fontSize: 10 }}>rerun</Tag>
+                      <Tag color={BENCH_LAB_RUN_CHIP_COLORS.rerun} style={{ margin: 0, fontSize: 10 }}>{t('benchmark.rerunTag')}</Tag>
                     )}
                   </Space>
                   <Text type="secondary" style={{ fontSize: 11 }} ellipsis>
                     {run.artifact_id || '—'}
-                    {' vs '}
-                    {run.artifact_id_b || 'control'}
+                    {` ${t('benchmark.vs')} `}
+                    {run.artifact_id_b || t('benchmark.controlFallback')}
                   </Text>
                   <div className="bench-lab-run-item-meta">
                     <span>{formatDate(run.created_at)}</span>
@@ -105,9 +107,9 @@ export function LabRunsTab({
                         type="text"
                         onClick={(e) => { e.stopPropagation(); onRerun(run); }}
                         loading={starting}
-                        title="Rerun with same parameters"
+                        title={t('benchmark.rerunTooltip')}
                       >
-                        Rerun
+                        {t('benchmark.rerun')}
                       </Button>
                     )}
                   </div>

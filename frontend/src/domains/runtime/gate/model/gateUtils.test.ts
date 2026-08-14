@@ -29,10 +29,10 @@ describe('gateUtils', () => {
     expect(shortSha(null)).toBe('—');
   });
 
-  it('takeoverModeLabel maps local and ide labels', () => {
-    expect(takeoverModeLabel('local')).toBe('Browser Editor');
-    expect(takeoverModeLabel('ide')).toBe('External IDE');
-    expect(takeoverModeLabel('')).toBe('External IDE');
+  it('takeoverModeLabel maps local and ide labels to i18n keys', () => {
+    expect(takeoverModeLabel('local')).toBe('gate.browserEditor');
+    expect(takeoverModeLabel('ide')).toBe('gate.externalIde');
+    expect(takeoverModeLabel('')).toBe('gate.externalIde');
   });
 
   it('formatGateAssigneeRoleLabel maps known roles and title-cases unknown ones', () => {
@@ -121,17 +121,17 @@ describe('gateUtils', () => {
     expect(composeReworkInstruction('   ', [])).toBe('');
   });
 
-  it('resolveDiscardUnavailableReason maps known reason codes', () => {
-    expect(resolveDiscardUnavailableReason('rework_target_missing')).toMatch(/missing/);
-    expect(resolveDiscardUnavailableReason('rework_target_kind_unsupported')).toMatch(/AI\/Command/);
-    expect(resolveDiscardUnavailableReason('rework_target_checkpoint_disabled')).toMatch(/checkpoint creation is disabled/);
-    expect(resolveDiscardUnavailableReason('target_checkpoint_not_found')).toMatch(/not available yet/);
-    expect(resolveDiscardUnavailableReason('unknown_code')).toBe('Discard to checkpoint is currently unavailable.');
+  it('resolveDiscardUnavailableReason maps known reason codes to i18n keys', () => {
+    expect(resolveDiscardUnavailableReason('rework_target_missing')).toBe('gate.reworkTargetMissing');
+    expect(resolveDiscardUnavailableReason('rework_target_kind_unsupported')).toBe('gate.reworkTargetKindUnsupported');
+    expect(resolveDiscardUnavailableReason('rework_target_checkpoint_disabled')).toBe('gate.reworkTargetCheckpointDisabled');
+    expect(resolveDiscardUnavailableReason('target_checkpoint_not_found')).toBe('gate.reworkTargetCheckpointNotFound');
+    expect(resolveDiscardUnavailableReason('unknown_code')).toBe('gate.discardUnavailable');
   });
 
   it('resolveReworkDiscardBlockedReason prioritizes pending-requests reason', () => {
-    expect(resolveReworkDiscardBlockedReason('rework_target_missing', true)).toMatch(/pending rework requests/);
-    expect(resolveReworkDiscardBlockedReason('rework_target_missing', false)).toMatch(/missing/);
+    expect(resolveReworkDiscardBlockedReason('rework_target_missing', true)).toBe('gate.rollbackDisabledByRequests');
+    expect(resolveReworkDiscardBlockedReason('rework_target_missing', false)).toBe('gate.reworkTargetMissing');
   });
 
   it('resolvePortalContainer falls back to fullscreenElement or body', () => {
@@ -146,7 +146,7 @@ describe('gateUtils', () => {
   });
 
   it('DISCARD_DESTRUCTIVE_WARNING and EMPTY_REQUEST_DRAFT are stable constants', () => {
-    expect(DISCARD_DESTRUCTIVE_WARNING).toMatch(/Discard rollback/);
+    expect(DISCARD_DESTRUCTIVE_WARNING).toBe('gate.discardDestructiveWarning');
     expect(EMPTY_REQUEST_DRAFT).toEqual({
       scope: 'file', path: '', selectedText: '', range: null, instruction: '',
     });

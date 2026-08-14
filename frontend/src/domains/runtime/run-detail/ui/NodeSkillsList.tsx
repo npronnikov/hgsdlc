@@ -9,6 +9,7 @@
 
 import { type ReactNode } from 'react';
 import { Collapse, Space, Spin, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '@shared/index';
 import type { LoadedSkill } from '../model';
@@ -32,17 +33,18 @@ export function NodeSkillsList({
   loading,
   error,
 }: NodeSkillsListProps): ReactNode {
+  const { t } = useTranslation();
   return (
     <div className="node-detail-skills-section">
-      <Text strong>Skills used in this execution</Text>
+      <Text strong>{t('runDetail.skillsUsed')}</Text>
       {loading && <Spin size="small" />}
       {!loading && error && <Text type="danger">{error}</Text>}
       {!loading && !error && skillRefs.length === 0 && (
-        <Text type="secondary">No skills were attached to this AI node execution.</Text>
+        <Text type="secondary">{t('runDetail.noSkillsAttached')}</Text>
       )}
       {!loading && !error && subagentRefs.length > 0 && (
         <div>
-          <Text strong>Subagents used in this execution</Text>
+          <Text strong>{t('runDetail.subagentsUsed')}</Text>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
             {subagentRefs.map((subagentRef) => (
               <li key={subagentRef}>
@@ -71,7 +73,7 @@ export function NodeSkillsList({
                 <Editor
                   height="100%"
                   language="markdown"
-                  value={skill.textContent || '(empty)'}
+                  value={skill.textContent || t('runDetail.skillContentEmpty')}
                   beforeMount={configureMonacoThemes}
                   theme={monacoTheme}
                   options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}

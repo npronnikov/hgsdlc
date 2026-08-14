@@ -9,6 +9,7 @@
 
 import { type ReactNode } from 'react';
 import { Table, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { ExecutionContextRow } from '../model';
 
 const { Text } = Typography;
@@ -43,6 +44,7 @@ export function NodeExecutionContextView({
   configuredSkillRefs,
   configuredSubagentRefs,
 }: NodeExecutionContextViewProps): ReactNode {
+  const { t } = useTranslation();
   if (
     executionContextRows.length === 0
     && producedArtifacts.length === 0
@@ -55,7 +57,7 @@ export function NodeExecutionContextView({
     <div className="node-detail-config-meta">
       {executionContextRows.length > 0 && (
         <div>
-          <Text strong>Execution Context</Text>
+          <Text strong>{t('runInfo.executionContext')}</Text>
           <Table
             size="small"
             bordered
@@ -72,41 +74,41 @@ export function NodeExecutionContextView({
                 render: (value) => <span className="mono">{value}</span>,
               },
               {
-                title: 'Type',
+                title: t('runInfo.colType'),
                 dataIndex: 'type',
                 key: 'type',
                 width: 140,
                 render: (value) => renderExecutionContextValue(value, { mono: true }),
               },
               {
-                title: 'Path',
+                title: t('runInfo.path'),
                 dataIndex: 'path',
                 key: 'path',
                 render: (value) => renderExecutionContextValue(value, { mono: true }),
               },
               {
-                title: 'Scope',
+                title: t('runInfo.scope'),
                 dataIndex: 'scope',
                 key: 'scope',
                 width: 96,
                 render: (value) => renderExecutionContextValue(value, { mono: true }),
               },
               {
-                title: 'Source node',
+                title: t('runInfo.sourceNode'),
                 dataIndex: 'sourceNodeId',
                 key: 'sourceNodeId',
                 width: 150,
                 render: (value) => renderExecutionContextValue(value, { mono: true }),
               },
               {
-                title: 'Required',
+                title: t('runInfo.required'),
                 dataIndex: 'required',
                 key: 'required',
                 width: 90,
                 render: (value) => renderExecutionContextValue(value),
               },
               {
-                title: 'Transfer mode',
+                title: t('runInfo.transferMode'),
                 dataIndex: 'transferMode',
                 key: 'transferMode',
                 width: 130,
@@ -120,7 +122,7 @@ export function NodeExecutionContextView({
       )}
       {producedArtifacts.length > 0 && (
         <div>
-          <Text strong>Produced Artifacts</Text>
+          <Text strong>{t('runInfo.producedArtifacts')}</Text>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
             {producedArtifacts.map((a, i) => (
               <li key={i}>
@@ -133,7 +135,7 @@ export function NodeExecutionContextView({
       )}
       {configuredSkillRefs.length > 0 && (
         <div>
-          <Text strong>Skill Refs</Text>
+          <Text strong>{t('runInfo.skillRefs')}</Text>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
             {configuredSkillRefs.map((skillRef) => (
               <li key={skillRef}>
@@ -145,7 +147,7 @@ export function NodeExecutionContextView({
       )}
       {configuredSubagentRefs.length > 0 && (
         <div>
-          <Text strong>Subagent Refs</Text>
+          <Text strong>{t('runInfo.subagentRefs')}</Text>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
             {configuredSubagentRefs.map((subagentRef) => (
               <li key={subagentRef}>

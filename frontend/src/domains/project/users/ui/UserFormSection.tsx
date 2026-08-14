@@ -11,6 +11,7 @@
 import { useEffect, useMemo } from 'react';
 import { Form, Input, Modal, Select, Switch } from 'antd';
 import { UserOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { GLOBAL_ROLES, TEAM_ROLES } from '@shared/index';
 import type { AdminUser } from '../hooks';
@@ -44,6 +45,7 @@ export function UserFormSection({
   onSubmit,
   onClose,
 }: UserFormSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const [form] = Form.useForm<UserFormValues>();
 
   // Parent прокидывает editingUser; при каждом открытии синхронизируем form-store,
@@ -88,13 +90,13 @@ export function UserFormSection({
 
   return (
     <Modal
-      title={editingUser ? 'Edit user' : 'New user'}
+      title={editingUser ? t('users.editUser') : t('users.newUser')}
       open={open}
       onOk={() => form.submit()}
       confirmLoading={submitting}
       onCancel={onClose}
-      okText={editingUser ? 'Save' : 'Create'}
-      cancelText="Cancel"
+      okText={editingUser ? t('common.save') : t('common.create')}
+      cancelText={t('common.cancel')}
       destroyOnHidden
     >
       <Form
@@ -107,41 +109,41 @@ export function UserFormSection({
       >
         {!editingUser && (
           <Form.Item
-            label="Username"
+            label={t('users.usernameLabel')}
             name="username"
-            rules={[{ required: true, message: 'Enter username' }]}
+            rules={[{ required: true, message: t('users.enterUsername') }]}
           >
             <Input prefix={<UserOutlined />} autoComplete="off" />
           </Form.Item>
         )}
         <Form.Item
-          label="Display name"
+          label={t('users.displayNameLabel')}
           name="display_name"
-          rules={[{ required: true, message: 'Enter display name' }]}
+          rules={[{ required: true, message: t('users.enterDisplayName') }]}
         >
           <Input autoComplete="off" />
         </Form.Item>
         {!editingUser && (
           <Form.Item
-            label="Password"
+            label={t('users.passwordLabel')}
             name="password"
             rules={[
-              { required: true, message: 'Enter password' },
-              { min: 6, message: 'Password must be at least 6 characters' },
+              { required: true, message: t('users.enterPassword') },
+              { min: 6, message: t('users.passwordMinLength') },
             ]}
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
         )}
         <Form.Item
-          label="Account type"
+          label={t('users.accountTypeLabel')}
           name="account_type"
-          rules={[{ required: true, message: 'Select account type' }]}
+          rules={[{ required: true, message: t('users.selectAccountType') }]}
         >
           <Select
             options={[
-              { value: 'global', label: 'Global' },
-              { value: 'team', label: 'Team' },
+              { value: 'global', label: t('users.accountTypeGlobal') },
+              { value: 'team', label: t('users.accountTypeTeam') },
             ]}
             data-testid={TESTIDS.admin.accountTypeSelect}
           />
@@ -152,45 +154,45 @@ export function UserFormSection({
             return accountType === 'team' ? (
               <>
                 <Form.Item
-                  label="Team role"
+                  label={t('users.teamRoleLabel')}
                   name="team_role"
-                  rules={[{ required: true, message: 'Select a team role' }]}
+                  rules={[{ required: true, message: t('users.selectTeamRole') }]}
                 >
                   <Select
                     options={roleOptions(TEAM_ROLES)}
-                    placeholder="Select team role"
+                    placeholder={t('users.selectTeamRole')}
                     data-testid={TESTIDS.admin.teamRoleSelect}
                   />
                 </Form.Item>
                 <Form.Item
-                  label="Team"
+                  label={t('users.teamLabel')}
                   name="team_id"
-                  rules={[{ required: true, message: 'Select a team' }]}
+                  rules={[{ required: true, message: t('users.selectTeam') }]}
                 >
                   <Select
                     options={teamOptions}
-                    placeholder="Select team"
+                    placeholder={t('users.selectTeam')}
                     data-testid={TESTIDS.admin.teamSelect}
                   />
                 </Form.Item>
               </>
             ) : (
               <Form.Item
-                label="Global role"
+                label={t('users.globalRoleLabel')}
                 name="global_role"
-                rules={[{ required: true, message: 'Select a global role' }]}
+                rules={[{ required: true, message: t('users.selectGlobalRole') }]}
               >
-                <Select options={roleOptions(GLOBAL_ROLES)} placeholder="Select global role" />
+                <Select options={roleOptions(GLOBAL_ROLES)} placeholder={t('users.selectGlobalRole')} />
               </Form.Item>
             );
           }}
         </Form.Item>
         {editingUser && (
           <Form.Item
-            label="Enabled"
+            label={t('users.enabledLabel')}
             name="enabled"
             valuePropName="checked"
-            tooltip={isSelf(editingUser) ? 'Cannot disable your own account' : undefined}
+            tooltip={isSelf(editingUser) ? t('users.cannotDisableSelf') : undefined}
           >
             <Switch disabled={isSelf(editingUser)} />
           </Form.Item>
@@ -215,16 +217,17 @@ export function PasswordFormSection({
   onSubmit,
   onClose,
 }: PasswordFormSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const [pwdForm] = Form.useForm<PasswordFormValues>();
   return (
     <Modal
-      title={`Change password — ${target?.username || ''}`}
+      title={t('users.changePasswordTitle', { username: target?.username || '' })}
       open={open}
       onOk={() => pwdForm.submit()}
       confirmLoading={submitting}
       onCancel={onClose}
-      okText="Change"
-      cancelText="Cancel"
+      okText={t('users.change')}
+      cancelText={t('common.cancel')}
       destroyOnHidden
     >
       <Form
@@ -235,11 +238,11 @@ export function PasswordFormSection({
         }}
       >
         <Form.Item
-          label="New password"
+          label={t('users.newPasswordLabel')}
           name="password"
           rules={[
-            { required: true, message: 'Enter new password' },
-            { min: 6, message: 'Password must be at least 6 characters' },
+            { required: true, message: t('users.enterNewPassword') },
+            { min: 6, message: t('users.passwordMinLength') },
           ]}
         >
           <Input.Password autoComplete="new-password" />

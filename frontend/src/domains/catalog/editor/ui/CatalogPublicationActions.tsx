@@ -15,6 +15,7 @@
  */
 
 import { Button, Modal, Select, Space, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { PublishVariant } from '../model/types';
 import type { CatalogResourceKind } from '../hooks/useCatalogEditor';
 
@@ -88,11 +89,12 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
     onConfirmPublish,
     onPublishVariantChange,
   } = props;
+  const { t } = useTranslation();
   const isSkill = kind === 'skill';
 
   // Publish-вариант опции: skill использует готовые строки label, subagent — собирает.
-  const minorLabel = publishLabel ?? `Publish version -> ${publishVersion ?? ''}`;
-  const majorLabel = releaseLabel ?? `Breaking update -> ${releaseVersion ?? ''}`;
+  const minorLabel = publishLabel ?? t('catalog.publishVersionLabel', { version: publishVersion ?? '' });
+  const majorLabel = releaseLabel ?? t('catalog.breakingUpdateLabel', { version: releaseVersion ?? '' });
 
   return (
     <>
@@ -101,7 +103,7 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
           {canManageCatalog && !isEditing && (
             currentStatus === 'draft' ? (
               <>
-                <Button type="default" onClick={onBeginEdit} disabled={!canEditCurrentDraft}>Edit</Button>
+                <Button type="default" onClick={onBeginEdit} disabled={!canEditCurrentDraft}>{t('common.edit')}</Button>
                 {scope === 'team' ? (
                   <Button
                     color="primary"
@@ -109,26 +111,26 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
                     onClick={onPublishTeam}
                     disabled={!canEditCurrentDraft}
                   >
-                    Publish
+                    {t('catalog.publish')}
                   </Button>
                 ) : (
                   <Button color="primary" variant="outlined" onClick={onOpenPublishDialog} disabled={!canEditCurrentDraft}>
-                    Request publication
+                    {t('catalog.requestPublication')}
                   </Button>
                 )}
                 {canDeleteDraft && (
-                  <Button danger type="default" onClick={onDeleteDraft}>Delete draft</Button>
+                  <Button danger type="default" onClick={onDeleteDraft}>{t('catalog.deleteDraft')}</Button>
                 )}
               </>
             ) : (
               <Button type="primary" onClick={onCreateNewVersion}>
-                {`Create new version ${nextDraftVersion}`}
+                {t('catalog.createNewVersion', { version: nextDraftVersion })}
               </Button>
             )
           )}
           {canManageCatalog && isEditing && (
             <>
-              <Button type="primary" onClick={onSave}>Save</Button>
+              <Button type="primary" onClick={onSave}>{t('common.save')}</Button>
             </>
           )}
         </Space>
@@ -136,7 +138,7 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
         <div className="page-header page-header-controls">
           <Space wrap>
             {publishedPrUrl && (
-              <Button href={publishedPrUrl} target="_blank" rel="noreferrer">Open PR</Button>
+              <Button href={publishedPrUrl} target="_blank" rel="noreferrer">{t('catalog.openPr')}</Button>
             )}
           </Space>
           <Space wrap>
@@ -144,7 +146,7 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
               currentStatus === 'draft' ? (
                 <>
                   <Button type="default" onClick={onBeginEdit} disabled={!canEditCurrentDraft}>
-                    Edit
+                    {t('common.edit')}
                   </Button>
                   {scope === 'team' ? (
                     <Button
@@ -154,7 +156,7 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
                       loading={saving}
                       onClick={onPublishTeam}
                     >
-                      Publish
+                      {t('catalog.publish')}
                     </Button>
                   ) : (
                     <Button
@@ -163,20 +165,20 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
                       onClick={onOpenPublishDialog}
                       disabled={!canEditCurrentDraft}
                     >
-                      Request publication
+                      {t('catalog.requestPublication')}
                     </Button>
                   )}
                 </>
               ) : (
                 <Button type="primary" onClick={onCreateNewVersion}>
-                  {`Create new version ${nextDraftVersion}`}
+                  {t('catalog.createNewVersion', { version: nextDraftVersion })}
                 </Button>
               )
             )}
             {canManageCatalog && isEditing && (
               <>
-                <Button onClick={onCancel}>Cancel</Button>
-                <Button type="primary" onClick={onSave} loading={saving}>Save</Button>
+                <Button onClick={onCancel}>{t('common.cancel')}</Button>
+                <Button type="primary" onClick={onSave} loading={saving}>{t('common.save')}</Button>
               </>
             )}
           </Space>
@@ -185,16 +187,16 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
 
       {isSkill ? (
         <Modal
-          title="Request publication"
+          title={t('catalog.requestPublication')}
           open={publishDialogOpen}
           onCancel={onClosePublishDialog}
           onOk={onConfirmPublish}
-          okText="Request"
-          cancelText="Cancel"
+          okText={t('catalog.request')}
+          cancelText={t('common.cancel')}
         >
           <div className="dialog-form-stack">
             <div className="dialog-field">
-              <Text className="muted">Version strategy</Text>
+              <Text className="muted">{t('catalog.versionStrategy')}</Text>
               <Select
                 className="dialog-input"
                 value={publishVariant}
@@ -209,24 +211,24 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
         </Modal>
       ) : (
         <Modal
-          title="Request publication"
+          title={t('catalog.requestPublication')}
           open={publishDialogOpen}
           onCancel={onClosePublishDialog}
           onOk={onConfirmPublish}
           confirmLoading={saving}
-          okText="Request publication"
+          okText={t('catalog.requestPublication')}
         >
           <Space direction="vertical" style={{ width: '100%' }}>
             <Select
               value={publishVariant}
               onChange={onPublishVariantChange}
               options={[
-                { value: 'minor', label: `Publish version -> ${publishVersion ?? ''}` },
-                { value: 'major', label: `Breaking update -> ${releaseVersion ?? ''}` },
+                { value: 'minor', label: minorLabel },
+                { value: 'major', label: majorLabel },
               ]}
               style={{ width: '100%' }}
             />
-            <Text type="secondary">Organization scope creates a catalog PR; team scope is published directly for privileged users.</Text>
+            <Text type="secondary">{t('catalog.scopePublishHint')}</Text>
           </Space>
         </Modal>
       )}

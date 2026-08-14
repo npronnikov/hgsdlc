@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button, Card, Col, List, Row, Space, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -147,7 +148,7 @@ const initialOverview: OverviewData = {
   },
   health: {
     status: 'degraded',
-    reason: 'Overview is loading',
+    reason: '',
     observed_at: null,
   },
   recent_runs: [],
@@ -155,13 +156,17 @@ const initialOverview: OverviewData = {
 };
 
 export function OverviewPage(): JSX.Element {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
-  const [overview, setOverview] = useState<OverviewData>(initialOverview);
+  const [overview, setOverview] = useState<OverviewData>(() => ({
+    ...initialOverview,
+    health: { status: 'degraded', reason: t('overview.healthLoading'), observed_at: null },
+  }));
 
-  const load = async ({ silent = false } = {}): Promise<void> => {
+  const load = useCallback(async ({ silent = false } = {}): Promise<void> => {
     if (!silent) {
       setLoading(true);
     }
@@ -169,25 +174,25 @@ export function OverviewPage(): JSX.Element {
       const data = await apiRequest<Partial<OverviewData>>('/overview');
       setOverview({
         metrics: data?.metrics || {},
-        health: data?.health || { status: 'degraded', reason: 'Health signal is unavailable', observed_at: null },
+        health: data?.health || { status: 'degraded', reason: t('overview.healthSignalUnavailable'), observed_at: null },
         recent_runs: data?.recent_runs || [],
         gate_inbox: data?.gate_inbox || [],
       });
       setLastUpdatedAt(new Date().toISOString());
     } catch (err) {
       if (!silent) {
-        message.errorFrom(err, 'Failed to load overview');
+        message.errorFrom(err, t('overview.loadFailed'));
       }
     } finally {
       if (!silent) {
         setLoading(false);
       }
     }
-  };
+  }, [t]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -199,7 +204,7 @@ export function OverviewPage(): JSX.Element {
     return () => {
       window.clearInterval(intervalId);
     };
-  }, []);
+  }, [load]);
 
   const metrics = useMemo<Metric[]>(() => {
     const waitingDecision = Number(overview.metrics.awaiting_decision_gates || 0);
@@ -207,53 +212,53 @@ export function OverviewPage(): JSX.Element {
       {
         key: 'active-runs',
         icon: <DeploymentUnitOutlined />,
-        label: 'Active Runs',
+        label: t('overview.metricActiveRuns'),
         value: formatNumber(overview.metrics.active_runs),
-        trend: 'Live execution footprint',
+        trend: t('overview.trendActiveRuns'),
         onClick: () => navigate(getRunsListPath({ status: 'active' })),
       },
       {
         key: 'waiting-gates',
         icon: <ClockCircleOutlined />,
-        label: 'Waiting Gates',
+        label: t('overview.metricWaitingGates'),
         value: formatNumber(overview.metrics.waiting_gates),
-        trend: `${formatNumber(waitingDecision)} awaiting decision`,
+        trend: t('overview.awaitingDecision', { count: waitingDecision }),
         onClick: () => navigate('/gates-inbox?status=awaiting_decision'),
       },
       {
         key: 'failed-runs',
         icon: <ExclamationCircleOutlined />,
-        label: 'Failed Runs (24h)',
+        label: t('overview.metricFailedRuns'),
         value: formatNumber(overview.metrics.failed_runs_24h),
-        trend: 'Includes runtime and publish failures',
+        trend: t('overview.trendFailedRuns'),
         onClick: () => navigate(getRunsListPath({ status: 'failed_group' })),
       },
       {
         key: 'median-gate-wait',
         icon: <ClockCircleOutlined />,
-        label: 'Median Gate Wait',
+        label: t('overview.metricMedianGateWait'),
         value: formatMinutesCompact(Number(overview.metrics.median_gate_wait_minutes || 0)),
-        trend: `Oldest decision waits ${formatMinutesCompact(Number(overview.metrics.oldest_awaiting_decision_gate_minutes || 0))}`,
+        trend: t('overview.oldestDecisionWaits', { duration: formatMinutesCompact(Number(overview.metrics.oldest_awaiting_decision_gate_minutes || 0)) }),
         onClick: () => navigate('/gates-inbox?status=awaiting_decision'),
       },
       {
         key: 'published-flows',
         icon: <CheckCircleOutlined />,
-        label: 'Published Flows',
+        label: t('overview.metricPublishedFlows'),
         value: formatNumber(overview.metrics.published_flows),
-        trend: `${formatNumber(overview.metrics.draft_flows)} drafts`,
+        trend: t('overview.drafts', { count: Number(overview.metrics.draft_flows || 0) }),
         onClick: () => navigate('/flows?status=published'),
       },
       {
         key: 'audit-events',
         icon: <WarningOutlined />,
-        label: 'Audit Events (24h)',
+        label: t('overview.metricAuditEvents'),
         value: formatNumber(overview.metrics.audit_events_24h),
-        trend: 'Trace volume across runtime events',
+        trend: t('overview.trendAuditEvents'),
         onClick: () => navigate(getRunsListPath()),
       },
     ];
-  }, [navigate, overview.metrics]);
+  }, [navigate, overview.metrics, t]);
 
   const healthUpdatedAt = overview.health?.observed_at || lastUpdatedAt;
 
@@ -262,7 +267,7 @@ export function OverviewPage(): JSX.Element {
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space align="center" size={12}>
-            <Text type="secondary">Updated: {formatDateTime(healthUpdatedAt)}</Text>
+            <Text type="secondary">{t('overview.updatedAt', { value: formatDateTime(healthUpdatedAt) })}</Text>
           </Space>
         </div>
       </HeaderActionsPortal>
@@ -273,7 +278,7 @@ export function OverviewPage(): JSX.Element {
             {resolveHealthIcon(overview.health?.status)}
             <StatusTag value={overview.health?.status || 'degraded'} />
           </Space>
-          <Text>{overview.health?.reason || 'Health reason is unavailable'}</Text>
+          <Text>{overview.health?.reason || t('overview.healthReasonUnavailable')}</Text>
         </div>
       </Card>
 
@@ -302,8 +307,8 @@ export function OverviewPage(): JSX.Element {
         <Col xs={24} lg={12}>
           <Card
             className="overview-detail-card"
-            title="Urgent Gates"
-            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox?status=awaiting_decision')}>Open inbox</Button>}
+            title={t('overview.urgentGates')}
+            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox?status=awaiting_decision')}>{t('overview.openInbox')}</Button>}
             loading={loading}
             size="small"
           >
@@ -311,7 +316,7 @@ export function OverviewPage(): JSX.Element {
               size="small"
               itemLayout="horizontal"
               dataSource={overview.gate_inbox}
-              locale={{ emptyText: 'No open gates' }}
+              locale={{ emptyText: t('overview.noOpenGates') }}
               renderItem={(gate) => (
                 <List.Item
                   className="overview-list-item"
@@ -322,7 +327,7 @@ export function OverviewPage(): JSX.Element {
                 >
                   <List.Item.Meta
                     title={gate.title}
-                    description={`${shortId(gate.run_id)} · ${gate.role || '—'} · opened ${formatMinutesCompact(minutesSinceNow(gate.opened_at))} ago`}
+                    description={`${shortId(gate.run_id)} · ${gate.role || '—'} · ${t('overview.openedAgo', { duration: formatMinutesCompact(minutesSinceNow(gate.opened_at)) })}`}
                   />
                   <Space>
                     <StatusTag value={gate.gate_kind} />
@@ -336,8 +341,8 @@ export function OverviewPage(): JSX.Element {
         <Col xs={24} lg={12}>
           <Card
             className="overview-detail-card"
-            title="Recent Runs"
-            extra={<Button size="small" type="default" onClick={() => navigate(getRunsListPath())}>View all</Button>}
+            title={t('overview.recentRuns')}
+            extra={<Button size="small" type="default" onClick={() => navigate(getRunsListPath())}>{t('overview.viewAll')}</Button>}
             loading={loading}
             size="small"
           >
@@ -345,7 +350,7 @@ export function OverviewPage(): JSX.Element {
               size="small"
               itemLayout="horizontal"
               dataSource={overview.recent_runs}
-              locale={{ emptyText: 'No runs yet' }}
+              locale={{ emptyText: t('overview.noRunsYet') }}
               renderItem={(item) => (
                 <List.Item className="overview-list-item" onClick={() => navigate(getRunDetailPath(user, item.run_id))}>
                   <List.Item.Meta

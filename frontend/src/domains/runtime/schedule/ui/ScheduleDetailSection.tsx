@@ -11,9 +11,10 @@
  */
 
 import { Card, Descriptions, Tag } from 'antd';
+import { useTranslation } from 'react-i18next';
 import {
-  GATE_MODE_LABELS,
-  OVERLAP_LABELS,
+  gateModeLabels,
+  overlapLabels,
   formatTimestamp,
   statusColor,
 } from '../hooks';
@@ -24,23 +25,30 @@ interface ScheduleDetailSectionProps {
 }
 
 export function ScheduleDetailSection({ schedule }: ScheduleDetailSectionProps): JSX.Element {
+  const { t } = useTranslation();
+  const overlapLabelMap = overlapLabels(t);
+  const gateModeLabelMap = gateModeLabels(t);
   return (
     <Card size="small" className="schedule-detail-card">
       <Descriptions size="small" column={1} bordered>
-        <Descriptions.Item label="Status">
-          <Tag color={statusColor(schedule.status)}>{schedule.status || 'unknown'}</Tag>
+        <Descriptions.Item label={t('schedule.colStatus')}>
+          <Tag color={statusColor(schedule.status)}>
+            {schedule.status || t('common.unknown')}
+          </Tag>
         </Descriptions.Item>
-        <Descriptions.Item label="Gate mode">
-          {GATE_MODE_LABELS[schedule.gate_mode || ''] || schedule.gate_mode || '—'}
+        <Descriptions.Item label={t('runLaunch.fieldGateMode')}>
+          {gateModeLabelMap[schedule.gate_mode || ''] || schedule.gate_mode || '—'}
         </Descriptions.Item>
-        <Descriptions.Item label="Overlap">
-          {OVERLAP_LABELS[schedule.overlap_strategy || ''] || schedule.overlap_strategy || '—'}
+        <Descriptions.Item label={t('schedule.colOverlap')}>
+          {overlapLabelMap[schedule.overlap_strategy || ''] || schedule.overlap_strategy || '—'}
         </Descriptions.Item>
-        <Descriptions.Item label="Next fire">
+        <Descriptions.Item label={t('schedule.colNextFire')}>
           {formatTimestamp(schedule.next_fire_at)}
         </Descriptions.Item>
-        <Descriptions.Item label="Timezone">{schedule.timezone || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Repositories">
+        <Descriptions.Item label={t('schedule.fieldTimezone')}>
+          {schedule.timezone || '—'}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('schedule.fieldRepositories')}>
           {(schedule.repository_aliases || []).join(', ') || '—'}
         </Descriptions.Item>
       </Descriptions>

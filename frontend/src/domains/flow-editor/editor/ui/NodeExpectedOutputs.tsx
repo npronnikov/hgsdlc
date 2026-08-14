@@ -8,14 +8,15 @@
 
 import { Button, Input, Select, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 
 const { Title, Text } = Typography;
 
 const SCOPE_OPTIONS = [
-  { value: 'project', label: 'Scope:project' },
-  { value: 'run', label: 'Scope:run' },
+  { value: 'project', labelKey: 'flowEditor.scopeProject' },
+  { value: 'run', labelKey: 'flowEditor.scopeRun' },
 ];
 const SHOW_EXPECTED_CHANGES_EDITOR = false;
 
@@ -24,6 +25,7 @@ export interface NodeExpectedOutputsProps {
 }
 
 export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.Element | null {
+  const { t } = useTranslation();
   const {
     selectedNode, selectedNodeKind,
     isReadOnly,
@@ -41,6 +43,7 @@ export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.E
   const expectedMutations = Array.isArray(data.expectedMutations)
     ? (data.expectedMutations as Array<Record<string, unknown>>)
     : [];
+  const scopeOptions = SCOPE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
   const showExpectedChangesSection = SHOW_EXPECTED_CHANGES_EDITOR || expectedMutations.length > 0;
   const isExpectedChangesReadOnly = isReadOnly || !SHOW_EXPECTED_CHANGES_EDITOR;
 
@@ -49,24 +52,24 @@ export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.E
   );
   const projectPathTitle = (scope: unknown): string => (
     flowMeta.multirepository && (scope || 'project') === 'project'
-      ? 'Project-scoped paths in multirepository flows must use alias:path.'
-      : 'Path to the project artifact.'
+      ? t('flowEditor.tipProjectPathMultirepo')
+      : t('flowEditor.tipProjectPath')
   );
 
   return (
     <div className="flow-section">
-      <Title level={5}>Expected outputs</Title>
-      <Text className="muted">Generated artifacts</Text>
+      <Title level={5}>{t('flowEditor.titleExpectedOutputs')}</Title>
+      <Text className="muted">{t('flowEditor.labelGeneratedArtifacts')}</Text>
       {outputsAutoManaged && (
         <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-          Auto-managed from execution_context entries with modifiable=true.
+          {t('flowEditor.hintAutoManagedOutputs')}
         </Text>
       )}
       <div className="context-list">
         {(data.producedArtifacts as Array<Record<string, unknown>> || []).map((entry, index) => (
           <div key={`artifact-${index}`} className="context-row artifact-context-row">
             <div className="context-row-header">
-              <Text className="muted">Artifact #{index + 1}</Text>
+              <Text className="muted">{t('flowEditor.labelArtifactN', { n: index + 1 })}</Text>
               <Button
                 size="small"
                 type="default"
@@ -80,9 +83,9 @@ export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.E
             <div className="context-row-fields artifact-row-fields">
               <Select
                 value={(entry.scope as string) || 'run'}
-                options={SCOPE_OPTIONS}
+                options={scopeOptions}
                 disabled={isOutputEditorReadOnly}
-                title="Scope where the artifact will be created."
+                title={t('flowEditor.tipArtifactScope')}
                 onChange={(value: string) => updateSelectedNodeList('producedArtifacts', index, { scope: value })}
               />
               <Input
@@ -109,23 +112,23 @@ export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.E
               scope: 'run',
             })}
           >
-            Add artifact
+            {t('flowEditor.btnAddArtifact')}
           </Button>
         )}
       </div>
 
       {showExpectedChangesSection && (
         <>
-          <Title level={5} style={{ marginTop: 12 }}>Expected mutations</Title>
-          <Text className="muted">Modified artifacts</Text>
+          <Title level={5} style={{ marginTop: 12 }}>{t('flowEditor.titleExpectedMutations')}</Title>
+          <Text className="muted">{t('flowEditor.labelModifiedArtifacts')}</Text>
           <div className="context-list">
             {expectedMutations.map((entry, index) => (
               <div key={`mutation-${index}`} className="mutation-row">
                 <Select
                   value={(entry.scope as string) || 'project'}
-                  options={SCOPE_OPTIONS}
+                  options={scopeOptions}
                   disabled={isExpectedChangesReadOnly}
-                  title="Scope where the expected change should happen."
+                  title={t('flowEditor.tipMutationScope')}
                   onChange={(value: string) => updateSelectedNodeList('expectedMutations', index, { scope: value })}
                 />
                 <Input
@@ -137,9 +140,9 @@ export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.E
                 />
                 <Input
                   value={(entry.node_id as string) || ''}
-                  placeholder="node_id (glob only)"
+                  placeholder={t('flowEditor.phNodeIdGlob')}
                   disabled={isExpectedChangesReadOnly}
-                  title="Optional source node for DB-backed glob resolution."
+                  title={t('flowEditor.tipMutationNode')}
                   onChange={(event) => updateSelectedNodeList('expectedMutations', index, { node_id: event.target.value })}
                 />
                 {SHOW_EXPECTED_CHANGES_EDITOR && (
@@ -161,7 +164,7 @@ export function NodeExpectedOutputs({ editor }: NodeExpectedOutputsProps): JSX.E
                 disabled={isExpectedChangesReadOnly}
                 onClick={() => addSelectedNodeListItem('expectedMutations', { path: '', required: true, scope: 'project', node_id: '' })}
               >
-                Add change
+                {t('flowEditor.btnAddChange')}
               </Button>
             )}
           </div>

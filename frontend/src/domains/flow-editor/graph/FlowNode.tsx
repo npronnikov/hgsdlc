@@ -5,28 +5,29 @@
 
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
+import { useTranslation } from 'react-i18next';
 
 import type { FlowNodeData, FlowNodeKind } from '../lib/types';
 
-export const NODE_KIND_META: Record<string, { label: string; variant: string }> = {
+export const NODE_KIND_META: Record<string, { labelKey: string; variant: string }> = {
   ai: {
-    label: 'AI Executor',
+    labelKey: 'flowEditor.nodeTypeAi',
     variant: 'executor ai',
   },
   command: {
-    label: 'Shell Command',
+    labelKey: 'flowEditor.nodeTypeCommand',
     variant: 'executor command',
   },
   human_input: {
-    label: 'Human Input Gate',
+    labelKey: 'flowEditor.nodeTypeHumanInput',
     variant: 'gate input',
   },
   human_approval: {
-    label: 'Human Approval Gate',
+    labelKey: 'flowEditor.nodeTypeHumanApproval',
     variant: 'gate approval',
   },
   terminal: {
-    label: 'Stop Flow',
+    labelKey: 'flowEditor.nodeTypeTerminal',
     variant: 'terminal',
   },
 };
@@ -39,8 +40,9 @@ const RUN_STATUS_CLASS: Record<string, string> = {
 };
 
 function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Element {
+  const { t } = useTranslation();
   const nodeData = data ?? ({} as FlowNodeData);
-  const visuals = NODE_KIND_META[nodeData.nodeKind ?? ('' as FlowNodeKind)] ?? { label: '', variant: '' };
+  const visuals = NODE_KIND_META[nodeData.nodeKind ?? ('' as FlowNodeKind)] ?? { labelKey: '', variant: '' };
   const statusClass = nodeData.runStatus ? (RUN_STATUS_CLASS[nodeData.runStatus] ?? '') : '';
   const isVerticalFlow = nodeData.edgeDirection !== 'LR';
   const targetPosition = isVerticalFlow ? Position.Top : Position.Left;
@@ -97,9 +99,9 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
       <div className="flow-node-header">
         <div>
           <div className="flow-node-title" title={titleAttr}>{nodeData.title}</div>
-          <div className="flow-node-meta">{visuals.label || nodeData.typeLabel}</div>
+          <div className="flow-node-meta">{(visuals.labelKey && t(visuals.labelKey)) || nodeData.typeLabel}</div>
         </div>
-        {nodeData.isStart && <span className="flow-node-start">Start</span>}
+        {nodeData.isStart && <span className="flow-node-start">{t('flowEditor.badgeStart')}</span>}
         {nodeData.runStatus === 'running' && (
           <span className="flow-node-run-badge is-running">running</span>
         )}
@@ -111,7 +113,7 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
         )}
       </div>
       <div className="flow-node-id">{nodeData.id}</div>
-      {nodeData.isTerminal && <span className="flow-node-stop">Stop</span>}
+      {nodeData.isTerminal && <span className="flow-node-stop">{t('flowEditor.badgeStop')}</span>}
       <Handle
         id="rework-source"
         type="source"

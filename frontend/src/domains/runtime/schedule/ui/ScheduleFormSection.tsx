@@ -12,9 +12,11 @@
  */
 
 import { Button, Card, Form, Input, Modal, Select } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { UseScheduleResult } from '../hooks';
 import {
-  OVERLAP_LABELS,
+  gateModeLabels,
+  overlapLabels,
   SCHEDULE_DEFAULT_TIMEZONE,
 } from '../hooks';
 
@@ -23,6 +25,7 @@ interface ScheduleFormSectionProps {
 }
 
 export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     form,
     createOpen,
@@ -55,23 +58,26 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
     flowDetailsLoading,
   } = vm;
 
+  const overlapLabelMap = overlapLabels(t);
+  const gateModeLabelMap = gateModeLabels(t);
+
   return (
     <Modal
-      title={editingSchedule ? 'Edit schedule' : 'Create schedule'}
+      title={editingSchedule ? t('schedule.editTitle') : t('schedule.createTitle')}
       open={createOpen}
       onCancel={closeDialog}
       onOk={() => void submitSchedule()}
       confirmLoading={submitting}
       width={760}
-      okText={editingSchedule ? 'Save' : 'Create'}
+      okText={editingSchedule ? t('common.save') : t('common.create')}
     >
       <Form form={form} layout="vertical">
         <div className="schedule-form-grid">
           <Form.Item
             name="project_id"
-            label="Project"
+            label={t('schedule.fieldProject')}
             className="schedule-project-item"
-            rules={[{ required: true, message: 'Select project' }]}
+            rules={[{ required: true, message: t('schedule.validationSelectProject') }]}
           >
             <Select
               options={projects.map((project) => ({
@@ -88,22 +94,22 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
                 (selectedProjectRepositories.length > 1 ? (
                   <Form.Item
                     name="repository_aliases"
-                    label="Repositories to be used for this schedule"
-                    rules={[{ required: true, message: 'Select repositories' }]}
+                    label={t('schedule.fieldRepositoriesForSchedule')}
+                    rules={[{ required: true, message: t('schedule.validationSelectRepositories') }]}
                   >
                     <Select
                       mode="multiple"
                       options={selectedProjectRepositoryOptions}
                       optionLabelProp="tagLabel"
-                      placeholder="Select repository aliases"
+                      placeholder={t('schedule.placeholderSelectRepositoryAliases')}
                       onChange={(value) => handleRepositoryAliasesChange(value as string[])}
                     />
                   </Form.Item>
                 ) : (
                   <Form.Item
                     name="repository_aliases"
-                    label="Repositories to be used for this schedule"
-                    rules={[{ required: true, message: 'Select repository' }]}
+                    label={t('schedule.fieldRepositoriesForSchedule')}
+                    rules={[{ required: true, message: t('schedule.validationSelectRepository') }]}
                     getValueProps={(value) => ({
                       value: Array.isArray(value) ? value[0] : undefined,
                     })}
@@ -112,7 +118,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
                     <Select
                       options={selectedProjectRepositoryOptions}
                       optionLabelProp="tagLabel"
-                      placeholder="Select repository alias"
+                      placeholder={t('schedule.placeholderSelectRepositoryAlias')}
                       onChange={(value) => handleRepositoryAliasesChange(value as string)}
                     />
                   </Form.Item>
@@ -124,7 +130,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
                   aria-expanded={branchOverridesOpen}
                   onClick={() => setBranchOverridesOpen((value) => !value)}
                 >
-                  Branch overrides
+                  {t('schedule.branchOverrides')}
                 </Button>
               )}
             </div>
@@ -134,7 +140,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
                 {selectedScheduleRepositories.map((repository) => (
                   <Form.Item
                     key={repository.alias}
-                    label={`Checkout branch override for repo '${repository.alias}'`}
+                    label={t('schedule.checkoutBranchOverride', { alias: repository.alias })}
                     name={['repository_branch_overrides', repository.alias]}
                     className="run-launch-repository-branch-override"
                   >
@@ -158,8 +164,8 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           <div className="schedule-flow-select-row">
             <Form.Item
               name="flow_id"
-              label="Flow"
-              rules={[{ required: true, message: 'Select flow' }]}
+              label={t('schedule.fieldFlow')}
+              rules={[{ required: true, message: t('schedule.validationSelectFlow') }]}
             >
               <Select
                 options={flowOptions}
@@ -177,12 +183,12 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             {vm.showProjectArtifactsRepositorySelect && (
               <Form.Item
                 name="flow_repository_alias"
-                label="Repository to store project scoped artifacts"
-                rules={[{ required: true, message: 'Select repository for project artifacts' }]}
+                label={t('schedule.fieldArtifactsRepository')}
+                rules={[{ required: true, message: t('schedule.validationSelectArtifactsRepository') }]}
               >
                 <Select
                   options={selectedProjectAliasOptionsForArtifacts}
-                  placeholder="Select repository alias"
+                  placeholder={t('schedule.placeholderSelectRepositoryAlias')}
                 />
               </Form.Item>
             )}
@@ -196,7 +202,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
                   aria-expanded={repositoryMappingOpen}
                   onClick={() => setRepositoryMappingOpen((value) => !value)}
                 >
-                  Map aliases
+                  {t('schedule.mapAliases')}
                 </Button>
               )}
           </div>
@@ -206,7 +212,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
               {selectedProjectAliasOptionsForMapping.map((projectAliasOption) => (
                 <div key={projectAliasOption.value} className="run-launch-alias-mapping-row">
                   <div className="run-launch-alias-mapping-cell">
-                    <span className="run-launch-repository-label">project alias</span>
+                    <span className="run-launch-repository-label">{t('schedule.projectAlias')}</span>
                     <Select
                       value={projectAliasOption.value}
                       options={selectedProjectAliasOptionsForMapping}
@@ -214,7 +220,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
                     />
                   </div>
                   <div className="run-launch-alias-mapping-cell">
-                    <span className="run-launch-repository-label">flow alias</span>
+                    <span className="run-launch-repository-label">{t('schedule.flowAlias')}</span>
                     <Select
                       allowClear
                       value={flowAliasByProjectAlias[projectAliasOption.value] || undefined}
@@ -232,23 +238,23 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
 
           <Form.Item
             name="publish_mode"
-            label="Publish mode"
-            rules={[{ required: true, message: 'Select publish mode' }]}
+            label={t('schedule.fieldPublishMode')}
+            rules={[{ required: true, message: t('schedule.validationSelectPublishMode') }]}
           >
             <Select options={publishModeSelectOptions} />
           </Form.Item>
 
           <Form.Item
             name="gate_mode"
-            label="Gate mode"
+            label={t('runLaunch.fieldGateMode')}
             initialValue="require_all_gates"
-            rules={[{ required: true, message: 'Select gate mode' }]}
+            rules={[{ required: true, message: t('schedule.validationSelectGateMode') }]}
           >
             <Select
               options={[
-                { value: 'skip_all_gates', label: 'Skip all gates' },
-                { value: 'require_all_gates', label: 'Require all gates' },
-                { value: 'require_po_gates_only', label: 'Require PO gates only' },
+                { value: 'skip_all_gates', label: gateModeLabelMap.skip_all_gates },
+                { value: 'require_all_gates', label: gateModeLabelMap.require_all_gates },
+                { value: 'require_po_gates_only', label: gateModeLabelMap.require_po_gates_only },
               ]}
             />
           </Form.Item>
@@ -257,28 +263,28 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             <Input />
           </Form.Item>
 
-          <Form.Item name="work_branch" label="Work branch">
-            <Input placeholder="run/<runId> default" />
+          <Form.Item name="work_branch" label={t('schedule.fieldWorkBranch')}>
+            <Input placeholder={t('schedule.placeholderWorkBranch')} />
           </Form.Item>
 
           {publishModeValue === 'pr' && (
-            <Form.Item name="pr_commit_strategy" label="PR commit strategy" initialValue="squash">
+            <Form.Item name="pr_commit_strategy" label={t('schedule.fieldPrCommitStrategy')} initialValue="squash">
               <Select options={[{ value: 'squash', label: 'squash' }]} />
             </Form.Item>
           )}
 
           <Form.Item
             name="cron_expr"
-            label="Cron expression"
-            rules={[{ required: true, message: 'Specify cron expression' }]}
+            label={t('schedule.fieldCronExpression')}
+            rules={[{ required: true, message: t('schedule.validationSpecifyCron') }]}
           >
             <Input placeholder="0 */30 * * * *" />
           </Form.Item>
 
           <Form.Item
             name="timezone"
-            label="Timezone"
-            rules={[{ required: true, message: 'Specify timezone' }]}
+            label={t('schedule.fieldTimezone')}
+            rules={[{ required: true, message: t('schedule.validationSpecifyTimezone') }]}
             initialValue={SCHEDULE_DEFAULT_TIMEZONE}
           >
             <Input />
@@ -286,15 +292,15 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
 
           <Form.Item
             name="overlap_strategy"
-            label="Overlap strategy"
+            label={t('schedule.fieldOverlapStrategy')}
             initialValue="skip"
-            rules={[{ required: true, message: 'Select overlap strategy' }]}
+            rules={[{ required: true, message: t('schedule.validationSelectOverlapStrategy') }]}
           >
             <Select
               options={[
-                { value: 'skip', label: OVERLAP_LABELS.skip },
-                { value: 'queue_one', label: OVERLAP_LABELS.queue_one },
-                { value: 'start_anyway', label: OVERLAP_LABELS.start_anyway },
+                { value: 'skip', label: overlapLabelMap.skip },
+                { value: 'queue_one', label: overlapLabelMap.queue_one },
+                { value: 'start_anyway', label: overlapLabelMap.start_anyway },
               ]}
             />
           </Form.Item>
@@ -302,21 +308,21 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
 
         <Form.Item
           name="feature_request"
-          label="Feature request"
-          rules={[{ required: true, message: 'Describe feature request' }]}
+          label={t('schedule.fieldFeatureRequest')}
+          rules={[{ required: true, message: t('schedule.validationDescribeFeatureRequest') }]}
         >
           <Input.TextArea rows={5} />
         </Form.Item>
 
         {requiredEnvVars.length > 0 && (
-          <Card size="small" title="Environment" loading={flowDetailsLoading} style={{ marginTop: 8 }}>
+          <Card size="small" title={t('schedule.fieldEnvironment')} loading={flowDetailsLoading} style={{ marginTop: 8 }}>
             {requiredEnvVars.map((key) => (
               <Form.Item
                 key={key}
                 label={`env.${key}`}
                 name={['env', key]}
                 rules={[
-                  { required: true, whitespace: true, message: `Enter value for env.${key}` },
+                  { required: true, whitespace: true, message: t('schedule.envValueRequired', { key }) },
                 ]}
               >
                 <Input />

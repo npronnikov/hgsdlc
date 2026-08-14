@@ -8,6 +8,7 @@
  * detectLanguage/formatDate НЕ дублируются — импортируются из @shared/index.
  */
 
+import type { TFunction } from 'i18next';
 import type {
   LabResultFile,
   LabFileTreeNode,
@@ -39,15 +40,21 @@ export function shortId(id: string | null | undefined): string {
 }
 
 /** Подпись для Run B без артефакта. */
-export function formatWithoutArtifactShort(artifactType: string | null | undefined): string {
-  if (artifactType === 'SKILL') return 'w/o skill';
-  return 'w/o artifact';
+export function formatWithoutArtifactShort(
+  artifactType: string | null | undefined,
+  t: TFunction,
+): string {
+  if (artifactType === 'SKILL') return t('benchmark.woSkill');
+  return t('benchmark.woArtifact');
 }
 
 /** Подпись для отсутствующего артефакта в Versions-панели. */
-export function formatNoArtifactLabel(artifactType: string | null | undefined): string {
-  if (artifactType === 'SKILL') return 'no skill';
-  return 'no artifact';
+export function formatNoArtifactLabel(
+  artifactType: string | null | undefined,
+  t: TFunction,
+): string {
+  if (artifactType === 'SKILL') return t('benchmark.noSkill');
+  return t('benchmark.noArtifact');
 }
 
 function normalizeId(value: unknown): string | null {

@@ -18,6 +18,8 @@ import {
   MinusCircleOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
 import { DIRECT_PUSH_ERROR_HINTS, shortSha, type RunLike, type RunRepositoryLike } from '../model';
 
@@ -65,63 +67,63 @@ function publishStageIcon(stageKey: string, status: string | null | undefined): 
   return <SyncOutlined />;
 }
 
-function publishHeadline(run: RunLike | null): string {
+function publishHeadline(run: RunLike | null, t: TFunction): string {
   if (!run) {
-    return 'Publish pipeline';
+    return t('runInfo.publishPipeline');
   }
   if ((PRE_PUBLISH_RUN_STATUSES as readonly string[]).includes(run.status ?? '')) {
-    return 'Publish not started yet';
+    return t('runInfo.publishNotStarted');
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {
-    return 'Publish skipped';
+    return t('runInfo.publishSkipped');
   }
   if (run.publish_status === 'failed') {
-    return 'Publish failed';
+    return t('runInfo.publishFailed');
   }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'pr') {
-    return 'Published with Pull Request';
+    return t('runInfo.publishedWithPr');
   }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
-    return 'Published to branch';
+    return t('runInfo.publishedToBranch');
   }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
-    return 'Published directly to target branch';
+    return t('runInfo.publishedDirect');
   }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
-    return 'Published locally';
+    return t('runInfo.publishedLocally');
   }
   if (run.publish_status === 'running') {
-    return 'Publishing in progress';
+    return t('runInfo.publishingInProgress');
   }
   if (run.publish_status === 'pending') {
-    return 'Awaiting publish execution';
+    return t('runInfo.awaitingPublish');
   }
-  return 'Publish pipeline';
+  return t('runInfo.publishPipeline');
 }
 
-function publishSubtitle(run: RunLike | null): string {
+function publishSubtitle(run: RunLike | null, t: TFunction): string {
   if (!run) {
-    return 'Publish mode is not set for this run.';
+    return t('runInfo.publishModeNotSet');
   }
   if ((PRE_PUBLISH_RUN_STATUSES as readonly string[]).includes(run.status ?? '')) {
-    return 'Workflow is still in progress. Publish starts after terminal node.';
+    return t('runInfo.workflowInProgress');
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {
-    return 'Run ended before publish phase, so publish pipeline was skipped.';
+    return t('runInfo.runEndedBeforePublish');
   }
   if (run.publish_mode === 'branch') {
-    return 'Runtime prepares final commit and pushes work branch without creating pull request.';
+    return t('runInfo.subtitleBranch');
   }
   if (run.publish_mode === 'direct_push') {
-    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
+    return t('runInfo.subtitleDirectPush');
   }
   if (run.publish_mode === 'local') {
-    return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
+    return t('runInfo.subtitleLocal');
   }
   if (run.publish_mode === 'pr') {
-    return 'Runtime prepares final commit, pushes work branch and opens pull request.';
+    return t('runInfo.subtitlePr');
   }
-  return 'Publish mode is not set for this run.';
+  return t('runInfo.publishModeNotSet');
 }
 
 export function PublishPipeline({
@@ -134,6 +136,7 @@ export function PublishPipeline({
   retryPublishLoading,
   onRetryPublish,
 }: PublishPipelineProps): JSX.Element {
+  const { t } = useTranslation();
   const directPushErrorHint = run?.publish_mode === 'direct_push'
     ? DIRECT_PUSH_ERROR_HINTS[run?.error_code ?? ''] || null
     : null;
@@ -141,23 +144,23 @@ export function PublishPipeline({
   const publishStages: PublishStage[] = [
     {
       key: 'publish',
-      label: 'Publish',
+      label: t('runInfo.stagePublish'),
       status: publishPhaseVisible ? run?.publish_status : null,
-      hint: run?.publish_mode === 'pr' ? 'Prepare final release commit' : 'Prepare final branch commit',
+      hint: run?.publish_mode === 'pr' ? t('runInfo.hintPublishPr') : t('runInfo.hintPublishBranch'),
     },
     {
       key: 'push',
-      label: 'Push',
+      label: t('runInfo.stagePush'),
       status: publishPhaseVisible ? primaryRunRepository?.push_status : null,
       hint: run?.publish_mode === 'direct_push'
-        ? 'Push HEAD directly to target branch'
-        : 'Push work branch to remote',
+        ? t('runInfo.hintPushDirect')
+        : t('runInfo.hintPushBranch'),
     },
     {
       key: 'pr',
-      label: 'Pull Request',
+      label: t('runInfo.stagePr'),
       status: publishPhaseVisible ? primaryRunRepository?.pr_status : null,
-      hint: 'Open pull request to target branch',
+      hint: t('runInfo.hintPr'),
     },
   ];
 
@@ -166,16 +169,16 @@ export function PublishPipeline({
       <Card className="publish-hero-card" bordered={false}>
         <div className="publish-hero-head">
           <div>
-            <Text className="publish-eyebrow">Delivery</Text>
-            <Title level={4} className="publish-hero-title">{publishHeadline(run)}</Title>
-            <Text type="secondary">{publishSubtitle(run)}</Text>
+            <Text className="publish-eyebrow">{t('runInfo.delivery')}</Text>
+            <Title level={4} className="publish-hero-title">{publishHeadline(run, t)}</Title>
+            <Text type="secondary">{publishSubtitle(run, t)}</Text>
           </div>
           <Space wrap size={[8, 8]} className="publish-hero-tags">
             <StatusTag value={run?.publish_mode} />
             {publishPhaseVisible && <StatusTag value={run?.publish_status} />}
             {run?.status === 'publish_failed' && (
               <Button type="primary" onClick={onRetryPublish} loading={retryPublishLoading}>
-                Retry publish
+                {t('runInfo.retryPublish')}
               </Button>
             )}
           </Space>
@@ -183,19 +186,19 @@ export function PublishPipeline({
         <Row gutter={[10, 10]} className="publish-meta-grid">
           <Col xs={24} md={12} xl={6}>
             <div className="publish-meta-card">
-              <Text className="publish-meta-label">Work branch</Text>
+              <Text className="publish-meta-label">{t('runInfo.workBranch')}</Text>
               <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
             </div>
           </Col>
           <Col xs={24} md={12} xl={6}>
             <div className="publish-meta-card">
-              <Text className="publish-meta-label">PR strategy</Text>
+              <Text className="publish-meta-label">{t('runInfo.prStrategy')}</Text>
               <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
             </div>
           </Col>
           <Col xs={24} md={12} xl={6}>
             <div className="publish-meta-card">
-              <Text className="publish-meta-label">Final commit</Text>
+              <Text className="publish-meta-label">{t('runInfo.finalCommit')}</Text>
               <div className="publish-meta-value mono">{shortSha(publishCommitSha)}</div>
             </div>
           </Col>
@@ -222,7 +225,7 @@ export function PublishPipeline({
                 </div>
               </div>
               <div className="publish-stage-footer">
-                {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">Not started</Text>}
+                {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">{t('runInfo.notStarted')}</Text>}
               </div>
             </div>
           </Col>
@@ -233,7 +236,7 @@ export function PublishPipeline({
         <Card size="small" className="publish-link-card">
           <Space size={8} wrap>
             <LinkOutlined />
-            <Text strong>Pull request:</Text>
+            <Text strong>{t('runInfo.pullRequestLabel')}</Text>
             <a href={publishPrUrl} target="_blank" rel="noreferrer" className="publish-pr-link">{publishPrUrl}</a>
           </Space>
         </Card>
@@ -242,14 +245,14 @@ export function PublishPipeline({
       {(run?.publish_error_step || run?.error_message) && (
         <Card size="small" className="publish-error-card">
           <Space direction="vertical" size={6} style={{ width: '100%' }}>
-            <Text strong className="publish-error-title">Publish diagnostics</Text>
+            <Text strong className="publish-error-title">{t('runInfo.publishDiagnostics')}</Text>
             <Text>
-              <Text strong>Step:</Text> {run?.publish_error_step || '—'}
+              <Text strong>{t('runInfo.step')}</Text> {run?.publish_error_step || '—'}
             </Text>
             {directPushErrorHint && (
               <Text type="warning">{directPushErrorHint}</Text>
             )}
-            <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
+            <pre className="code-block publish-error-message">{run?.error_message || t('runInfo.noErrorMessage')}</pre>
           </Space>
         </Card>
       )}
@@ -259,21 +262,21 @@ export function PublishPipeline({
         items={[
           {
             key: 'technical',
-            label: 'Technical details',
+            label: t('runInfo.technicalDetails'),
             children: (
               <Descriptions bordered size="small" column={1}>
-                <Descriptions.Item label="Work branch">{run?.work_branch || '—'}</Descriptions.Item>
-                <Descriptions.Item label="Repository">{primaryRunRepository?.alias || '—'}</Descriptions.Item>
-                <Descriptions.Item label="Publish mode">{run?.publish_mode || '—'}</Descriptions.Item>
-                <Descriptions.Item label="PR commit strategy">{run?.pr_commit_strategy || '—'}</Descriptions.Item>
-                <Descriptions.Item label="Publish error step">{run?.publish_error_step || '—'}</Descriptions.Item>
-                <Descriptions.Item label="Final commit SHA">{publishCommitSha || '—'}</Descriptions.Item>
-                <Descriptions.Item label="PR URL">
+                <Descriptions.Item label={t('runInfo.workBranch')}>{run?.work_branch || '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.repository')}>{primaryRunRepository?.alias || '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.publishMode')}>{run?.publish_mode || '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.prCommitStrategy')}>{run?.pr_commit_strategy || '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.publishErrorStep')}>{run?.publish_error_step || '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.finalCommitSha')}>{publishCommitSha || '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.prUrl')}>
                   {publishPrUrl ? (
                     <a href={publishPrUrl} target="_blank" rel="noreferrer">{publishPrUrl}</a>
                   ) : '—'}
                 </Descriptions.Item>
-                <Descriptions.Item label="PR number">{publishPrNumber ?? '—'}</Descriptions.Item>
+                <Descriptions.Item label={t('runInfo.prNumber')}>{publishPrNumber ?? '—'}</Descriptions.Item>
               </Descriptions>
             ),
           },

@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { Button, Modal, Select, Space } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 type RepairMode = 'pull_remote' | 'full_repair';
 
@@ -16,13 +17,6 @@ interface RepairCatalogModalProps {
   readOnly: boolean;
 }
 
-const DESCRIPTIONS: Record<RepairMode, string> = {
-  pull_remote:
-    'Pulls latest versions from the remote git repository and merges them into the local catalog index.',
-  full_repair:
-    'Deletes all local catalog items, then rebuilds the index from the remote git mirror. All catalog items with scope = team will be deleted permanently. This is a destructive operation.',
-};
-
 export function RepairCatalogModal({
   open,
   onClose,
@@ -30,16 +24,18 @@ export function RepairCatalogModal({
   loading,
   readOnly,
 }: RepairCatalogModalProps): JSX.Element {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<RepairMode>('pull_remote');
+  const descriptionKey = mode === 'full_repair' ? 'settingsPage.repairDescFullRepair' : 'settingsPage.repairDescPullRemote';
 
   return (
     <Modal
-      title="Repair Catalog"
+      title={t('settingsPage.repairCatalog')}
       open={open}
       onCancel={onClose}
       footer={[
         <Button key="cancel" onClick={onClose}>
-          Cancel
+          {t('common.cancel')}
         </Button>,
         <Button
           key="run"
@@ -49,7 +45,7 @@ export function RepairCatalogModal({
           disabled={readOnly}
           onClick={() => onRepair(mode)}
         >
-          {mode === 'full_repair' ? 'Run Full Repair' : 'Pull Remote'}
+          {mode === 'full_repair' ? t('settingsPage.runFullRepair') : t('settingsPage.pullRemote')}
         </Button>,
       ]}
     >
@@ -60,8 +56,8 @@ export function RepairCatalogModal({
           disabled={readOnly}
           style={{ width: '100%' }}
           options={[
-            { value: 'pull_remote', label: 'Pull Remote' },
-            { value: 'full_repair', label: 'Full Repair (destructive)' },
+            { value: 'pull_remote', label: t('settingsPage.pullRemote') },
+            { value: 'full_repair', label: t('settingsPage.fullRepairDestructive') },
           ]}
         />
         <div
@@ -75,7 +71,7 @@ export function RepairCatalogModal({
             lineHeight: 1.5,
           }}
         >
-          {DESCRIPTIONS[mode]}
+          {t(descriptionKey)}
         </div>
       </Space>
     </Modal>

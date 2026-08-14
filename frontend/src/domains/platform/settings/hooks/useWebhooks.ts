@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
   deleteInboundWebhook,
@@ -47,6 +48,7 @@ export interface UseWebhooksResult {
 }
 
 export function useWebhooks(): UseWebhooksResult {
+  const { t } = useTranslation();
   const [settings, setSettings] = useState<WebhookSettingsShape>({
     inbound_enabled: false,
     outbound_enabled: false,
@@ -72,11 +74,11 @@ export function useWebhooks(): UseWebhooksResult {
       setSettings(normalizeSettings(settingsData));
       await loadHooks();
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load webhooks');
+      message.errorFrom(err as Error, t('settingsPage.failedLoadWebhooks'));
     } finally {
       setLoading(false);
     }
-  }, [loadHooks]);
+  }, [loadHooks, t]);
 
   useEffect(() => {
     void load();
@@ -87,13 +89,13 @@ export function useWebhooks(): UseWebhooksResult {
     try {
       const saved = await updateWebhookSettings(settings);
       setSettings(normalizeSettings(saved || settings));
-      message.success('Webhook settings saved');
+      message.success(t('settingsPage.webhookSettingsSaved'));
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to save webhook settings');
+      message.errorFrom(err as Error, t('settingsPage.failedSaveWebhookSettings'));
     } finally {
       setSettingsSaving(false);
     }
-  }, [settings]);
+  }, [settings, t]);
 
   const submitOutbound = useCallback(
     async (values: OutboundHookFormValues, existingId: string | null) => {

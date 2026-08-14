@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from 'antd';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   HumanFormViewer,
   isHumanForm,
@@ -123,6 +124,7 @@ export interface ProductPipelineState {
 }
 
 export function useProductPipeline(): ProductPipelineState {
+  const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
 
@@ -195,7 +197,7 @@ export function useProductPipeline(): ProductPipelineState {
             : (result.flows[0]?.flow_id || null),
         );
         if (result.loadError) {
-          message.errorFrom(result.loadError as Error, 'Failed to load projects and flows');
+          message.errorFrom(result.loadError as Error, t('pipeline.failedLoadProjectsFlows'));
         }
       })
       .catch((err) => {
@@ -204,12 +206,12 @@ export function useProductPipeline(): ProductPipelineState {
         setFlows([]);
         setSelectedProject(null);
         setSelectedFlow(null);
-        message.errorFrom(err as Error, 'Failed to load projects and flows');
+        message.errorFrom(err as Error, t('pipeline.failedLoadProjectsFlows'));
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   const isRunningFlow = launching || stopping || composerDocked || state !== APP_STATES.IDLE;
   const isRunLayoutActive =
@@ -297,15 +299,15 @@ export function useProductPipeline(): ProductPipelineState {
           errors.push(nodeResult.reason);
         }
         if (!opts.silent && errors.length === 2) {
-          message.errorFrom(errors[0] as Error, 'Failed to load run data');
+          message.errorFrom(errors[0] as Error, t('pipeline.failedLoadRunData'));
         }
       } catch (err) {
         if (!opts.silent) {
-          message.errorFrom(err as Error, 'Failed to load run data');
+          message.errorFrom(err as Error, t('pipeline.failedLoadRunData'));
         }
       }
     },
-    [],
+    [t],
   );
 
   useEffect(() => {
@@ -318,7 +320,7 @@ export function useProductPipeline(): ProductPipelineState {
       await loadRunRuntime(activeRunId, { silent: true });
     };
     poll();
-    const shouldPoll = !activeRun || isRunActive(activeRun.status);
+    const shouldPoll = activeRun?.status === undefined || isRunActive(activeRun?.status);
     if (!shouldPoll) {
       return () => {
         cancelled = true;
@@ -348,7 +350,7 @@ export function useProductPipeline(): ProductPipelineState {
     }
     const flowRecord = flows.find((item) => item.flow_id === selectedFlow);
     if (!selectedProject || !selectedFlow || !flowRecord?.canonical_name) {
-      message.warning('Select project and flow before launching run');
+      message.warning(t('pipeline.selectProjectAndFlow'));
       return;
     }
     const project = projects.find((item) => item.id === selectedProject);
@@ -358,7 +360,7 @@ export function useProductPipeline(): ProductPipelineState {
     const launchRepo =
       (launchRepoAlias ? repos.find((r) => r.alias === launchRepoAlias) : undefined) ?? repos[0];
     if (!launchRepo?.alias) {
-      message.warning('Selected project has no repository configured');
+      message.warning(t('pipeline.noRepositoryConfigured'));
       return;
     }
     const launchAttempt = launchAttemptRef.current + 1;
@@ -381,7 +383,7 @@ export function useProductPipeline(): ProductPipelineState {
       });
       const runId = runResponse?.run_id;
       if (!runId) {
-        throw new Error('Run id is missing in launch response');
+        throw new Error(t('pipeline.runIdMissing'));
       }
       if (launchAttempt !== launchAttemptRef.current) {
         try {
@@ -416,7 +418,7 @@ export function useProductPipeline(): ProductPipelineState {
       setStopping(false);
       setRevealHeadlineOnStop(true);
       setState(APP_STATES.IDLE);
-      message.errorFrom(err as Error, 'Failed to start run');
+      message.errorFrom(err as Error, t('pipeline.failedStartRun'));
     }
   }, [
     clearRunRuntime,
@@ -425,9 +427,10 @@ export function useProductPipeline(): ProductPipelineState {
     launchRepoAlias,
     loadRunRuntime,
     projects,
-    searchParams,
     selectedFlow,
     selectedProject,
+    setSearchParams,
+    t,
     task,
   ]);
 
@@ -470,15 +473,15 @@ export function useProductPipeline(): ProductPipelineState {
     }
     const flowRecord = flows.find((item) => item.flow_id === selectedFlow);
     if (!selectedProject || !selectedFlow || !flowRecord?.canonical_name) {
-      message.warning('Select project and flow before launching run');
+      message.warning(t('pipeline.selectProjectAndFlow'));
       return;
     }
     if (!launchRepository?.alias) {
-      message.warning('Selected project has no repository configured');
+      message.warning(t('pipeline.noRepositoryConfigured'));
       return;
     }
     setLaunchConfirmOpen(true);
-  }, [flows, launchRepository, selectedFlow, selectedProject, task]);
+  }, [flows, launchRepository, selectedFlow, selectedProject, t, task]);
 
   // Поведенческий фикс: модалка остаётся открытой во время запуска (startRunFn
   // переводит launching=true → confirmLoading отрисуется), закрывается после.
@@ -496,7 +499,7 @@ export function useProductPipeline(): ProductPipelineState {
     clearTimers();
     message.success({
       key: 'product-pipeline-run-cancelled',
-      message: 'Run cancelled',
+      message: t('pipeline.runCancelled'),
       duration: 2,
     });
     if (activeRunId && activeRun && isRunActive(activeRun.status)) {
@@ -524,21 +527,21 @@ export function useProductPipeline(): ProductPipelineState {
       setStopping(false);
       stopResetTimerRef.current = null;
     }, COMPOSER_MOVE_MS);
-  }, [activeRun, activeRunId, clearRunRuntime, clearTimers, searchParams, setSearchParams, stopping]);
+  }, [activeRun, activeRunId, clearRunRuntime, clearTimers, setSearchParams, stopping, t]);
 
   const requestStopRun = useCallback(() => {
     if (stopping || isFlowFinished) {
       return;
     }
     Modal.confirm({
-      title: 'Cancel flow?',
-      content: 'Current run will be stopped. Do you want to continue?',
-      okText: 'Cancel flow',
+      title: t('pipeline.cancelFlowTitle'),
+      content: t('pipeline.cancelFlowContent'),
+      okText: t('pipeline.cancelFlow'),
       okButtonProps: { danger: true },
-      cancelText: 'Keep running',
+      cancelText: t('pipeline.keepRunning'),
       onOk: stopRun,
     });
-  }, [isFlowFinished, stopRun, stopping]);
+  }, [isFlowFinished, stopRun, stopping, t]);
 
   // Live-run derived state (currentNode/status/gate/elapsed) — в useProductPipelineDerived.
 

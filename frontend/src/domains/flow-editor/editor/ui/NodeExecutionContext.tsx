@@ -8,6 +8,7 @@
 
 import { Button, Input, Select, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import { EXECUTION_CONTEXT_TYPES } from '../../lib';
 import {
@@ -19,16 +20,16 @@ import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 const { Title, Text } = Typography;
 
 const SCOPE_OPTIONS = [
-  { value: 'project', label: 'Scope:project' },
-  { value: 'run', label: 'Scope:run' },
+  { value: 'project', labelKey: 'flowEditor.scopeProject' },
+  { value: 'run', labelKey: 'flowEditor.scopeRun' },
 ];
 const TRANSFER_MODE_OPTIONS = [
-  { value: 'by_ref', label: 'Transfer: by ref' },
-  { value: 'by_value', label: 'Transfer: by value' },
+  { value: 'by_ref', labelKey: 'flowEditor.transferByRef' },
+  { value: 'by_value', labelKey: 'flowEditor.transferByValue' },
 ];
 const MODIFIABLE_OPTIONS = [
-  { value: 'no', label: 'Modifiable: NO' },
-  { value: 'yes', label: 'Modifiable: YES' },
+  { value: 'no', labelKey: 'flowEditor.modifiableNo' },
+  { value: 'yes', labelKey: 'flowEditor.modifiableYes' },
 ];
 
 export interface NodeExecutionContextProps {
@@ -36,6 +37,7 @@ export interface NodeExecutionContextProps {
 }
 
 export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX.Element | null {
+  const { t } = useTranslation();
   const {
     selectedNode, selectedNodeKind, showExecutionContextEditor,
     isReadOnly, nodeIdOptions,
@@ -49,13 +51,16 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
+  const scopeOptions = SCOPE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
+  const transferModeOptions = TRANSFER_MODE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
+  const modifiableOptions = MODIFIABLE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
   const projectPathPlaceholder = (scope: unknown): string => (
     flowMeta.multirepository && (scope || 'project') === 'project' ? 'alias:path' : 'path'
   );
   const projectPathTitle = (scope: unknown): string => (
     flowMeta.multirepository && (scope || 'project') === 'project'
-      ? 'Project-scoped paths in multirepository flows must use alias:path.'
-      : 'Path to the project artifact.'
+      ? t('flowEditor.tipProjectPathMultirepo')
+      : t('flowEditor.tipProjectPath')
   );
 
   // Порт excludeHumanInputContextArtifact из NodeEditPanel.jsx: для auto-managed
@@ -76,11 +81,11 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
 
   return (
     <div className="flow-section">
-      <Title level={5}>Execution context</Title>
-      <Text className="muted">Node input data</Text>
+      <Title level={5}>{t('flowEditor.titleExecutionContext')}</Title>
+      <Text className="muted">{t('flowEditor.labelNodeInputData')}</Text>
       {executionContextAutoManaged && (
         <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-          Auto-managed from upstream AI/Command outputs. You can change only the modifiable flag.
+          {t('flowEditor.hintAutoManagedContext')}
         </Text>
       )}
       <div className="context-list">
@@ -89,9 +94,9 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
             <div className="context-row-header">
               <Select
                 value={entry.type as string}
-                options={EXECUTION_CONTEXT_TYPES as unknown as Array<{ value: string; label: string }>}
+                options={EXECUTION_CONTEXT_TYPES.map((item) => ({ value: item.value, label: t(item.labelKey) }))}
                 disabled={isReadOnly || executionContextAutoManaged}
-                title="Input context type for the node."
+                title={t('flowEditor.tipContextType')}
                 onChange={(value: string) => updateSelectedNodeList(
                   'executionContext',
                   index,
@@ -106,11 +111,11 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
                 icon={<DeleteOutlined />}
                 disabled={isReadOnly}
                 title={executionContextAutoManaged
-                  ? 'Exclude this artifact from editable human input.'
-                  : 'Remove context artifact.'}
+                  ? t('flowEditor.tipExcludeArtifact')
+                  : t('flowEditor.tipRemoveContextArtifact')}
                 aria-label={executionContextAutoManaged
-                  ? 'Exclude this artifact from editable human input'
-                  : 'Remove context artifact'}
+                  ? t('flowEditor.ariaExcludeArtifact')
+                  : t('flowEditor.ariaRemoveContextArtifact')}
                 onClick={() => {
                   if (executionContextAutoManaged) {
                     excludeHumanInputContextArtifact(index);
@@ -124,9 +129,9 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
               <div className="context-row-fields">
                 <Select
                   value={(entry.scope as string) || 'run'}
-                  options={SCOPE_OPTIONS}
+                  options={scopeOptions}
                   disabled={isReadOnly || executionContextAutoManaged}
-                  title="Artifact lookup scope: run or project."
+                  title={t('flowEditor.tipArtifactScope')}
                   onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
                     scope: value,
                   })}
@@ -134,9 +139,9 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
                 {selectedNodeKind === 'ai' && (
                   <Select
                     value={(entry.transfer_mode as string) || 'by_ref'}
-                    options={TRANSFER_MODE_OPTIONS}
+                    options={transferModeOptions}
                     disabled={isReadOnly}
-                    title="How artifacts are transferred into AI context."
+                    title={t('flowEditor.tipTransferMode')}
                     onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
                       transfer_mode: value,
                     })}
@@ -146,11 +151,13 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
                   <Select
                     value={(entry.node_id as string) || undefined}
                     options={nodeIdOptions.filter((opt) => opt.value !== selectedNode?.id)}
-                    placeholder={isExecutionContextSourceNodeRequired(entry.scope as string) ? 'source-node' : 'source-node (optional)'}
+                    placeholder={isExecutionContextSourceNodeRequired(entry.scope as string)
+                      ? t('flowEditor.phSourceNode')
+                      : t('flowEditor.phSourceNodeOptional')}
                     disabled={isReadOnly || executionContextAutoManaged}
                     title={isExecutionContextSourceNodeRequired(entry.scope as string)
-                      ? 'Source node of the artifact in the current run.'
-                      : 'Optional source node filter for project-scoped artifact lookup.'}
+                      ? t('flowEditor.tipSourceNodeRequired')
+                      : t('flowEditor.tipSourceNodeOptional')}
                     allowClear
                     popupClassName="node-source-select-dropdown"
                     popupMatchSelectWidth
@@ -161,9 +168,9 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
                 {selectedNodeKind === 'human_input' && (
                   <Select
                     value={entry.modifiable === true ? 'yes' : 'no'}
-                    options={MODIFIABLE_OPTIONS}
+                    options={modifiableOptions}
                     disabled={isReadOnly}
-                    title="Whether this input artifact is editable on human_input gate."
+                    title={t('flowEditor.tipModifiable')}
                     onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
                       modifiable: value === 'yes',
                       required: value === 'yes' ? (entry.required !== false) : false,
@@ -173,9 +180,9 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
                 <Input
                   className="context-field-full"
                   value={(entry.path as string) || ''}
-                  placeholder={entry.scope === 'project' ? projectPathPlaceholder(entry.scope) : 'file name'}
+                  placeholder={entry.scope === 'project' ? projectPathPlaceholder(entry.scope) : t('flowEditor.phFileName')}
                   disabled={isReadOnly || executionContextAutoManaged}
-                  title={entry.scope === 'project' ? projectPathTitle(entry.scope) : 'Path to the input artifact.'}
+                  title={entry.scope === 'project' ? projectPathTitle(entry.scope) : t('flowEditor.tipPathInput')}
                   onChange={(event) => updateSelectedNodeList('executionContext', index, { path: event.target.value })}
                 />
               </div>
@@ -197,7 +204,7 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
               })
             }
           >
-            Add context
+            {t('flowEditor.btnAddContext')}
           </Button>
         )}
       </div>

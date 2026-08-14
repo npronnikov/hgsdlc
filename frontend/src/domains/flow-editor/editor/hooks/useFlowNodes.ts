@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNodesState, type ReactFlowInstance } from 'reactflow';
+import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
 
@@ -97,6 +98,7 @@ const patchNodeData = (
 
 export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   const { isReadOnly, flowMeta, setFlowMeta, graphDirection } = deps;
+  const { t } = useTranslation();
 
   const [nodes, setNodesState, onNodesChange] = useNodesState<FlowNodeData>([] as unknown as FlowGraphNode[]) as unknown as [
     FlowGraphNode[],
@@ -202,7 +204,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
     }
     const exists = nodes.some((node) => node.id === trimmed);
     if (exists) {
-      message.error(`Node ID is already used: ${trimmed}`);
+      message.error(t('flowEditor.toastNodeIdUsed', { id: trimmed }));
       return;
     }
     setNodes((prev) =>
@@ -419,7 +421,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
     const meta = NODE_KIND_META[kind] || NODE_KIND_META.ai!;
     return {
       id,
-      title: `New ${meta.label}`,
+      title: t('flowEditor.defaultNodeTitle', { label: t(meta.labelKey) }),
       description: '',
       nodeKind: kind as FlowNodeData['nodeKind'],
       type: kind as FlowNodeData['type'],

@@ -18,32 +18,33 @@ import type {
 export const TAKEOVER_NO_NEW_COMMITS_CONFLICT =
   'conflict: Takeover branch has no new commits to continue';
 
+// Display-text fields hold i18n keys (resolved by consumers via t()); structural fields
+// (submitAction / showExpectedRemoteHeadSha) stay literal.
 export const TAKEOVER_PANEL_CONFIG: Record<'start' | 'continue', TakeoverPanelConfig> = {
   start: {
-    drawerTitle: 'Human Takeover',
-    kicker: 'Current action',
-    title: 'You are starting human takeover for this gate.',
-    description: 'Choose how you want to take over this gate before starting.',
+    drawerTitle: 'gate.humanTakeover',
+    kicker: 'gate.currentAction',
+    title: 'gate.takeoverStartTitle',
+    description: 'gate.takeoverStartDesc',
     followUp: null,
-    submitText: 'Start takeover',
+    submitText: 'gate.startTakeover',
     submitAction: 'takeover-start',
     showExpectedRemoteHeadSha: false,
   },
   continue: {
-    drawerTitle: 'End Human Takeover',
-    kicker: 'Current action',
-    title: 'You are ending human takeover for this gate.',
-    description:
-      'After you pull the latest remote changes into this gate and verify the diff, press End Takeover to resume the flow.',
+    drawerTitle: 'gate.endHumanTakeover',
+    kicker: 'gate.currentAction',
+    title: 'gate.takeoverContinueTitle',
+    description: 'gate.takeoverContinueDesc',
     followUp: null,
-    submitText: 'End Takeover',
+    submitText: 'gate.endTakeover',
     submitAction: 'takeover-continue',
     showExpectedRemoteHeadSha: true,
   },
 };
 
 export function takeoverModeLabel(mode: string): string {
-  return mode === 'local' ? 'Browser Editor' : 'External IDE';
+  return mode === 'local' ? 'gate.browserEditor' : 'gate.externalIde';
 }
 
 export function shortSha(value?: string | null): string {
@@ -77,8 +78,7 @@ export function isNoNewTakeoverCommitsConflict(error: unknown): boolean {
   );
 }
 
-export const DISCARD_DESTRUCTIVE_WARNING =
-  'Discard rollback will reset to the target node checkpoint and remove all downstream changes and gate commits in the current cycle.';
+export const DISCARD_DESTRUCTIVE_WARNING = 'gate.discardDestructiveWarning';
 
 export function artifactEditablePath(artifact?: GateArtifact | null): string {
   return (artifact?.workspace_path as string) || (artifact?.path as string) || '';
@@ -287,27 +287,29 @@ export function composeReworkInstruction(
   return parts.join('\n\n');
 }
 
+// Returns an i18n key (gate.*); consumers render via t().
 export function resolveDiscardUnavailableReason(reasonCode?: string | null): string {
   switch (reasonCode) {
     case 'rework_target_missing':
-      return 'Rework target node is missing.';
+      return 'gate.reworkTargetMissing';
     case 'rework_target_kind_unsupported':
-      return 'Rework target must be an AI/Command node.';
+      return 'gate.reworkTargetKindUnsupported';
     case 'rework_target_checkpoint_disabled':
-      return 'Rollback before rework is unavailable because checkpoint creation is disabled on the target node.';
+      return 'gate.reworkTargetCheckpointDisabled';
     case 'target_checkpoint_not_found':
-      return 'Checkpoint is not available yet for the rework target node.';
+      return 'gate.reworkTargetCheckpointNotFound';
     default:
-      return 'Discard to checkpoint is currently unavailable.';
+      return 'gate.discardUnavailable';
   }
 }
 
+// Returns an i18n key (gate.*); consumers render via t().
 export function resolveReworkDiscardBlockedReason(
   reasonCode?: string | null,
   blockedByRequests = false,
 ): string {
   if (blockedByRequests) {
-    return 'Rollback is disabled because there are pending rework requests. Select "Keep changes" and run rework to apply the requested edits.';
+    return 'gate.rollbackDisabledByRequests';
   }
   return resolveDiscardUnavailableReason(reasonCode);
 }

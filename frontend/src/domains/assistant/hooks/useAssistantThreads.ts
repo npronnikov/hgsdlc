@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useTranslation } from 'react-i18next';
 import { v4 as uuidv4 } from 'uuid';
 import {
   streamAssistantMessage,
@@ -70,6 +71,7 @@ export function useAssistantThreads({
   setIsTyping,
   setError,
 }: UseAssistantThreadsArgs): UseAssistantThreads {
+  const { t } = useTranslation();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationsLoading, setConversationsLoading] = useState(false);
 
@@ -126,7 +128,7 @@ export function useAssistantThreads({
           if (newest) setActiveConversationId(newest.id);
         }
       } catch (e) {
-        if (active && !isAbort(e)) setError('Failed to load conversations');
+        if (active && !isAbort(e)) setError(t('assistant.failedToLoadConversations'));
       } finally {
         if (active) setConversationsLoading(false);
       }
@@ -135,7 +137,7 @@ export function useAssistantThreads({
       active = false;
       controller.abort();
     };
-  }, [mode, threadsRef, setMessages, setActiveConversationId, setError]);
+  }, [mode, threadsRef, setMessages, setActiveConversationId, setError, t]);
 
   // ───────── CHAT mode: hydrate the active conversation's messages ─────────
   useEffect(() => {
@@ -165,7 +167,7 @@ export function useAssistantThreads({
         setHasMoreMessages(page.nextCursor !== null);
       })
       .catch((e) => {
-        if (active && !isAbort(e)) setError('Failed to load chat history');
+        if (active && !isAbort(e)) setError(t('assistant.failedToLoadChatHistory'));
       })
       .finally(() => {
         if (active) setIsTyping(false);
@@ -174,7 +176,7 @@ export function useAssistantThreads({
       active = false;
       controller.abort();
     };
-  }, [mode, activeConversationId, abortRef, threadsRef, setMessages, setIsTyping, setError]);
+  }, [mode, activeConversationId, abortRef, threadsRef, setMessages, setIsTyping, setError, t]);
 
   // Apply a chunk to thread k's placeholder; a switched-away thread touches only its cache (#19).
   const appendChunk = useCallback(
@@ -229,7 +231,7 @@ export function useAssistantThreads({
 
       // ───────── CHAT mode: stream over the active conversation ─────────
       if (!activeConversationId) {
-        setError('No active conversation');
+        setError(t('assistant.noActiveConversation'));
         return;
       }
       setError(null);
@@ -271,7 +273,7 @@ export function useAssistantThreads({
           if (event.type === 'message' && typeof event.text === 'string') {
             appendChunk(k, placeholderId, event.text);
           } else if (event.type === 'error') {
-            setError(event.message || event.code || 'stream failed');
+            setError(event.message || event.code || t('assistant.streamFailed'));
             // Симметрично catch-abort: убираем пустой плейсхолдер (#19).
             dropEmptyPlaceholder(k, placeholderId);
           }
@@ -279,7 +281,7 @@ export function useAssistantThreads({
         });
       } catch (e) {
         if (!isAbort(e)) {
-          setError((e as Error)?.message ?? 'request failed');
+          setError((e as Error)?.message ?? t('assistant.requestFailed'));
         }
         // All three error paths (abort / in-band error event / thrown error) drop
         // the empty placeholder symmetrically (#19); no-op if partial text arrived.
@@ -295,7 +297,7 @@ export function useAssistantThreads({
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, activeConversationId, conversations, pageCtx, setDraft, threadsRef, messageCursorsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setHasMoreMessages, setError, appendChunk, dropEmptyPlaceholder],
+    [isTyping, resolving, mode, activeConversationId, conversations, pageCtx, setDraft, threadsRef, messageCursorsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setHasMoreMessages, setError, appendChunk, dropEmptyPlaceholder, t],
   );
 
   const selectConversation = useCallback(
@@ -332,11 +334,11 @@ export function useAssistantThreads({
       setActiveConversationId(created.id);
       setMessages([]);
     } catch (e) {
-      if (!isAbort(e)) setError('Failed to create conversation');
+      if (!isAbort(e)) setError(t('assistant.failedToCreateConversation'));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [mode, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError]);
+  }, [mode, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, t]);
 
   const clear = useCallback(async (): Promise<boolean> => {
     if (mode !== 'chat') return false;
@@ -351,7 +353,7 @@ export function useAssistantThreads({
       await deleteConversation(targetId, controller.signal);
     } catch (e) {
       if (!isAbort(e)) {
-        setError('Failed to delete conversation');
+        setError(t('assistant.failedToDeleteConversation'));
         // Delete failed: conversation still exists server-side and in the list.
         return false;
       }
@@ -381,13 +383,13 @@ export function useAssistantThreads({
         setActiveConversationId(created.id);
         setMessages([]);
       } catch (e) {
-        if (!isAbort(e)) setError('Failed to create conversation');
+        if (!isAbort(e)) setError(t('assistant.failedToCreateConversation'));
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
       }
     }
     return true;
-  }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError]);
+  }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, t]);
 
   // Owner-checked rename; updates the local list in place. Returns true on success.
   const renameConversation = useCallback(
@@ -407,11 +409,11 @@ export function useAssistantThreads({
         );
         return true;
       } catch (e) {
-        if (!isAbort(e)) setError('Failed to rename conversation');
+        if (!isAbort(e)) setError(t('assistant.rename_error'));
         return false;
       }
     },
-    [mode, setError],
+    [mode, setError, t],
   );
 
   const ready = activeConversationId !== null && !conversationsLoading;
@@ -436,13 +438,13 @@ export function useAssistantThreads({
         setHasMoreConversations(page.nextCursor !== null);
       })
       .catch((e) => {
-        if (mountedRef.current && !isAbort(e)) setError('Failed to load more conversations');
+        if (mountedRef.current && !isAbort(e)) setError(t('assistant.failedToLoadMoreConversations'));
       })
       .finally(() => {
         loadingMoreConvRef.current = false;
         if (mountedRef.current) setLoadingMoreConversations(false);
       });
-  }, [mode, setConversations, setError]);
+  }, [mode, setConversations, setError, t]);
 
   // ─── Load more messages (#18): append the next (newer) page ───
   const loadMoreMessages = useCallback(() => {
@@ -469,13 +471,13 @@ export function useAssistantThreads({
         }
       })
       .catch((e) => {
-        if (!isAbort(e)) setError('Failed to load more messages');
+        if (!isAbort(e)) setError(t('assistant.failedToLoadMoreMessages'));
       })
       .finally(() => {
         loadingMoreMsgRef.current = false;
         setLoadingMoreMessages(false);
       });
-  }, [mode, activeConversationId, activeThreadKeyRef, threadsRef, setMessages, setError]);
+  }, [mode, activeConversationId, activeThreadKeyRef, threadsRef, setMessages, setError, t]);
 
   return {
     conversations,

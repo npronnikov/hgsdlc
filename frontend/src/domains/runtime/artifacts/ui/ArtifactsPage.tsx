@@ -9,11 +9,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Card, Col, Empty, List, Row, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useArtifacts } from '../hooks';
 
 const { Title } = Typography;
 
 export function ArtifactsPage(): JSX.Element {
+  const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
   const { artifacts } = useArtifacts(runId);
@@ -29,13 +31,13 @@ export function ArtifactsPage(): JSX.Element {
   );
 
   if (!runId) {
-    return <Empty data-testid="artifacts-empty" description="Add runId: /artifacts?runId=..." />;
+    return <Empty data-testid="artifacts-empty" description={t('inbox.addRunIdArtifacts')} />;
   }
 
   return (
     <div>
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Artifacts</Title>
+        <Title level={3} style={{ margin: 0 }}>{t('inbox.artifactsTitle')}</Title>
       </div>
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={10}>
@@ -59,7 +61,7 @@ export function ArtifactsPage(): JSX.Element {
         </Col>
         <Col xs={24} lg={14}>
           <Card>
-            <Title level={5}>Preview</Title>
+            <Title level={5}>{t('inbox.preview')}</Title>
             <pre className="code-block">{JSON.stringify(selected || {}, null, 2)}</pre>
           </Card>
         </Col>

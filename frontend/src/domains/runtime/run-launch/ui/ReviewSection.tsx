@@ -17,6 +17,7 @@
  */
 
 import { Card } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { LiveGraph } from '@domains/flow-editor/graph';
 import type { UseRunLaunchResult } from '../hooks';
 
@@ -25,23 +26,24 @@ interface ReviewSectionProps {
 }
 
 export function ReviewSection({ vm }: ReviewSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const { launchConfig, selectedFlowId } = vm;
   return (
     <Card className="run-launch-preview-card">
       <div className="flow-launch-dialog">
-        {launchConfig?.loading && <div className="card-muted">Loading configuration...</div>}
+        {launchConfig?.loading && <div className="card-muted">{t('runLaunch.loadingConfiguration')}</div>}
         {!launchConfig?.loading && !selectedFlowId && (
-          <div className="flow-preview-placeholder card-muted">Select a Flow to launch.</div>
+          <div className="flow-preview-placeholder card-muted">{t('runLaunch.selectFlowToLaunch')}</div>
         )}
         {!launchConfig?.loading && selectedFlowId && !launchConfig?.flow && (
-          <div className="flow-preview-placeholder card-muted">No Flows available for launch.</div>
+          <div className="flow-preview-placeholder card-muted">{t('runLaunch.noFlowsAvailable')}</div>
         )}
         {!launchConfig?.loading &&
           selectedFlowId &&
           launchConfig?.flow &&
           !launchConfig?.flowSnapshot && (
             <div className="flow-preview-placeholder card-muted">
-              Flow graph preview is unavailable.
+              {t('runLaunch.flowPreviewUnavailable')}
             </div>
           )}
         {!launchConfig?.loading && launchConfig?.flowSnapshot && (

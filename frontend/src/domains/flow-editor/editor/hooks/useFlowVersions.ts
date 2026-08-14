@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
 import { parseMajorMinor, DEFAULT_VERSION } from '@domains/catalog/lib';
@@ -91,6 +92,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     flowMeta, setFlowMeta, setNodes, setSelectedNodeId,
     setIsEditing,
   } = deps;
+  const { t } = useTranslation();
 
   const [versionOptions, setVersionOptionsState] = useState<FlowVersionOption[]>([]);
   const [flowVersion, setFlowVersion] = useState<string>('0.1');
@@ -114,11 +116,11 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       : `${currentMajor}.0`);
   const draftForMajor = getDraftForMajor(versionEntries, currentMajor);
   const publishVersion = draftForMajor ? draftForMajor.value : nextDraftVersion;
-  const publishLabel = `Publish version -> ${publishVersion}`;
+  const publishLabel = t('flowEditor.publishVersionLabel', { version: publishVersion });
   const maxPublishedMajor = getMaxPublishedMajor(versionEntries);
   const releaseMajor = maxPublishedMajor === null ? 1 : maxPublishedMajor + 1;
   const releaseVersion = `${releaseMajor}.0`;
-  const releaseLabel = `Breaking update (major) -> ${releaseVersion}`;
+  const releaseLabel = t('flowEditor.releaseVersionLabel', { version: releaseVersion });
   const flowVersionLabel = currentStatus === 'draft' || isCreateMode
     ? 'draft'
     : (flowVersion || '0.0.0');
@@ -147,9 +149,9 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       }));
       setVersionOptionsState(mapped);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load flow versions');
+      message.errorFrom(err, t('flowEditor.toastFailedLoadVersions'));
     }
-  }, []);
+  }, [t]);
 
   const handleVersionSelect = useCallback(async (
     value: string,
@@ -173,17 +175,17 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       setIsEditing(Boolean(opts.keepEditing));
       return true;
     } catch (err) {
-      message.errorFrom(err, 'Failed to load selected version');
+      message.errorFrom(err, t('flowEditor.toastFailedLoadVersion'));
       return false;
     }
-  }, [versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setNodes, setSelectedNodeId, setIsEditing]);
+  }, [versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setNodes, setSelectedNodeId, setIsEditing, t]);
 
   const startDraftFromPublished = useCallback((): void => {
     if (!canManageCatalog) {
       return;
     }
     if (!latestPublishedVersion) {
-      message.error('A published flow is required to create a new version');
+      message.error(t('flowEditor.toastNeedPublishedFlow'));
       return;
     }
     const sourceVersion = latestPublishedVersion;
@@ -208,7 +210,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
   }, [
     canManageCatalog, latestPublishedVersion, flowMeta.flowId, draftForMajor,
     nextDraftVersion, handleVersionSelect, setFlowMeta, setSelectedNodeId, setIsEditing,
-    setBaseVersion, setCurrentStatus, setResourceVersion, setFlowVersion,
+    setBaseVersion, setCurrentStatus, setResourceVersion, setFlowVersion, t,
   ]);
 
   const beginEditDraft = useCallback(async (): Promise<void> => {

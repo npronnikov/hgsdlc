@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message, isFormValidationError } from '@shared/index';
 import type { FormInstance } from 'antd';
 import {
@@ -100,6 +101,7 @@ export interface UseScheduleListResult {
 }
 
 export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResult {
+  const { t } = useTranslation();
   const {
     form,
     flowById,
@@ -155,12 +157,12 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       setFlows(publishedFlows);
       setSchedules(scheduleData || []);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load schedules');
+      message.errorFrom(err, t('schedule.errorLoadSchedules'));
     } finally {
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedProjectId]);
+  }, [selectedProjectId, t]);
 
   // ───────── derived rows + stats ─────────
   const rows = useMemo(() => {
@@ -214,7 +216,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
             ? flowById.get(selectedFlowId)?.canonical_name
             : editingSchedule?.flow_canonical_name;
       if (!flowCanonicalName) {
-        message.error('Selected flow does not have canonical name');
+        message.error(t('schedule.errorFlowNoCanonicalName'));
         return;
       }
       if (selectedFlowIsMultirepository) {
@@ -224,7 +226,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
           mapping: repositoryAliasMapping,
         });
         if (!mappingState.launchable) {
-          message.error('Map flow aliases before creating schedule');
+          message.error(t('schedule.errorMapAliasesBeforeCreate'));
           return;
         }
       }
@@ -243,7 +245,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
           project,
           repositoryAliasMapping,
         });
-        message.success('Schedule updated');
+        message.success(t('schedule.scheduleUpdated'));
       } else {
         await createSchedule({
           values: payload,
@@ -251,7 +253,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
           project,
           repositoryAliasMapping,
         });
-        message.success('Schedule created');
+        message.success(t('schedule.scheduleCreated'));
       }
       // buildRepositoryLaunchPayload is invoked inside api/createSchedule — keep import referenced.
       void buildRepositoryLaunchPayload;
@@ -259,7 +261,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       await loadData();
     } catch (err) {
       if (isFormValidationError(err)) return;
-      message.errorFrom(err, 'Failed to create schedule');
+      message.errorFrom(err, t('schedule.errorCreateSchedule'));
     } finally {
       setSubmitting(false);
     }
@@ -274,21 +276,20 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       }
       if (action === 'pause') {
         await pauseSchedule(row.id);
-        message.success('Schedule paused');
+        message.success(t('schedule.schedulePaused'));
       } else if (action === 'resume') {
         await resumeSchedule(row.id);
-        message.success('Schedule resumed');
+        message.success(t('schedule.scheduleResumed'));
       } else if (action === 'trigger') {
         await triggerSchedule(row.id);
-        message.success('Run triggered');
+        message.success(t('schedule.runTriggered'));
       } else if (action === 'delete') {
         const confirmed = await new Promise<boolean>((resolve) => {
           import('antd').then(({ Modal }) => {
             Modal.confirm({
-              title: 'Delete schedule permanently?',
-              content:
-                'This action removes schedule configuration and cannot be undone.',
-              okText: 'Delete',
+              title: t('schedule.deleteConfirmTitle'),
+              content: t('schedule.deleteConfirmContent'),
+              okText: t('common.delete'),
               okButtonProps: { danger: true },
               onOk: () => resolve(true),
               onCancel: () => resolve(false),
@@ -297,13 +298,13 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         });
         if (!confirmed) return;
         await deleteSchedule(row.id);
-        message.success('Schedule deleted');
+        message.success(t('schedule.scheduleDeleted'));
         await loadData();
         return;
       }
       await loadData();
     } catch (err) {
-      message.errorFrom(err, 'Failed to complete schedule action');
+      message.errorFrom(err, t('schedule.errorScheduleAction'));
     }
   };
 

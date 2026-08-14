@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Form, type FormInstance, Modal } from 'antd';
 import { parse as parseYaml } from 'yaml';
+import { useTranslation } from 'react-i18next';
 import { message, isFormValidationError } from '@shared/index';
 
 import {
@@ -130,6 +131,7 @@ export interface UseFlowDebuggerResult {
 export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResult {
   const { route, setCenterTab, isDraftDirty, setIsDraftDirty } = args;
   const { baseFlowId, flowIdIsCanonical, flowParam, preferredRunId } = route;
+  const { t } = useTranslation();
 
   const [flow, setFlow] = useState<Record<string, unknown> | null>(null);
   const [rawVersions, setRawVersions] = useState<Array<{ version: string; status: string; canonical_name?: string; publication_status?: string; saved_at?: string; created_at?: string }>>([]);
@@ -262,8 +264,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     const projectId = (run as { project_id?: string } | null)?.project_id || selectedProjectId;
     if (!projectId) return null;
     const name = projectNameById.get(projectId);
-    return name ? `on project "${name}"` : null;
-  }, [projectNameById, run, selectedProjectId]);
+    return name ? t('flowDebug.onProject', { name }) : null;
+  }, [projectNameById, run, selectedProjectId, t]);
 
   const runDraft = useCallback(async (
     featureRequest: string,
@@ -272,18 +274,18 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     envValues: Record<string, string>,
   ): Promise<boolean> => {
     if (!flow || !selectedProjectId) {
-      message.error('Select project before starting debug run');
+      message.error(t('flowDebug.toastSelectProjectBeforeRun'));
       return false;
     }
     if (!debugCanonicalName) {
-      message.error('Draft canonical flow name is unavailable');
+      message.error(t('flowDebug.toastDraftCanonicalUnavailable'));
       return false;
     }
     setStarting(true);
     try {
       const selectedProject = projects.find((project) => project.id === selectedProjectId);
       if (!selectedProject) {
-        message.error('Selected project is not available');
+        message.error(t('flowDebug.toastSelectedProjectUnavailable'));
         return false;
       }
       const created = await startDebugRun({
@@ -299,28 +301,28 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       setDebugRuns(runsData || []);
       setSelectedRunId(newRunId);
       setCenterTab('graph');
-      message.success('Debug run started');
+      message.success(t('flowDebug.toastDebugRunStarted'));
       return true;
     } catch (err) {
-      message.errorFrom(err, 'Failed to start debug run');
+      message.errorFrom(err, t('flowDebug.toastFailedStartDebugRun'));
       return false;
     } finally {
       setStarting(false);
     }
-  }, [debugCanonicalName, flow, projects, selectedProjectId, setCenterTab]);
+  }, [debugCanonicalName, flow, projects, selectedProjectId, setCenterTab, t]);
 
   const openRunDraftDialog = useCallback(async () => {
     if (!flow || !selectedProjectId) {
-      message.error('Select project before starting debug run');
+      message.error(t('flowDebug.toastSelectProjectBeforeRun'));
       return;
     }
     if (!debugCanonicalName) {
-      message.error('Draft canonical flow name is unavailable');
+      message.error(t('flowDebug.toastDraftCanonicalUnavailable'));
       return;
     }
     if (isDraftDirty) {
       setCenterTab('edit');
-      message.warning('Save draft before run');
+      message.warning(t('flowDebug.toastSaveDraftBeforeRun'));
       return;
     }
     let envKeys: string[] = [];
@@ -331,7 +333,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
         envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
       } catch (err) {
-        message.errorFrom(err, 'Failed to load draft flow details');
+        message.errorFrom(err, t('flowDebug.toastFailedLoadDraftDetails'));
         return;
       }
     }
@@ -342,7 +344,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       env: {},
     });
     setRunDraftModalOpen(true);
-  }, [baseFlowId, debugCanonicalName, draftVersion?.version, flow, isDraftDirty, runDraftForm, selectedProjectId, setCenterTab]);
+  }, [baseFlowId, debugCanonicalName, draftVersion?.version, flow, isDraftDirty, runDraftForm, selectedProjectId, setCenterTab, t]);
 
   const confirmRunDraft = useCallback(async () => {
     try {
@@ -360,29 +362,29 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       }
     } catch (err) {
       if (!isFormValidationError(err)) {
-        message.errorFrom(err, 'Failed to start debug run');
+        message.errorFrom(err, t('flowDebug.toastFailedStartDebugRun'));
       }
     }
-  }, [runDraft, runDraftForm]);
+  }, [runDraft, runDraftForm, t]);
 
   const publishDraftAction = useCallback(async (opts: { release?: boolean } = {}): Promise<void> => {
     const release = opts.release === true;
     if (!flow || !draftVersion) {
-      message.error('No draft version to publish');
+      message.error(t('flowDebug.toastNoDraftToPublish'));
       return;
     }
     if (!baseFlowId) return;
     setPublishing(true);
     try {
       await publishDraft(baseFlowId, draftVersion.version, release);
-      message.success('Publication requested');
+      message.success(t('flowDebug.toastPublicationRequested'));
       await loadFlowData();
     } catch (err) {
-      message.errorFrom(err, 'Failed to request publication');
+      message.errorFrom(err, t('flowDebug.toastFailedRequestPublication'));
     } finally {
       setPublishing(false);
     }
-  }, [baseFlowId, draftVersion, flow, loadFlowData]);
+  }, [baseFlowId, draftVersion, flow, loadFlowData, t]);
 
   const retryRunAction = useCallback(async () => {
     if (!selectedRunId) return;
@@ -390,44 +392,44 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       await retryRun(selectedRunId);
       await refresh();
     } catch (err) {
-      message.errorFrom(err, 'Failed to retry run');
+      message.errorFrom(err, t('flowDebug.toastFailedRetryRun'));
     }
-  }, [refresh, selectedRunId]);
+  }, [refresh, selectedRunId, t]);
 
   const stopRunAction = useCallback(async () => {
     if (!selectedRunId) return;
     setStopping(true);
     try {
       await stopRun(selectedRunId);
-      message.success('Run stopped');
+      message.success(t('flowDebug.toastRunStopped'));
       await refresh();
       await refreshDebugRuns();
     } catch (err) {
-      message.errorFrom(err, 'Failed to stop run');
+      message.errorFrom(err, t('flowDebug.toastFailedStopRun'));
     } finally {
       setStopping(false);
     }
-  }, [refresh, refreshDebugRuns, selectedRunId]);
+  }, [refresh, refreshDebugRuns, selectedRunId, t]);
 
   const recoverRunAction = useCallback(async () => {
     if (!selectedRunId) return;
     setRecovering(true);
     try {
       await recoverRun(selectedRunId);
-      message.success('Run recovery requested');
+      message.success(t('flowDebug.toastRunRecoveryRequested'));
       await refresh();
       await refreshDebugRuns();
     } catch (err) {
-      message.errorFrom(err, 'Failed to recover run');
+      message.errorFrom(err, t('flowDebug.toastFailedRecoverRun'));
     } finally {
       setRecovering(false);
     }
-  }, [refresh, refreshDebugRuns, selectedRunId]);
+  }, [refresh, refreshDebugRuns, selectedRunId, t]);
 
   const applyVersionToDraftAction = useCallback(async (versionValue: string): Promise<void> => {
     if (!baseFlowId) return;
     if (!draftVersion?.version) {
-      message.error('No draft version — create a draft first');
+      message.error(t('flowDebug.toastNoDraftCreateFirst'));
       return;
     }
     if (!versionValue || versionValue === draftVersion.version) {
@@ -440,13 +442,13 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       setIsDraftDirty(false);
       setCenterTab('edit');
       await loadFlowData();
-      message.success(`Draft updated from v${versionValue}`);
+      message.success(t('flowDebug.toastDraftUpdatedFromV', { version: versionValue }));
     } catch (err) {
-      message.errorFrom(err, 'Failed to apply version to draft');
+      message.errorFrom(err, t('flowDebug.toastFailedApplyVersion'));
     } finally {
       setApplyingVersion(null);
     }
-  }, [baseFlowId, draftVersion?.version, loadFlowData, setCenterTab, setIsDraftDirty]);
+  }, [baseFlowId, draftVersion?.version, loadFlowData, setCenterTab, setIsDraftDirty, t]);
 
   const handleVersionClick = useCallback((versionItem: { version: string; status: string } | null) => {
     if (!versionItem) return;
@@ -455,20 +457,20 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       return;
     }
     if (!draftVersion?.version) {
-      message.error('No draft version — create a draft first');
+      message.error(t('flowDebug.toastNoDraftCreateFirst'));
       return;
     }
     Modal.confirm({
-      title: `Apply v${versionItem.version} to draft?`,
+      title: t('flowDebug.modalApplyVersionTitle', { version: versionItem.version }),
       content: isDraftDirty
-        ? 'Current unsaved draft changes will be lost.'
-        : 'Selected version content will replace current draft content.',
-      okText: 'Apply',
+        ? t('flowDebug.modalApplyVersionContentDirty')
+        : t('flowDebug.modalApplyVersionContentClean'),
+      okText: t('flowDebug.modalApplyVersionOk'),
       okButtonProps: { danger: isDraftDirty },
-      cancelText: 'Cancel',
+      cancelText: t('common.cancel'),
       onOk: () => applyVersionToDraftAction(versionItem.version),
     });
-  }, [applyVersionToDraftAction, draftVersion?.version, isDraftDirty, setCenterTab]);
+  }, [applyVersionToDraftAction, draftVersion?.version, isDraftDirty, setCenterTab, t]);
 
   const handleNodeClick = useCallback((node: { id?: string | null } | null) => {
     setSelectedNodeId(node?.id || null);

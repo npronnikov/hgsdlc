@@ -4,6 +4,7 @@
  */
 
 import { Button, Descriptions, Form, Input, Space, Tag } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { ScmProviderConfig, ScmProviderOption } from '../model';
 import { SettingRow, SettingSection } from './SettingSection';
 
@@ -22,14 +23,15 @@ export function GitSettingsSection({
   onEditProvider,
   onDeleteProvider,
 }: GitSettingsSectionProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <>
       <SettingSection
-        title="SCM Providers"
-        desc="Reusable provider credentials for projects and catalog publication."
+        title={t('settingsPage.scmProviders')}
+        desc={t('settingsPage.scmProvidersDesc')}
       >
         {scmProviderConfigs.length === 0 ? (
-          <div className="card-muted">No SCM providers configured.</div>
+          <div className="card-muted">{t('settingsPage.noScmProviders')}</div>
         ) : (
           scmProviderConfigs.map((provider) => {
             const providerLabel =
@@ -68,7 +70,7 @@ export function GitSettingsSection({
                       }}
                       disabled={readOnly}
                     >
-                      Edit
+                      {t('common.edit')}
                     </Button>
                     <Button
                       size="small"
@@ -79,18 +81,18 @@ export function GitSettingsSection({
                       }}
                       disabled={readOnly}
                     >
-                      Delete
+                      {t('common.delete')}
                     </Button>
                   </Space>
                 </summary>
                 <Descriptions size="small" column={1} style={{ marginTop: 10 }}>
-                  <Descriptions.Item label="API base URL">
+                  <Descriptions.Item label={t('settingsPage.apiUrl')}>
                     {provider.api_base_url || '—'}
                   </Descriptions.Item>
-                  <Descriptions.Item label="SCM username">
+                  <Descriptions.Item label={t('settingsPage.scmUsername')}>
                     {provider.username || '—'}
                   </Descriptions.Item>
-                  <Descriptions.Item label="API token">
+                  <Descriptions.Item label={t('settingsPage.apiToken')}>
                     {provider.token_masked ? '********' : '—'}
                   </Descriptions.Item>
                 </Descriptions>
@@ -100,13 +102,13 @@ export function GitSettingsSection({
         )}
       </SettingSection>
 
-      <SettingSection title="Local Git" desc="Identity used for local git commits." last>
-        <SettingRow label="Username">
+      <SettingSection title={t('settingsPage.localGit')} desc={t('settingsPage.localGitDesc')} last>
+        <SettingRow label={t('settingsPage.username')}>
           <Form.Item name="local_git_username" noStyle>
             <Input style={{ width: 240 }} placeholder="hgsdlc" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label="Email">
+        <SettingRow label={t('settingsPage.email')}>
           <Form.Item name="local_git_email" noStyle>
             <Input style={{ width: 240 }} placeholder="hgsdlc@email.com" />
           </Form.Item>
