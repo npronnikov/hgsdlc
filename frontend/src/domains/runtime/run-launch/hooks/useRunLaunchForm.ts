@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Form } from 'antd';
 import {
   message,
@@ -75,6 +76,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
   } = args;
 
   const [searchParams] = useSearchParams();
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [projects, setProjects] = useState<PipelineProject[]>([]);
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
@@ -156,12 +158,12 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
           pr_commit_strategy: 'squash',
         });
       } catch (err) {
-        message.errorFrom(err, 'Failed to load launch data');
+        message.errorFrom(err, t('runLaunch.errorLoadData'));
       }
     };
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [t]);
 
   // ───────── reset repository_aliases при смене project ─────────
   useEffect(() => {
@@ -230,7 +232,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
           flowSnapshot: snapshot,
         });
       } catch (err) {
-        message.errorFrom(err, 'Failed to load launch configuration');
+        message.errorFrom(err, t('runLaunch.errorLoadConfig'));
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
         setLaunchConfig(EMPTY_LAUNCH_CONFIG);
@@ -238,7 +240,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     };
     void loadLaunchConfig();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, selectedFlowId, flows, projects, projectIdValue]);
+  }, [form, selectedFlowId, flows, projects, projectIdValue, t]);
 
   // ───────── derived options ─────────
   const projectOptions = useMemo<NamedOption[]>(

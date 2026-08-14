@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Segmented, Space, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import DiffViewer from './DiffViewer';
 import FilePreview, { previewKindForPath } from './FilePreview';
 import FormArtifactEditor from './FormArtifactEditor';
@@ -140,6 +141,7 @@ interface ReworkContextMenuProps {
  * т.к. обе вкладки теперь предоставляют идентичное контекстное меню поверх DiffViewer.
  */
 function ReworkContextMenu({ reworkMenu, contextMenu, onClose }: ReworkContextMenuProps): JSX.Element | null {
+  const { t } = useTranslation();
   if (!reworkMenu.open || !contextMenu) return null;
   return (
     <>
@@ -165,7 +167,7 @@ function ReworkContextMenu({ reworkMenu, contextMenu, onClose }: ReworkContextMe
             if (reworkMenu.ctx) contextMenu(reworkMenu.ctx);
           }}
         >
-          Request Rework
+          {t('gate.requestReworkTitle')}
         </Button>
       </div>
       <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1400 }} />
@@ -229,6 +231,7 @@ export default function FileEditorPane({
   isActionFile = false,
   fileEditable = true,
 }: FileEditorPaneProps): JSX.Element {
+  const { t } = useTranslation();
   const editable = editMode !== 'readonly' && fileEditable;
   const isFormRecord = forms && !!viewData?.isForm;
   const previewKind = previewKindForPath(selectedPath);
@@ -348,9 +351,9 @@ export default function FileEditorPane({
   }, [selectedPath, activeTab, diffMode, showEditActions, canDiff]);
 
   const tabOptions: Array<{ label: string; value: ActiveTab }> = [];
-  if (canDiff) tabOptions.push({ label: 'Diff', value: 'diff' });
-  tabOptions.push({ label: 'Source', value: 'source' });
-  if (canPreview) tabOptions.push({ label: 'Preview', value: 'preview' });
+  if (canDiff) tabOptions.push({ label: t('code.tabDiff'), value: 'diff' });
+  tabOptions.push({ label: t('code.tabSource'), value: 'source' });
+  if (canPreview) tabOptions.push({ label: t('code.tabPreview'), value: 'preview' });
   // Save имеет смысл только когда data source умеет писать на диск (direct-save). В buffered-режиме
   // (гейт) правки авто-копятся в буфере и уходят на «Submit input» — отдельная кнопка Save там
   // ничего не делала и только путала; оставляем Revert (сброс правок файла) + подсказку.
@@ -399,9 +402,9 @@ export default function FileEditorPane({
             value={diffMode}
             onChange={onDiffModeChange}
             options={[
-              { label: 'Side by side', value: 'side-by-side' },
-              { label: 'Inline', value: 'inline' },
-              { label: 'Patch', value: 'patch' },
+              { label: t('code.diffSideBySide'), value: 'side-by-side' },
+              { label: t('code.diffInline'), value: 'inline' },
+              { label: t('code.diffPatch'), value: 'patch' },
             ]}
           />
         )}
@@ -409,12 +412,12 @@ export default function FileEditorPane({
           <Space size={6}>
             {saveError && <Text type="danger" style={{ fontSize: 12 }}>{saveError}</Text>}
             {!canSave && isDirty && (
-              <Text type="secondary" style={{ fontSize: 12 }}>Правки применятся при «Submit input»</Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>{t('code.editsAppliedOnSubmit')}</Text>
             )}
-            <Button size="small" onClick={onRevert} disabled={!isDirty || saving}>Revert</Button>
+            <Button size="small" onClick={onRevert} disabled={!isDirty || saving}>{t('code.revertBtn')}</Button>
             {canSave && (
               <Button size="small" type="primary" onClick={onSave} disabled={!isDirty} loading={saving}>
-                Save
+                {t('common.save')}
               </Button>
             )}
           </Space>
@@ -422,7 +425,7 @@ export default function FileEditorPane({
       </div>
       <div style={{ flex: 1, minHeight: 0, overflow: activeTab === 'preview' ? 'auto' : 'hidden' }}>
         {!selectedPath ? (
-          <DiffViewer mode="file" content={null} emptyText="Select a file to view its changes" />
+          <DiffViewer mode="file" content={null} emptyText={t('code.selectFileToViewChanges')} />
         ) : isFormRecord ? (
           <FormArtifactEditor
             content={editable ? (editedContent ?? '') : (viewData?.content ?? '')}

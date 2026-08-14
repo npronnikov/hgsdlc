@@ -9,6 +9,7 @@
  */
 
 import { Alert, Button, Form, Input, Select, Tag } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { UseRunLaunchResult } from '../hooks';
 
 interface RepoSectionProps {
@@ -16,6 +17,7 @@ interface RepoSectionProps {
 }
 
 export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     selectedProjectId,
     selectedProjectMissingProvider,
@@ -38,10 +40,10 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
     <div className="run-launch-project-overrides">
       <div className="run-launch-project-row">
         <Form.Item
-          label="Project"
+          label={t('runLaunch.fieldProject')}
           name="project_id"
           className="run-launch-control-item run-launch-project-item"
-          rules={[{ required: true, message: 'Select project' }]}
+          rules={[{ required: true, message: t('runLaunch.validationSelectProject') }]}
         >
           <Select
             options={vm.projectOptions}
@@ -54,7 +56,7 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
             className="run-launch-repository-incompatible"
             type="warning"
             showIcon
-            message="Select SCM provider for this project before launching a run."
+            message={t('runLaunch.missingProviderWarning')}
           />
         )}
         {selectedProjectRepositories.length > 0 && (
@@ -64,7 +66,7 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
             aria-expanded={branchOverridesOpen}
             onClick={() => setBranchOverridesOpen((value) => !value)}
           >
-            Branch overrides
+            {t('runLaunch.branchOverrides')}
           </Button>
         )}
       </div>
@@ -73,7 +75,7 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
           {selectedProjectRepositories.map((repository) => (
             <Form.Item
               key={repository.alias}
-              label={`Checkout branch override for repo '${repository.alias}'`}
+              label={t('runLaunch.checkoutBranchOverride', { alias: repository.alias })}
               name={['repository_branch_overrides', repository.alias]}
               className="run-launch-repository-branch-override"
             >
@@ -85,25 +87,25 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
       {selectedProjectRepositoryOptions.length > 0 &&
         (useMultipleRepositorySelection ? (
           <Form.Item
-            label="Repositories to be used for this launch"
+            label={t('runLaunch.repositoriesToUse')}
             name="repository_aliases"
             className="run-launch-control-item"
-            rules={[{ required: true, message: 'Select repositories' }]}
+            rules={[{ required: true, message: t('runLaunch.validationSelectRepositories') }]}
           >
             <Select
               mode="multiple"
               options={selectedProjectRepositoryOptions}
               optionLabelProp="tagLabel"
-              placeholder="Select repository aliases"
+              placeholder={t('runLaunch.placeholderSelectRepositoryAliases')}
               onChange={handleRepositoryAliasesChange}
             />
           </Form.Item>
         ) : (
           <Form.Item
-            label="Repositories to be used for this launch"
+            label={t('runLaunch.repositoriesToUse')}
             name="repository_aliases"
             className="run-launch-control-item"
-            rules={[{ required: true, message: 'Select repository' }]}
+            rules={[{ required: true, message: t('runLaunch.validationSelectRepository') }]}
             getValueProps={(value) => ({
               value: Array.isArray(value) ? value[0] : undefined,
             })}
@@ -112,7 +114,7 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
             <Select
               options={selectedProjectRepositoryOptions}
               optionLabelProp="tagLabel"
-              placeholder="Select repository alias"
+              placeholder={t('runLaunch.placeholderSelectRepositoryAlias')}
             />
           </Form.Item>
         ))}
@@ -120,17 +122,17 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
         <div className="run-launch-repository-block">
           {selectedFlowHasTooManyAliases ? (
             <div className="run-launch-repository-incompatible">
-              This flow is not suitable for the selected repositories.
+              {t('runLaunch.flowNotSuitable')}
             </div>
           ) : selectedFlowRequiresMultirepoProject ? (
             <Alert
               className="run-launch-repository-incompatible"
               type="warning"
               showIcon
-              message="Multirepository flows require a multirepository project."
+              message={t('runLaunch.multirepoRequiresMultirepo')}
             />
           ) : (
-            <div className="run-launch-repository-branches" aria-label="Selected repository branches">
+            <div className="run-launch-repository-branches" aria-label={t('runLaunch.ariaSelectedBranches')}>
               {selectedProjectRepositories.map((repository) => {
                 const override = String(
                   repositoryBranchOverridesValue?.[repository.alias] || '',
@@ -139,28 +141,28 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
                 const effectiveBranch = override || defaultBranch;
                 const flowAlias =
                   flowAliasByProjectAlias[repository.alias] ||
-                  (launchConfig?.multirepository ? 'context only' : '—');
+                  (launchConfig?.multirepository ? t('runLaunch.contextOnly') : '—');
                 return (
                   <div key={repository.alias} className="run-launch-repository-branch-row">
                     <div className="run-launch-repository-branch-cell">
-                      <span className="run-launch-repository-label">repo alias</span>
+                      <span className="run-launch-repository-label">{t('runLaunch.repoAliasLabel')}</span>
                       <span className="mono run-launch-repository-value run-launch-repository-alias-value">
                         {repository.alias}
                       </span>
                     </div>
                     <div className="run-launch-repository-branch-cell">
-                      <span className="run-launch-repository-label">flow alias</span>
+                      <span className="run-launch-repository-label">{t('schedule.flowAlias')}</span>
                       <span className="mono run-launch-repository-value run-launch-repository-flow-alias-value">
                         {flowAlias}
                       </span>
                     </div>
                     <div className="run-launch-repository-branch-cell">
-                      <span className="run-launch-repository-label">branch</span>
+                      <span className="run-launch-repository-label">{t('runLaunch.branchLabel')}</span>
                       <span className="mono run-launch-repository-value run-launch-repository-branch-value">
                         {effectiveBranch}
                       </span>
                     </div>
-                    {override && <Tag className="run-launch-repository-branch-tag">override</Tag>}
+                    {override && <Tag className="run-launch-repository-branch-tag">{t('runLaunch.overrideTag')}</Tag>}
                   </div>
                 );
               })}
@@ -176,6 +178,7 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
 }
 
 function AliasMappingBlock({ vm }: RepoSectionProps): JSX.Element | null {
+  const { t } = useTranslation();
   const {
     repositoryMappingOpen,
     setRepositoryMappingOpen,
@@ -197,14 +200,14 @@ function AliasMappingBlock({ vm }: RepoSectionProps): JSX.Element | null {
         aria-expanded={repositoryMappingOpen}
         onClick={() => setRepositoryMappingOpen((value) => !value)}
       >
-        Map aliases
+        {t('runLaunch.mapAliases')}
       </Button>
       {repositoryMappingOpen && selectedProjectAliasOptionsForMapping.length > 0 && (
         <div className="run-launch-alias-mapping-fields">
           {selectedProjectAliasOptionsForMapping.map((projectAliasOption) => (
             <div key={projectAliasOption.value} className="run-launch-alias-mapping-row">
               <div className="run-launch-alias-mapping-cell">
-                <span className="run-launch-repository-label">project alias</span>
+                <span className="run-launch-repository-label">{t('schedule.projectAlias')}</span>
                 <Select
                   value={projectAliasOption.value}
                   options={selectedProjectAliasOptionsForMapping}
@@ -212,7 +215,7 @@ function AliasMappingBlock({ vm }: RepoSectionProps): JSX.Element | null {
                 />
               </div>
               <div className="run-launch-alias-mapping-cell">
-                <span className="run-launch-repository-label">flow alias</span>
+                <span className="run-launch-repository-label">{t('schedule.flowAlias')}</span>
                 <Select
                   allowClear
                   value={flowAliasByProjectAlias[projectAliasOption.value] || undefined}

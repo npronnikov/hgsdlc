@@ -22,6 +22,7 @@ import {
   EyeOutlined,
 } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import Editor from '@monaco-editor/react';
 
 import {
@@ -43,25 +44,25 @@ import { findFlowYamlNodeIdAtOffset } from '../../lib';
 const { Text } = Typography;
 
 const NODE_TYPE_OPTIONS = [
-  { key: 'ai', label: 'AI Executor' },
-  { key: 'command', label: 'Shell Command' },
-  { key: 'human_input', label: 'Human Input Gate' },
-  { key: 'human_approval', label: 'Human Approval Gate' },
-  { key: 'terminal', label: 'Stop Flow' },
+  { key: 'ai', labelKey: 'flowEditor.nodeTypeAi' },
+  { key: 'command', labelKey: 'flowEditor.nodeTypeCommand' },
+  { key: 'human_input', labelKey: 'flowEditor.nodeTypeHumanInput' },
+  { key: 'human_approval', labelKey: 'flowEditor.nodeTypeHumanApproval' },
+  { key: 'terminal', labelKey: 'flowEditor.nodeTypeTerminal' },
 ];
 
-const NODE_LIBRARY_ENTRIES: Array<{ kind: string; label: string; description: string; variant: string }> = [
-  { kind: 'ai', label: 'AI Executor', description: 'Run an AI instruction', variant: 'executor ai' },
-  { kind: 'command', label: 'Shell Command', description: 'Execute a shell command', variant: 'executor command' },
-  { kind: 'human_input', label: 'Human Input Gate', description: 'Collect human input', variant: 'gate input' },
-  { kind: 'human_approval', label: 'Human Approval Gate', description: 'Require human approval', variant: 'gate approval' },
-  { kind: 'terminal', label: 'Stop Flow', description: 'End the workflow', variant: 'terminal' },
+const NODE_LIBRARY_ENTRIES: Array<{ kind: string; labelKey: string; description: string; variant: string }> = [
+  { kind: 'ai', labelKey: 'flowEditor.nodeTypeAi', description: 'flowEditor.libDescAi', variant: 'executor ai' },
+  { kind: 'command', labelKey: 'flowEditor.nodeTypeCommand', description: 'flowEditor.libDescCommand', variant: 'executor command' },
+  { kind: 'human_input', labelKey: 'flowEditor.nodeTypeHumanInput', description: 'flowEditor.libDescHumanInput', variant: 'gate input' },
+  { kind: 'human_approval', labelKey: 'flowEditor.nodeTypeHumanApproval', description: 'flowEditor.libDescHumanApproval', variant: 'gate approval' },
+  { kind: 'terminal', labelKey: 'flowEditor.nodeTypeTerminal', description: 'flowEditor.libDescTerminal', variant: 'terminal' },
 ];
 
 const PANEL_OPTIONS = [
-  { key: 'library', label: 'Flow' },
-  { key: 'inspector', label: 'Inspector' },
-  { key: 'validation', label: 'Problems' },
+  { key: 'library', labelKey: 'flowEditor.panelFlow' },
+  { key: 'inspector', labelKey: 'flowEditor.panelInspector' },
+  { key: 'validation', labelKey: 'flowEditor.panelProblems' },
 ];
 
 const YAML_VIEW_OPTIONS: Record<string, unknown> = {
@@ -98,8 +99,9 @@ interface FlowWorkspacePanelProps {
 }
 
 function FlowWorkspacePanel({ title, onHide, className = '', children }: FlowWorkspacePanelProps): JSX.Element {
+  const { t } = useTranslation();
   return (
-    <Card className={`flow-workspace-panel ${className}`} aria-label={`${title} panel`}>
+    <Card className={`flow-workspace-panel ${className}`} aria-label={t('flowEditor.ariaPanel', { title })}>
       <div className="flow-debugger-panel-head">
         <Text strong style={{ fontSize: 12 }}>{title}</Text>
         <Button
@@ -108,8 +110,8 @@ function FlowWorkspacePanel({ title, onHide, className = '', children }: FlowWor
           size="small"
           icon={<EyeInvisibleOutlined />}
           onClick={onHide}
-          title={`Hide ${title.toLowerCase()} panel`}
-          aria-label={`Hide ${title.toLowerCase()} panel`}
+          title={t('flowEditor.ariaPanelHide', { title })}
+          aria-label={t('flowEditor.ariaPanelHide', { title })}
         />
       </div>
       <div className="flow-workspace-panel-body">{children}</div>
@@ -123,6 +125,7 @@ interface FlowNodeLibraryProps {
 }
 
 function FlowNodeLibrary({ disabled, onAddNode }: FlowNodeLibraryProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div className="flow-node-library">
       <div className="flow-node-library-list">
@@ -132,11 +135,11 @@ function FlowNodeLibrary({ disabled, onAddNode }: FlowNodeLibraryProps): JSX.Ele
             type="button"
             className={`flow-node-library-item ${entry.variant}`}
             disabled={disabled}
-            aria-label={`Add ${entry.label}`}
+            aria-label={t('flowEditor.ariaAddNodeKind', { label: t(entry.labelKey) })}
             onClick={() => onAddNode(entry.kind)}
           >
-            <span className="flow-node-library-name">{entry.label}</span>
-            <span className="flow-node-library-description">{entry.description}</span>
+            <span className="flow-node-library-name">{t(entry.labelKey)}</span>
+            <span className="flow-node-library-description">{t(entry.description)}</span>
           </button>
         ))}
       </div>
@@ -145,6 +148,7 @@ function FlowNodeLibrary({ disabled, onAddNode }: FlowNodeLibraryProps): JSX.Ele
 }
 
 export function FlowEditorPage(): JSX.Element {
+  const { t } = useTranslation();
   const { flowId } = useParams<{ flowId?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -263,7 +267,7 @@ export function FlowEditorPage(): JSX.Element {
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
   const problemCount = validationErrors.length;
-  const problemsLabel = `${problemCount} ${problemCount === 1 ? 'problem' : 'problems'}`;
+  const problemsLabel = t('flowEditor.problemsCount', { count: problemCount });
   const canShowDebugRun = debugFlowTarget
     && !isCreateMode
     && !startedInCreateMode
@@ -281,14 +285,14 @@ export function FlowEditorPage(): JSX.Element {
     ));
   };
   const viewsMenu = {
-    items: PANEL_OPTIONS.map(({ key, label }) => {
+    items: PANEL_OPTIONS.map(({ key, labelKey }) => {
       const isVisible = isPanelVisible(key);
       return {
         key,
         icon: isVisible ? <EyeOutlined /> : <EyeInvisibleOutlined />,
         label: (
           <span className={`flow-debugger-view-menu-label ${isVisible ? 'is-visible' : 'is-hidden'}`}>
-            {label}
+            {t(labelKey)}
           </span>
         ),
       };
@@ -373,7 +377,7 @@ export function FlowEditorPage(): JSX.Element {
               currentStatus === 'draft' ? (
                 <>
                   <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>
-                    Edit
+                    {t('common.edit')}
                   </Button>
                   {flowMeta.scope === 'team' ? (
                     <Button
@@ -385,18 +389,18 @@ export function FlowEditorPage(): JSX.Element {
                         if (ok) setIsEditing(false);
                       }}
                     >
-                      Publish
+                      {t('flowEditor.btnPublish')}
                     </Button>
                   ) : (
                     <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
-                      Request publication
+                      {t('flowEditor.btnRequestPublication')}
                     </Button>
                   )}
                 </>
               ) : (
                 !draftForMajor && (
                   <Button type="primary" onClick={startDraftFromPublished}>
-                    {`Create new version ${nextDraftVersion}`}
+                    {t('flowEditor.createNewVersion', { version: nextDraftVersion })}
                   </Button>
                 )
               )
@@ -406,18 +410,18 @@ export function FlowEditorPage(): JSX.Element {
                 <Button
                   onClick={() => {
                     Modal.confirm({
-                      title: 'Cancel editing?',
+                      title: t('flowEditor.modalCancelEditTitle'),
                       content: isCreateMode
-                        ? 'Unsaved changes will be discarded.'
-                        : 'Unsaved changes will be discarded and the saved flow version will be restored.',
-                      okText: 'Discard changes',
+                        ? t('flowEditor.modalCancelEditContentCreate')
+                        : t('flowEditor.modalCancelEditContentEdit'),
+                      okText: t('flowEditor.modalDiscardChanges'),
                       okButtonProps: { danger: true },
-                      cancelText: 'Keep editing',
+                      cancelText: t('flowEditor.modalKeepEditing'),
                       onOk: cancelEdit,
                     });
                   }}
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   type="primary"
@@ -429,7 +433,7 @@ export function FlowEditorPage(): JSX.Element {
                     }
                   }}
                 >
-                  Save
+                  {t('common.save')}
                 </Button>
               </>
             )}
@@ -440,11 +444,11 @@ export function FlowEditorPage(): JSX.Element {
                 onClick={() => navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`)}
                 disabled={isEditing}
               >
-                Debug run
+                {t('flowEditor.btnDebugRun')}
               </Button>
             )}
             <Dropdown trigger={['click']} menu={viewsMenu}>
-              <Button>Views <DownOutlined /></Button>
+              <Button>{t('flowEditor.btnViews')} <DownOutlined /></Button>
             </Dropdown>
           </Space>
         </div>
@@ -454,7 +458,7 @@ export function FlowEditorPage(): JSX.Element {
         {isPanelVisible('library') && (
           <aside className="flow-editor-left-column">
             <FlowWorkspacePanel
-              title="Flow"
+              title={t('flowEditor.panelFlow')}
               className="flow-workspace-panel--library"
               onHide={() => togglePanel('library')}
             >
@@ -465,17 +469,17 @@ export function FlowEditorPage(): JSX.Element {
                 items={[
                   {
                     key: 'flow-settings',
-                    label: 'Flow settings',
+                    label: t('flowEditor.collapseFlowSettings'),
                     children: <FlowMetaPanel editor={editor} />,
                   },
                   {
                     key: 'version-settings',
-                    label: 'Version settings',
+                    label: t('flowEditor.collapseVersionSettings'),
                     children: <FlowVersionPanel editor={editor} />,
                   },
                   {
                     key: 'outline',
-                    label: 'Outline',
+                    label: t('flowEditor.collapseOutline'),
                     children: (
                       <FlowOutline
                         nodes={nodes}
@@ -486,7 +490,7 @@ export function FlowEditorPage(): JSX.Element {
                   },
                   {
                     key: 'node-library',
-                    label: 'Node library',
+                    label: t('flowEditor.collapseNodeLibrary'),
                     children: <FlowNodeLibrary disabled={isReadOnly} onAddNode={addNode} />,
                   },
                 ]}
@@ -498,7 +502,7 @@ export function FlowEditorPage(): JSX.Element {
         <section
           ref={canvasCardRef}
           className={`flow-editor-center-column flow-canvas-card-shell${isCanvasFullscreen ? ' is-fullscreen' : ''}`}
-          aria-label="Flow canvas workspace"
+          aria-label={t('flowEditor.ariaCanvasWorkspace')}
         >
           <Card className="flow-editor-center-card flow-canvas-card">
             <div className="flow-debugger-panel-head flow-editor-center-head">
@@ -516,12 +520,12 @@ export function FlowEditorPage(): JSX.Element {
                   size="small"
                   icon={isCanvasFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                   onClick={toggleCanvasFullscreen}
-                  title={isCanvasFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                  aria-label={isCanvasFullscreen ? 'Exit fullscreen for flow panel' : 'Fullscreen flow panel'}
+                  title={isCanvasFullscreen ? t('flowEditor.btnExitFullscreen') : t('flowEditor.btnFullscreen')}
+                  aria-label={isCanvasFullscreen ? t('flowEditor.ariaExitFullscreenFlow') : t('flowEditor.ariaFullscreenFlow')}
                 />
               </Space>
             </div>
-            <div className="flow-editor-center-tabs" role="tablist" aria-label="Flow views">
+            <div className="flow-editor-center-tabs" role="tablist" aria-label={t('flowEditor.ariaFlowViews')}>
               <button
                 type="button"
                 role="tab"
@@ -529,7 +533,7 @@ export function FlowEditorPage(): JSX.Element {
                 className={`flow-editor-center-tab${!showYaml ? ' is-active' : ''}`}
                 onClick={() => setShowYaml(false)}
               >
-                Graph
+                {t('flowEditor.tabGraph')}
               </button>
               <button
                 type="button"
@@ -650,7 +654,7 @@ export function FlowEditorPage(): JSX.Element {
                   style={{ top: contextMenu.y, left: contextMenu.x }}
                   onMouseDown={(event) => event.stopPropagation()}
                 >
-                  <div className="flow-context-title">Add node</div>
+                  <div className="flow-context-title">{t('flowEditor.ctxAddNode')}</div>
                   <div className="flow-context-section">
                     {NODE_TYPE_OPTIONS.map((option) => (
                       <Button
@@ -671,7 +675,7 @@ export function FlowEditorPage(): JSX.Element {
                           setContextMenu(null);
                         }}
                       >
-                        {option.label}
+                        {t(option.labelKey)}
                       </Button>
                     ))}
                   </div>
@@ -685,16 +689,16 @@ export function FlowEditorPage(): JSX.Element {
                           const targetId = contextMenu.nodeId || selectedNodeId;
                           setContextMenu(null);
                           Modal.confirm({
-                            title: 'Delete node?',
-                            content: `Node ${targetId} will be removed with its links.`,
-                            okText: 'Delete',
-                            cancelText: 'Cancel',
+                            title: t('flowEditor.modalDeleteNodeTitle'),
+                            content: t('flowEditor.modalDeleteNodeContent', { nodeId: targetId }),
+                            okText: t('common.delete'),
+                            cancelText: t('common.cancel'),
                             okButtonProps: { danger: true },
                             onOk: () => removeNodeById(targetId),
                           });
                         }}
                       >
-                        Delete node
+                        {t('flowEditor.btnDeleteNode')}
                       </Button>
                     </>
                   )}
@@ -705,22 +709,22 @@ export function FlowEditorPage(): JSX.Element {
           {isPanelVisible('validation') && (
             <section
               className={`flow-problems${problemsExpanded ? ' is-expanded' : ''}`}
-              aria-label="Problems"
+              aria-label={t('flowEditor.panelProblems')}
             >
               <button
                 type="button"
                 className="flow-problems-bar"
-                aria-label={`${problemsExpanded ? 'Collapse' : 'Expand'} Problems`}
+                aria-label={problemsExpanded ? t('flowEditor.ariaProblemsCollapse') : t('flowEditor.ariaProblemsExpand')}
                 aria-expanded={problemsExpanded}
                 onClick={() => setProblemsExpanded((value) => !value)}
               >
-                <span className="flow-problems-title">Problems</span>
+                <span className="flow-problems-title">{t('flowEditor.panelProblems')}</span>
                 <span className={problemCount ? 'has-errors' : 'is-valid'}>{problemsLabel}</span>
               </button>
               {problemsExpanded && (
                 <div className="flow-problems-body">
                   {problemCount === 0 ? (
-                    <div className="flow-validation-success">No validation errors found.</div>
+                    <div className="flow-validation-success">{t('flowEditor.validationNoErrors')}</div>
                   ) : (
                     <List
                       className="flow-validation-list"
@@ -737,12 +741,12 @@ export function FlowEditorPage(): JSX.Element {
         {isPanelVisible('inspector') && (
           <aside className="flow-editor-right-column">
             <FlowWorkspacePanel
-              title="Inspector"
+              title={t('flowEditor.panelInspector')}
               className="flow-workspace-panel--inspector"
               onHide={() => togglePanel('inspector')}
             >
               {!selectedNode ? (
-                <div className="flow-panel-empty">Select a node to inspect its configuration.</div>
+                <div className="flow-panel-empty">{t('flowEditor.emptySelectNodeInspect')}</div>
               ) : (
                 <NodeEditPanel editor={editor} />
               )}
@@ -752,16 +756,16 @@ export function FlowEditorPage(): JSX.Element {
       </div>
 
       <Modal
-        title="Request publication"
+        title={t('flowEditor.modalRequestPubTitle')}
         open={publishDialogOpen}
         onCancel={() => setPublishDialogOpen(false)}
         onOk={confirmPublish}
-        okText="Request"
-        cancelText="Cancel"
+        okText={t('flowEditor.modalRequestPubOk')}
+        cancelText={t('common.cancel')}
       >
         <div className="dialog-form-stack">
           <div className="dialog-field">
-            <Text className="muted">Version strategy</Text>
+            <Text className="muted">{t('flowEditor.fieldVersionStrategy')}</Text>
             <Select
               className="dialog-input"
               value={publishVariant}
@@ -776,9 +780,9 @@ export function FlowEditorPage(): JSX.Element {
       </Modal>
       <Modal
         open={!!pendingConnection}
-        title="Select link type"
-        okText="Apply"
-        cancelText="Cancel"
+        title={t('flowEditor.modalSelectLinkTypeTitle')}
+        okText={t('flowEditor.modalSelectLinkTypeOk')}
+        cancelText={t('common.cancel')}
         onCancel={() => setPendingConnection(null)}
         onOk={() => {
           if (pendingConnection?.source && pendingConnection?.target && routeChoice) {

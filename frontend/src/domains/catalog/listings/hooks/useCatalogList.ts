@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
   deprecate as deprecateApi,
@@ -81,6 +82,7 @@ export interface UseCatalogListResult {
 }
 
 export function useCatalogList(kind: CatalogResourceKind): UseCatalogListResult {
+  const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -156,14 +158,14 @@ export function useCatalogList(kind: CatalogResourceKind): UseCatalogListResult 
       if (error?.name === 'AbortError' || signal?.aborted) {
         return;
       }
-      message.errorFrom(err, `Failed to load ${kind}`);
+      message.errorFrom(err, t('catalog.loadFailed', { kind }));
     } finally {
       if (!signal?.aborted) {
         if (append) setLoadingMore(false);
         else setLoading(false);
       }
     }
-  }, [filters, kind]);
+  }, [filters, kind, t]);
 
   // Debounced первичная загрузка при изменении фильтров.
   useEffect(() => {
@@ -193,26 +195,26 @@ export function useCatalogList(kind: CatalogResourceKind): UseCatalogListResult 
   const deprecate = useCallback(async (id: string): Promise<boolean> => {
     try {
       await deprecateApi(kind, id);
-      message.success('Deprecation request created');
+      message.success(t('catalog.deprecationRequested'));
       reload();
       return true;
     } catch (err) {
-      message.errorFrom(err, 'Failed to request deprecation');
+      message.errorFrom(err, t('catalog.deprecationFailed'));
       return false;
     }
-  }, [kind, reload]);
+  }, [kind, reload, t]);
 
   const removeDraft = useCallback(async (ref: { id: string; version: string | null }): Promise<boolean> => {
     try {
       await removeDraftApi(kind, ref);
-      message.success('Draft deleted');
+      message.success(t('catalog.draftDeleted'));
       reload();
       return true;
     } catch (err) {
-      message.errorFrom(err, `Failed to delete ${KIND_SINGULAR[kind]} draft`);
+      message.errorFrom(err, t('catalog.deleteDraftFailed', { kind: KIND_SINGULAR[kind] }));
       return false;
     }
-  }, [kind, reload]);
+  }, [kind, reload, t]);
 
   return {
     items,

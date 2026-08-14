@@ -6,6 +6,7 @@
 import { Button, Card, Dropdown, Empty, Tag } from 'antd';
 import type { MenuProps } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import type { AdminTeam } from '../hooks';
 import type { TeamStats } from '../hooks';
@@ -29,13 +30,14 @@ export function TeamsListSection({
   onEdit,
   onStatusChange,
 }: TeamsListSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const teamMenuItems = (team: AdminTeam): MenuProps['items'] => {
     const items: NonNullable<MenuProps['items']> = [
-      { key: 'edit', label: 'Edit', icon: <EditOutlined /> },
+      { key: 'edit', label: t('common.edit'), icon: <EditOutlined /> },
     ];
     items.push({
       key: team.status === 'archived' ? 'restore' : 'archive',
-      label: team.status === 'archived' ? 'Restore' : 'Archive',
+      label: team.status === 'archived' ? t('users.restore') : t('users.archive'),
       icon: <DeleteOutlined />,
       danger: team.status !== 'archived',
       disabled: Boolean(team.default_team) && team.status !== 'archived',
@@ -46,12 +48,12 @@ export function TeamsListSection({
   return (
     <Card
       className="users-team-rail"
-      title="Teams"
+      title={t('users.teams')}
       extra={<Tag>{teams.length}</Tag>}
       loading={loading}
     >
       {teams.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No teams found" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('users.noTeamsFound')} />
       ) : (
         <div className="users-team-list">
           {teams.map((team) => {
@@ -69,7 +71,7 @@ export function TeamsListSection({
                   <div className="users-team-card-title-wrap">
                     <div className="users-team-card-title">{team.name}</div>
                     {team.default_team ? (
-                      <div className="users-team-card-subtitle">Default team</div>
+                      <div className="users-team-card-subtitle">{t('users.defaultTeam')}</div>
                     ) : null}
                   </div>
                   <div className="users-team-card-actions" onClick={(event) => event.stopPropagation()}>
@@ -104,12 +106,12 @@ export function TeamsListSection({
                   </div>
                 </div>
                 <div className="users-team-card-meta">
-                  <span>{stats.users} users</span>
-                  <span>{stats.projects} projects</span>
+                  <span>{t('users.countUsers', { count: stats.users })}</span>
+                  <span>{t('users.countProjects', { count: stats.projects })}</span>
                 </div>
                 <div className="users-team-card-meta">
-                  <span>{stats.owners} owners</span>
-                  <span>{stats.members} members</span>
+                  <span>{t('users.countOwners', { count: stats.owners })}</span>
+                  <span>{t('users.countMembers', { count: stats.members })}</span>
                 </div>
               </div>
             );

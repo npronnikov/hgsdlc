@@ -4,6 +4,7 @@
  */
 
 import { Checkbox, Form, Input, Modal, Select } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { AdminTeam } from '../hooks';
 import type { TeamFormValues } from '../hooks';
 
@@ -22,6 +23,7 @@ export function TeamFormSection({
   onSubmit,
   onClose,
 }: TeamFormSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const [teamForm] = Form.useForm<TeamFormValues>();
   const initialValues: Partial<TeamFormValues> | undefined = editingTeam
     ? {
@@ -33,13 +35,13 @@ export function TeamFormSection({
 
   return (
     <Modal
-      title={editingTeam ? 'Edit team' : 'New team'}
+      title={editingTeam ? t('users.editTeam') : t('users.newTeam')}
       open={open}
       onOk={() => teamForm.submit()}
       confirmLoading={submitting}
       onCancel={onClose}
-      okText={editingTeam ? 'Save' : 'Create'}
-      cancelText="Cancel"
+      okText={editingTeam ? t('common.save') : t('common.create')}
+      cancelText={t('common.cancel')}
       destroyOnHidden
     >
       <Form
@@ -51,23 +53,23 @@ export function TeamFormSection({
         }}
       >
         <Form.Item
-          label="Name"
+          label={t('users.nameLabel')}
           name="name"
-          rules={[{ required: true, message: 'Enter team name' }]}
+          rules={[{ required: true, message: t('users.enterTeamName') }]}
         >
           <Input autoComplete="off" />
         </Form.Item>
         {editingTeam && (
-          <Form.Item label="Default team" name="default_team" valuePropName="checked">
-            <Checkbox disabled>Default team</Checkbox>
+          <Form.Item label={t('users.defaultTeam')} name="default_team" valuePropName="checked">
+            <Checkbox disabled>{t('users.defaultTeam')}</Checkbox>
           </Form.Item>
         )}
         {editingTeam && (
-          <Form.Item label="Status" name="status">
+          <Form.Item label={t('users.status')} name="status">
             <Select
               options={[
-                { value: 'active', label: 'Active' },
-                { value: 'archived', label: 'Archived' },
+                { value: 'active', label: t('users.teamStatusActive') },
+                { value: 'archived', label: t('users.teamStatusArchived') },
               ]}
               disabled={Boolean(editingTeam.default_team)}
             />

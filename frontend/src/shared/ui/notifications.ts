@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { App as AntdApp, notification as staticNotification } from 'antd';
+import { i18n } from '@shared/i18n';
 
 type NotificationInstance = ReturnType<typeof AntdApp.useApp>['notification'];
 
@@ -38,8 +39,8 @@ function ensureApi(): NotificationInstance {
 const ERROR_REASON_LIMIT = 100;
 
 const DEFAULT_TITLES: Record<string, string> = {
-  success: 'Success',
-  error: 'Error',
+  success: 'common.success',
+  error: 'common.error',
 };
 
 type NotificationInput = string | {
@@ -109,7 +110,7 @@ function normalizeNotificationInput(
       ...rest
     } = input;
     const body = description ?? content ?? rawMessage ?? title;
-    const heading = DEFAULT_TITLES[type] ?? title;
+    const heading = DEFAULT_TITLES[type] ? i18n.t(DEFAULT_TITLES[type]) : title;
 
     return {
       ...rest,
@@ -119,7 +120,7 @@ function normalizeNotificationInput(
   }
 
   return {
-    message: DEFAULT_TITLES[type],
+    message: DEFAULT_TITLES[type] ? i18n.t(DEFAULT_TITLES[type]) : undefined,
     description: input,
   };
 }

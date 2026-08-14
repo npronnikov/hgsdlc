@@ -5,6 +5,7 @@
 
 import { Button, Input, Select } from 'antd';
 import { ApartmentOutlined, AppstoreOutlined, CaretRightOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import type { PipelineProject, PipelineFlow } from '../hooks';
 
 const { TextArea } = Input;
@@ -38,6 +39,7 @@ export function FlowGenerationStage({
   hasRepository,
   onStartRun,
 }: FlowGenerationStageProps): JSX.Element {
+  const { t } = useTranslation();
   const projectOptions = projects.map((item) => ({
     value: item.id,
     label: (
@@ -69,7 +71,7 @@ export function FlowGenerationStage({
             preventDefault: () => event.preventDefault(),
           })
         }
-        placeholder="Ask anything"
+        placeholder={t('pipeline.askAnything')}
         autoSize={{ minRows: 2, maxRows: 2 }}
         className="vp-entry-input"
       />
@@ -82,7 +84,7 @@ export function FlowGenerationStage({
               value={selectedProject || undefined}
               options={projectOptions}
               onChange={setSelectedProject}
-              placeholder="Select project"
+              placeholder={t('pipeline.selectProject')}
               style={{ width: '100%' }}
               className="vp-inline-select"
               popupClassName="vp-select-dropdown"
@@ -97,7 +99,7 @@ export function FlowGenerationStage({
               value={selectedFlow || undefined}
               options={flowOptions}
               onChange={setSelectedFlow}
-              placeholder="Select flow"
+              placeholder={t('pipeline.selectFlow')}
               style={{ width: '100%' }}
               className="vp-inline-select"
               popupClassName="vp-select-dropdown"
@@ -115,7 +117,7 @@ export function FlowGenerationStage({
           className="vp-run-icon-btn is-run"
           onClick={onStartRun}
           disabled={!task.trim() || !selectedProject || !selectedFlow || !hasRepository || launching}
-          aria-label="Run"
+          aria-label={t('pipeline.run')}
         />
       </div>
     </>

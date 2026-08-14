@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import type { TFunction } from 'i18next';
+
+// Stub t: returns the key (ignores options) so tests verify branch selection.
+const t = ((key: string) => key) as unknown as TFunction;
 
 import { formatBenchmarkVerdictLabel, verdictColor } from '../../lib/benchmarkLabFormat';
 import { detectLanguage } from '@shared/lib/detectLanguage';
@@ -23,10 +27,10 @@ import type { LabResultFile, LabSkillVersion } from './types';
 
 describe('benchmarkLabFormat helpers', () => {
   it('formatBenchmarkVerdictLabel with/without artifact B', () => {
-    expect(formatBenchmarkVerdictLabel('SKILL_USEFUL', { artifact_id_b: 'b', artifact_id: 'A1' })).toBe('Run A better (A1)');
-    expect(formatBenchmarkVerdictLabel('SKILL_USEFUL', {})).toBe('Skill useful');
-    expect(formatBenchmarkVerdictLabel('NEUTRAL', {})).toBe('Neutral / Skip');
-    expect(formatBenchmarkVerdictLabel(null, {})).toBe('—');
+    expect(formatBenchmarkVerdictLabel('SKILL_USEFUL', { artifact_id_b: 'b', artifact_id: 'A1' }, t)).toBe('benchmark.verdictRunABetter');
+    expect(formatBenchmarkVerdictLabel('SKILL_USEFUL', {}, t)).toBe('benchmark.verdictSkillUseful');
+    expect(formatBenchmarkVerdictLabel('NEUTRAL', {}, t)).toBe('benchmark.verdictNeutralSkip');
+    expect(formatBenchmarkVerdictLabel(null, {}, t)).toBe('—');
   });
 
   it('verdictColor / benchmarkRunStatusColor', () => {
@@ -41,9 +45,9 @@ describe('benchmarkLabFormat helpers', () => {
   it('shortId / artifact labels', () => {
     expect(shortId('0123456789abcdef')).toBe('01234567');
     expect(shortId(null)).toBe('—');
-    expect(formatWithoutArtifactShort('SKILL')).toBe('w/o skill');
-    expect(formatNoArtifactLabel('SKILL')).toBe('no skill');
-    expect(formatNoArtifactLabel('OTHER')).toBe('no artifact');
+    expect(formatWithoutArtifactShort('SKILL', t)).toBe('benchmark.woSkill');
+    expect(formatNoArtifactLabel('SKILL', t)).toBe('benchmark.noSkill');
+    expect(formatNoArtifactLabel('OTHER', t)).toBe('benchmark.noArtifact');
   });
 
   it('isCommentForRun matches run or benchmark id, empty = all', () => {

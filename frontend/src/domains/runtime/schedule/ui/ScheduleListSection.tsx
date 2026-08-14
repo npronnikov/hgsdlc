@@ -16,8 +16,9 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { SCHEDULE_STATUS_OPTIONS, type UseScheduleResult } from '../hooks';
+import { scheduleStatusOptions, type UseScheduleResult } from '../hooks';
 import type { ScheduleRecord } from '../model';
 import { ScheduleColumns } from './ScheduleColumns';
 
@@ -26,6 +27,7 @@ interface ScheduleListSectionProps {
 }
 
 export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const {
     loading,
@@ -49,6 +51,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
     projectById,
     navigate,
     runAction,
+    t,
   });
 
   return (
@@ -60,7 +63,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
               allowClear
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
-              placeholder="Search project, flow, cron, status"
+              placeholder={t('schedule.searchPlaceholder')}
               prefix={<SearchOutlined />}
               style={{ width: 280 }}
             />
@@ -70,7 +73,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
               value={projectFilter}
               onChange={(value) => setProjectFilter(value || null)}
               options={projectOptions}
-              placeholder="Filter by project"
+              placeholder={t('schedule.filterByProject')}
               optionLabelProp="label"
               optionFilterProp="label"
               showSearch
@@ -80,16 +83,16 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
               style={{ width: 180 }}
               value={statusFilter}
               onChange={(value) => setStatusFilter(value || null)}
-              options={SCHEDULE_STATUS_OPTIONS}
-              placeholder="Filter by status"
+              options={scheduleStatusOptions(t)}
+              placeholder={t('schedule.filterByStatus')}
               optionLabelProp="label"
               optionFilterProp="label"
             />
             <Button icon={<ReloadOutlined />} onClick={() => void loadData()} loading={loading}>
-              Refresh
+              {t('common.refresh')}
             </Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreateDialog}>
-              New schedule
+              {t('schedule.newSchedule')}
             </Button>
           </Space>
         </div>
@@ -97,7 +100,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
 
       <div className="requests-summary-grid">
         <Card className="requests-summary-card" hoverable size="small">
-          <div className="card-label">Total</div>
+          <div className="card-label">{t('schedule.statTotal')}</div>
           <div className="requests-summary-value">{stats.total}</div>
         </Card>
         <Card
@@ -105,7 +108,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
           hoverable
           size="small"
         >
-          <div className="card-label">Active</div>
+          <div className="card-label">{t('schedule.statActive')}</div>
           <div className="requests-summary-value">{stats.active}</div>
         </Card>
         <Card
@@ -113,7 +116,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
           hoverable
           size="small"
         >
-          <div className="card-label">Paused</div>
+          <div className="card-label">{t('schedule.statPaused')}</div>
           <div className="requests-summary-value">{stats.paused}</div>
         </Card>
         <Card
@@ -121,7 +124,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
           hoverable
           size="small"
         >
-          <div className="card-label">Failed Last Run</div>
+          <div className="card-label">{t('schedule.statFailedLastRun')}</div>
           <div className="requests-summary-value">{stats.failedLastRun}</div>
         </Card>
         <Card
@@ -129,7 +132,7 @@ export function ScheduleListSection({ vm }: ScheduleListSectionProps): JSX.Eleme
           hoverable
           size="small"
         >
-          <div className="card-label">Queue Pending</div>
+          <div className="card-label">{t('schedule.statQueuePending')}</div>
           <div className="requests-summary-value">{stats.queuePending}</div>
         </Card>
       </div>

@@ -16,6 +16,7 @@ import {
   PlayCircleOutlined,
   StopOutlined,
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 
 import { DEBUG_VIEW_PANELS } from '../lib/flowDebuggerFormat';
@@ -52,6 +53,7 @@ export interface FlowDebuggerHeaderProps {
 }
 
 export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     projects, selectedProjectId, setSelectedProjectId,
     selectedRunId, debugCanonicalName, hasDraft,
@@ -68,7 +70,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
       {
         key: 'show',
         type: 'group',
-        label: 'Show',
+        label: t('flowDebug.menuShowGroup'),
         children: DEBUG_VIEW_PANELS.map((panel) => {
           const visible = visiblePanels.includes(panel.key);
           return {
@@ -80,7 +82,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
             ),
             label: (
               <span className={`flow-debugger-view-menu-label ${visible ? 'is-visible' : 'is-hidden'}`}>
-                {panel.label}
+                {t(panel.labelKey)}
               </span>
             ),
           };
@@ -96,7 +98,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
         <Space>
           <Select
             style={{ width: 180 }}
-            placeholder="Select project"
+            placeholder={t('flowDebug.phSelectProject')}
             value={selectedProjectId || undefined}
             options={projects.map((project) => ({
               value: project.id,
@@ -112,7 +114,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
               loading={stopping}
               disabled={stopping || !selectedRunId}
             >
-              Stop
+              {t('flowDebug.btnStop')}
             </Button>
           ) : (
             hasDraft && (
@@ -123,7 +125,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
                 loading={starting}
                 disabled={starting || !selectedProjectId || !debugCanonicalName}
               >
-                Run Draft
+                {t('flowDebug.btnRunDraft')}
               </Button>
             )
           )}
@@ -146,22 +148,22 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
                 loading={publishing}
                 disabled={publishing || hasPublicationRequest}
               >
-                {hasPublicationRequest ? 'Publication requested' : 'Publish Draft'} <DownOutlined />
+                {hasPublicationRequest ? t('flowDebug.btnPublicationRequested') : t('flowDebug.btnPublishDraft')} <DownOutlined />
               </Button>
             </Dropdown>
           )}
           {runFailed && (
             <Button danger onClick={onRetryRun}>
-              Retry node
+              {t('flowDebug.btnRetryNode')}
             </Button>
           )}
           {runCrashed && (
             <Button type="primary" onClick={onRecoverRun} loading={recovering}>
-              Recover run
+              {t('flowDebug.btnRecoverRun')}
             </Button>
           )}
           <Dropdown trigger={['click']} menu={viewsMenu}>
-            <Button>Views <DownOutlined /></Button>
+            <Button>{t('flowDebug.btnViews')} <DownOutlined /></Button>
           </Dropdown>
         </Space>
       </div>

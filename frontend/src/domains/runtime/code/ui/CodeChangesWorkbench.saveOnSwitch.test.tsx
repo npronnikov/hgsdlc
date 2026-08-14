@@ -130,10 +130,10 @@ describe('CodeChangesWorkbench save-on-switch (direct-save)', () => {
     fireEvent.click(await screen.findByText('b.js'));
     await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
 
-    // Modal.confirm рендерит контент (включая нашу кнопку "Отменить правки") в portal внутри
+    // Modal.confirm рендерит контент (включая нашу кнопку "Discard edits") в portal внутри
     // document.body — testing-library `screen` его видит. Кликаем по РЕАЛЬНОЙ DOM-кнопке,
     // а не programmatic-полю конфига (production-код больше не выставляет такое поле).
-    const discardButton = await screen.findByRole('button', { name: /отменить правки/i });
+    const discardButton = await screen.findByRole('button', { name: /discard edits/i });
     fireEvent.click(discardButton);
 
     await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('b.js'));

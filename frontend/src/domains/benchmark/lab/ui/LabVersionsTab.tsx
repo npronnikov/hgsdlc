@@ -8,6 +8,7 @@
 
 import { Button, Card, List, Space, Tag, Typography } from 'antd';
 import { EyeInvisibleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import type { LabBenchCase, LabBenchRun, LabSkillVersion, LabSide, LabVersionEntry } from '../model';
 import {
   formatNoArtifactLabel,
@@ -28,10 +29,13 @@ interface LabVersionsTabProps {
   applyVersionSelection: (side: LabSide, nextVersionId: string | null, nextLabel: string) => void;
 }
 
-function buildVersionEntries(versions: LabSkillVersion[]): LabVersionEntry[] {
+function buildVersionEntries(
+  versions: LabSkillVersion[],
+  t: (key: string, options?: Record<string, unknown>) => string,
+): LabVersionEntry[] {
   return (versions || []).map((v) => ({
     key: v.version_id || '',
-    label: resolveReadableVersion(v) || 'Unknown version',
+    label: resolveReadableVersion(v) || t('benchmark.unknownVersion'),
     status: String(v.status || '').toUpperCase(),
   }));
 }
@@ -46,18 +50,19 @@ export function LabVersionsTab({
   onHide,
   applyVersionSelection,
 }: LabVersionsTabProps): JSX.Element {
+  const { t } = useTranslation();
   const artifactTypeForLabels = selectedRun?.artifact_type || benchCase?.artifact_type;
   const artifactALabel =
-    selectedRun?.artifact_id || benchCase?.artifact_id || formatNoArtifactLabel(artifactTypeForLabels);
+    selectedRun?.artifact_id || benchCase?.artifact_id || formatNoArtifactLabel(artifactTypeForLabels, t);
   const artifactBLabel =
     selectedRun?.artifact_id_b
     || benchCase?.artifact_id_b
-    || formatNoArtifactLabel(artifactTypeForLabels);
+    || formatNoArtifactLabel(artifactTypeForLabels, t);
   const selectedAKey = resolveEffectiveVersionId(versionAId, versionsA) || '';
   const selectedBKey = resolveEffectiveVersionId(versionBId, versionsB) || '';
 
-  const entriesA = buildVersionEntries(versionsA);
-  const entriesB = buildVersionEntries(versionsB);
+  const entriesA = buildVersionEntries(versionsA, t);
+  const entriesB = buildVersionEntries(versionsB, t);
 
   const renderVersionList = (
     label: string,
@@ -72,7 +77,7 @@ export function LabVersionsTab({
       <List
         size="small"
         dataSource={entries}
-        locale={{ emptyText: 'No versions' }}
+        locale={{ emptyText: t('benchmark.noVersions') }}
         renderItem={(item) => (
           <List.Item
             className={selectedKey === item.key ? 'debugger-run-item--selected' : undefined}
@@ -97,15 +102,15 @@ export function LabVersionsTab({
       size="small"
       title={(
         <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-          <Text strong style={{ fontSize: 12 }}>Versions</Text>
+          <Text strong style={{ fontSize: 12 }}>{t('benchmark.panelVersions')}</Text>
           <Button
             className="flow-debugger-hide-btn"
             type="text"
             size="small"
             icon={<EyeInvisibleOutlined />}
             onClick={onHide}
-            aria-label="Hide versions panel"
-            title="Hide versions panel"
+            aria-label={t('benchmark.hideVersionsPanel')}
+            title={t('benchmark.hideVersionsPanel')}
           />
         </div>
       )}

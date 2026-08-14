@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isPlatformOperator, message, useAuth, type AuthUser } from '@shared/index';
 import { matchesAnyEditablePath } from '@domains/runtime/code';
 import { loadRun, loadGateChanges } from '../api/gateApi';
@@ -87,6 +88,7 @@ export interface UseGateRunResult {
 }
 
 export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGateRunResult {
+  const { t } = useTranslation();
   const { user, loading: authLoading } = useAuth();
 
   const [run, setRun] = useState<GateRun | null>(null);
@@ -119,7 +121,10 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
     !!gateAssigneeRole &&
     !isPlatformOperator(user) &&
     !userRoles.includes(gateAssigneeRole);
-  const gateRoleWarningText = `This gate is waiting for ${gateAssigneeRoleLabel} ${gateActionLabel}`;
+  const gateRoleWarningText = t('gate.waitingForRoleAction', {
+    role: gateAssigneeRoleLabel,
+    action: t(isInput ? 'gate.actionInput' : 'gate.actionApproval'),
+  });
   const canUseRework = isInput || isApproval;
   const reworkDiscardUnavailableReason =
     (gate?.payload?.rework_discard_unavailable_reason as string) || '';
@@ -190,7 +195,7 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
       const runData = await loadRun(runId);
       const currentGate = (runData as { current_gate?: Gate }).current_gate;
       if (!currentGate || currentGate.gate_id !== gateId) {
-        message.warning('Gate is no longer active');
+        message.warning(t('gate.gateNoLongerActive'));
         // Порт useGate.js:230-234 — увести пользователя с устаревшего гейта
         // (standalone-страница → навигация назад; compact-панель → reload + graph-tab).
         await onResolved?.();
@@ -228,11 +233,11 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
       // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load gate');
+      message.errorFrom(err, t('gate.loadGateFailed'));
     } finally {
       setLoading(false);
     }
-  }, [authLoading, gateId, onResolved, runId, user]);
+  }, [authLoading, gateId, onResolved, runId, t, user]);
 
   useEffect(() => {
     void refresh();

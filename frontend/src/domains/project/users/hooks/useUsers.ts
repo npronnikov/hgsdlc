@@ -7,6 +7,7 @@
 
 import { useCallback } from 'react';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
   type AdminUser,
@@ -55,6 +56,7 @@ export interface UseUsersApi {
 }
 
 export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
+  const { t } = useTranslation();
   const load = useCallback(async (): Promise<AdminUser[]> => {
     return listUsers();
   }, []);
@@ -68,61 +70,61 @@ export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
             ...(payload as UpdateUserPayload),
             enabled: values.enabled,
           });
-          message.success('User updated');
+          message.success(t('users.userUpdated'));
         } else {
           await apiCreateUser({
             username: (values.username || '').trim().toLowerCase(),
             password: values.password || '',
             ...(payload as Omit<CreateUserPayload, 'username' | 'password'>),
           });
-          message.success('User created');
+          message.success(t('users.userCreated'));
         }
         await reload();
       } catch (err) {
         // Серверная ошибка (дубликат username, слабый пароль и т.п.):
         // показываем тост (порт Users.jsx:396) и пробрасываем, чтобы
         // страница не закрывала модал и не звала reload.
-        message.errorFrom(err as Error, 'Failed to save user');
+        message.errorFrom(err as Error, t('users.failedSaveUser'));
         throw err;
       }
     },
-    [reload],
+    [reload, t],
   );
 
   const changePassword = useCallback(
     async (userId: string, values: PasswordFormValues) => {
       try {
         await apiChangePassword(userId, values.password);
-        message.success('Password changed');
+        message.success(t('users.passwordChanged'));
       } catch (err) {
         // Порт Users.jsx:444. Пробрасываем, чтобы модал смены пароля не закрылся.
-        message.errorFrom(err as Error, 'Failed to change password');
+        message.errorFrom(err as Error, t('users.failedChangePassword'));
         throw err;
       }
     },
-    [],
+    [t],
   );
 
   const confirmDelete = useCallback(
     async (user: AdminUser) => {
       Modal.confirm({
-        title: `Delete user "${user.username}"?`,
-        content: 'This action cannot be undone.',
-        okText: 'Delete',
+        title: t('users.deleteUserTitle', { username: user.username }),
+        content: t('users.deleteUserContent'),
+        okText: t('common.delete'),
         okButtonProps: { danger: true },
-        cancelText: 'Cancel',
+        cancelText: t('common.cancel'),
         onOk: async () => {
           try {
             await apiDeleteUser(user.id);
-            message.success('User deleted');
+            message.success(t('users.userDeleted'));
             await reload();
           } catch (err) {
-            message.errorFrom(err as Error, 'Failed to delete user');
+            message.errorFrom(err as Error, t('users.failedDeleteUser'));
           }
         },
       });
     },
-    [reload],
+    [reload, t],
   );
 
   return { load, submit, changePassword, confirmDelete };

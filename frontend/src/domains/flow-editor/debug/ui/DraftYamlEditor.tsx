@@ -11,6 +11,7 @@
 
 import { Button, Spin, Typography } from 'antd';
 import Editor from '@monaco-editor/react';
+import { useTranslation } from 'react-i18next';
 
 import { useDraftYaml } from '../hooks/useDraftYaml';
 
@@ -31,6 +32,7 @@ export function DraftYamlEditor({
   onSaved,
   onDirtyChange,
 }: DraftYamlEditorProps): JSX.Element {
+  const { t } = useTranslation();
   const draft = useDraftYaml({ baseFlowId, draftVersion, onDirtyChange });
   const { flowData, yaml, loading, saving, setYaml, save } = draft;
 
@@ -42,7 +44,7 @@ export function DraftYamlEditor({
   if (!draftVersion) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-        <Text type="secondary">No draft version — create a new version in Flow Editor first</Text>
+        <Text type="secondary">{t('flowDebug.emptyNoDraftVersion')}</Text>
       </div>
     );
   }
@@ -59,7 +61,7 @@ export function DraftYamlEditor({
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
         <Button type="primary" size="small" onClick={handleSave} loading={saving} disabled={!flowData}>
-          Save draft
+          {t('flowDebug.btnSaveDraft')}
         </Button>
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>

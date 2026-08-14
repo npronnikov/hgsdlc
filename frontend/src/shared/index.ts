@@ -135,8 +135,6 @@ export {
   usePublishModes,
   toPublishModeSelectOptions,
   getFirstEnabledPublishMode,
-  DISABLED_PUBLISH_MODE_TOOLTIP,
-  PR_PUBLISH_MODE_TOOLTIP,
   type PublishModeOption,
   type PublishModeSelectOption,
 } from '@shared/lib/usePublishModes';

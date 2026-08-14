@@ -16,6 +16,7 @@
 
 import { useCallback, useState } from 'react';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message, toRussianError } from '@shared/index';
 import {
   type LabArtifactMeta,
@@ -98,6 +99,7 @@ export interface UseBenchmarkRunsResult {
 }
 
 export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsResult {
+  const { t } = useTranslation();
   const {
     caseId,
     benchCase,
@@ -175,40 +177,40 @@ export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsRe
     setStarting(true);
     try {
       const run = await apiStartRun({ case_id: caseId, ...buildRunOverridesPayload() });
-      message.success('Run started');
+      message.success(t('benchmark.toastRunStartedShort'));
       setRuns((prev) => [run, ...prev]);
       setSelectedRunId(run.id);
       return true;
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to start run');
+      message.errorFrom(err as Error, t('benchmark.toastStartFailed'));
       return false;
     } finally {
       setStarting(false);
     }
-  }, [caseId, benchCase, buildRunOverridesPayload, setRuns, setSelectedRunId]);
+  }, [caseId, benchCase, buildRunOverridesPayload, setRuns, setSelectedRunId, t]);
 
   const handleRerun = useCallback(
     async (sourceRun: LabBenchRun): Promise<void> => {
       setStarting(true);
       try {
         const run = await apiRerunRun(sourceRun.id, buildRunOverridesPayload());
-        message.success('Rerun started');
+        message.success(t('benchmark.toastRerunStarted'));
         setRuns((prev) => [run, ...prev]);
         setSelectedRunId(run.id);
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to rerun benchmark');
+        message.errorFrom(err as Error, t('benchmark.toastRerunFailed'));
       } finally {
         setStarting(false);
       }
     },
-    [buildRunOverridesPayload, setRuns, setSelectedRunId],
+    [buildRunOverridesPayload, setRuns, setSelectedRunId, t],
   );
 
   const saveDraft = useCallback(
     async (draftArgs: SaveDraftArgs): Promise<void> => {
       const { side, type, id, content, meta, versions, resourceVersion } = draftArgs;
       if (!type || !id || !meta) {
-        message.error('No artifact selected');
+        message.error(t('benchmark.toastNoArtifact'));
         return;
       }
       const isA = side === 'A';
@@ -252,11 +254,11 @@ export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsRe
         setRv(Number(response?.resource_version ?? effectiveResourceVersion));
         await loadVersions(benchCase);
         setDirty(false);
-        message.success('Draft saved');
+        message.success(t('benchmark.toastDraftSaved'));
       } catch (err) {
         const errText = String((err as Error)?.message || '');
         if (/resource_version mismatch for draft/i.test(errText)) {
-          message.warning('Draft conflict detected. Reloading latest content...');
+          message.warning(t('benchmark.toastDraftConflict'));
           await loadArtifactContent({
             type,
             id,
@@ -269,7 +271,7 @@ export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsRe
           });
           return;
         }
-        message.error(toRussianError((err as Error)?.message, 'Failed to save draft'));
+        message.error(toRussianError((err as Error)?.message, t('benchmark.toastDraftSaveFailed')));
       } finally {
         setSaving(false);
       }
@@ -290,6 +292,7 @@ export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsRe
       setResourceVersionB,
       setDirtyA,
       setDirtyB,
+      t,
     ],
   );
 
@@ -304,13 +307,13 @@ export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsRe
       }
       const isDirty = isA ? dirtyA : dirtyB;
       Modal.confirm({
-        title: `Apply ${isA ? 'A' : 'B'} version ${nextLabel}?`,
+        title: t('benchmark.applyVersionTitle', { side: isA ? 'A' : 'B', label: nextLabel }),
         content: isDirty
-          ? 'Current unsaved changes in editor will be replaced.'
-          : 'Selected version content will replace current editor content.',
-        okText: 'Apply',
+          ? t('benchmark.applyVersionDirty')
+          : t('benchmark.applyVersionClean'),
+        okText: t('benchmark.applyAction'),
         okButtonProps: { danger: isDirty },
-        cancelText: 'Cancel',
+        cancelText: t('common.cancel'),
         onOk: () => {
           if (isA) {
             setVersionAId(nextVersionId || null);
@@ -352,6 +355,7 @@ export function useBenchmarkRuns(args: UseBenchmarkRunsArgs): UseBenchmarkRunsRe
       setVersionBId,
       setCenterTab,
       setRunVersionSelections,
+      t,
     ],
   );
 

@@ -10,6 +10,7 @@
 
 import type { FormInstance } from 'antd';
 import { Alert, Card, Col, Form, Input, Modal, Row, Select, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { PublishModeSelectOption } from '@shared/index';
 
 const { Text } = Typography;
@@ -41,12 +42,13 @@ export function RunDraftModal({
   onOk,
   onCancel,
 }: RunDraftModalProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Modal
-      title="Run Draft"
+      title={t('flowDebug.runDraft')}
       open={open}
-      okText="Run Draft"
-      cancelText="Cancel"
+      okText={t('flowDebug.runDraft')}
+      cancelText={t('common.cancel')}
       confirmLoading={starting}
       onOk={onOk}
       onCancel={onCancel}
@@ -56,18 +58,18 @@ export function RunDraftModal({
         <Row gutter={12}>
           <Col xs={24} md={12}>
             <Form.Item
-              label="Work branch (commits land here)"
+              label={t('flowDebug.fieldWorkBranch')}
               name="work_branch"
-              tooltip="Optional. The new branch the run's commits go to. Pushed in publish_mode=branch and used as the PR head in publish_mode=pr."
+              tooltip={t('flowDebug.tipWorkBranch')}
             >
-              <Input placeholder="debug/<timestamp> (default)" />
+              <Input placeholder={t('flowDebug.phWorkBranch')} />
             </Form.Item>
           </Col>
         </Row>
         <Form.Item
-          label="Publish mode"
+          label={t('flowDebug.fieldPublishMode')}
           name="publish_mode"
-          rules={[{ required: true, message: 'Select publish mode' }]}
+          rules={[{ required: true, message: t('flowDebug.ruleSelectPublishMode') }]}
         >
           <Select options={publishModeSelectOptions} />
         </Form.Item>
@@ -78,26 +80,26 @@ export function RunDraftModal({
             style={{ marginBottom: 16 }}
             message={
               runDraftPublishMode === 'pr'
-                ? 'This mode will push branch changes and create a pull request.'
-                : 'This mode will push branch changes to the remote repository.'
+                ? t('flowDebug.alertPrMode')
+                : t('flowDebug.alertBranchMode')
             }
           />
         )}
         <Form.Item
-          label="Feature request"
+          label={t('flowDebug.fieldFeatureRequest')}
           name="feature_request"
-          rules={[{ required: true, message: 'Describe feature request' }]}
+          rules={[{ required: true, message: t('flowDebug.ruleDescribeFeatureRequest') }]}
         >
-          <Input.TextArea rows={6} placeholder="Describe the requested change" />
+          <Input.TextArea rows={6} placeholder={t('flowDebug.phFeatureRequest')} />
         </Form.Item>
         {runDraftRequiredEnvVars.length > 0 && (
-          <Card size="small" title="Environment variables" style={{ marginBottom: 8 }}>
+          <Card size="small" title={t('flowDebug.cardTitleEnvVars')} style={{ marginBottom: 8 }}>
             {runDraftRequiredEnvVars.map((key) => (
               <Form.Item
                 key={key}
                 label={`env.${key}`}
                 name={['env', key]}
-                rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+                rules={[{ required: true, whitespace: true, message: t('flowDebug.ruleEnvValue', { key }) }]}
               >
                 <Input />
               </Form.Item>

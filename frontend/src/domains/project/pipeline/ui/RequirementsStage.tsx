@@ -9,6 +9,7 @@
 
 import { Button } from 'antd';
 import { CloseCircleFilled } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 interface RequirementsStageProps {
   stopping: boolean;
@@ -21,6 +22,7 @@ export function RequirementsStage({
   isCancelDisabled,
   onCancel,
 }: RequirementsStageProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div
       className={`vp-cancel-dock ${stopping ? 'is-returning' : 'is-running'} ${isCancelDisabled ? 'is-disabled' : ''}`}
@@ -37,7 +39,7 @@ export function RequirementsStage({
         onClick={onCancel}
         disabled={isCancelDisabled}
       >
-        Cancel
+        {t('common.cancel')}
       </Button>
     </div>
   );

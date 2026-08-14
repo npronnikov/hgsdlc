@@ -16,26 +16,29 @@ export const BASE_EDITOR_OPTIONS = {
 
 export interface SettingsSectionMeta {
   key: string;
-  desc: string;
+  titleKey: string;
+  descKey: string;
 }
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
-  { key: 'Runtime Settings', desc: 'Coding agent, workspace, timeouts and run-level policies.' },
-  { key: 'Catalog Settings', desc: 'Remote repository, branch and checksum settings.' },
-  { key: 'Git Settings', desc: 'SCM provider credentials and local git identity.' },
-  { key: 'MCP Servers', desc: 'Global Model Context Protocol server definitions for AI nodes.' },
-  { key: 'API Keys Settings', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
-  { key: 'Webhooks Settings', desc: 'Outbound event notifications to external services.' },
-  { key: 'System Cleanup', desc: 'Destructive maintenance actions for runtime data and old workspaces.' },
+  { key: 'Runtime Settings', titleKey: 'settingsPage.sectionRuntime', descKey: 'settingsPage.sectionRuntimeDesc' },
+  { key: 'Catalog Settings', titleKey: 'settingsPage.sectionCatalog', descKey: 'settingsPage.sectionCatalogDesc' },
+  { key: 'Git Settings', titleKey: 'settingsPage.sectionGit', descKey: 'settingsPage.sectionGitDesc' },
+  { key: 'MCP Servers', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
+  { key: 'API Keys Settings', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
+  { key: 'Webhooks Settings', titleKey: 'settingsPage.sectionWebhooks', descKey: 'settingsPage.sectionWebhooksDesc' },
+  { key: 'System Cleanup', titleKey: 'settingsPage.sectionCleanup', descKey: 'settingsPage.sectionCleanupDesc' },
 ];
 
-export const HOOK_NAME_RULES = [
-  { required: true, message: 'Enter hook name' },
-  {
-    pattern: /^[a-z][a-z_-]*[a-z]$/,
-    message: 'Use lowercase letters with "-" or "_" only; start and end with a letter',
-  },
-] as const;
+export function buildHookNameRules(t: (key: string) => string) {
+  return [
+    { required: true, message: t('settingsPage.hookNameRequired') },
+    {
+      pattern: /^[a-z][a-z_-]*[a-z]$/,
+      message: t('settingsPage.hookNamePattern'),
+    },
+  ];
+}
 
 export const OUTBOUND_EVENT_OPTIONS = [
   'RUN_STARTED',
@@ -138,10 +141,12 @@ export function runtimeDataToFormValues(
 
 // === MCP Servers ===
 
-export const MCP_CANONICAL_NAME_RULES = [
-  { required: true, message: 'Enter canonical name' },
-  {
-    pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/,
-    message: 'Use lowercase letters, digits, "-" or "_"',
-  },
-] as const;
+export function buildMcpCanonicalNameRules(t: (key: string) => string) {
+  return [
+    { required: true, message: t('settingsPage.enterServerName') },
+    {
+      pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/,
+      message: t('settingsPage.lowercasePattern'),
+    },
+  ];
+}

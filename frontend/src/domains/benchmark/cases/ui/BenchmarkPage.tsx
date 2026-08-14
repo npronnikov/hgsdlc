@@ -34,6 +34,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { formatDate, message, StatusTag } from '@shared/index';
 
@@ -65,9 +66,12 @@ function formatStatus(s: string | null | undefined): string {
   return (s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function formatWithoutArtifactLabel(artifactType: string | null | undefined): string {
-  if (artifactType === 'SKILL') return 'without skill';
-  return 'without artifact';
+function formatWithoutArtifactLabel(
+  artifactType: string | null | undefined,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  if (artifactType === 'SKILL') return t('benchmark.withoutSkill');
+  return t('benchmark.withoutArtifact');
 }
 
 function caseDisplayName(bc: BenchCase): string {
@@ -93,6 +97,7 @@ interface NewCaseFormValues {
 
 export function BenchmarkPage(): JSX.Element {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const screens = useBreakpoint();
   const benchmark = useBenchmarkCases();
   const {
@@ -195,7 +200,7 @@ export function BenchmarkPage(): JSX.Element {
       caseForm.resetFields();
       setArtifactType(null);
     } catch (err) {
-      message.errorFrom(err, 'Failed to create benchmark case');
+      message.errorFrom(err, t('benchmark.failedToCreateCase'));
     } finally {
       setCreating(false);
     }
@@ -238,7 +243,7 @@ export function BenchmarkPage(): JSX.Element {
       );
       setRunModalOpen(false);
     } catch (err) {
-      message.errorFrom(err, 'Failed to start run');
+      message.errorFrom(err, t('benchmark.failedToStartRun'));
     } finally {
       setStartingRun(false);
     }
@@ -266,8 +271,8 @@ export function BenchmarkPage(): JSX.Element {
     >
       <div className="benchmark-table-run-title">
         {run.artifact_id || run.artifact_type || formatStatus(run.status)}
-        {' vs '}
-        {run.artifact_id_b || formatWithoutArtifactLabel(run.artifact_type)}
+        {` ${t('benchmark.vs')} `}
+        {run.artifact_id_b || formatWithoutArtifactLabel(run.artifact_type, t)}
       </div>
       <div className="benchmark-table-run-meta">
         <StatusTag value={String(run.status || '').toLowerCase()} />
@@ -279,7 +284,7 @@ export function BenchmarkPage(): JSX.Element {
   const renderRunsBlock = (bc: BenchCase): JSX.Element => {
     const caseRuns = runsByCaseId[bc.id] || [];
     if (caseRuns.length === 0) {
-      return <Text type="secondary" className="benchmark-table-empty-runs">No runs</Text>;
+      return <Text type="secondary" className="benchmark-table-empty-runs">{t('benchmark.noRuns')}</Text>;
     }
     const previewRuns = caseRuns.slice(0, RUNS_PREVIEW_LIMIT);
     const extraCount = Math.max(0, caseRuns.length - RUNS_PREVIEW_LIMIT);
@@ -302,7 +307,7 @@ export function BenchmarkPage(): JSX.Element {
               className="benchmark-table-runs-more-btn"
               onClick={(e) => e.stopPropagation()}
             >
-              {`+${extraCount} more`}
+              {t('benchmark.moreRuns', { count: extraCount })}
             </Button>
           </Popover>
         )}
@@ -317,14 +322,14 @@ export function BenchmarkPage(): JSX.Element {
         icon={<PlayCircleOutlined />}
         onClick={() => openRunModal(bc)}
         disabled={!bc.artifact_type || !bc.artifact_id}
-        title={!bc.artifact_type || !bc.artifact_id ? 'No artifact A configured' : 'Start run'}
+        title={!bc.artifact_type || !bc.artifact_id ? t('benchmark.noArtifactConfigured') : t('benchmark.startRunTooltip')}
       >
-        Run
+        {t('benchmark.runAction')}
       </Button>
       <Popconfirm
-        title={`Delete case "${caseDisplayName(bc)}"?`}
+        title={t('benchmark.deleteCaseTitle', { name: caseDisplayName(bc) })}
         onConfirm={() => handleDeleteCase(bc.id)}
-        okText="Delete"
+        okText={t('common.delete')}
         okButtonProps={{ danger: true }}
       >
         <Button
@@ -332,7 +337,7 @@ export function BenchmarkPage(): JSX.Element {
           icon={<DeleteOutlined />}
           danger
         >
-          Delete
+          {t('common.delete')}
         </Button>
       </Popconfirm>
     </Space>
@@ -340,7 +345,7 @@ export function BenchmarkPage(): JSX.Element {
 
   const columns = [
     {
-      title: 'Case',
+      title: t('benchmark.colCase'),
       key: 'case',
       width: 260,
       render: (_: unknown, bc: BenchCase) => {
@@ -350,24 +355,24 @@ export function BenchmarkPage(): JSX.Element {
           <div className="benchmark-table-case">
             <div className="benchmark-table-case-head">
               <div className="benchmark-table-case-main">{caseDisplayName(bc)}</div>
-              <span className="benchmark-table-case-count">{`${caseRunsCount} run${caseRunsCount === 1 ? '' : 's'}`}</span>
+              <span className="benchmark-table-case-count">{t('benchmark.caseRunsCount', { count: caseRunsCount })}</span>
             </div>
             <div className="benchmark-table-case-meta">
               <span className="benchmark-table-project-chip">{projectName(bc.project_id)}</span>
-              <span className="benchmark-table-created-meta">{`Created ${formatDate(bc.created_at)}`}</span>
+              <span className="benchmark-table-created-meta">{t('benchmark.createdAgo', { date: formatDate(bc.created_at) })}</span>
               {latestRun?.created_at && (
-                <span className="benchmark-table-created-meta">{`Last run ${formatDate(latestRun.created_at)}`}</span>
+                <span className="benchmark-table-created-meta">{t('benchmark.lastRunAgo', { date: formatDate(latestRun.created_at) })}</span>
               )}
               {bc.artifact_type && (
                 <div className="benchmark-table-artifact-compact">
                   <div className="benchmark-table-artifact-line">
-                    <span className="benchmark-table-artifact-label">Run A:</span>
+                    <span className="benchmark-table-artifact-label">{t('benchmark.runALabel')}</span>
                     <span className="benchmark-table-artifact-value">{bc.artifact_id}</span>
                   </div>
                   <div className="benchmark-table-artifact-line">
-                    <span className="benchmark-table-artifact-label">Run B:</span>
+                    <span className="benchmark-table-artifact-label">{t('benchmark.runBLabel')}</span>
                     <span className="benchmark-table-artifact-value">
-                      {bc.artifact_id_b || formatWithoutArtifactLabel(bc.artifact_type)}
+                      {bc.artifact_id_b || formatWithoutArtifactLabel(bc.artifact_type, t)}
                     </span>
                   </div>
                 </div>
@@ -378,7 +383,7 @@ export function BenchmarkPage(): JSX.Element {
       },
     },
     {
-      title: 'Instruction',
+      title: t('benchmark.colInstruction'),
       key: 'instruction',
       width: 360,
       render: (_: unknown, bc: BenchCase) => (
@@ -388,7 +393,7 @@ export function BenchmarkPage(): JSX.Element {
       ),
     },
     {
-      title: 'Runs',
+      title: t('benchmark.colRuns'),
       key: 'runs',
       width: 340,
       render: (_: unknown, bc: BenchCase) => renderRunsBlock(bc),
@@ -412,13 +417,13 @@ export function BenchmarkPage(): JSX.Element {
               allowClear
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search case, artifact, project"
+              placeholder={t('benchmark.searchPlaceholder')}
               prefix={<SearchOutlined />}
               style={{ width: 260 }}
             />
             <Select
               allowClear
-              placeholder="Run status"
+              placeholder={t('benchmark.runStatusPlaceholder')}
               value={statusFilter}
               onChange={(v) => setStatusFilter(v || null)}
               options={statusOptions}
@@ -430,9 +435,9 @@ export function BenchmarkPage(): JSX.Element {
               options={sortOptions}
               style={{ width: 170 }}
             />
-            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>Refresh</Button>
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>{t('common.refresh')}</Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
-              New Case
+              {t('benchmark.newCase')}
             </Button>
           </Space>
         </div>
@@ -441,25 +446,25 @@ export function BenchmarkPage(): JSX.Element {
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={6}>
           <Card className="gates-inbox-summary-card" hoverable size="small">
-            <div className="card-label">Cases</div>
+            <div className="card-label">{t('benchmark.statCases')}</div>
             <div className="gates-inbox-summary-value">{stats.cases}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
-            <div className="card-label">Running</div>
+            <div className="card-label">{t('benchmark.statRunning')}</div>
             <div className="gates-inbox-summary-value">{stats.running}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval" hoverable size="small">
-            <div className="card-label">Waiting Comparison</div>
+            <div className="card-label">{t('benchmark.statWaitingComparison')}</div>
             <div className="gates-inbox-summary-value">{stats.waiting}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-input" hoverable size="small">
-            <div className="card-label">Completed</div>
+            <div className="card-label">{t('benchmark.statCompleted')}</div>
             <div className="gates-inbox-summary-value">{stats.completed}</div>
           </Card>
         </Col>
@@ -477,9 +482,9 @@ export function BenchmarkPage(): JSX.Element {
             scroll={{ x: 900 }}
             locale={{
               emptyText: (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No benchmark cases">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('benchmark.noBenchmarkCases')}>
                   <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
-                    Create Case
+                    {t('benchmark.createCase')}
                   </Button>
                 </Empty>
               ),
@@ -490,9 +495,9 @@ export function BenchmarkPage(): JSX.Element {
         ) : (
           <div className="benchmark-mobile-list">
             {rows.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No benchmark cases">
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('benchmark.noBenchmarkCases')}>
                 <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
-                  Create Case
+                  {t('benchmark.createCase')}
                 </Button>
               </Empty>
             ) : (
@@ -508,16 +513,16 @@ export function BenchmarkPage(): JSX.Element {
                   >
                     <div className="benchmark-mobile-head">
                       <div className="benchmark-table-case-main">{caseDisplayName(bc)}</div>
-                      <span className="benchmark-table-case-count">{`${caseRunsCount} run${caseRunsCount === 1 ? '' : 's'}`}</span>
+                      <span className="benchmark-table-case-count">{t('benchmark.caseRunsCount', { count: caseRunsCount })}</span>
                     </div>
                     <Paragraph className="benchmark-table-instruction" ellipsis={{ rows: 3, tooltip: bc.instruction }}>
                       {bc.instruction}
                     </Paragraph>
                     <div className="benchmark-table-case-meta">
                       <span className="benchmark-table-project-chip">{projectName(bc.project_id)}</span>
-                      <span className="benchmark-table-created-meta">{`Created ${formatDate(bc.created_at)}`}</span>
+                      <span className="benchmark-table-created-meta">{t('benchmark.createdAgo', { date: formatDate(bc.created_at) })}</span>
                       {latestRun?.created_at && (
-                        <span className="benchmark-table-created-meta">{`Last run ${formatDate(latestRun.created_at)}`}</span>
+                        <span className="benchmark-table-created-meta">{t('benchmark.lastRunAgo', { date: formatDate(latestRun.created_at) })}</span>
                       )}
                     </div>
                     <div className="benchmark-mobile-runs">{renderRunsBlock(bc)}</div>
@@ -533,15 +538,15 @@ export function BenchmarkPage(): JSX.Element {
       {/* New Case Modal */}
       <Modal
         open={caseModalOpen}
-        title="New Benchmark Case"
+        title={t('benchmark.modalNewCaseTitle')}
         onCancel={() => {
           setCaseModalOpen(false);
           caseForm.resetFields();
           setArtifactType(null);
         }}
         onOk={() => caseForm.submit()}
-        okText="Create"
-        cancelText="Cancel"
+        okText={t('common.create')}
+        cancelText={t('common.cancel')}
         confirmLoading={creating}
         destroyOnHidden
       >
@@ -562,31 +567,31 @@ export function BenchmarkPage(): JSX.Element {
             }
           }}
         >
-          <Form.Item label="Name (optional)" name="name">
-            <Input placeholder="Error handling benchmark" />
+          <Form.Item label={t('benchmark.fieldNameOptional')} name="name">
+            <Input placeholder={t('benchmark.placeholderName')} />
           </Form.Item>
-          <Form.Item label="Artifact type" name="artifact_type">
+          <Form.Item label={t('benchmark.fieldArtifactType')} name="artifact_type">
             <Select
               allowClear
-              placeholder="Skill (optional)"
+              placeholder={t('benchmark.placeholderSkillOptional')}
               options={ARTIFACT_TYPE_OPTIONS}
             />
           </Form.Item>
           <Form.Item
-            label="Coding agent"
+            label={t('benchmark.fieldCodingAgent')}
             name="coding_agent"
             rules={[
               ({ getFieldValue }) => ({
                 validator(_, value) {
                   if (getFieldValue('artifact_type') && !value) {
-                    return Promise.reject(new Error('Coding agent is required when artifact type is selected'));
+                    return Promise.reject(new Error(t('benchmark.validationCodingAgentRequired')));
                   }
                   return Promise.resolve();
                 },
               }),
             ]}
           >
-            <Select allowClear placeholder="Select coding agent" options={CODING_AGENT_OPTIONS} />
+            <Select allowClear placeholder={t('benchmark.placeholderSelectCodingAgent')} options={CODING_AGENT_OPTIONS} />
           </Form.Item>
           {normalizeCodingAgent(caseFormCodingAgent)
             && runtimeCodingAgent
@@ -595,14 +600,17 @@ export function BenchmarkPage(): JSX.Element {
                 showIcon
                 type="warning"
                 style={{ marginBottom: 16 }}
-                message={`Runtime coding_agent is "${runtimeCodingAgent}". Benchmark run with "${normalizeCodingAgent(caseFormCodingAgent)}" will fail (CODING_AGENT_MISMATCH).`}
+                message={t('benchmark.codingAgentMismatchCase', {
+                  runtime: runtimeCodingAgent,
+                  selected: normalizeCodingAgent(caseFormCodingAgent),
+                })}
               />
           )}
           {artifactType && (
-            <Form.Item label="Skill A" name="artifact_id">
+            <Form.Item label={t('benchmark.fieldSkillA')} name="artifact_id">
               <Select
                 showSearch
-                placeholder={`Select ${artifactType.toLowerCase()}`}
+                placeholder={t('benchmark.placeholderSelectArtifact', { type: artifactType.toLowerCase() })}
                 filterOption={(input, opt) =>
                   (opt?.label ?? '').toLowerCase().includes(input.toLowerCase())
                 }
@@ -611,11 +619,11 @@ export function BenchmarkPage(): JSX.Element {
             </Form.Item>
           )}
           {artifactType && (
-            <Form.Item label="Skill B (optional)" name="artifact_id_b">
+            <Form.Item label={t('benchmark.fieldSkillBOptional')} name="artifact_id_b">
               <Select
                 allowClear
                 showSearch
-                placeholder={`Select ${artifactType.toLowerCase()} for B (optional)`}
+                placeholder={t('benchmark.placeholderSelectArtifactB', { type: artifactType.toLowerCase() })}
                 filterOption={(input, opt) =>
                   (opt?.label ?? '').toLowerCase().includes(input.toLowerCase())
                 }
@@ -624,21 +632,21 @@ export function BenchmarkPage(): JSX.Element {
             </Form.Item>
           )}
           <Form.Item
-            label="Project"
+            label={t('benchmark.fieldProject')}
             name="project_id"
-            rules={[{ required: true, message: 'Project is required' }]}
+            rules={[{ required: true, message: t('benchmark.validationProjectRequired') }]}
           >
             <Select
-              placeholder="Select project"
+              placeholder={t('benchmark.placeholderSelectProject')}
               options={projects.map((p) => ({ value: p.id, label: p.name || p.id }))}
             />
           </Form.Item>
           <Form.Item
-            label="Instruction (task for the agent)"
+            label={t('benchmark.fieldInstructionTask')}
             name="instruction"
-            rules={[{ required: true, message: 'Instruction is required' }]}
+            rules={[{ required: true, message: t('benchmark.validationInstructionRequired') }]}
           >
-            <Input.TextArea rows={4} placeholder="Add proper error handling to the main API endpoints" />
+            <Input.TextArea rows={4} placeholder={t('benchmark.placeholderInstruction')} />
           </Form.Item>
         </Form>
       </Modal>
@@ -648,8 +656,12 @@ export function BenchmarkPage(): JSX.Element {
         open={runModalOpen}
         title={
           runModalCase
-            ? `Start Run — ${runModalCase.artifact_type}: ${runModalCase.artifact_id} vs ${runModalCase.artifact_id_b || formatWithoutArtifactLabel(runModalCase.artifact_type)}`
-            : 'Start Run'
+            ? t('benchmark.modalStartRunTitle', {
+                a: runModalCase.artifact_type,
+                aId: runModalCase.artifact_id,
+                bId: runModalCase.artifact_id_b || formatWithoutArtifactLabel(runModalCase.artifact_type, t),
+              })
+            : t('benchmark.modalStartRunTitleShort')
         }
         onCancel={() => {
           setRunModalOpen(false);
@@ -662,15 +674,15 @@ export function BenchmarkPage(): JSX.Element {
           <Row gutter={12}>
             <Col xs={24} md={12}>
               <Form.Item
-                label="Coding agent"
+                label={t('benchmark.fieldCodingAgent')}
                 name="coding_agent"
-                rules={[{ required: true, message: 'Coding agent is required' }]}
+                rules={[{ required: true, message: t('benchmark.validationCodingAgentRequiredShort') }]}
               >
                 <Select options={CODING_AGENT_OPTIONS} />
               </Form.Item>
             </Col>
             <Col xs={24} md={12}>
-              <Form.Item label="Project" name="project_id">
+              <Form.Item label={t('benchmark.fieldProject')} name="project_id">
                 <Select options={projects.map((p) => ({ value: p.id, label: p.name || p.id }))} />
               </Form.Item>
             </Col>
@@ -682,10 +694,13 @@ export function BenchmarkPage(): JSX.Element {
                 showIcon
                 type="warning"
                 style={{ marginBottom: 16 }}
-                message={`Runtime coding_agent is "${runtimeCodingAgent}". Run with "${normalizeCodingAgent(runFormCodingAgent)}" will fail (CODING_AGENT_MISMATCH).`}
+                message={t('benchmark.codingAgentMismatchRun', {
+                  runtime: runtimeCodingAgent,
+                  selected: normalizeCodingAgent(runFormCodingAgent),
+                })}
               />
           )}
-          <Form.Item label="Instruction" name="instruction">
+          <Form.Item label={t('benchmark.fieldInstruction')} name="instruction">
             <Input.TextArea rows={4} />
           </Form.Item>
           <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
@@ -696,10 +711,10 @@ export function BenchmarkPage(): JSX.Element {
                   runForm.resetFields();
                 }}
               >
-                Cancel
+                {t('common.cancel')}
               </Button>
               <Button type="primary" htmlType="submit" loading={startingRun} icon={<PlayCircleOutlined />}>
-                Run
+                {t('benchmark.runAction')}
               </Button>
             </Space>
           </Form.Item>

@@ -18,6 +18,7 @@ import {
   formatBenchmarkVerdictLabel,
   verdictColor,
 } from '@domains/benchmark/lib';
+import { useTranslation } from 'react-i18next';
 import type {
   LabBenchRun,
   LabCommentGroup,
@@ -65,6 +66,7 @@ export function LabVerdictTab({
   onFocusLineComment,
   portalContainer,
 }: LabVerdictTabProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <>
       <Card
@@ -72,40 +74,40 @@ export function LabVerdictTab({
         size="small"
         title={(
           <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-            <Text strong style={{ fontSize: 12 }}>Review Verdict</Text>
+            <Text strong style={{ fontSize: 12 }}>{t('benchmark.panelReviewVerdict')}</Text>
             <Button
               className="flow-debugger-hide-btn"
               type="text"
               size="small"
               icon={<EyeInvisibleOutlined />}
               onClick={onHide}
-              aria-label="Hide review verdict panel"
-              title="Hide review verdict panel"
+              aria-label={t('benchmark.hideReviewVerdictPanel')}
+              title={t('benchmark.hideReviewVerdictPanel')}
             />
           </div>
         )}
       >
         <div className="bench-lab-card-content">
           {!selectedRun ? (
-            <Empty description="Select a run" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <Empty description={t('benchmark.selectRun')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
           ) : (
             <div className="bench-lab-info">
               <div className="bench-lab-info-section">
-                <Text type="secondary">Verdict</Text>
+                <Text type="secondary">{t('benchmark.fieldVerdict')}</Text>
                 {selectedRun.human_verdict ? (
                   <Text style={{ whiteSpace: 'normal', lineHeight: 1.35 }}>
-                    {formatBenchmarkVerdictLabel(selectedRun.human_verdict, selectedRun)}
+                    {formatBenchmarkVerdictLabel(selectedRun.human_verdict, selectedRun, t)}
                   </Text>
                 ) : (
-                  <Text>No verdict yet</Text>
+                  <Text>{t('benchmark.noVerdictYet')}</Text>
                 )}
               </div>
               <div className="bench-lab-info-row">
-                <Text type="secondary">Review comment</Text>
+                <Text type="secondary">{t('benchmark.fieldReviewComment')}</Text>
                 <Text>{selectedRun.review_comment || '—'}</Text>
               </div>
               <div className="bench-lab-info-row">
-                <Text type="secondary">Line comments</Text>
+                <Text type="secondary">{t('benchmark.fieldLineComments')}</Text>
                 <Text>{verdictLineCommentsCount}</Text>
               </div>
             </div>
@@ -114,7 +116,7 @@ export function LabVerdictTab({
       </Card>
 
       <Drawer
-        title="Review & Verdict"
+        title={t('benchmark.drawerReviewVerdict')}
         placement="right"
         width={460}
         getContainer={portalContainer || document.body}
@@ -122,7 +124,7 @@ export function LabVerdictTab({
         onClose={onCloseReview}
         footer={canEditReview ? (
           <Space direction="vertical" size={8} style={{ width: '100%' }}>
-            <Text className="muted">Verdict</Text>
+            <Text className="muted">{t('benchmark.fieldVerdict')}</Text>
             <div className="benchmark-verdict-actions">
               <Button
                 type="primary"
@@ -130,7 +132,7 @@ export function LabVerdictTab({
                 onClick={() => onSubmitVerdict('SKILL_USEFUL')}
                 loading={submittingVerdict}
               >
-                Skill useful
+                {t('benchmark.verdictSkillUseful')}
               </Button>
               <Button
                 danger
@@ -138,14 +140,14 @@ export function LabVerdictTab({
                 onClick={() => onSubmitVerdict('SKILL_NOT_HELPFUL')}
                 loading={submittingVerdict}
               >
-                Skill not helpful
+                {t('benchmark.verdictSkillNotHelpful')}
               </Button>
               <Button
                 icon={<MinusCircleOutlined />}
                 onClick={() => onSubmitVerdict('NEUTRAL')}
                 loading={submittingVerdict}
               >
-                Neutral
+                {t('benchmark.verdictNeutralBtn')}
               </Button>
             </div>
           </Space>
@@ -153,15 +155,15 @@ export function LabVerdictTab({
       >
         {canOpenReviewPanel ? (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Text className="muted">Review comments</Text>
+            <Text className="muted">{t('benchmark.mutedReviewComments')}</Text>
             {canEditReview && (
-              <Text type="secondary">Right click in Results editor and choose &quot;Add line comment&quot;.</Text>
+              <Text type="secondary">{t('benchmark.addLineCommentHint')}</Text>
             )}
             {commentGroups.length === 0 ? (
               <List
                 size="small"
                 bordered
-                locale={{ emptyText: 'No line comments yet.' }}
+                locale={{ emptyText: t('benchmark.noLineComments') }}
                 dataSource={[]}
               />
             ) : (
@@ -179,7 +181,7 @@ export function LabVerdictTab({
                         <List.Item
                           actions={[
                             <Button key="jump" type="link" size="small" onClick={() => onFocusLineComment(item)}>
-                              Jump
+                              {t('benchmark.jump')}
                             </Button>,
                             canEditReview ? (
                               <Button
@@ -188,7 +190,7 @@ export function LabVerdictTab({
                                 size="small"
                                 onClick={() => onOpenLineCommentDraft(item.side, item.line, item.path)}
                               >
-                                Edit
+                                {t('common.edit')}
                               </Button>
                             ) : null,
                             canEditReview ? (
@@ -199,7 +201,7 @@ export function LabVerdictTab({
                                 size="small"
                                 onClick={() => onRemoveLineComment(item)}
                               >
-                                Delete
+                                {t('common.delete')}
                               </Button>
                             ) : null,
                           ].filter(Boolean)}
@@ -216,33 +218,33 @@ export function LabVerdictTab({
               />
             )}
 
-            <Text className="muted">General comment</Text>
+            <Text className="muted">{t('benchmark.mutedGeneralComment')}</Text>
             <Input.TextArea
               rows={5}
               value={reviewComment}
               onChange={(event) => onReviewCommentChange(event.target.value)}
-              placeholder="Overall conclusion and important observations"
+              placeholder={t('benchmark.placeholderOverallConclusion')}
               disabled={!canEditReview}
             />
 
             {String(selectedRun?.status || '').toUpperCase() === 'COMPLETED' && (
               <>
-                <Text className="muted">Saved verdict</Text>
+                <Text className="muted">{t('benchmark.savedVerdict')}</Text>
                 {selectedRun?.human_verdict ? (
                   <Tag
                     color={verdictColor(selectedRun.human_verdict)}
                     style={{ fontSize: 14, padding: '4px 12px' }}
                   >
-                    {formatBenchmarkVerdictLabel(selectedRun.human_verdict, selectedRun)}
+                    {formatBenchmarkVerdictLabel(selectedRun.human_verdict, selectedRun, t)}
                   </Tag>
                 ) : (
-                  <Text>No verdict submitted.</Text>
+                  <Text>{t('benchmark.noVerdictSubmitted')}</Text>
                 )}
               </>
             )}
           </Space>
         ) : (
-          <Text type="secondary">Verdict becomes available after run comparison is ready.</Text>
+          <Text type="secondary">{t('benchmark.verdictAvailableAfter')}</Text>
         )}
       </Drawer>
     </>

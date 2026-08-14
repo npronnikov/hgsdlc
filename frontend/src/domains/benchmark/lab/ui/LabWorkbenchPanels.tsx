@@ -11,6 +11,7 @@
 import { type ReactNode } from 'react';
 import { Button, Card, Empty, Segmented, Space, Tag, Tree, Typography } from 'antd';
 import Editor from '@monaco-editor/react';
+import { useTranslation } from 'react-i18next';
 import { LiveGraph } from '@domains/flow-editor/graph';
 import { configureMonacoThemes, detectLanguage } from '@shared/index';
 import type {
@@ -36,21 +37,22 @@ function renderResultPane(
   selectedResultLanguage: string,
   monacoTheme: string,
   onResultEditorMount: ResultEditorMount,
+  t: (key: string, options?: Record<string, unknown>) => string,
 ): ReactNode {
   if (!selectedResultFile) {
-    return <div className="benchmark-pane-empty">Select a file to compare content.</div>;
+    return <div className="benchmark-pane-empty">{t('benchmark.selectFileToCompare')}</div>;
   }
   const isA = side === 'A';
   const exists = isA ? selectedResultFile.exists_a : selectedResultFile.exists_b;
   const binary = isA ? selectedResultFile.binary_a : selectedResultFile.binary_b;
   const content = isA ? selectedResultFile.content_a : selectedResultFile.content_b;
   if (binary) {
-    return <div className="benchmark-pane-empty">Binary file</div>;
+    return <div className="benchmark-pane-empty">{t('benchmark.binaryFile')}</div>;
   }
   if (!exists) {
     return (
       <div className="benchmark-pane-empty">
-        {isA ? 'File does not exist in Run A' : 'File does not exist in Run B'}
+        {isA ? t('benchmark.fileNotInRunA') : t('benchmark.fileNotInRunB')}
       </div>
     );
   }
@@ -111,6 +113,7 @@ export function GraphTabContent({
   graphNodeExecutions,
   graphRunIsActive,
 }: GraphTabContentProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div className="bench-lab-tab-content">
       {selectedRun ? (
@@ -123,12 +126,12 @@ export function GraphTabContent({
                   value={graphArm}
                   onChange={(value) => onGraphArmChange(value as LabSide)}
                   options={[
-                    { label: 'Run A', value: 'A' },
-                    { label: 'Run B', value: 'B' },
+                    { label: t('benchmark.runA'), value: 'A' },
+                    { label: t('benchmark.runB'), value: 'B' },
                   ]}
                 />
               ) : (
-                <Tag style={{ margin: 0 }}>Run A</Tag>
+                <Tag style={{ margin: 0 }}>{t('benchmark.runA')}</Tag>
               )}
               {selectedRuntimeRunId && (
                 <Text type="secondary" style={{ fontSize: 12 }}>#{shortId(selectedRuntimeRunId)}</Text>
@@ -146,7 +149,7 @@ export function GraphTabContent({
               />
             ) : (
               <Empty
-                description={selectedRuntimeRunId ? 'Loading runtime graph...' : 'Select a run to view graph'}
+                description={selectedRuntimeRunId ? t('benchmark.loadingRuntimeGraph') : t('benchmark.selectRunToViewGraph')}
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 style={{ marginTop: 56 }}
               />
@@ -154,7 +157,7 @@ export function GraphTabContent({
           </div>
         </div>
       ) : (
-        <Empty description="Select a run to view graph" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty description={t('benchmark.selectRunToViewGraph')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
       )}
     </div>
   );
@@ -187,30 +190,39 @@ export function ResultsTabContent({
   monacoTheme,
   onResultEditorMount,
 }: ResultsTabContentProps): JSX.Element {
+  const { t } = useTranslation();
   const selectedResultFile = resultsSelectedFilePath
     ? resultFileByPath.get(resultsSelectedFilePath) || null
     : null;
   const selectedResultLanguage = detectLanguage(selectedResultFile?.path || '');
+
+  const filterOptions = FILE_FILTER_OPTIONS.map((opt) => ({
+    value: opt.value,
+    label:
+      opt.value === 'different' ? t('benchmark.filterDifferent')
+        : opt.value === 'all' ? t('benchmark.filterAll')
+        : t('benchmark.filterSame'),
+  }));
 
   return (
     <div className="bench-lab-tab-content">
       <div className="bench-lab-results-layout">
         <Card
           size="small"
-          title="Files"
+          title={t('benchmark.cardFiles')}
           className="benchmark-files-card bench-lab-results-files-card"
           extra={(
             <Segmented
               size="small"
               value={resultsFileFilter}
               onChange={(value) => onResultsFileFilterChange(value as string)}
-              options={FILE_FILTER_OPTIONS as unknown as Array<{ label: string; value: string }>}
+              options={filterOptions}
             />
           )}
           styles={{ body: { height: '100%', minHeight: 0, overflow: 'auto' } }}
         >
           {filteredResultFiles.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No files for selected filter" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('benchmark.noFilesForFilter')} />
           ) : (
             <Tree
               treeData={resultTreeData}
@@ -227,7 +239,7 @@ export function ResultsTabContent({
                   <span className="benchmark-file-tree-row">
                     <span className="benchmark-file-tree-name">{node.title}</span>
                     <span className="benchmark-file-tree-meta">
-                      {file?.__different ? <Tag color="red">diff</Tag> : <Tag>same</Tag>}
+                      {file?.__different ? <Tag color="red">{t('benchmark.tagDiff')}</Tag> : <Tag>{t('benchmark.tagSame')}</Tag>}
                       <span>A: {sizeA}</span>
                       <span>B: {sizeB}</span>
                     </span>
@@ -246,23 +258,23 @@ export function ResultsTabContent({
         <Card
           size="small"
           className="benchmark-viewer-card bench-lab-results-viewer-card"
-          title={selectedResultFile ? selectedResultFile.path : 'File Content'}
+          title={selectedResultFile ? selectedResultFile.path : t('benchmark.cardFileContent')}
           styles={{ body: { padding: 0, height: '100%', minHeight: 0, overflow: 'hidden' } }}
         >
           <div className="benchmark-columns">
             <div className="benchmark-column benchmark-column-left">
               <div className="benchmark-column-head">
-                <Text strong>{selectedRun?.artifact_id ? `Run A · ${selectedRun.artifact_id}` : 'Run A'}</Text>
-                <Tag>{selectedResultFile?.status_a || 'unchanged'}</Tag>
+                <Text strong>{selectedRun?.artifact_id ? t('benchmark.runAWithArtifact', { artifact: selectedRun.artifact_id }) : t('benchmark.runA')}</Text>
+                <Tag>{selectedResultFile?.status_a || t('benchmark.tagUnchanged')}</Tag>
               </div>
-              {renderResultPane('A', selectedResultFile, selectedResultLanguage, monacoTheme, onResultEditorMount)}
+              {renderResultPane('A', selectedResultFile, selectedResultLanguage, monacoTheme, onResultEditorMount, t)}
             </div>
             <div className="benchmark-column">
               <div className="benchmark-column-head">
-                <Text strong>{selectedRun?.artifact_id_b ? `Run B · ${selectedRun.artifact_id_b}` : 'Run B'}</Text>
-                <Tag>{selectedResultFile?.status_b || 'unchanged'}</Tag>
+                <Text strong>{selectedRun?.artifact_id_b ? t('benchmark.runBWithArtifact', { artifact: selectedRun.artifact_id_b }) : t('benchmark.runB')}</Text>
+                <Tag>{selectedResultFile?.status_b || t('benchmark.tagUnchanged')}</Tag>
               </div>
-              {renderResultPane('B', selectedResultFile, selectedResultLanguage, monacoTheme, onResultEditorMount)}
+              {renderResultPane('B', selectedResultFile, selectedResultLanguage, monacoTheme, onResultEditorMount, t)}
             </div>
           </div>
         </Card>
@@ -292,16 +304,17 @@ export function EditTabContent({
   onSave,
   monacoTheme,
 }: EditTabContentProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div className="bench-lab-tab-content">
       {skillContent !== null ? (
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              resource_version: {resourceVersion}{dirty ? ' • unsaved' : ''}
+              resource_version: {resourceVersion}{dirty ? ` • ${t('benchmark.unsaved')}` : ''}
             </Text>
             <Button size="small" type="primary" loading={saving} onClick={onSave}>
-              Save Draft
+              {t('benchmark.saveDraft')}
             </Button>
           </div>
           <div style={{ flex: 1, minHeight: 0 }}>
@@ -323,7 +336,7 @@ export function EditTabContent({
           </div>
         </>
       ) : (
-        <Empty description="No content available" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty description={t('benchmark.noContentAvailable')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
       )}
     </div>
   );

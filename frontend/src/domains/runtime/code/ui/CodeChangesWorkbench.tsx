@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Segmented, Space, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import ChangedFilesList from './ChangedFilesList';
 import CodeFileTree from './CodeFileTree';
 import FileEditorPane from './FileEditorPane';
@@ -93,6 +94,7 @@ export function CodeChangesWorkbench({
   resolveChangeOpenMode,
   defaultPanel = 'changes',
 }: CodeChangesWorkbenchProps): JSX.Element {
+  const { t } = useTranslation();
   const hasEditableTab =
     !!editableTab && Array.isArray(editablePaths) && editablePaths.length > 0;
   const [panel, setPanel] = useState<Panel>(() => {
@@ -255,10 +257,10 @@ export function CodeChangesWorkbench({
         holder.modal?.destroy();
       };
       holder.modal = Modal.confirm({
-        title: `Несохранённые изменения в ${fromPath}`,
-        content: 'Сохранить перед переходом или отменить правки?',
-        okText: 'Сохранить',
-        cancelText: 'Отмена',
+        title: t('code.unsavedChangesIn', { path: fromPath }),
+        content: t('code.saveOrDiscardPrompt'),
+        okText: t('common.save'),
+        cancelText: t('common.cancel'),
         // Навигация к target происходит ТОЛЬКО при успешном save — иначе (ошибка/409 stale)
         // модалка остаётся открытой (reject держит antd Modal.confirm в состоянии ожидания),
         // пользователь видит saveError в FileEditorPane под текущим (ещё не закрытым) файлом
@@ -271,13 +273,13 @@ export function CodeChangesWorkbench({
         footer: (_, { OkBtn, CancelBtn }) => (
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
             <CancelBtn />
-            <Button danger onClick={discard}>Отменить правки</Button>
+            <Button danger onClick={discard}>{t('code.discardEdits')}</Button>
             <OkBtn />
           </div>
         ),
       });
     },
-    [editMode, wb],
+    [editMode, t, wb],
   );
 
   const openSelectedPath = useCallback(
@@ -337,12 +339,12 @@ export function CodeChangesWorkbench({
 
   const panelOptions = useMemo(() => {
     const opts: Array<{ label: string; value: Panel }> = [];
-    if (hasEditableTab) opts.push({ label: `Editable (${editableChanges.length})`, value: 'editable' });
-    opts.push({ label: `Changes (${changesCount})`, value: 'changes' });
-    if (runScopeTab) opts.push({ label: `Run (${runChanges.length})`, value: 'run' });
-    if (showFullTree) opts.push({ label: 'Files', value: 'tree' });
+    if (hasEditableTab) opts.push({ label: t('code.panelEditable', { count: editableChanges.length }), value: 'editable' });
+    opts.push({ label: t('code.panelChanges', { count: changesCount }), value: 'changes' });
+    if (runScopeTab) opts.push({ label: t('code.panelRun', { count: runChanges.length }), value: 'run' });
+    if (showFullTree) opts.push({ label: t('code.panelFiles'), value: 'tree' });
     return opts;
-  }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, runChanges.length, showFullTree]);
+  }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, runChanges.length, showFullTree, t]);
 
   const listChanges: CodeChange[] =
     panel === 'editable' ? editableChanges : panel === 'run' ? runChanges : nonEditableChanges;
@@ -378,7 +380,7 @@ export function CodeChangesWorkbench({
     [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes],
   );
 
-  const baseLabel = diffBaseLabel(wb.summary.diffBase);
+  const baseLabel = diffBaseLabel(wb.summary.diffBase, t);
 
   return (
     <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
@@ -406,7 +408,7 @@ export function CodeChangesWorkbench({
             <Text type="secondary" style={{ fontSize: 12 }}>
               +{wb.summary.added} −{wb.summary.removed}
             </Text>
-            {wb.summary.truncated && <Tag color="orange">truncated</Tag>}
+            {wb.summary.truncated && <Tag color="orange">{t('code.truncated')}</Tag>}
           </Space>
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
@@ -429,7 +431,7 @@ export function CodeChangesWorkbench({
         role="separator"
         aria-orientation="vertical"
         onMouseDown={startResize}
-        title="Drag to resize"
+        title={t('code.dragToResize')}
         style={{ width: 5, flexShrink: 0, cursor: 'col-resize', background: 'var(--border)' }}
       />
 

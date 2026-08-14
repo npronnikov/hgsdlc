@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { normalizeCodingAgent } from '@shared/lib/normalizeCodingAgent';
 import {
@@ -30,10 +31,11 @@ import { benchmarkLabPath } from '../../lib';
 
 const RUNS_PREVIEW_LIMIT = 2;
 const SORT_OPTIONS = [
-  { value: 'activity_desc', label: 'Latest activity' },
-  { value: 'status_asc', label: 'Run status' },
-  { value: 'created_desc', label: 'Created (newest)' },
-];
+  { value: 'activity_desc', labelKey: 'benchmark.sortLatestActivity' },
+  { value: 'status_asc', labelKey: 'benchmark.sortRunStatus' },
+  { value: 'created_desc', labelKey: 'benchmark.sortCreatedNewest' },
+] as const;
+type SortOption = { value: string; label: string };
 const SORT_DEFAULT = 'activity_desc';
 
 function normalizeOptional(value: string | null): string | null {
@@ -93,7 +95,7 @@ export interface BenchmarkCasesState {
   setSearchText: (value: string) => void;
   setStatusFilter: (value: string | null) => void;
   setSortMode: (value: string) => void;
-  sortOptions: typeof SORT_OPTIONS;
+  sortOptions: SortOption[];
   runsByCaseId: Record<string, BenchRun[]>;
   latestRunByCaseId: Record<string, BenchRun | null>;
   rows: BenchCase[];
@@ -112,6 +114,7 @@ export interface BenchmarkCasesState {
 export function useBenchmarkCases(): BenchmarkCasesState {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const initialFilters = useMemo(
     () => parseBenchmarkFiltersFromSearchParams(searchParams),
     [searchParams],
@@ -143,11 +146,11 @@ export function useBenchmarkCases(): BenchmarkCasesState {
       setRuntimeCodingAgent(normalizeCodingAgent(settingsData?.coding_agent));
       setSkills(skillsData);
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load benchmark data');
+      message.errorFrom(err as Error, t('benchmark.toastDataLoadFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     load();
@@ -252,33 +255,38 @@ export function useBenchmarkCases(): BenchmarkCasesState {
     [cases, runs],
   );
 
+  const sortOptions = useMemo<SortOption[]>(
+    () => SORT_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) })),
+    [t],
+  );
+
   const createCase = useCallback(
     async (payload: CreateCasePayload, selectedAgent: string | null) => {
       await apiCreateCase(payload);
-      message.success('Benchmark case created');
+      message.success(t('benchmark.toastCaseCreated'));
       if (payload.artifact_type && selectedAgent && runtimeCodingAgent && selectedAgent !== runtimeCodingAgent) {
         message.warning({
           message: 'CODING_AGENT_MISMATCH',
-          description: `Runtime coding_agent is "${runtimeCodingAgent}". Benchmark run with "${selectedAgent}" will fail (CODING_AGENT_MISMATCH).`,
+          description: t('benchmark.codingAgentMismatchCase', { runtime: runtimeCodingAgent, selected: selectedAgent }),
           duration: 6,
         });
       }
       await load();
     },
-    [load, runtimeCodingAgent],
+    [load, runtimeCodingAgent, t],
   );
 
   const deleteCase = useCallback(
     async (caseId: string) => {
       try {
         await apiDeleteCase(caseId);
-        message.success('Case deleted');
+        message.success(t('benchmark.toastCaseDeleted'));
         await load();
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to delete case');
+        message.errorFrom(err as Error, t('benchmark.toastCaseDeleteFailed'));
       }
     },
-    [load],
+    [load, t],
   );
 
   // ВАЖНО: как и createCase, НЕ проглатываем ошибку API — пробрасываем её наружу,
@@ -294,14 +302,14 @@ export function useBenchmarkCases(): BenchmarkCasesState {
       if (selectedAgent && runtimeCodingAgent && selectedAgent !== runtimeCodingAgent) {
         message.warning({
           message: 'CODING_AGENT_MISMATCH',
-          description: `Runtime coding_agent is "${runtimeCodingAgent}". Run with "${selectedAgent}" may fail (CODING_AGENT_MISMATCH).`,
+          description: t('benchmark.codingAgentMismatchRun', { runtime: runtimeCodingAgent, selected: selectedAgent }),
           duration: 6,
         });
       }
-      message.success('Benchmark run started');
+      message.success(t('benchmark.toastRunStarted'));
       navigate(benchmarkLabPath(caseId));
     },
-    [navigate, runtimeCodingAgent],
+    [navigate, runtimeCodingAgent, t],
   );
 
   return {
@@ -317,7 +325,7 @@ export function useBenchmarkCases(): BenchmarkCasesState {
     setSearchText,
     setStatusFilter,
     setSortMode,
-    sortOptions: SORT_OPTIONS,
+    sortOptions,
     runsByCaseId,
     latestRunByCaseId,
     rows,

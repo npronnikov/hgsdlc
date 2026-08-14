@@ -9,6 +9,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message, toRussianError } from '@shared/index';
 import { DEFAULT_VERSION, parseMajorMinor } from '../../lib/versionMath';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
@@ -75,6 +76,7 @@ class SkillEditorMirror {
 
 export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   const { skillIdParam, isCreateRoute } = args;
+  const { t } = useTranslation();
 
   // resource-specific state
   const [skillKind, setSkillKind] = useState<string>('');
@@ -130,11 +132,11 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
           tree.syncEditorWithSelectedFile(nextFiles, 'SKILL.md');
         }
       } catch (err) {
-        message.errorFrom(err, 'Failed to load Skill template');
+        message.errorFrom(err, t('catalog.loadTemplateFailed'));
         setFrontmatterSummary([]);
       }
     },
-    [tree],
+    [tree, t],
   );
 
   // === Стратегия (читает mirror) =============================================
@@ -146,13 +148,13 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     // 'Failed to load Skill', когда сам скилл загрузился успешно (v1 subagent
     // такого разделения не имеет, поэтому обёртка только в skill-стратегии).
     loadVersions: (id) => listVersions(id).catch((err) => {
-      message.errorFrom(err, 'Failed to load Skill versions');
+      message.errorFrom(err, t('catalog.loadVersionsFailed'));
       return [];
     }),
     fetchVersion: (id, version) => fetchVersion(id, version),
     loadTags: () => listSkillTags(),
-    loadErrorMessage: 'Failed to load Skill',
-    versionErrorMessage: 'Failed to load selected version',
+    loadErrorMessage: t('catalog.loadSkillFailed'),
+    versionErrorMessage: t('catalog.loadVersionFailed'),
     // Порт SkillEditor.jsx:266-274: 'Skill not found:' → предзаполненная форма создания.
     notFoundMessageFragment: 'Skill not found:',
     onLoadNotFound: (id) => notFoundRef.current?.(id),
@@ -194,25 +196,25 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       // Порт SkillEditor.jsx saveSkill #1: defensive RBAC-гард (UI уже gated, но
       // проверка+сообщение из v1 сохранены дословно).
       if (!m.canManageCatalog) {
-        message.error('Only ADMIN and FLOW_CONFIGURATOR can edit skills');
+        message.error(t('catalog.cannotEditSkills'));
         return false;
       }
       const publication = (m.publicationStatus || '').toLowerCase();
       if (SKILL_LOCKED_STATUSES.has(publication)) {
         if (m.selectedResourceId) {
-          message.error('Editing is locked after publication request');
+          message.error(t('catalog.editingLocked'));
           return false;
         }
       }
-      if (!m.resourceId) { message.error('Skill ID is required'); return false; }
-      if (!m.name.trim()) { message.error('Name is required'); return false; }
-      if (!m.description.trim()) { message.error('Description is required'); return false; }
-      if (!m.codingAgent) { message.error('Coding agent is required'); return false; }
-      if (!m.teamCode.trim()) { message.error('Team code is required'); return false; }
-      if (!m.platformCode) { message.error('Platform is required'); return false; }
-      if (!m.skillKind) { message.error('Skill kind is required'); return false; }
+      if (!m.resourceId) { message.error(t('catalog.skillIdRequired')); return false; }
+      if (!m.name.trim()) { message.error(t('catalog.nameRequired')); return false; }
+      if (!m.description.trim()) { message.error(t('catalog.descriptionRequired')); return false; }
+      if (!m.codingAgent) { message.error(t('catalog.codingAgentRequired')); return false; }
+      if (!m.teamCode.trim()) { message.error(t('catalog.teamCodeRequired')); return false; }
+      if (!m.platformCode) { message.error(t('catalog.platformRequired')); return false; }
+      if (!m.skillKind) { message.error(t('catalog.skillKindRequired')); return false; }
       if (!tree.packageFiles.some((item) => item.path === 'SKILL.md')) {
-        message.error('SKILL.md is required'); return false;
+        message.error(t('catalog.skillMdRequired')); return false;
       }
       return true;
     },
@@ -253,9 +255,9 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
         response.skillMarkdown || tree.editorValue,
       );
     },
-    publishSuccessMessage: (scope) => (scope === 'team' ? 'Published' : 'Publication requested'),
-    saveSuccessMessage: 'Draft saved',
-    saveErrorRussianTitle: 'Failed to save Skill',
+    publishSuccessMessage: (scope) => (scope === 'team' ? t('catalog.publishedToast') : t('catalog.publicationRequestedToast')),
+    saveSuccessMessage: t('catalog.draftSaved'),
+    saveErrorRussianTitle: t('catalog.saveSkillFailed'),
     confirmOrganizationReplace: async (skillIdValue) => {
       try {
         const versions = await listVersions(skillIdValue);
@@ -265,9 +267,9 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       }
       return new Promise<boolean>((resolve) => {
         Modal.confirm({
-          title: 'Replace organization skill?',
-          content: `A published organization skill with ID "${skillIdValue}" already exists. Publishing the team skill with the same ID may replace it as the current catalog version. Continue?`,
-          okText: 'Replace', cancelText: 'Cancel',
+          title: t('catalog.replaceOrgSkillTitle'),
+          content: t('catalog.replaceOrgSkillContent', { id: skillIdValue }),
+          okText: t('catalog.replace'), cancelText: t('common.cancel'),
           onOk: () => resolve(true), onCancel: () => resolve(false),
         });
       });
@@ -321,9 +323,9 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       }
       core.applySnapshot(data);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load selected version');
+      message.errorFrom(err, t('catalog.loadVersionFailed'));
     }
-  }, [core, loadPackageFiles, loadTemplate]);
+  }, [core, loadPackageFiles, loadTemplate, t]);
 
   const setCodingAgentWithConfirm = useCallback(async (nextAgent: string): Promise<void> => {
     const hasContent = tree.editorValue.trim().length > 0;
@@ -335,15 +337,15 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     };
     if (hasContent && isChange) {
       Modal.confirm({
-        title: 'Change coding agent?',
-        content: 'Template and frontmatter requirements will change. Replace markdown with a new template?',
-        okText: 'Replace template', cancelText: 'Keep current',
+        title: t('catalog.changeCodingAgentTitle'),
+        content: t('catalog.changeCodingAgentContent'),
+        okText: t('catalog.replaceTemplate'), cancelText: t('catalog.keepCurrent'),
         onOk: () => applyChange(true), onCancel: () => applyChange(false),
       });
       return;
     }
     await applyChange(isNewSkillRef.current || !hasContent);
-  }, [core, loadTemplate, tree.editorValue]);
+  }, [core, loadTemplate, t, tree.editorValue]);
 
   // === deleteDraft (Modal-флоу) =============================================
   const reloadSkillData = useCallback(async (targetId: string): Promise<void> => {
@@ -360,13 +362,13 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     const version = core.versionNumber;
     if (!targetId || !version) return;
     Modal.confirm({
-      title: 'Delete draft skill?',
-      content: `Skill ${targetId}@${version} will be removed.`,
-      okText: 'Delete', okButtonProps: { danger: true }, cancelText: 'Cancel',
+      title: t('catalog.deleteDraftSkillTitle'),
+      content: t('catalog.deleteDraftSkillContent', { id: targetId, version }),
+      okText: t('common.delete'), okButtonProps: { danger: true }, cancelText: t('common.cancel'),
       onOk: async () => {
         try {
           await deleteSkillDraft(targetId, version);
-          message.success('Draft deleted');
+          message.success(t('catalog.draftDeleted'));
           try {
             await reloadSkillData(targetId);
           } catch {
@@ -374,15 +376,15 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
             core.setResourceId(targetId);
           }
         } catch (err) {
-          message.error(toRussianError((err as Error)?.message, 'Failed to delete Skill draft'));
+          message.error(toRussianError((err as Error)?.message, t('catalog.deleteSkillDraftFailed')));
         }
       },
     });
-  }, [core, reloadSkillData]);
+  }, [core, reloadSkillData, t]);
 
   // === Skill-specific derived ===============================================
-  const publishLabel = `Publish version -> ${core.publishVersion}`;
-  const releaseLabel = `Breaking update (major) -> ${core.releaseVersion}`;
+  const publishLabel = t('catalog.publishVersionLabel', { version: core.publishVersion });
+  const releaseLabel = t('catalog.breakingUpdateMajorLabel', { version: core.releaseVersion });
   const canDeleteDraft = core.canManageCatalog
     && !!core.selectedResourceId
     && !!core.versionNumber

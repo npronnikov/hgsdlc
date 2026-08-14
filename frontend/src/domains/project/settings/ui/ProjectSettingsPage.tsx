@@ -10,6 +10,7 @@ import { Button, Form, Input, Select, Space, Spin, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   configureMonacoThemes,
@@ -32,7 +33,7 @@ const BASE_EDITOR_OPTIONS = {
   scrollBeyondLastLine: false,
   automaticLayout: true,
   wordWrap: 'on' as const,
-  fontFamily: "'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace",
+  fontFamily: "'Monaco', 'Menaco', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace",
   fontSize: 13,
   lineHeight: 20,
 };
@@ -81,12 +82,13 @@ function RepositoryFormList({
   form: ReturnType<typeof Form.useForm>[0];
   scmProviders: ScmProviderConfig[];
 }): JSX.Element {
+  const { t } = useTranslation();
   const validateRepositoryUrlForProvider = (_: unknown, value: string): Promise<void> => {
     const provider = scmProviders.find((item) => item.id === form.getFieldValue('scm_provider_id'));
     const providerLike = provider
       ? { api_base_url: provider.api_base_url || undefined, name: provider.name }
       : null;
-    const validation = validateRepositoryMatchesProvider(value, providerLike);
+    const validation = validateRepositoryMatchesProvider(value, providerLike, t);
     return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
   };
 
@@ -110,22 +112,22 @@ function RepositoryFormList({
                 <Form.Item
                   {...fieldProps}
                   name={[field.name, 'alias']}
-                  rules={[{ required: true, message: 'Alias is required' }]}
+                  rules={[{ required: true, message: t('projectSettings.aliasRequired') }]}
                   style={{ marginBottom: 0 }}
                 >
-                  <Input placeholder="alias" />
+                  <Input placeholder={t('projectSettings.aliasPlaceholder')} />
                 </Form.Item>
                 <Form.Item
                   {...fieldProps}
                   name={[field.name, 'repo_url']}
                   rules={[
-                    { required: true, message: 'Enter repository URL' },
+                    { required: true, message: t('projectSettings.enterRepoUrl') },
                     { validator: validateRepositoryUrlForProvider },
                   ]}
                   style={{ marginBottom: 0 }}
                 >
                   <Input
-                    aria-label={index === 0 ? 'Repository URL' : `Repository URL ${index + 1}`}
+                    aria-label={index === 0 ? t('projectSettings.repoUrlAria') : t('projectSettings.repoUrlAriaN', { index: index + 1 })}
                     placeholder="git@example.com:org/repo.git"
                     onBlur={(event) => {
                       const currentAlias = form.getFieldValue([
@@ -148,7 +150,7 @@ function RepositoryFormList({
                   style={{ marginBottom: 0 }}
                 >
                   <Input
-                    aria-label={index === 0 ? 'Default branch' : `Default branch ${index + 1}`}
+                    aria-label={index === 0 ? t('projectSettings.defaultBranchAria') : t('projectSettings.defaultBranchAriaN', { index: index + 1 })}
                     placeholder="main"
                   />
                 </Form.Item>
@@ -156,7 +158,7 @@ function RepositoryFormList({
                   type="text"
                   icon={<MinusCircleOutlined />}
                   disabled={index === 0}
-                  aria-label={`Remove repository ${index + 1}`}
+                  aria-label={t('projectSettings.removeRepoAria', { index: index + 1 })}
                   onClick={() => remove(field.name)}
                 />
               </div>
@@ -167,7 +169,7 @@ function RepositoryFormList({
             icon={<PlusOutlined />}
             onClick={() => add({ alias: '', repo_url: '', default_branch: 'main' })}
           >
-            Repository
+            {t('projectSettings.repository')}
           </Button>
         </Space>
       )}
@@ -192,6 +194,7 @@ function TemplateEditor({
   height = 170,
   monacoTheme,
 }: TemplateEditorProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div
       style={{
@@ -215,10 +218,10 @@ function TemplateEditor({
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{hint}</div>
         </div>
         {isDefault ? (
-          <Tag style={{ margin: 0 }}>Default</Tag>
+          <Tag style={{ margin: 0 }}>{t('projectSettings.templateDefault')}</Tag>
         ) : (
           <Tag color="blue" style={{ margin: 0 }}>
-            Override
+            {t('projectSettings.templateOverride')}
           </Tag>
         )}
       </div>
@@ -229,7 +232,7 @@ function TemplateEditor({
           trigger="onChange"
           getValueFromEvent={(value: string) => value ?? ''}
           getValueProps={(value: string) => ({ value: value ?? '' })}
-          rules={[{ required: true, message: `${label} is required` }]}
+          rules={[{ required: true, message: t('projectSettings.templateRequired', { label }) }]}
         >
           <Editor
             height={`${height}px`}
@@ -246,6 +249,7 @@ function TemplateEditor({
 }
 
 export function ProjectSettingsPage(): JSX.Element {
+  const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -283,7 +287,7 @@ export function ProjectSettingsPage(): JSX.Element {
                 loading={saving}
                 disabled={isRepositoriesSection && hasRepositoryMismatch}
               >
-                Save
+                {t('common.save')}
               </Button>
             </Space>
           </div>
@@ -292,13 +296,13 @@ export function ProjectSettingsPage(): JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-subnav">
-          {PROJECT_SETTINGS_SECTIONS.map(({ key }) => (
+          {PROJECT_SETTINGS_SECTIONS.map((section) => (
             <div
-              key={key}
-              className={`settings-subnav-item${activeSection === key ? ' active' : ''}`}
-              onClick={() => setActiveSection(key)}
+              key={section.key}
+              className={`settings-subnav-item${activeSection === section.key ? ' active' : ''}`}
+              onClick={() => setActiveSection(section.key)}
             >
-              {key}
+              {t(section.titleKey)}
             </div>
           ))}
         </nav>
@@ -307,8 +311,8 @@ export function ProjectSettingsPage(): JSX.Element {
           className={`settings-content${activeSection === PROJECT_RULES_SECTION ? ' project-rules-settings-content' : ''}`}
         >
           <div className="settings-section-header">
-            <h1>{activeSection}</h1>
-            <p>{sectionMeta?.desc}</p>
+            <h1>{sectionMeta ? t(sectionMeta.titleKey) : activeSection}</h1>
+            <p>{sectionMeta ? t(sectionMeta.descKey) : ''}</p>
           </div>
 
           {isRepositoriesSection ? (
@@ -330,27 +334,27 @@ export function ProjectSettingsPage(): JSX.Element {
                 }}
               >
                 <SettingSection
-                  title="Runtime repositories"
-                  desc="Source repositories available to flows and runtime workspaces."
+                  title={t('projectSettings.runtimeRepositories')}
+                  desc={t('projectSettings.descRepositories')}
                   last
                 >
                   <Form.Item
-                    label="SCM provider"
+                    label={t('projectSettings.scmProvider')}
                     name="scm_provider_id"
-                    rules={[{ required: true, message: 'Select SCM provider' }]}
+                    rules={[{ required: true, message: t('projectSettings.selectScmProvider') }]}
                   >
                     <Select
                       options={scmProviders.map((provider) => ({
                         value: provider.id,
                         label: provider.name,
                       }))}
-                      placeholder="Select provider"
+                      placeholder={t('projectSettings.selectProvider')}
                     />
                   </Form.Item>
                   <Form.Item
-                    label="Repositories"
+                    label={t('projectSettings.repositories')}
                     required
-                    extra="The first row is used for legacy project defaults. Aliases are derived from URL when left blank."
+                    extra={t('projectSettings.repositoriesExtra')}
                   >
                     <RepositoryFormList form={repositoryForm} scmProviders={scmProviders} />
                   </Form.Item>
@@ -373,38 +377,38 @@ export function ProjectSettingsPage(): JSX.Element {
                 }}
               >
                 <SettingSection
-                  title="Runtime commits"
-                  desc="FreeMarker roots: run, env, step.<node_id>.<field>, gate, approver, comment."
+                  title={t('projectSettings.runtimeCommits')}
+                  desc={t('projectSettings.runtimeCommitsDesc')}
                   last
                 >
                   <TemplateEditor
                     name="publish_commit_message_template"
-                    label="Commit message template"
-                    hint="Used for the final publication commit."
+                    label={t('projectSettings.commitMessageTemplate')}
+                    hint={t('projectSettings.commitMessageTemplateHint')}
                     isDefault={defaultFlags.publish_commit_message_template}
                     height={190}
                     monacoTheme={monacoTheme}
                   />
                   <TemplateEditor
                     name="human_approval_commit_message_template"
-                    label="Human approval commit template"
-                    hint="Used for the intermediate commit created when a human approval gate is approved."
+                    label={t('projectSettings.humanApprovalCommitTemplate')}
+                    hint={t('projectSettings.humanApprovalCommitTemplateHint')}
                     isDefault={defaultFlags.human_approval_commit_message_template}
                     height={190}
                     monacoTheme={monacoTheme}
                   />
                   <TemplateEditor
                     name="publish_pr_title_template"
-                    label="PR title template"
-                    hint="Used when opening or finding a publication pull request."
+                    label={t('projectSettings.prTitleTemplate')}
+                    hint={t('projectSettings.prTitleTemplateHint')}
                     isDefault={defaultFlags.publish_pr_title_template}
                     height={90}
                     monacoTheme={monacoTheme}
                   />
                   <TemplateEditor
                     name="publish_pr_body_template"
-                    label="PR body template"
-                    hint="Markdown body for publication pull requests."
+                    label={t('projectSettings.prBodyTemplate')}
+                    hint={t('projectSettings.prBodyTemplateHint')}
                     isDefault={defaultFlags.publish_pr_body_template}
                     height={240}
                     monacoTheme={monacoTheme}

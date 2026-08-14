@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   useAuth,
   canEditCatalog,
@@ -56,6 +57,7 @@ export function useCatalogEditor<Snapshot>(
   options: UseCatalogEditorOptions<Snapshot>,
 ): CatalogEditorCoreApi<Snapshot> {
   const { strategy, resourceIdParam, isCreateRoute } = options;
+  const { t } = useTranslation();
   const { user } = useAuth();
   const canManageCatalog = canEditCatalog(user);
   const s = strategy;
@@ -247,11 +249,11 @@ export function useCatalogEditor<Snapshot>(
       } else if (s.saveErrorRussianTitle) {
         message.error(toRussianError((err as Error)?.message, s.saveErrorRussianTitle));
       } else {
-        message.error(publish ? 'Failed to publish' : 'Failed to save');
+        message.error(publish ? t('catalog.failedPublish') : t('catalog.failedSave'));
       }
       return false;
     }
-  }, [applySnapshot, latestPublishedVersion, loadVersions, s]);
+  }, [applySnapshot, latestPublishedVersion, loadVersions, s, t]);
 
   // === start new / draft ==============================================
   const startCreate = useCallback((): void => {
@@ -285,7 +287,7 @@ export function useCatalogEditor<Snapshot>(
   const startDraftFromPublished = useCallback((): void => {
     if (!canManageCatalog) return;
     if (!latestPublishedVersion) {
-      message.error(`A published ${s.kind} is required to create a new version`);
+      message.error(t('catalog.publishedRequired', { kind: s.kind }));
       return;
     }
     const sourceId = selectedResourceIdRef.current || resourceIdRef.current;
@@ -301,7 +303,7 @@ export function useCatalogEditor<Snapshot>(
     }
     setResourceVersion(0);
     setVersionNumber(nextDraftVersion);
-  }, [canManageCatalog, draftForMajor, latestPublishedVersion, nextDraftVersion, s]);
+  }, [canManageCatalog, draftForMajor, latestPublishedVersion, nextDraftVersion, s, t]);
 
   // === publish dialog ==================================================
   const openPublishDialog = useCallback((): void => {

@@ -7,6 +7,7 @@
  */
 
 import { Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 import type { NodeExecutionLike } from '../hooks/useRunPolling';
 
@@ -28,8 +29,9 @@ export function ExecutionTimeline({
   nodeExecutions,
   onSelectExec,
 }: ExecutionTimelineProps): JSX.Element {
+  const { t } = useTranslation();
   if (!nodeExecutions || nodeExecutions.length === 0) {
-    return <Text type="secondary" style={{ fontSize: 12 }}>No executions yet</Text>;
+    return <Text type="secondary" style={{ fontSize: 12 }}>{t('flowDebug.emptyNoExecutions')}</Text>;
   }
 
   return (

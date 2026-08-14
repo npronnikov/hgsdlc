@@ -9,6 +9,7 @@
  */
 
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
 
@@ -80,6 +81,7 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     nodes, flowMeta, flowVersion, graphDirection,
     isCreateMode, selectedNodeId, setFlowMeta, setNodes, setSelectedNodeId,
   } = deps;
+  const { t } = useTranslation();
 
   const [rawFlowYaml, setRawFlowYaml] = useState<string>('');
   const [showYaml, setShowYaml] = useState<boolean>(false);
@@ -330,20 +332,20 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     try {
       result = parseFlowYamlWithMeta(yamlString, graphDirection);
     } catch (err) {
-      return failImport(`YAML parse error: ${(err as Error).message}`);
+      return failImport(t('flowEditor.yamlParseError', { message: (err as Error).message }));
     }
     if (!result) {
-      return failImport('Invalid YAML: expected a mapping at the root');
+      return failImport(t('flowEditor.yamlInvalidMapping'));
     }
     const { meta: parsed, nodes: parsedNodes } = result;
     const parsedNodesArr = Array.isArray((parsed as { nodes?: unknown[] }).nodes)
       ? (parsed as { nodes: unknown[] }).nodes
       : [];
     if (parsedNodesArr.length === 0) {
-      return failImport('Invalid flow YAML: "nodes" array is missing or empty');
+      return failImport(t('flowEditor.yamlNodesMissing'));
     }
     if (parsedNodes.length === 0) {
-      return failImport('Failed to parse nodes from YAML');
+      return failImport(t('flowEditor.yamlFailedParseNodes'));
     }
 
     let importedNodes = parsedNodes;
@@ -396,7 +398,7 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     setRawFlowYaml(yamlString);
 
     if (!silent) {
-      message.success(`Imported ${importedNodes.length} nodes from YAML`);
+      message.success(t('flowEditor.importedNodes', { count: importedNodes.length }));
     }
     return true;
   };

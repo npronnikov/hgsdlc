@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { loadArtifacts, loadRun, loadRunNodes, type Artifact, type DeltaRun, type RunNode } from '../api';
 
@@ -18,6 +19,7 @@ export interface UseDeltaSummaryResult {
 }
 
 export function useDeltaSummary(runId: string | null): UseDeltaSummaryResult {
+  const { t } = useTranslation();
   const [run, setRun] = useState<DeltaRun | null>(null);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [nodes, setNodes] = useState<RunNode[]>([]);
@@ -39,13 +41,13 @@ export function useDeltaSummary(runId: string | null): UseDeltaSummaryResult {
         setArtifacts(artifactData || []);
         setNodes(nodeData || []);
       } catch (err) {
-        message.errorFrom(err, 'Failed to load delta summary');
+        message.errorFrom(err, t('inbox.loadDeltaSummaryFailed'));
       } finally {
         setLoading(false);
       }
     };
     void load();
-  }, [runId]);
+  }, [runId, t]);
 
   return { run, artifacts, nodes, loading };
 }

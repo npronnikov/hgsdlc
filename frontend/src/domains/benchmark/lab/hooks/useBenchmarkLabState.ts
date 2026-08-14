@@ -18,6 +18,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message, useThemeMode, getMonacoThemeName } from '@shared/index';
 import {
   type LabArtifactMeta,
@@ -64,6 +65,7 @@ function toBenchCase(c: BenchCase | undefined): LabBenchCase | null {
 type VersionSelections = Record<string, { a: string | null; b: string | null }>;
 
 export function useBenchmarkLabState(caseId: string | undefined) {
+  const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
 
@@ -177,11 +179,11 @@ export function useBenchmarkLabState(caseId: string | undefined) {
         setSelectedRunId(firstId);
       }
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load benchmark data');
+      message.errorFrom(err as Error, t('benchmark.toastDataLoadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [caseId, selectedRunId, loadVersions]);
+  }, [caseId, selectedRunId, loadVersions, t]);
 
   useEffect(() => {
     setSelectedRunId(null);
@@ -220,9 +222,9 @@ export function useBenchmarkLabState(caseId: string | undefined) {
       }
       setResultsSelectedFilePath(null);
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load run');
+      message.errorFrom(err as Error, t('benchmark.toastRunLoadFailed'));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (selectedRunId) void loadRun(selectedRunId);

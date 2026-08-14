@@ -17,6 +17,7 @@ import { Button, Card, Dropdown, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { MoreOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { formatStatusLabel } from '@shared/index';
 import { CATALOG_RESOURCE_CONFIGS } from '../model/config';
 import type { CatalogItem, CatalogResourceKind } from '../model/types';
@@ -24,10 +25,10 @@ import type { CatalogItem, CatalogResourceKind } from '../model/types';
 const { Text } = Typography;
 
 // Tooltip-текст командного scope для каждого kind (source: TEAM_SCOPE_TOOLTIP).
-const TEAM_SCOPE_TOOLTIP: Record<CatalogResourceKind, string> = {
-  flows: 'This flow has team scope.',
-  skills: 'This skill has team scope.',
-  subagents: 'This subagent has team scope.',
+const TEAM_SCOPE_TOOLTIP_KEY: Record<CatalogResourceKind, string> = {
+  flows: 'catalog.teamScopeFlows',
+  skills: 'catalog.teamScopeSkills',
+  subagents: 'catalog.teamScopeSubagents',
 };
 
 // Ограничение длины имени (flows = 26, skills/subagents = 25). Порт truncateCardName.
@@ -78,6 +79,7 @@ export interface CatalogCardProps {
 
 export function CatalogCard(props: CatalogCardProps): JSX.Element {
   const { kind, item, context } = props;
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const config = CATALOG_RESOURCE_CONFIGS[kind];
   const cardOuter = KIND_CARD_OUTER[kind];
@@ -88,11 +90,12 @@ export function CatalogCard(props: CatalogCardProps): JSX.Element {
   const metaSpans: JSX.Element[] = config.metaColumns.map((col) => {
     let text: string;
     if (col.literal) {
-      text = col.literal;
+      text = t(col.literal);
     } else {
+      const title = t(col.title);
       const value = (item as unknown as Record<string, unknown>)[col.key];
       const str = value == null ? '' : String(value);
-      text = col.prefixed ? `${col.title}: ${str || '—'}` : (str || `${col.title}: —`);
+      text = col.prefixed ? `${title}: ${str || '—'}` : (str || `${title}: —`);
     }
     return <span key={col.key}>{text}</span>;
   });
@@ -108,10 +111,10 @@ export function CatalogCard(props: CatalogCardProps): JSX.Element {
   const canRemoveDraft = context.canManageCatalog && item?.status === 'draft';
   const menuItems: NonNullable<MenuProps['items']> = [];
   if (canDeprecate) {
-    menuItems.push({ key: 'deprecate', label: 'Deprecate' });
+    menuItems.push({ key: 'deprecate', label: t('catalog.deprecate') });
   }
   if (canRemoveDraft) {
-    menuItems.push({ key: 'remove', label: 'Remove', danger: true });
+    menuItems.push({ key: 'remove', label: t('common.remove'), danger: true });
   }
 
   const cardClassName = `resource-card ${cardOuter} status-${(item.status || 'unknown').toLowerCase()}${isTeam ? ' team-scope-corner' : ''}`;
@@ -174,14 +177,14 @@ export function CatalogCard(props: CatalogCardProps): JSX.Element {
         </div>
       )}
       <div className={`resource-card-footer ${cardInner}-footer`}>
-        <span className={`resource-chip ${cardInner}-chip`}>{item.codingAgent || 'no agent'}</span>
-        <span className={`${cardInner}-footer-item`}>TEAM: {item.teamCode || 'no team'}</span>
+        <span className={`resource-chip ${cardInner}-chip`}>{item.codingAgent || t('catalog.noAgent')}</span>
+        <span className={`${cardInner}-footer-item`}>{t('catalog.teamLabel')}: {item.teamCode || t('catalog.noTeam')}</span>
       </div>
     </Card>
   );
 
   return isTeam ? (
-    <Tooltip key={key} title={TEAM_SCOPE_TOOLTIP[kind]}>
+    <Tooltip key={key} title={t(TEAM_SCOPE_TOOLTIP_KEY[kind])}>
       {card}
     </Tooltip>
   ) : (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { fetchProjects, fetchRuns } from '../api';
 
@@ -16,6 +17,7 @@ export interface UseRunListResult {
 }
 
 export function useRunList(): UseRunListResult {
+  const { t } = useTranslation();
   const [runs, setRuns] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -30,11 +32,11 @@ export function useRunList(): UseRunListResult {
       setRuns((runsData as any[]) || []);
       setProjects((projectsData as any[]) || []);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load latest runs');
+      message.errorFrom(err, t('runConsole.loadRunsFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void reload();

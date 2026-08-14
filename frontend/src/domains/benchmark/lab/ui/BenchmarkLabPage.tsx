@@ -19,10 +19,11 @@
  * DOM/className/data-testid 1:1 с v1 (R9).
  */
 
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Button, Dropdown, Empty, Space, Spin, Tag } from 'antd';
 import type { MenuProps } from 'antd';
 import { DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
 import { useBenchmarkLab } from '../hooks';
 import type { LabPanelKey } from '../model';
@@ -40,7 +41,19 @@ import { BenchmarkRunConfigDialog } from './BenchmarkRunConfigDialog';
 
 export function BenchmarkLabPage(): JSX.Element {
   const vm = useBenchmarkLab();
+  const { t } = useTranslation();
   const { visiblePanels, hidePanel, showPanel } = vm;
+
+  const panelLabel = useCallback((key: string): string => {
+    switch (key) {
+      case 'versions': return t('benchmark.panelVersions');
+      case 'runs': return t('benchmark.panelRuns');
+      case 'workbench': return t('benchmark.panelWorkbench');
+      case 'info': return t('benchmark.panelRunInfo');
+      case 'verdict': return t('benchmark.panelReviewVerdict');
+      default: return key;
+    }
+  }, [t]);
 
   const viewsMenu = useMemo<MenuProps>(
     () => ({
@@ -49,7 +62,7 @@ export function BenchmarkLabPage(): JSX.Element {
         {
           key: 'show',
           type: 'group',
-          label: 'Show',
+          label: t('benchmark.viewsShowGroup'),
           children: BENCHMARK_LAB_PANELS.map((panel) => {
             const visible = visiblePanels.includes(panel.key as LabPanelKey);
             return {
@@ -61,7 +74,7 @@ export function BenchmarkLabPage(): JSX.Element {
               ),
               label: (
                 <span className={`flow-debugger-view-menu-label ${visible ? 'is-visible' : 'is-hidden'}`}>
-                  {panel.label}
+                  {panelLabel(panel.key)}
                 </span>
               ),
             };
@@ -76,7 +89,7 @@ export function BenchmarkLabPage(): JSX.Element {
         }
       },
     }),
-    [visiblePanels, hidePanel, showPanel],
+    [visiblePanels, hidePanel, showPanel, t, panelLabel],
   );
 
   // derived markers (вычисляются один раз здесь, чтобы прокинуть в state-less таби).
@@ -114,7 +127,7 @@ export function BenchmarkLabPage(): JSX.Element {
   if (!vm.benchCase && !vm.loading) {
     return (
       <div style={{ padding: 24 }}>
-        <Empty description={`Benchmark case not found: ${vm.caseId}`} />
+        <Empty description={t('benchmark.caseNotFound', { caseId: vm.caseId })} />
       </div>
     );
   }
@@ -136,11 +149,11 @@ export function BenchmarkLabPage(): JSX.Element {
               icon={<PlayCircleOutlined />}
               onClick={() => vm.setConfigDialogOpen(true)}
             >
-              Run Benchmark
+              {t('benchmark.runBenchmark')}
             </Button>
             <Dropdown trigger={['click']} menu={viewsMenu}>
               <Button>
-                Views <DownOutlined />
+                {t('benchmark.viewsButton')} <DownOutlined />
               </Button>
             </Dropdown>
           </Space>
@@ -282,7 +295,7 @@ export function BenchmarkLabPage(): JSX.Element {
         {!hasAnyPanelVisible && (
           <div className="bench-lab-empty-panels">
             <Empty
-              description="All panels are hidden. Use Views to show panels."
+              description={t('benchmark.allPanelsHidden')}
               image={Empty.PRESENTED_IMAGE_SIMPLE}
             />
           </div>

@@ -16,10 +16,11 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import type { NavigateFunction } from 'react-router-dom';
+import type { TFunction } from 'i18next';
 import type { ScheduleRecord } from '../model';
 import {
-  GATE_MODE_LABELS,
-  OVERLAP_LABELS,
+  gateModeLabels,
+  overlapLabels,
   statusColor,
   type UseScheduleResult,
 } from '../hooks';
@@ -30,16 +31,20 @@ interface BuildColumnsArgs {
   projectById: Map<string, { name?: string }>;
   navigate: NavigateFunction;
   runAction: (action: string, row: ScheduleRecord) => void;
+  t: TFunction;
 }
 
 export function ScheduleColumns({
   projectById,
   navigate,
   runAction,
+  t,
 }: BuildColumnsArgs): ColumnsType<ScheduleRecord> {
+  const overlapLabelMap = overlapLabels(t);
+  const gateModeLabelMap = gateModeLabels(t);
   return [
     {
-      title: 'Project',
+      title: t('schedule.colProject'),
       dataIndex: 'project_id',
       render: (value: string, row: ScheduleRecord) => {
         const repositoryAliases = Array.isArray(row.repository_aliases)
@@ -62,12 +67,12 @@ export function ScheduleColumns({
       },
     },
     {
-      title: 'Flow',
+      title: t('schedule.colFlow'),
       dataIndex: 'flow_canonical_name',
       ellipsis: true,
     },
     {
-      title: 'Cron',
+      title: t('schedule.colCron'),
       dataIndex: 'cron_expr',
       render: (value: string, row: ScheduleRecord) => (
         <Space direction="vertical" size={0}>
@@ -77,22 +82,24 @@ export function ScheduleColumns({
       ),
     },
     {
-      title: 'Overlap',
+      title: t('schedule.colOverlap'),
       dataIndex: 'overlap_strategy',
-      render: (value: string) => OVERLAP_LABELS[value] || value || '—',
+      render: (value: string) => overlapLabelMap[value] || value || '—',
     },
     {
-      title: 'Gate mode',
+      title: t('runLaunch.fieldGateMode'),
       dataIndex: 'gate_mode',
-      render: (value: string) => GATE_MODE_LABELS[value] || value || '—',
+      render: (value: string) => gateModeLabelMap[value] || value || '—',
     },
     {
-      title: 'Status',
+      title: t('schedule.colStatus'),
       dataIndex: 'status',
-      render: (value: string) => <Tag color={statusColor(value)}>{value || 'unknown'}</Tag>,
+      render: (value: string) => (
+        <Tag color={statusColor(value)}>{value || t('common.unknown')}</Tag>
+      ),
     },
     {
-      title: 'Last run',
+      title: t('schedule.colLastRun'),
       key: 'last_run',
       render: (_: unknown, row: ScheduleRecord) => {
         if (!row.last_run_id) return '—';
@@ -102,13 +109,13 @@ export function ScheduleColumns({
             size="small"
             onClick={() => navigate(`/run-console?runId=${row.last_run_id}`)}
           >
-            {row.last_run_status || 'unknown'}
+            {row.last_run_status || t('common.unknown')}
           </Button>
         );
       },
     },
     {
-      title: 'Next fire',
+      title: t('schedule.colNextFire'),
       dataIndex: 'next_fire_at',
       render: (value: string) => (value ? new Date(value).toLocaleString() : '—'),
     },
@@ -122,15 +129,15 @@ export function ScheduleColumns({
           menu={{
             onClick: ({ key }) => runAction(key, row),
             items: [
-              { key: 'edit', icon: <EditOutlined />, label: 'Edit' },
-              { key: 'trigger', icon: <PlayCircleOutlined />, label: 'Trigger now' },
-              { key: 'pause', icon: <PauseCircleOutlined />, label: 'Cancel (pause)' },
-              { key: 'resume', icon: <ReloadOutlined />, label: 'Resume' },
+              { key: 'edit', icon: <EditOutlined />, label: t('common.edit') },
+              { key: 'trigger', icon: <PlayCircleOutlined />, label: t('schedule.actionTrigger') },
+              { key: 'pause', icon: <PauseCircleOutlined />, label: t('schedule.actionPause') },
+              { key: 'resume', icon: <ReloadOutlined />, label: t('schedule.actionResume') },
               { type: 'divider' },
               {
                 key: 'delete',
                 icon: <DeleteOutlined />,
-                label: 'Delete permanently',
+                label: t('schedule.actionDeletePermanently'),
                 danger: true,
               },
             ],

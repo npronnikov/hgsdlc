@@ -3,33 +3,36 @@
  * Pure functions без React/сети — тестируются node --test.
  */
 
+import type { TFunction } from 'i18next';
 import type { CodeChange, CodeTreeNode } from '../model/types';
 
 export interface ChangeStatusMeta {
   label: string;
+  labelKey: string;
   color: string;
   short: string;
 }
 
 const STATUS_META: Record<string, ChangeStatusMeta> = {
-  added: { label: 'Added', color: '#389e0d', short: 'A' },
-  modified: { label: 'Modified', color: '#d48806', short: 'M' },
-  deleted: { label: 'Deleted', color: '#cf1322', short: 'D' },
-  renamed: { label: 'Renamed', color: '#1677ff', short: 'R' },
-  untracked: { label: 'Untracked', color: '#08979c', short: 'U' },
+  added: { label: 'Added', labelKey: 'code.statusAdded', color: '#389e0d', short: 'A' },
+  modified: { label: 'Modified', labelKey: 'code.statusModified', color: '#d48806', short: 'M' },
+  deleted: { label: 'Deleted', labelKey: 'code.statusDeleted', color: '#cf1322', short: 'D' },
+  renamed: { label: 'Renamed', labelKey: 'code.statusRenamed', color: '#1677ff', short: 'R' },
+  untracked: { label: 'Untracked', labelKey: 'code.statusUntracked', color: '#08979c', short: 'U' },
 };
 
-const DEFAULT_META: ChangeStatusMeta = { label: 'Changed', color: '#8c8c8c', short: '•' };
+const DEFAULT_META: ChangeStatusMeta = { label: 'Changed', labelKey: 'code.statusChanged', color: '#8c8c8c', short: '•' };
 
-export function changeStatusMeta(status?: string | null): ChangeStatusMeta | null {
+export function changeStatusMeta(status?: string | null, t?: TFunction): ChangeStatusMeta | null {
   if (!status) return null;
-  return STATUS_META[status] || DEFAULT_META;
+  const meta = STATUS_META[status] || DEFAULT_META;
+  return t ? { ...meta, label: t(meta.labelKey) } : meta;
 }
 
 /** "+5 −2" style badge text; returns '' for binary or zero-delta entries. */
-export function formatChangeStat(change?: CodeChange | null): string {
+export function formatChangeStat(change?: CodeChange | null, t?: TFunction): string {
   if (!change) return '';
-  if (change.is_binary) return 'binary';
+  if (change.is_binary) return t ? t('code.binaryFileShort') : 'binary';
   const added = Number(change.added) || 0;
   const removed = Number(change.removed) || 0;
   if (added === 0 && removed === 0) return '';
@@ -40,9 +43,9 @@ export function formatChangeStat(change?: CodeChange | null): string {
 }
 
 /** Diff base label shown to the user. */
-export function diffBaseLabel(diffBase?: string | null): string {
-  if (diffBase === 'run_base') return 'Since run start';
-  if (diffBase === 'head') return 'Since last commit';
+export function diffBaseLabel(diffBase?: string | null, t?: TFunction): string {
+  if (diffBase === 'run_base') return t ? t('code.sinceRunStart') : 'Since run start';
+  if (diffBase === 'head') return t ? t('code.sinceLastCommit') : 'Since last commit';
   return '';
 }
 

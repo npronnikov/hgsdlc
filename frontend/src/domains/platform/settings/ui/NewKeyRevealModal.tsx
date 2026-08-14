@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { Button, Modal, Space } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 interface NewKeyRevealModalProps {
   open: boolean;
@@ -13,6 +14,7 @@ interface NewKeyRevealModalProps {
 }
 
 export function NewKeyRevealModal({ open, plaintext, onClose }: NewKeyRevealModalProps): JSX.Element {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = (): void => {
@@ -24,12 +26,12 @@ export function NewKeyRevealModal({ open, plaintext, onClose }: NewKeyRevealModa
 
   return (
     <Modal
-      title="API Key Generated"
+      title={t('settingsPage.apiKeyGenerated')}
       open={open}
       onCancel={onClose}
       footer={[
         <Button key="close" type="primary" onClick={onClose}>
-          I&apos;ve copied it
+          {t('settingsPage.iHaveCopied')}
         </Button>,
       ]}
       closable={false}
@@ -47,7 +49,7 @@ export function NewKeyRevealModal({ open, plaintext, onClose }: NewKeyRevealModa
             lineHeight: 1.5,
           }}
         >
-          This is the only time this key will be shown. Copy it now — it cannot be retrieved later.
+          {t('settingsPage.apiKeyRevealWarning')}
         </div>
         <div
           style={{
@@ -63,7 +65,7 @@ export function NewKeyRevealModal({ open, plaintext, onClose }: NewKeyRevealModa
           {plaintext}
         </div>
         <Button onClick={handleCopy} style={{ width: '100%' }}>
-          {copied ? 'Copied!' : 'Copy to clipboard'}
+          {copied ? t('common.copied') : t('settingsPage.copyToClipboard')}
         </Button>
       </Space>
     </Modal>

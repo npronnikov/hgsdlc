@@ -7,6 +7,7 @@
 
 import { Button, Card, Typography } from 'antd';
 import { EyeInvisibleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import type { NodeExecutionLike } from '../hooks/useRunPolling';
 import { ExecutionTimeline } from './ExecutionTimeline';
@@ -24,6 +25,7 @@ export function TimelineSidePanel({
   onSelectExec,
   onHide,
 }: TimelineSidePanelProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <div className="flow-debugger-right-column">
       <Card
@@ -31,15 +33,15 @@ export function TimelineSidePanel({
         size="small"
         title={(
           <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-            <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
+            <Text strong style={{ fontSize: 12 }}>{t('flowDebug.panelTimeline')}</Text>
             <Button
               className="flow-debugger-hide-btn"
               type="text"
               size="small"
               icon={<EyeInvisibleOutlined />}
               onClick={onHide}
-              title="Hide"
-              aria-label="Hide timeline panel"
+              title={t('flowDebug.hide')}
+              aria-label={t('flowDebug.ariaHideTimelinePanel')}
             />
           </div>
         )}

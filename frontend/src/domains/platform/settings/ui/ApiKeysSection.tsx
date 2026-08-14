@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Button, Modal, Space, Switch, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { useTranslation } from 'react-i18next';
 import { useApiKeys } from '../hooks';
 import type { ApiKey } from '../model';
 import { GenerateKeyModal } from './GenerateKeyModal';
@@ -22,6 +23,7 @@ export function ApiKeysSection({
   onCloseCreate,
   readOnly,
 }: ApiKeysSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const { keys, keysLoading, projectsById, revoking, load, revoke } = useApiKeys();
   const [revealOpen, setRevealOpen] = useState(false);
   const [newPlaintext, setNewPlaintext] = useState('');
@@ -42,7 +44,7 @@ export function ApiKeysSection({
 
   const columns: ColumnsType<ApiKey> = [
     {
-      title: 'Name',
+      title: t('settingsPage.name'),
       dataIndex: 'name',
       key: 'name',
       width: 120,
@@ -56,7 +58,7 @@ export function ApiKeysSection({
       ),
     },
     {
-      title: 'Allowed projects',
+      title: t('settingsPage.allowedProjects'),
       dataIndex: 'allowed_project_ids',
       key: 'allowed_project_ids',
       width: 320,
@@ -86,18 +88,18 @@ export function ApiKeysSection({
       ),
     },
     {
-      title: 'Expires',
+      title: t('settingsPage.expires'),
       dataIndex: 'expires_at',
       key: 'expires_at',
       width: 160,
       render: (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : '—'),
     },
     {
-      title: 'Last used',
+      title: t('settingsPage.lastUsed'),
       dataIndex: 'last_used_at',
       key: 'last_used_at',
       width: 160,
-      render: (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : 'Never'),
+      render: (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : t('settingsPage.neverUsed')),
     },
     {
       title: '',
@@ -105,7 +107,7 @@ export function ApiKeysSection({
       width: 90,
       render: (_value: unknown, record: ApiKey) =>
         record.revoked_at ? null : (
-          <Tooltip title="Revoke key">
+          <Tooltip title={t('settingsPage.revokeKey')}>
             <Button
               size="small"
               danger
@@ -113,29 +115,29 @@ export function ApiKeysSection({
               loading={revoking === record.id}
               onClick={() => {
                 Modal.confirm({
-                  title: 'Revoke API key?',
-                  content: `Key "${record.name}" will be permanently deactivated.`,
-                  okText: 'Revoke',
+                  title: t('settingsPage.revokeApiKeyTitle'),
+                  content: t('settingsPage.revokeApiKeyContent', { name: record.name }),
+                  okText: t('settingsPage.revoke'),
                   okButtonProps: { danger: true },
                   onOk: () => handleRevoke(record.id),
                 });
               }}
             >
-              Revoke
+              {t('settingsPage.revoke')}
             </Button>
           </Tooltip>
         ),
     },
     {
-      title: 'Status',
+      title: t('settingsPage.status'),
       key: 'status',
       width: 100,
       render: (_value: unknown, record: ApiKey) => {
-        if (record.revoked_at) return <Tag color="red">Revoked</Tag>;
+        if (record.revoked_at) return <Tag color="red">{t('settingsPage.revoked')}</Tag>;
         if (record.expires_at && new Date(record.expires_at) < new Date()) {
-          return <Tag color="orange">Expired</Tag>;
+          return <Tag color="orange">{t('settingsPage.expired')}</Tag>;
         }
-        return <Tag color="green">Active</Tag>;
+        return <Tag color="green">{t('settingsPage.active')}</Tag>;
       },
     },
   ];
@@ -152,7 +154,7 @@ export function ApiKeysSection({
           disabled={readOnly}
         />
         <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-          Show revoked{revokedCount > 0 ? ` (${revokedCount})` : ''}
+          {t('settingsPage.showRevoked')}{revokedCount > 0 ? ` (${revokedCount})` : ''}
         </span>
       </div>
       <Table<ApiKey>
@@ -162,7 +164,7 @@ export function ApiKeysSection({
         loading={keysLoading}
         pagination={false}
         size="small"
-        locale={{ emptyText: 'No API keys yet' }}
+        locale={{ emptyText: t('settingsPage.noApiKeys') }}
       />
       <GenerateKeyModal
         open={createOpen}

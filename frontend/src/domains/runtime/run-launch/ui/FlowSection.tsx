@@ -11,6 +11,7 @@
  */
 
 import { Form, Select } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { UseRunLaunchResult } from '../hooks';
 
 interface FlowSectionProps {
@@ -18,6 +19,7 @@ interface FlowSectionProps {
 }
 
 export function FlowSection({ vm }: FlowSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     form,
     flowOptions,
@@ -30,15 +32,15 @@ export function FlowSection({ vm }: FlowSectionProps): JSX.Element {
   return (
     <div className="run-launch-flow-select-row">
       <Form.Item
-        label="Flow"
+        label={t('runLaunch.fieldFlow')}
         name="flow_id"
         className="run-launch-control-item run-launch-flow-item"
-        rules={[{ required: true, message: 'Select flow' }]}
+        rules={[{ required: true, message: t('runLaunch.validationSelectFlow') }]}
       >
         <Select
           options={flowOptions}
           value={selectedFlowId || undefined}
-          placeholder="Select a Flow to launch"
+          placeholder={t('runLaunch.placeholderSelectFlow')}
           showSearch
           optionFilterProp="label"
           filterOption={(input, option) => {
@@ -50,14 +52,14 @@ export function FlowSection({ vm }: FlowSectionProps): JSX.Element {
       </Form.Item>
       {showProjectArtifactsRepositorySelect && (
         <Form.Item
-          label="Repository to store project scoped artifacts"
+          label={t('runLaunch.artifactsRepositoryLabel')}
           name="flow_repository_alias"
           className="run-launch-control-item run-launch-flow-artifacts-item"
-          rules={[{ required: true, message: 'Select repository for project artifacts' }]}
+          rules={[{ required: true, message: t('runLaunch.validationSelectArtifactsRepo') }]}
         >
           <Select
             options={selectedProjectAliasOptionsForArtifacts}
-            placeholder="Select repository alias"
+            placeholder={t('runLaunch.placeholderSelectRepositoryAlias')}
           />
         </Form.Item>
       )}

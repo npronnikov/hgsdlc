@@ -8,6 +8,7 @@
 
 import { Button, Card, List, Space, Spin, Tag, Typography } from 'antd';
 import { EyeInvisibleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 import { isDraftVersion, timeAgo } from '../lib/flowDebuggerFormat';
 
@@ -35,25 +36,26 @@ export function VersionsSidePanel({
   onVersionClick,
   onHide,
 }: VersionsSidePanelProps): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Card className="flow-debugger-side-card flow-debugger-side-card--versions">
       <div className="flow-debugger-panel-head">
-        <Text strong style={{ fontSize: 12 }}>Versions</Text>
+        <Text strong style={{ fontSize: 12 }}>{t('flowDebug.panelVersions')}</Text>
         <Button
           className="flow-debugger-hide-btn"
           type="text"
           size="small"
           icon={<EyeInvisibleOutlined />}
           onClick={onHide}
-          title="Hide"
-          aria-label="Hide versions panel"
+          title={t('flowDebug.hide')}
+          aria-label={t('flowDebug.ariaHideVersionsPanel')}
         />
       </div>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <List
           size="small"
           dataSource={versions}
-          locale={{ emptyText: 'No versions' }}
+          locale={{ emptyText: t('flowDebug.emptyNoVersions') }}
           renderItem={(v) => {
             const isDrft = isDraftVersion(v);
             const isApplying = applyingVersion === v.version;
@@ -75,7 +77,7 @@ export function VersionsSidePanel({
                     {isApplying && <Spin size="small" />}
                   </Space>
                   <Text type="secondary" style={{ fontSize: 11 }}>
-                    {isDrft ? 'Current draft' : 'Click to apply to draft'} · {timeAgo(v.saved_at || v.created_at)}
+                    {isDrft ? t('flowDebug.labelCurrentDraft') : t('flowDebug.labelClickToApply')} · {timeAgo(v.saved_at || v.created_at, t)}
                   </Text>
                 </Space>
               </List.Item>

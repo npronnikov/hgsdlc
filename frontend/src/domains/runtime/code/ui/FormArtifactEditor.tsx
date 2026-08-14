@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Segmented, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import {
   configureMonacoThemes,
   getMonacoThemeName,
@@ -27,6 +28,7 @@ export default function FormArtifactEditor({
   onChange,
   readOnly = false,
 }: FormArtifactEditorProps): JSX.Element {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<'form' | 'json'>('form');
   const [jsonError, setJsonError] = useState('');
   const { isDark } = useThemeMode();
@@ -54,12 +56,12 @@ export default function FormArtifactEditor({
     try {
       const parsed = JSON.parse(jsonBufferRef.current) as { kind?: string };
       if (!parsed || parsed.kind !== 'human-form') {
-        setJsonError('JSON must have "kind": "human-form"');
+        setJsonError(t('code.jsonKindRequired'));
         return;
       }
       setJsonError('');
     } catch (err) {
-      setJsonError(`Invalid JSON: ${(err as Error).message}`);
+      setJsonError(t('code.invalidJson', { message: (err as Error).message }));
     }
   };
 
@@ -90,7 +92,7 @@ export default function FormArtifactEditor({
           value={tab}
           onChange={handleTabChange}
           options={[
-            { label: 'Форма', value: 'form' },
+            { label: t('code.formTab'), value: 'form' },
             { label: 'JSON', value: 'json' },
           ]}
         />
@@ -104,7 +106,7 @@ export default function FormArtifactEditor({
             </div>
           ) : (
             <div style={{ padding: 16 }}>
-              <Text type="warning">Content is not a valid human-form JSON.</Text>
+              <Text type="warning">{t('code.notHumanForm')}</Text>
             </div>
           )
         ) : (

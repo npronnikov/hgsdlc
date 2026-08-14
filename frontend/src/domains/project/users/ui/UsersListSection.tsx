@@ -8,6 +8,8 @@
 import { Button, Dropdown, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, EditOutlined, KeyOutlined, MoreOutlined } from '@ant-design/icons';
+import type { TFunction } from 'i18next';
+import { i18n } from '@shared/i18n';
 import { ROLE_COLORS } from '../hooks/useUsersPage';
 import type { AdminUser } from '../hooks';
 
@@ -18,21 +20,22 @@ export type UserAction = 'edit' | 'password' | 'delete';
 export function buildUserColumns(
   onAction: (record: AdminUser, action: UserAction) => void,
   isSelf: (record: AdminUser) => boolean,
+  t: TFunction = i18n.t,
 ): ColumnsType<AdminUser> {
   return [
     {
-      title: 'Username',
+      title: t('users.colUsername'),
       dataIndex: 'username',
       key: 'username',
       render: (val: string) => <span className="mono">{val}</span>,
     },
     {
-      title: 'Display name',
+      title: t('users.colDisplayName'),
       dataIndex: 'display_name',
       key: 'display_name',
     },
     {
-      title: 'Role',
+      title: t('users.colRole'),
       key: 'role',
       render: (_: unknown, record: AdminUser) => {
         const role = record.global_role || record.team_role;
@@ -44,18 +47,18 @@ export function buildUserColumns(
       },
     },
     {
-      title: 'Status',
+      title: t('users.colStatus'),
       dataIndex: 'enabled',
       key: 'enabled',
       render: (enabled: boolean) =>
         enabled ? (
-          <Tag color="success">Active</Tag>
+          <Tag color="success">{t('users.statusActive')}</Tag>
         ) : (
-          <Tag color="default">Disabled</Tag>
+          <Tag color="default">{t('users.statusDisabled')}</Tag>
         ),
     },
     {
-      title: 'Created',
+      title: t('users.colCreated'),
       dataIndex: 'created_at',
       key: 'created_at',
       render: (val: string) => (val ? new Date(val).toLocaleDateString() : '—'),
@@ -69,13 +72,13 @@ export function buildUserColumns(
           trigger={['click']}
           menu={{
             items: [
-              { key: 'edit', label: 'Edit', icon: <EditOutlined /> },
-              { key: 'password', label: 'Change password', icon: <KeyOutlined /> },
+              { key: 'edit', label: t('common.edit'), icon: <EditOutlined /> },
+              { key: 'password', label: t('users.changePassword'), icon: <KeyOutlined /> },
               {
                 key: 'delete',
                 label: (
-                  <Tooltip title={isSelf(record) ? 'Cannot delete your own account' : ''}>
-                    Delete
+                  <Tooltip title={isSelf(record) ? t('users.cannotDeleteSelf') : ''}>
+                    {t('common.delete')}
                   </Tooltip>
                 ),
                 icon: <DeleteOutlined />,

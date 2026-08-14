@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import type { SkillFile } from '../model/types';
 import {
@@ -56,6 +57,7 @@ export interface SkillFileTreeApi {
 export const DEFAULT_SKILL_FILE: SkillFile = { path: 'SKILL.md', textContent: '', isExecutable: false };
 
 export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi {
+  const { t } = useTranslation();
   const [editorValue, setEditorValueState] = useState<string>('');
   const [packageFiles, setPackageFiles] = useState<SkillFile[]>([DEFAULT_SKILL_FILE]);
   const [folderPaths, setFolderPaths] = useState<string[]>([]);
@@ -132,11 +134,11 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
   const confirmCreateFolder = useCallback((path: string): void => {
     const folderPath = normalizePath(path);
     if (!isValidPath(folderPath) || folderPath === 'SKILL.md') {
-      message.error('Invalid folder path');
+      message.error(t('catalog.invalidFolderPath'));
       return;
     }
     if (packageFilesRef.current.some((item) => item.path === folderPath)) {
-      message.error('Folder conflicts with an existing file');
+      message.error(t('catalog.folderConflict'));
       return;
     }
     setFolderPaths((prev) => {
@@ -151,7 +153,7 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
     setSelectedTreeKey(`folder:${folderPath}`);
     setCreateFolderModalOpen(false);
     setNewFolderPath('');
-  }, []);
+  }, [t]);
 
   const openCreateFileDialog = useCallback((): { open: boolean; initialPath: string } => {
     if (!isEditingRef()) return { open: false, initialPath: '' };
@@ -170,19 +172,19 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
   const confirmCreateFile = useCallback((path: string): void => {
     const normalized = normalizePath(path);
     if (!isValidPath(normalized) || !isAllowedFile(normalized)) {
-      message.error('Invalid file path');
+      message.error(t('catalog.invalidFilePath'));
       return;
     }
     if (normalized === 'SKILL.md') {
-      message.error('SKILL.md already exists at the root');
+      message.error(t('catalog.skillMdExists'));
       return;
     }
     if (packageFilesRef.current.some((item) => item.path === normalized)) {
-      message.error('File already exists');
+      message.error(t('catalog.fileExists'));
       return;
     }
     if (folderPathsRef.current.includes(normalized)) {
-      message.error('File conflicts with an existing folder');
+      message.error(t('catalog.fileFolderConflict'));
       return;
     }
     const parent = getParentPath(normalized);
@@ -201,7 +203,7 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
     syncEditorWithSelectedFile([...packageFilesRef.current, nextFile], normalized);
     setCreateFileModalOpen(false);
     setNewFilePath('');
-  }, [syncEditorWithSelectedFile]);
+  }, [syncEditorWithSelectedFile, t]);
 
   const removeSelectedNode = useCallback((): void => {
     if (!isEditingRef() || !selectedTreeKeyRef.current) return;
@@ -209,7 +211,7 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
     if (treeKey.startsWith('file:')) {
       const filePath = treeKey.slice('file:'.length);
       if (filePath === 'SKILL.md') {
-        message.error('SKILL.md cannot be deleted');
+        message.error(t('catalog.skillMdCannotDelete'));
         return;
       }
       const nextFiles = packageFilesRef.current.filter((item) => item.path !== filePath);
@@ -228,7 +230,7 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
       setFolderPaths(nextFolders);
       syncEditorWithSelectedFile(nextFiles, 'SKILL.md');
     }
-  }, [isEditingRef, syncEditorWithSelectedFile]);
+  }, [isEditingRef, syncEditorWithSelectedFile, t]);
 
   return {
     editorValue,

@@ -17,9 +17,9 @@ import type { CatalogResourceKind } from './types';
 export interface CatalogMetaColumn {
   /** Поле CatalogItem (или токен вида 'kind'). */
   key: string;
-  /** Метка: используется в фолбэке `{title}: —` и в префиксе (`{title}: {value}`). */
+  /** i18n-ключ метки: используется в фолбэке `{title}: —` и в префиксе (`{title}: {value}`). */
   title: string;
-  /** Фиксированный текст вместо item[key] (subagents: literal 'subagent'). */
+  /** i18n-ключ фиксированного текста вместо item[key] (subagents: literal 'subagent'). */
   literal?: string;
   /** Всегда `{title}: {value}` (flows: nodes). */
   prefixed?: boolean;
@@ -53,11 +53,11 @@ export const flowsConfig: CatalogResourceConfig = {
   idField: 'flow_id',
   titleField: 'title',
   metaColumns: [
-    { key: 'flowKind', title: 'type' },
-    { key: 'riskLevel', title: 'risk' },
-    { key: 'scope', title: 'scope' },
-    { key: 'platformCode', title: 'platform' },
-    { key: 'nodeCount', title: 'nodes', prefixed: true },
+    { key: 'flowKind', title: 'catalog.metaType' },
+    { key: 'riskLevel', title: 'catalog.metaRisk' },
+    { key: 'scope', title: 'catalog.metaScope' },
+    { key: 'platformCode', title: 'catalog.metaPlatform' },
+    { key: 'nodeCount', title: 'catalog.metaNodes', prefixed: true },
   ],
   testidPrefix: '',
 };
@@ -69,9 +69,9 @@ export const skillsConfig: CatalogResourceConfig = {
   idField: 'skill_id',
   titleField: 'name',
   metaColumns: [
-    { key: 'skillKind', title: 'type' },
-    { key: 'scope', title: 'scope' },
-    { key: 'platformCode', title: 'platform' },
+    { key: 'skillKind', title: 'catalog.metaType' },
+    { key: 'scope', title: 'catalog.metaScope' },
+    { key: 'platformCode', title: 'catalog.metaPlatform' },
   ],
   testidPrefix: '',
 };
@@ -83,9 +83,9 @@ export const subagentsConfig: CatalogResourceConfig = {
   idField: 'subagent_id',
   titleField: 'name',
   metaColumns: [
-    { key: 'kind', title: 'type', literal: 'subagent' },
-    { key: 'scope', title: 'scope' },
-    { key: 'platformCode', title: 'platform' },
+    { key: 'kind', title: 'catalog.metaType', literal: 'catalog.metaSubagent' },
+    { key: 'scope', title: 'catalog.metaScope' },
+    { key: 'platformCode', title: 'catalog.metaPlatform' },
   ],
   testidPrefix: 'catalog-rule',
 };

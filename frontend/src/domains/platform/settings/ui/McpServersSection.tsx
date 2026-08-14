@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { isFormValidationError } from '@shared/index';
 import { useMcpServers } from '../hooks';
@@ -24,20 +25,21 @@ const MCP_CONNECTION_TYPE_OPTIONS = [
   { value: 'LOCAL_COMMAND', label: 'STDIO' },
   { value: 'REMOTE_ENDPOINT', label: 'HTTP' },
 ];
-const MCP_PREVIEW_MODE_OPTIONS: { value: McpServerPreviewMode; label: string }[] = [
-  { value: 'DEFAULT', label: 'Default config' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'qwen', label: 'Qwen' },
-  { value: 'gigacode', label: 'Gigacode' },
-  { value: 'claude', label: 'Claude' },
-];
 
 interface McpServersSectionProps {
   readOnly: boolean;
 }
 
 export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
+  const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
+    { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
+    { value: 'codex', label: 'Codex' },
+    { value: 'qwen', label: 'Qwen' },
+    { value: 'gigacode', label: 'Gigacode' },
+    { value: 'claude', label: 'Claude' },
+  ];
   const [form] = Form.useForm<McpServerFormValues>();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<McpServer | null>(null);
@@ -105,7 +107,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       setJsonPreviewError(null);
     } catch {
       applyingJsonPreviewRef.current = false;
-      setJsonPreviewError('Preview must be valid JSON to update the form.');
+      setJsonPreviewError(t('settingsPage.previewMustBeValidJson'));
     }
   };
 
@@ -118,7 +120,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     const canonicalName = serverName.trim();
     if (!canonicalName) {
       setAgentPreview({ path: '', content: '', format: '' });
-      setAgentPreviewError('Enter server name to render agent preview.');
+      setAgentPreviewError(t('settingsPage.enterServerNameForPreview'));
       setAgentPreviewLoading(false);
       return;
     }
@@ -127,7 +129,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       parsedConfig = JSON.parse(jsonPreview);
     } catch {
       setAgentPreview({ path: '', content: '', format: '' });
-      setAgentPreviewError('Default config must be valid JSON to render agent preview.');
+      setAgentPreviewError(t('settingsPage.defaultConfigMustBeValidJson'));
       setAgentPreviewLoading(false);
       return;
     }
@@ -148,7 +150,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     }).catch((err) => {
       if (cancelled) return;
       setAgentPreview({ path: '', content: '', format: '' });
-      setAgentPreviewError(err instanceof Error ? err.message : 'Failed to render MCP preview');
+      setAgentPreviewError(err instanceof Error ? err.message : t('settingsPage.failedToRenderMcpPreview'));
     }).finally(() => {
       if (!cancelled) {
         setAgentPreviewLoading(false);
@@ -157,13 +159,13 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     return () => {
       cancelled = true;
     };
-  }, [jsonPreview, modalOpen, previewMode, renderPreview, serverName]);
+  }, [jsonPreview, modalOpen, previewMode, renderPreview, serverName, t]);
 
   const confirmDelete = (server: McpServer): void => {
     Modal.confirm({
-      title: 'Delete MCP server?',
+      title: t('settingsPage.deleteMcpServerTitle'),
       content: server.canonical_name,
-      okText: 'Delete',
+      okText: t('common.delete'),
       okButtonProps: { danger: true },
       onOk: () => remove(server),
     });
@@ -171,34 +173,34 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
 
   const columns: ColumnsType<McpServer> = [
     {
-      title: 'Server name',
+      title: t('settingsPage.serverName'),
       dataIndex: 'canonical_name',
       align: 'center',
       render: (value: string) => <Text strong>{value}</Text>,
     },
     {
-      title: 'Connection type',
+      title: t('settingsPage.connectionType'),
       dataIndex: 'transport',
       width: 150,
       align: 'center',
       render: (value: string) => <Tag>{value}</Tag>,
     },
     {
-      title: 'Command / endpoint',
+      title: t('settingsPage.commandOrEndpoint'),
       align: 'center',
       render: (_value: unknown, row: McpServer) => {
         const value = formatCommandOrEndpoint(row);
-        return value ? <Text code>{value}</Text> : <Text type="secondary">None</Text>;
+        return value ? <Text code>{value}</Text> : <Text type="secondary">{t('settingsPage.none')}</Text>;
       },
     },
     {
-      title: 'Description',
+      title: t('settingsPage.description'),
       dataIndex: 'description',
       align: 'center',
-      render: (value?: string) => value ? <Text>{value}</Text> : <Text type="secondary">None</Text>,
+      render: (value?: string) => value ? <Text>{value}</Text> : <Text type="secondary">{t('settingsPage.none')}</Text>,
     },
     {
-      title: 'Enabled',
+      title: t('settingsPage.enabled'),
       dataIndex: 'enabled',
       width: 100,
       align: 'center',
@@ -217,10 +219,10 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       render: (_value: unknown, row: McpServer) => (
         <Space size={6}>
           <Button size="small" onClick={() => openModal(row)} disabled={readOnly}>
-            Edit
+            {t('common.edit')}
           </Button>
           <Button size="small" danger onClick={() => confirmDelete(row)} disabled={readOnly}>
-            Delete
+            {t('common.delete')}
           </Button>
         </Space>
       ),
@@ -232,14 +234,14 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Button onClick={() => openModal()} disabled={readOnly}>
-            Add MCP server
+            {t('settingsPage.addMcpServer')}
           </Button>
         </div>
       </HeaderActionsPortal>
 
       <SettingSection
-        title="Server Definitions"
-        desc="Each AI node may reference these by canonical name through mcp_refs."
+        title={t('settingsPage.serverDefinitions')}
+        desc={t('settingsPage.serverDefinitionsDesc')}
         last
       >
         <Table<McpServer>
@@ -253,11 +255,11 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       </SettingSection>
 
       <Modal
-        title={editing ? 'Edit MCP server' : 'Add MCP server'}
+        title={editing ? t('settingsPage.editMcpServer') : t('settingsPage.addMcpServer')}
         open={modalOpen}
         onCancel={closeModal}
         onOk={() => void handleOk()}
-        okText={editing ? 'Save' : 'Add'}
+        okText={editing ? t('common.save') : t('settingsPage.add')}
         confirmLoading={saving}
         okButtonProps={{ disabled: readOnly || Boolean(jsonPreviewError) }}
         width={1160}
@@ -280,65 +282,65 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
               <Row gutter={16}>
                 <Col xs={24} md={12}>
                   <Form.Item
-                    label="Server name"
+                    label={t('settingsPage.serverName')}
                     name="canonical_name"
                     rules={[
-                      { required: true, message: 'Enter server name' },
-                      { pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/, message: 'Use lowercase letters, digits, "-" or "_"' },
+                      { required: true, message: t('settingsPage.enterServerName') },
+                      { pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/, message: t('settingsPage.lowercasePattern') },
                     ]}
                   >
                     <Input placeholder="github" />
                   </Form.Item>
                 </Col>
                 <Col xs={24} md={12}>
-                  <Form.Item label="Connection type" name="connection_type" rules={[{ required: true }]}>
+                  <Form.Item label={t('settingsPage.connectionType')} name="connection_type" rules={[{ required: true }]}>
                     <Select options={MCP_CONNECTION_TYPE_OPTIONS} />
                   </Form.Item>
                 </Col>
               </Row>
-              <Form.Item label="Description" name="description">
-                <Input placeholder="Repository and issue context" />
+              <Form.Item label={t('settingsPage.description')} name="description">
+                <Input placeholder={t('settingsPage.repositoryIssueContextPlaceholder')} />
               </Form.Item>
               {connectionType === 'LOCAL_COMMAND' && (
                 <>
-                  <Form.Item label="Command" name="command" rules={[{ required: true, message: 'Enter command' }]}>
+                  <Form.Item label={t('settingsPage.command')} name="command" rules={[{ required: true, message: t('settingsPage.enterCommand') }]}>
                     <Input placeholder="npx" />
                   </Form.Item>
                   <McpArgumentsEditor />
-                  <McpNamedValuesEditor title="Environment" name="environment" addLabel="Add env" testId="mcp-environment-section" />
+                  <McpNamedValuesEditor title={t('settingsPage.environment')} name="environment" addLabel={t('settingsPage.addEnv')} testId="mcp-environment-section" />
                   <McpCustomFieldsEditor />
                 </>
               )}
               {connectionType === 'REMOTE_ENDPOINT' && (
                 <>
-                  <Form.Item label="Endpoint URL" name="url" rules={[{ required: true, message: 'Enter endpoint URL' }]}>
+                  <Form.Item label={t('settingsPage.endpointUrl')} name="url" rules={[{ required: true, message: t('settingsPage.enterEndpointUrl') }]}>
                     <Input placeholder="https://mcp.example.com/mcp" />
                   </Form.Item>
-                  <Form.Item label="Authentication" name="auth_type">
+                  <Form.Item label={t('settingsPage.authentication')} name="auth_type">
                     <Select
                       options={[
-                        { value: 'NONE', label: 'No auth' },
-                        { value: 'BEARER', label: 'Bearer token' },
+                        { value: 'NONE', label: t('settingsPage.noAuth') },
+                        { value: 'BEARER', label: t('settingsPage.bearerToken') },
                       ]}
                     />
                   </Form.Item>
                   {authType === 'BEARER' && (
-                    <Form.Item label="Bearer token" name="auth_token">
-                      <Input.Password placeholder={form.getFieldValue('auth_secret_id') ? 'Configured' : 'Token value'} visibilityToggle={false} />
+                    <Form.Item label={t('settingsPage.bearerToken')} name="auth_token">
+                      <Input.Password placeholder={form.getFieldValue('auth_secret_id') ? t('settingsPage.configured') : t('settingsPage.tokenValue')} visibilityToggle={false} />
                     </Form.Item>
                   )}
-                  <McpNamedValuesEditor title="Headers" name="headers" addLabel="Add header" testId="mcp-headers-section" />
+                  <McpNamedValuesEditor title={t('settingsPage.headers')} name="headers" addLabel={t('settingsPage.addHeader')} testId="mcp-headers-section" />
                   <McpCustomFieldsEditor />
                 </>
               )}
             </div>
             <div className="mcp-builder-preview" data-testid="mcp-modal-preview">
-              <div className="mcp-builder-preview-title">Generated config preview</div>
-              <Form.Item label="Preview mode" className="mcp-builder-preview-mode">
+              <div className="mcp-builder-preview-title">{t('settingsPage.generatedConfigPreview')}</div>
+              <Form.Item label={t('settingsPage.previewMode')} className="mcp-builder-preview-mode">
                 <Select
-                  aria-label="Preview mode"
+                  aria-label={t('settingsPage.previewMode')}
                   value={previewMode}
-                  options={MCP_PREVIEW_MODE_OPTIONS}
+                  options={mcpPreviewModeOptions}
                   onChange={(value) => setPreviewMode(value)}
                 />
               </Form.Item>
@@ -351,9 +353,9 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
                 <>
                   {agentPreview.path ? <Text code>{agentPreview.path}</Text> : null}
                   <McpJsonPreviewEditor
-                    value={agentPreviewLoading ? 'Rendering preview...' : agentPreview.content}
+                    value={agentPreviewLoading ? t('settingsPage.renderingPreview') : agentPreview.content}
                     onChange={() => undefined}
-                    ariaLabel="Generated config preview"
+                    ariaLabel={t('settingsPage.generatedConfigPreview')}
                     readOnly
                   />
                   {agentPreviewError ? <Text type="danger">{agentPreviewError}</Text> : null}
@@ -402,15 +404,16 @@ function textValue(value: unknown): string {
 }
 
 function McpArgumentsEditor(): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Form.List name="arguments">
       {(fields, { add, remove }) => (
         <McpInlineSection
-          title="Arguments"
-          addLabel="Add argument"
+          title={t('settingsPage.arguments')}
+          addLabel={t('settingsPage.addArgument')}
           onAdd={() => add({ value: '' })}
           testId="mcp-arguments-section"
-          emptyText="No arguments"
+          emptyText={t('settingsPage.noArguments')}
         >
           {fields.map(({ key, name: fieldName, ...restField }) => (
             <div key={key} className="mcp-inline-row mcp-inline-row--single">
@@ -419,7 +422,7 @@ function McpArgumentsEditor(): JSX.Element {
                   <Input />
                 </Form.Item>
               </div>
-              <Button className="mcp-inline-row-remove" aria-label="Remove argument" icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
+              <Button className="mcp-inline-row-remove" aria-label={t('settingsPage.removeArgument')} icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
             </div>
           ))}
         </McpInlineSection>
@@ -431,7 +434,7 @@ function McpArgumentsEditor(): JSX.Element {
 function McpJsonPreviewEditor({
   value,
   onChange,
-  ariaLabel = 'Generated JSON preview',
+  ariaLabel,
   readOnly = false,
 }: {
   value: string;
@@ -439,6 +442,7 @@ function McpJsonPreviewEditor({
   ariaLabel?: string;
   readOnly?: boolean;
 }): JSX.Element {
+  const { t } = useTranslation();
   const lineCount = Math.max(1, String(value || '').split('\n').length);
   const lineNumbersRef = useRef<HTMLDivElement | null>(null);
   const lineNumbers = Array.from({ length: lineCount }, (_, index) => index + 1);
@@ -449,7 +453,7 @@ function McpJsonPreviewEditor({
         {lineNumbers.map((line) => <div key={line}>{line}</div>)}
       </div>
       <Input.TextArea
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? t('settingsPage.generatedJsonPreview')}
         readOnly={readOnly}
         value={value}
         autoSize={{ minRows: 22 }}
@@ -470,11 +474,12 @@ function McpJsonPreviewEditor({
 }
 
 function McpCustomFieldsEditor(): JSX.Element {
+  const { t } = useTranslation();
   return (
     <McpNamedValuesEditor
-      title="Custom fields"
+      title={t('settingsPage.customFields')}
       name="custom_fields"
-      addLabel="Add field"
+      addLabel={t('settingsPage.addField')}
       testId="mcp-custom-fields-section"
       plainOnly
     />
@@ -494,6 +499,7 @@ function McpNamedValuesEditor({
   testId: string;
   plainOnly?: boolean;
 }): JSX.Element {
+  const { t } = useTranslation();
   return (
     <Form.List name={name}>
       {(fields, { add, remove }) => (
@@ -502,12 +508,12 @@ function McpNamedValuesEditor({
           addLabel={addLabel}
           onAdd={() => add({ kind: 'PLAIN' } satisfies Partial<McpNamedValueFormEntry>)}
           testId={testId}
-          emptyText="No entries"
+          emptyText={t('settingsPage.noEntries')}
         >
           {fields.map(({ key, name: fieldName, ...restField }) => (
             <div key={key} className={`mcp-inline-row ${plainOnly ? 'mcp-inline-row--custom' : 'mcp-inline-row--named'}`}>
               <div className="mcp-inline-cell mcp-inline-cell-name">
-                <Form.Item {...restField} name={[fieldName, 'name']} rules={[{ required: true, message: 'Name required' }]} noStyle>
+                <Form.Item {...restField} name={[fieldName, 'name']} rules={[{ required: true, message: t('settingsPage.nameRequired') }]} noStyle>
                   <Input />
                 </Form.Item>
               </div>
@@ -516,8 +522,8 @@ function McpNamedValuesEditor({
                   <Form.Item {...restField} name={[fieldName, 'kind']} noStyle>
                     <Select
                       options={[
-                        { value: 'PLAIN', label: 'Plain' },
-                        { value: 'SECRET', label: 'Secret' },
+                        { value: 'PLAIN', label: t('settingsPage.plain') },
+                        { value: 'SECRET', label: t('settingsPage.secret') },
                       ]}
                     />
                   </Form.Item>
@@ -537,7 +543,7 @@ function McpNamedValuesEditor({
                   }}
                 </Form.Item>
               </div>
-              <Button className="mcp-inline-row-remove" aria-label={`Remove ${title}`} icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
+              <Button className="mcp-inline-row-remove" aria-label={`${t('common.remove')} ${title}`} icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
             </div>
           ))}
         </McpInlineSection>

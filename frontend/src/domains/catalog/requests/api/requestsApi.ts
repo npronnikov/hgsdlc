@@ -5,7 +5,9 @@
  * Граница api: snake_case ответа → camelCase модели (PublicationRequest / PublicationJob).
  */
 
+import type { TFunction } from 'i18next';
 import { apiRequest } from '@shared/index';
+import { i18n } from '@shared/i18n';
 
 /** Статусы publications. */
 export type PublicationStatus =
@@ -153,11 +155,11 @@ export interface RejectParams extends ApproveRejectParams {
 }
 
 /** POST /publications/<type>s/<id>/versions/<v>/reject с телом { reason }. */
-export async function rejectRequest(params: RejectParams): Promise<void> {
+export async function rejectRequest(params: RejectParams, t: TFunction = i18n.t): Promise<void> {
   const { entityType, entityId, version, reason } = params;
   await apiRequest(`/publications/${entityType}s/${entityId}/versions/${version}/reject`, {
     method: 'POST',
-    body: { reason: reason || 'Rejected by approver' },
+    body: { reason: reason || t('catalog.rejectDefaultReason') },
   });
 }
 
@@ -167,12 +169,12 @@ export async function retryRequest(params: ApproveRejectParams): Promise<void> {
   await apiRequest(`/publications/${entityType}s/${entityId}/versions/${version}/retry`, { method: 'POST' });
 }
 
-/** Опции для фильтра статуса (порт statusOptions из Requests.jsx). */
+/** Опции для фильтра статуса (порт statusOptions из Requests.jsx); label — i18n-ключ. */
 export const STATUS_OPTIONS = [
-  { value: 'pending_approval', label: 'Pending approval' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'publishing', label: 'Publishing' },
-  { value: 'published', label: 'Published' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'rejected', label: 'Rejected' },
+  { value: 'pending_approval', labelKey: 'catalog.statusPendingApproval' },
+  { value: 'approved', labelKey: 'catalog.statusApproved' },
+  { value: 'publishing', labelKey: 'catalog.statusPublishing' },
+  { value: 'published', labelKey: 'catalog.statusPublished' },
+  { value: 'failed', labelKey: 'catalog.statusFailed' },
+  { value: 'rejected', labelKey: 'catalog.statusRejected' },
 ] as const;

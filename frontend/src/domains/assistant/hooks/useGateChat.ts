@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useTranslation } from 'react-i18next';
 import { v4 as uuidv4 } from 'uuid';
 import { askGate, fetchGateChat, fetchGateChatModels } from '../api';
 import type { ChatMessage } from '../model';
@@ -48,6 +49,7 @@ export function useGateChat({
   setIsTyping,
   setError,
 }: UseGateChatArgs): UseGateChat {
+  const { t } = useTranslation();
   const [model, setModel] = useState('');
   const [session, setSession] = useState('');
   const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
@@ -78,7 +80,7 @@ export function useGateChat({
           setMessages(history);
         })
         .catch((e) => {
-          if (active && !isAbort(e)) setError('Failed to load chat history');
+          if (active && !isAbort(e)) setError(t('assistant.failedToLoadChatHistory'));
         })
         .finally(() => {
           if (active) setIsTyping(false);
@@ -90,7 +92,7 @@ export function useGateChat({
     }
     threadsRef.current.set(k, []);
     setMessages([]);
-  }, [mode, gateId, abortRef, threadsRef, setMessages, setIsTyping, setError]);
+  }, [mode, gateId, abortRef, threadsRef, setMessages, setIsTyping, setError, t]);
 
   // Load selectors when entering gate mode.
   useEffect(() => {
@@ -116,7 +118,7 @@ export function useGateChat({
       })
       .catch((e) => {
         if (active && !isAbort(e)) {
-          setError('Failed to load models/sessions');
+          setError(t('assistant.failedToLoadModelsSessions'));
           setSelectorsReady(true);
         }
       });
@@ -124,7 +126,7 @@ export function useGateChat({
       active = false;
       controller.abort();
     };
-  }, [mode, gateId, setError]);
+  }, [mode, gateId, setError, t]);
 
   const send = useCallback(
     async (text: string) => {
@@ -162,14 +164,14 @@ export function useGateChat({
           threadsRef.current.set(k, [...cached, replyMsg]);
         }
       } catch (e) {
-        if (!isAbort(e)) setError((e as Error)?.message ?? 'request failed');
+        if (!isAbort(e)) setError((e as Error)?.message ?? t('assistant.requestFailed'));
       } finally {
         // Only the still-active thread owns the shared typing flag (#19).
         if (activeThreadKeyRef.current === k) setIsTyping(false);
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, gateId, model, session, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError],
+    [isTyping, resolving, mode, gateId, model, session, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, t],
   );
 
   const clear = useCallback(() => {
@@ -185,14 +187,14 @@ export function useGateChat({
 
   const contextHint = (() => {
     if (mode !== 'gate') return '';
-    const runPart = runId ? `Run ${runId} · ` : '';
-    if (!session) return `${runPart}no session`;
+    const runPart = runId ? t('assistant.gateContextRunPrefix', { runId }) : '';
+    if (!session) return `${runPart}${t('assistant.gateContextNoSession')}`;
     const so = sessionOptions.find(
       (o) => (o.session_id || o.sessionId || o.value) === session,
     );
     const node = so?.node_id || so?.nodeId || 'ai';
     const attempt = so?.attempt_no || so?.attemptNo || 1;
-    return `${runPart}${node} · attempt ${attempt}`;
+    return `${runPart}${t('assistant.gateContextNodeAttempt', { node, attempt })}`;
   })();
 
   const ready = !resolving;

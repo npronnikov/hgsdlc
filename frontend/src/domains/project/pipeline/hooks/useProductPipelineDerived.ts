@@ -6,6 +6,7 @@
  * Чистые мемо от входных данных — без эффектов и таймеров; поведение 1:1 с исходником.
  */
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isPlatformOperator } from '@shared/index';
 import type { RoleHaver } from '@shared/rbac/roleModel';
 import type { PipelineProject, RunNode, RunRecord } from '../api';
@@ -13,9 +14,7 @@ import {
   HUMAN_GATE_KINDS,
   buildFlowNodeMetaFromNodes,
   formatElapsedDuration,
-  formatGateAssigneeRoleCopy,
   formatRunStatusLabel,
-  resolveGateActionLabel,
 } from './productPipelineHelpers';
 
 export interface ProductPipelineDerivedInput {
@@ -46,6 +45,7 @@ export interface ProductPipelineDerivedResult {
 export function useProductPipelineDerived(
   input: ProductPipelineDerivedInput,
 ): ProductPipelineDerivedResult {
+  const { t } = useTranslation();
   const { activeRun, runNodes, flowNodeTitlesById, flowNodeOrder, projects, elapsedNowMs, user } =
     input;
 
@@ -142,7 +142,6 @@ export function useProductPipelineDerived(
 
   const hasHumanInputGate = hasHumanGate && currentGate?.gate_kind === 'human_input';
   const currentGateAssigneeRole = String(currentGate?.assignee_role || 'TEAM_MEMBER');
-  const currentGateAssigneeRoleCopy = formatGateAssigneeRoleCopy(currentGateAssigneeRole);
   const userRoles = Array.isArray(user?.roles) ? (user?.roles as string[]) : [];
   const gateAssigneeRoleRaw = String(currentGate?.assignee_role || '').trim();
   const canActOnCurrentGate =
@@ -152,24 +151,33 @@ export function useProductPipelineDerived(
   const showsInlineGatePanel = hasHumanGate && canActOnCurrentGate;
   const nonProductOwnerGateStatusText =
     hasHumanGate && !canActOnCurrentGate
-      ? `Waiting for ${currentGateAssigneeRoleCopy} ${resolveGateActionLabel(currentGate?.gate_kind || '')} to continue`
+      ? t('pipeline.waitingForGate', {
+          role:
+            currentGateAssigneeRole === 'TEAM_MEMBER'
+              ? t('pipeline.roleTeamMember')
+              : currentGateAssigneeRole,
+          action:
+            currentGate?.gate_kind === 'human_input'
+              ? t('pipeline.gateActionInput')
+              : t('pipeline.gateActionApproval'),
+        })
       : null;
 
   const statusText = useMemo(() => {
     if (!activeRun) {
-      return 'Waiting for run status…';
+      return t('pipeline.waitingRunStatus');
     }
     if (activeRun.status === 'running') {
-      return `Running step ${runningStepInfo.step} of ${runningStepInfo.total}`;
+      return t('pipeline.runningStep', { step: runningStepInfo.step, total: runningStepInfo.total });
     }
     if (nonProductOwnerGateStatusText) {
       return nonProductOwnerGateStatusText;
     }
     const publishSuffix = activeRun?.publish_status
-      ? ` · publish ${formatRunStatusLabel(activeRun.publish_status)}`
+      ? t('pipeline.publishStatusSuffix', { status: formatRunStatusLabel(activeRun.publish_status) })
       : '';
     return `${formatRunStatusLabel(activeRun.status)}${publishSuffix}`;
-  }, [activeRun, nonProductOwnerGateStatusText, runningStepInfo.step, runningStepInfo.total]);
+  }, [activeRun, nonProductOwnerGateStatusText, runningStepInfo.step, runningStepInfo.total, t]);
 
   return {
     isFlowFinished,

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Перенос frontend/src/components/code/MermaidBlock.jsx. Рендер одной mermaid-диаграммы
@@ -15,10 +16,10 @@ type MermaidModule = {
 let mermaidModulePromise: Promise<MermaidModule> | null = null;
 let mermaidConfigured = false;
 
-function formatMermaidError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error ?? 'Unknown Mermaid error');
+function formatMermaidError(error: unknown, t: (key: string) => string): string {
+  const raw = error instanceof Error ? error.message : String(error ?? t('mermaid.unknownError'));
   if (/syntax error in text/i.test(raw)) {
-    return 'Mermaid syntax error. Check diagram definition.';
+    return t('mermaid.syntaxError');
   }
   return raw;
 }
@@ -61,6 +62,7 @@ export interface MermaidBlockProps {
 
 export function MermaidBlock({ chart }: MermaidBlockProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const { t } = useTranslation();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -87,7 +89,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps): JSX.Element {
         if (cancelled) {
           return;
         }
-        setError(formatMermaidError(err));
+        setError(formatMermaidError(err, t));
       }
     };
 
@@ -95,7 +97,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [chart]);
+  }, [chart, t]);
 
   if (error) {
     return (

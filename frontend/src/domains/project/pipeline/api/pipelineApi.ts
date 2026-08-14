@@ -9,6 +9,7 @@
  */
 
 import { apiRequest, withIdempotencyKey, fetchProjectsLookup, fetchFlowDetailsLookup } from '@shared/index';
+import { i18n } from '@shared/i18n';
 import { buildRepositoryLaunchPayload } from './repositoryLaunch';
 
 export interface PipelineProject {
@@ -122,7 +123,7 @@ export async function startRun(args: StartRunPayloadArgs): Promise<{
 }> {
   const { projectId, flow, project, task, repositoryAliases } = args;
   if (!flow.canonical_name) {
-    throw new Error('Flow canonical name is missing');
+    throw new Error(i18n.t('pipeline.flowCanonicalNameMissing'));
   }
   const flowDetails = await fetchFlowDetailsLookup<PipelineFlow>(flow.flow_id);
   const runResponse = await apiRequest<StartRunResponse>(`/projects/${projectId}/runs`, {
@@ -142,7 +143,7 @@ export async function startRun(args: StartRunPayloadArgs): Promise<{
     }),
   });
   if (!runResponse?.run_id) {
-    throw new Error('Run id is missing in launch response');
+    throw new Error(i18n.t('pipeline.runIdMissing'));
   }
   return { runResponse, flowDetails };
 }

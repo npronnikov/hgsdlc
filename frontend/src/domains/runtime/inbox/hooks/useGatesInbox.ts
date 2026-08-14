@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { fetchGatesInbox, fetchGatesInboxProjects, fetchGatesInboxRuns } from '../api';
 
@@ -29,6 +30,7 @@ export interface UseGatesInboxResult {
 }
 
 export function useGatesInbox(): UseGatesInboxResult {
+  const { t } = useTranslation();
   const [gates, setGates] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -67,11 +69,11 @@ export function useGatesInbox(): UseGatesInboxResult {
 
       setGates(enriched);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load inbox');
+      message.errorFrom(err, t('inbox.loadInboxFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void reload();

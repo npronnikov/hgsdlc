@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Spin } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { MarkdownPreview, MermaidBlock } from '@shared/index';
 import { dbmlToMermaid } from '../model/dbmlToMermaid';
 import type { DataSourceAdapter } from '../model/types';
@@ -35,6 +36,7 @@ interface ImagePreviewProps {
 }
 
 function ImagePreview({ path, dataSource }: ImagePreviewProps): JSX.Element {
+  const { t } = useTranslation();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -44,7 +46,7 @@ function ImagePreview({ path, dataSource }: ImagePreviewProps): JSX.Element {
     setError('');
     setBlobUrl(null);
     if (typeof dataSource?.loadRaw !== 'function') {
-      setError('Preview is not available for this data source (loadRaw is missing)');
+      setError(t('code.previewNoLoadRaw'));
       return undefined;
     }
     const loadRaw = dataSource.loadRaw;
@@ -60,16 +62,16 @@ function ImagePreview({ path, dataSource }: ImagePreviewProps): JSX.Element {
         setBlobUrl(currentUrl);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError((err as Error)?.message || 'Failed to load image');
+        if (!cancelled) setError((err as Error)?.message || t('code.failedToLoadImage'));
       });
     return () => {
       cancelled = true;
       if (currentUrl) URL.revokeObjectURL(currentUrl);
     };
-  }, [path, dataSource]);
+  }, [path, dataSource, t]);
 
   if (error) {
-    return <Alert type="error" showIcon message="Preview error" description={error} />;
+    return <Alert type="error" showIcon message={t('code.previewError')} description={error} />;
   }
   if (!blobUrl) {
     return <Spin />;
@@ -84,6 +86,7 @@ interface TextBasedPreviewProps {
 }
 
 function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JSX.Element | null {
+  const { t } = useTranslation();
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -97,15 +100,15 @@ function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JS
         if (!cancelled) setContent(data?.content ?? '');
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError((err as Error)?.message || 'Failed to load file');
+        if (!cancelled) setError((err as Error)?.message || t('code.failedToLoadFile'));
       });
     return () => {
       cancelled = true;
     };
-  }, [path, dataSource]);
+  }, [path, dataSource, t]);
 
   if (error) {
-    return <Alert type="error" showIcon message="Preview error" description={error} />;
+    return <Alert type="error" showIcon message={t('code.previewError')} description={error} />;
   }
   if (content == null) {
     return <Spin />;
@@ -126,7 +129,7 @@ function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JS
               type="warning"
               showIcon
               style={{ marginBottom: 8 }}
-              message="Some DBML constructs were skipped"
+              message={t('code.dbmlSkipped')}
               description={warnings.join(' ')}
             />
           )}
@@ -138,8 +141,8 @@ function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JS
         <Alert
           type="error"
           showIcon
-          message="Preview error"
-          description={(err as Error)?.message || 'Invalid DBML'}
+          message={t('code.previewError')}
+          description={(err as Error)?.message || t('code.invalidDbml')}
         />
       );
     }
@@ -158,8 +161,16 @@ interface FilePreviewProps {
  * erDiagram), and raster/vector images rendered via a blob-backed <img>.
  */
 export default function FilePreview({ path, dataSource }: FilePreviewProps): JSX.Element | null {
+  const { t } = useTranslation();
   if (!dataSource) {
-    return <Alert type="warning" showIcon message="Preview unavailable" description="No data source available" />;
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        message={t('code.previewUnavailable')}
+        description={t('code.noDataSource')}
+      />
+    );
   }
   const kind = previewKindForPath(path);
   if (!kind) {

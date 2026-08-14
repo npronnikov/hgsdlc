@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Typography } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
@@ -44,6 +45,7 @@ function buildSearchParams({
 }
 
 export function GatesInboxPage(): JSX.Element {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearchText = searchParams.get('search') || '';
@@ -123,20 +125,20 @@ export function GatesInboxPage(): JSX.Element {
 
   const columns = [
     {
-      title: 'Queue',
+      title: t('inbox.colQueue'),
       key: 'queue',
       render: (_: unknown, gate: any): ReactNode => (
         <div className="gates-inbox-project-cell">
           <div className="gates-inbox-project-main">{gate.project_name || '—'}</div>
           <div className="gates-inbox-project-meta">
             <span className="mono">{gate.node_id}</span>
-            <span>{gate.flow_canonical_name || 'Flow is unavailable'}</span>
+            <span>{gate.flow_canonical_name || t('inbox.flowUnavailable')}</span>
           </div>
         </div>
       ),
     },
     {
-      title: 'Instruction',
+      title: t('inbox.colInstruction'),
       dataIndex: 'instruction',
       key: 'instruction',
       width: 320,
@@ -150,19 +152,19 @@ export function GatesInboxPage(): JSX.Element {
       ),
     },
     {
-      title: 'Gate',
+      title: t('inbox.colGate'),
       key: 'gate_kind',
       width: 170,
       render: (_: unknown, gate: any): ReactNode => <StatusTag value={gate.gate_kind || 'unknown'} />,
     },
     {
-      title: 'Status',
+      title: t('inbox.status'),
       key: 'status',
       width: 170,
       render: (_: unknown, gate: any): ReactNode => <StatusTag value={gate.status} />,
     },
     {
-      title: 'Run',
+      title: t('runConsole.colRun'),
       dataIndex: 'run_id',
       key: 'run_id',
       width: 180,
@@ -170,7 +172,7 @@ export function GatesInboxPage(): JSX.Element {
       render: (value: string): ReactNode => <span className="mono">{value || '—'}</span>,
     },
     {
-      title: 'Opened',
+      title: t('inbox.colOpened'),
       dataIndex: 'opened_at',
       key: 'opened_at',
       width: 160,
@@ -178,7 +180,7 @@ export function GatesInboxPage(): JSX.Element {
       render: (value: string): ReactNode => <span className="mono">{formatDate(value)}</span>,
     },
     {
-      title: 'Role',
+      title: t('inbox.role'),
       dataIndex: 'assignee_role',
       key: 'assignee_role',
       width: 160,
@@ -191,8 +193,8 @@ export function GatesInboxPage(): JSX.Element {
     <div className="cards-page gates-inbox-page">
       <div className="page-header gates-inbox-header">
         <div className="gates-inbox-title">
-          <Title level={3} style={{ margin: 0 }}>Gates Inbox</Title>
-          <Text type="secondary">Operational queue for human input and approval checkpoints.</Text>
+          <Title level={3} style={{ margin: 0 }}>{t('route.gatesInbox')}</Title>
+          <Text type="secondary">{t('inbox.subtitle')}</Text>
         </div>
       </div>
       <HeaderActionsPortal>
@@ -203,13 +205,13 @@ export function GatesInboxPage(): JSX.Element {
               data-testid="gates-inbox-search"
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
-              placeholder="Search project, flow, run, instruction"
+              placeholder={t('inbox.searchPlaceholder')}
               prefix={<SearchOutlined />}
               style={{ width: 300 }}
             />
             <Select
               allowClear
-              placeholder="Status"
+              placeholder={t('inbox.status')}
               value={statusFilter}
               onChange={(value: string | undefined) => setStatusFilter(value || null)}
               options={statusOptions}
@@ -218,7 +220,7 @@ export function GatesInboxPage(): JSX.Element {
             />
             <Select
               allowClear
-              placeholder="Gate type"
+              placeholder={t('inbox.gateType')}
               value={kindFilter}
               onChange={(value: string | undefined) => setKindFilter(value || null)}
               options={gateKindOptions}
@@ -227,14 +229,14 @@ export function GatesInboxPage(): JSX.Element {
             />
             <Select
               allowClear
-              placeholder="Role"
+              placeholder={t('inbox.role')}
               value={roleFilter}
               onChange={(value: string | undefined) => setRoleFilter(value || null)}
               options={roleOptions}
               optionFilterProp="label"
               style={{ width: 170 }}
             />
-            <Button type="default" onClick={() => void reload()} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
+            <Button type="default" onClick={() => void reload()} loading={loading} icon={<ReloadOutlined />}>{t('common.refresh')}</Button>
           </Space>
         </div>
       </HeaderActionsPortal>
@@ -242,31 +244,31 @@ export function GatesInboxPage(): JSX.Element {
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={5}>
           <Card className="gates-inbox-summary-card" hoverable size="small">
-            <div className="card-label">Total</div>
+            <div className="card-label">{t('inbox.total')}</div>
             <div className="gates-inbox-summary-value">{stats.total}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={5}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval" hoverable size="small">
-            <div className="card-label">Approval Gates</div>
+            <div className="card-label">{t('inbox.approvalGates')}</div>
             <div className="gates-inbox-summary-value">{stats.approvals}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={5}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-input" hoverable size="small">
-            <div className="card-label">Input Gates</div>
+            <div className="card-label">{t('inbox.inputGates')}</div>
             <div className="gates-inbox-summary-value">{stats.inputs}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={5}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
-            <div className="card-label">Awaiting Decision</div>
+            <div className="card-label">{t('inbox.awaitingDecision')}</div>
             <div className="gates-inbox-summary-value">{stats.awaitingDecision}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={4}>
           <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
-            <div className="card-label">Awaiting Input</div>
+            <div className="card-label">{t('inbox.awaitingInput')}</div>
             <div className="gates-inbox-summary-value">{stats.awaitingInput}</div>
           </Card>
         </Col>
@@ -281,7 +283,7 @@ export function GatesInboxPage(): JSX.Element {
           loading={loading}
           tableLayout="fixed"
           scroll={{ x: 980 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No gates match current filters" /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('inbox.noGatesMatch')} /> }}
           rowClassName={(record: any) => `gates-inbox-row gates-inbox-row-${record.gate_kind || 'unknown'}`}
           onRow={(record: any) => ({
             onClick: () => {

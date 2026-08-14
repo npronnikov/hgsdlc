@@ -18,6 +18,8 @@
 
 import { memo, useCallback, type ReactNode } from 'react';
 import { Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import Editor from '@monaco-editor/react';
 import {
   ACTIVE_RUN_STATUSES,
@@ -48,7 +50,7 @@ const { Text } = Typography;
 
 type TabItem = { key: string; label: string; children: ReactNode };
 
-function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undefined): ReactNode {
+function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undefined, t: TFunction): ReactNode {
   if (!tokenUsage) {
     return '—';
   }
@@ -62,14 +64,14 @@ function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undef
   };
   return (
     <Space size={6} wrap>
-      <span className="mono">in {formatTokenCount(tokenUsage.input_tokens)}</span>
-      <span className="mono">out {formatTokenCount(tokenUsage.output_tokens)}</span>
-      {tokenPart('cached', tokenUsage.cached_input_tokens)}
-      {tokenPart('cache create', tokenUsage.cache_creation_input_tokens)}
-      {tokenPart('cache read', tokenUsage.cache_read_input_tokens)}
-      {tokenPart('reasoning', tokenUsage.reasoning_output_tokens)}
-      <span className="mono">total {formatTokenCount(tokenUsage.total_tokens)}</span>
-      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
+      <span className="mono">{t('runDetail.tokenIn')} {formatTokenCount(tokenUsage.input_tokens)}</span>
+      <span className="mono">{t('runDetail.tokenOut')} {formatTokenCount(tokenUsage.output_tokens)}</span>
+      {tokenPart(t('runDetail.tokenCached'), tokenUsage.cached_input_tokens)}
+      {tokenPart(t('runDetail.tokenCacheCreate'), tokenUsage.cache_creation_input_tokens)}
+      {tokenPart(t('runDetail.tokenCacheRead'), tokenUsage.cache_read_input_tokens)}
+      {tokenPart(t('runDetail.tokenReasoning'), tokenUsage.reasoning_output_tokens)}
+      <span className="mono">{t('runDetail.tokenTotal')} {formatTokenCount(tokenUsage.total_tokens)}</span>
+      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">{t('runDetail.tokenPartial')}</Tag> : null}
     </Space>
   );
 }
@@ -116,6 +118,7 @@ function NodeDetailPanelImpl({
   onRunUpdated,
 }: NodeDetailPanelProps): JSX.Element {
   const { isDark } = useThemeMode();
+  const { t } = useTranslation();
   const monacoTheme = getMonacoThemeName(isDark);
 
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
@@ -162,18 +165,18 @@ function NodeDetailPanelImpl({
     }
     try {
       await copyTextToClipboard(fullUserRequest);
-      message.success('User request copied');
+      message.success(t('runDetail.userRequestCopied'));
     } catch (err) {
-      message.errorFrom(err, 'Failed to copy user request');
+      message.errorFrom(err, t('runDetail.copyUserRequestFailed'));
     }
-  }, [fullUserRequest, hasUserRequest]);
+  }, [fullUserRequest, hasUserRequest, t]);
 
   // ───── RUN MODE: узел не выбран, есть runId ─────
   if (!nodeModel) {
     if (!runId) {
       return (
         <div style={{ padding: 24, color: '#888' }}>
-          <Text type="secondary">Select a run to view details</Text>
+          <Text type="secondary">{t('runDetail.selectRunPrompt')}</Text>
         </div>
       );
     }
@@ -182,7 +185,7 @@ function NodeDetailPanelImpl({
     const runTabItems: TabItem[] = [
       {
         key: 'run-info',
-        label: 'Run Info',
+        label: t('runDetail.tabRunInfo'),
         children: (
           <RunInfoTab
             run={run}
@@ -197,13 +200,13 @@ function NodeDetailPanelImpl({
       ...(run?.status === 'human_takeover'
         ? [{
             key: 'takeover',
-            label: 'Takeover',
+            label: t('runDetail.tabTakeover'),
             children: <RunTakeoverTab takeoverPayload={takeoverPayload} />,
           }]
         : []),
       {
         key: 'publish',
-        label: 'Publish',
+        label: t('runDetail.tabPublish'),
         children: (
           <PublishPipeline
             run={run}
@@ -219,7 +222,7 @@ function NodeDetailPanelImpl({
       },
       {
         key: 'audit',
-        label: 'Audit',
+        label: t('runDetail.tabAudit'),
         children: (
           <AuditTab
             runId={runId}
@@ -231,38 +234,38 @@ function NodeDetailPanelImpl({
       },
       {
         key: 'hooks',
-        label: 'Hooks',
+        label: t('runDetail.tabHooks'),
         children: (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             <Table
-              title={() => 'Incoming'}
+              title={() => t('runDetail.hooksIncoming')}
               rowKey="id"
               size="small"
               loading={hooksLoading}
               pagination={false}
               dataSource={inboundHooks}
               columns={[
-                { title: 'Hook', dataIndex: 'hook_name' },
-                { title: 'Value', dataIndex: 'value', ellipsis: true },
-                { title: 'Updated', dataIndex: 'updated_at', render: (value: unknown) => value ? new Date(value as string).toLocaleString() : '—' },
+                { title: t('runDetail.hooksColHook'), dataIndex: 'hook_name' },
+                { title: t('runDetail.hooksColValue'), dataIndex: 'value', ellipsis: true },
+                { title: t('runDetail.hooksColUpdated'), dataIndex: 'updated_at', render: (value: unknown) => value ? new Date(value as string).toLocaleString() : '—' },
               ]}
-              locale={{ emptyText: 'No incoming hook values' }}
+              locale={{ emptyText: t('runDetail.noIncomingHooks') }}
             />
             <Table
-              title={() => 'Outgoing'}
+              title={() => t('runDetail.hooksOutgoing')}
               rowKey="id"
               size="small"
               loading={hooksLoading}
               pagination={false}
               dataSource={outboundRecords}
               columns={[
-                { title: 'Hook', dataIndex: 'hook_name' },
-                { title: 'Event', dataIndex: 'event' },
+                { title: t('runDetail.hooksColHook'), dataIndex: 'hook_name' },
+                { title: t('runDetail.hooksColEvent'), dataIndex: 'event' },
                 { title: 'HTTP', dataIndex: 'http_status', render: (value: unknown) => (value as number) ?? '—' },
-                { title: 'Error', dataIndex: 'error', ellipsis: true, render: (value: unknown) => (value as string) || '—' },
-                { title: 'Fired', dataIndex: 'fired_at', render: (value: unknown) => value ? new Date(value as string).toLocaleString() : '—' },
+                { title: t('runDetail.hooksColError'), dataIndex: 'error', ellipsis: true, render: (value: unknown) => (value as string) || '—' },
+                { title: t('runDetail.hooksColFired'), dataIndex: 'fired_at', render: (value: unknown) => value ? new Date(value as string).toLocaleString() : '—' },
               ]}
-              locale={{ emptyText: 'No outgoing hook records' }}
+              locale={{ emptyText: t('runDetail.noOutgoingHooks') }}
             />
           </Space>
         ),
@@ -308,7 +311,7 @@ function NodeDetailPanelImpl({
           />
         </div>
       )}
-      {!instruction && <Text type="secondary">No node instruction</Text>}
+      {!instruction && <Text type="secondary">{t('runDetail.noInstruction')}</Text>}
       <NodeExecutionContextView
         executionContextRows={detail.executionContextRows}
         producedArtifacts={producedArtifacts}
@@ -320,11 +323,11 @@ function NodeDetailPanelImpl({
 
   const promptTab: ReactNode = !isAiNode ? (
     <div className="node-detail-tab-fill node-detail-tab-centered">
-      <Text type="secondary">Prompt is available only for AI nodes.</Text>
+      <Text type="secondary">{t('runDetail.promptAiOnly')}</Text>
     </div>
   ) : !nodeExecution ? (
     <div className="node-detail-tab-fill node-detail-tab-centered">
-      <Text type="secondary">No execution yet</Text>
+      <Text type="secondary">{t('runDetail.noExecution')}</Text>
     </div>
   ) : detail.promptLoading ? (
     <div className="node-detail-tab-fill node-detail-tab-centered">
@@ -347,7 +350,7 @@ function NodeDetailPanelImpl({
     </div>
   ) : (
     <div className="node-detail-tab-fill node-detail-tab-centered">
-      <Text type="secondary">Prompt is not available for this execution.</Text>
+      <Text type="secondary">{t('runDetail.promptUnavailable')}</Text>
     </div>
   );
 
@@ -361,7 +364,7 @@ function NodeDetailPanelImpl({
     </div>
   ) : (
     <div className="node-detail-tab-fill node-detail-tab-centered">
-      <Text type="secondary">No execution yet</Text>
+      <Text type="secondary">{t('runDetail.noExecution')}</Text>
     </div>
   );
 
@@ -377,36 +380,38 @@ function NodeDetailPanelImpl({
   const infoTab: ReactNode = nodeExecution ? (
     <div className="node-detail-info-tab">
       <Descriptions size="small" column={1} bordered>
-        <Descriptions.Item label="Status">
+        <Descriptions.Item label={t('runDetail.fieldStatus')}>
           <Tag color={STATUS_COLORS[status ?? ''] || 'default'}>{status}</Tag>
         </Descriptions.Item>
-        <Descriptions.Item label="Attempt">{nodeExecution.attempt_no ?? '—'}</Descriptions.Item>
-        <Descriptions.Item label="Started">
+        <Descriptions.Item label={t('runDetail.fieldAttempt')}>{nodeExecution.attempt_no ?? '—'}</Descriptions.Item>
+        <Descriptions.Item label={t('runDetail.fieldStarted')}>
           {nodeExecution.started_at ? new Date(nodeExecution.started_at).toLocaleString() : '—'}
         </Descriptions.Item>
-        <Descriptions.Item label="Finished">
+        <Descriptions.Item label={t('runDetail.fieldFinished')}>
           {nodeExecution.finished_at ? new Date(nodeExecution.finished_at).toLocaleString() : '—'}
         </Descriptions.Item>
         {isAiNode && (
-          <Descriptions.Item label="Node Model">
+          <Descriptions.Item label={t('runDetail.fieldNodeModel')}>
             <Space size={6} wrap>
               <span className="mono">{nodeModelValue}</span>
-              {showModelFallback && requestedNodeModel && <Tag color="warning">fallback from {requestedNodeModel}</Tag>}
+              {showModelFallback && requestedNodeModel && (
+                <Tag color="warning">{t('runDetail.modelFallbackFrom', { model: requestedNodeModel })}</Tag>
+              )}
             </Space>
           </Descriptions.Item>
         )}
         {isAiNode && (
-          <Descriptions.Item label="Token Usage">
-            {renderNodeTokenUsage(nodeExecution.token_usage)}
+          <Descriptions.Item label={t('runDetail.tokenUsage')}>
+            {renderNodeTokenUsage(nodeExecution.token_usage, t)}
           </Descriptions.Item>
         )}
         {nodeExecution.error_code && (
-          <Descriptions.Item label="Error Code">
+          <Descriptions.Item label={t('runDetail.fieldErrorCode')}>
             <Tag color="error">{nodeExecution.error_code}</Tag>
           </Descriptions.Item>
         )}
         {nodeExecution.error_message && (
-          <Descriptions.Item label="Error">{nodeExecution.error_message}</Descriptions.Item>
+          <Descriptions.Item label={t('runDetail.fieldError')}>{nodeExecution.error_message}</Descriptions.Item>
         )}
       </Descriptions>
 
@@ -422,26 +427,26 @@ function NodeDetailPanelImpl({
       )}
     </div>
   ) : (
-    <Text type="secondary">No execution yet</Text>
+    <Text type="secondary">{t('runDetail.noExecution')}</Text>
   );
 
   const summaryTab: ReactNode = !nodeExecution ? (
     <div className="node-detail-tab-fill node-detail-tab-centered">
-      <Text type="secondary">No execution yet</Text>
+      <Text type="secondary">{t('runDetail.noExecution')}</Text>
     </div>
   ) : (() => {
     const summary = normalizeStepSummary(nodeExecution.step_summary_json);
     if (summary.isEmpty) {
       return (
         <div className="node-detail-tab-fill node-detail-tab-centered">
-          <Text type="secondary">Step summary is not available for this execution.</Text>
+          <Text type="secondary">{t('runDetail.summaryUnavailable')}</Text>
         </div>
       );
     }
     return (
       <div className="node-detail-tab-stack">
         {summary.invalidJson && (
-          <Text type="warning">Summary is not valid JSON. Showing raw content.</Text>
+          <Text type="warning">{t('runDetail.summaryInvalidJson')}</Text>
         )}
         <div className="node-detail-editor-fill">
           <Editor
@@ -467,7 +472,7 @@ function NodeDetailPanelImpl({
       refreshIntervalMs={2000}
     />
   ) : (
-    <Text type="secondary">No execution yet</Text>
+    <Text type="secondary">{t('runDetail.noExecution')}</Text>
   );
 
   const artifactsTab: ReactNode = (
@@ -498,25 +503,25 @@ function NodeDetailPanelImpl({
                   render: (value) => <span className="mono">{String(value ?? '')}</span>,
                 },
                 {
-                  title: 'Path',
+                  title: t('runInfo.path'),
                   dataIndex: 'path',
                   key: 'path',
                   render: (value) => <span className="mono">{(value as string) || '—'}</span>,
                 },
                 {
-                  title: 'Scope',
+                  title: t('runInfo.scope'),
                   dataIndex: 'scope',
                   key: 'scope',
                   width: 88,
                   render: (value) => <Tag>{String(value ?? '')}</Tag>,
                 },
                 {
-                  title: 'Status',
+                  title: t('runDetail.fieldStatus'),
                   key: 'status',
                   width: 104,
                   render: (_, row) => (row.artifact
-                    ? <Tag color="success">available</Tag>
-                    : <Tag color="default">missing</Tag>),
+                    ? <Tag color="success">{t('runDetail.artifactAvailable')}</Tag>
+                    : <Tag color="default">{t('runDetail.artifactMissing')}</Tag>),
                 },
               ]}
             />
@@ -528,11 +533,11 @@ function NodeDetailPanelImpl({
         <div className="node-detail-artifacts-content">
           {!detail.selectedProducedArtifactRow ? (
             <div className="node-detail-tab-fill node-detail-tab-centered">
-              <Text type="secondary">Select a produced artifact</Text>
+              <Text type="secondary">{t('runDetail.selectArtifact')}</Text>
             </div>
           ) : !detail.selectedProducedArtifactRow.artifact ? (
             <div className="node-detail-tab-fill node-detail-tab-centered">
-              <Text type="secondary">No materialized content for selected declaration yet.</Text>
+              <Text type="secondary">{t('runDetail.noArtifactContent')}</Text>
             </div>
           ) : detail.artifactContentLoading ? (
             <div className="node-detail-tab-fill node-detail-tab-centered">
@@ -545,9 +550,9 @@ function NodeDetailPanelImpl({
           ) : (
             <>
               <Space size={12} wrap style={{ marginBottom: 8 }}>
-                <Text type="secondary">Key: <span className="mono">{String(detail.selectedProducedArtifactRow.artifact.artifact_key)}</span></Text>
-                <Text type="secondary">Version: <span className="mono">v{String(detail.selectedProducedArtifactRow.artifact.version_no)}</span></Text>
-                <Text type="secondary">Size: {detail.selectedProducedArtifactRow.artifact.size_bytes
+                <Text type="secondary">{t('runDetail.artifactKeyLabel')} <span className="mono">{String(detail.selectedProducedArtifactRow.artifact.artifact_key)}</span></Text>
+                <Text type="secondary">{t('runDetail.artifactVersionLabel')} <span className="mono">v{String(detail.selectedProducedArtifactRow.artifact.version_no)}</span></Text>
+                <Text type="secondary">{t('runDetail.artifactSizeLabel')} {detail.selectedProducedArtifactRow.artifact.size_bytes
                   ? `${detail.selectedProducedArtifactRow.artifact.size_bytes} B`
                   : '—'}
                 </Text>
@@ -570,15 +575,15 @@ function NodeDetailPanelImpl({
   );
 
   const detailTabItems: TabItem[] = [
-    { key: 'config', label: 'Node Instruction', children: configTab },
-    { key: 'prompt', label: 'Prompt', children: promptTab },
+    { key: 'config', label: t('runInfo.nodeInstruction'), children: configTab },
+    { key: 'prompt', label: t('runDetail.tabPrompt'), children: promptTab },
     ...(isArtifactsTabEligibleNode && detail.producedArtifactRows.length > 0
-      ? [{ key: 'artifacts', label: 'Artifacts', children: artifactsTab }]
+      ? [{ key: 'artifacts', label: t('runDetail.tabArtifacts'), children: artifactsTab }]
       : []),
-    ...((isAiNode || isHumanGateNode) ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
-    { key: 'log', label: 'Log', children: logTab },
-    { key: 'info', label: 'Info', children: infoTab },
-    { key: 'audit', label: 'Audit', children: auditTab },
+    ...((isAiNode || isHumanGateNode) ? [{ key: 'summary', label: t('runDetail.tabSummary'), children: summaryTab }] : []),
+    { key: 'log', label: t('runDetail.tabLog'), children: logTab },
+    { key: 'info', label: t('runDetail.tabInfo'), children: infoTab },
+    { key: 'audit', label: t('runDetail.tabAudit'), children: auditTab },
   ];
 
   const detailActiveTab = activeTabKey && detailTabItems.some((item) => item.key === activeTabKey)

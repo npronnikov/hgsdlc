@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Modal } from 'antd';
 import { isHumanForm, message, validateHumanForm } from '@shared/index';
 import {
@@ -101,6 +102,7 @@ export function useGateActions({
   refresh,
   onResolved,
 }: UseGateActionsArgs): UseGateActionsResult {
+  const { t } = useTranslation();
   const [submitting, setSubmitting] = useState<SubmittingKind>(null);
 
   const approve = useCallback(async (): Promise<boolean> => {
@@ -112,26 +114,26 @@ export function useGateActions({
         comment: approveComment,
         reviewedArtifactVersionIds: [],
       });
-      message.success('Gate approved');
+      message.success(t('gate.gateApproved'));
       await onResolved?.();
       return true;
     } catch (err) {
-      message.errorFrom(err, 'Failed to approve gate');
+      message.errorFrom(err, t('gate.approveFailed'));
       await refresh();
       return false;
     } finally {
       setSubmitting(null);
     }
-  }, [approveComment, gateExpectedVersion, gateId, onResolved, refresh]);
+  }, [approveComment, gateExpectedVersion, gateId, onResolved, refresh, t]);
 
   const requestRework = useCallback(async (): Promise<boolean> => {
     if (!gateId || gateExpectedVersion === undefined) return false;
     if (reworkDiscardBlocked) {
-      message.warning(reworkDiscardBlockedReason);
+      message.warning(t(reworkDiscardBlockedReason));
       return false;
     }
     if (!canSubmitRework) {
-      message.warning('Rework instruction is required');
+      message.warning(t('gate.reworkInstructionRequired'));
       return false;
     }
     const mergedInstruction = composeReworkInstruction(reworkInstruction, reworkRequests);
@@ -145,11 +147,11 @@ export function useGateActions({
         sessionPolicy: effectiveSessionPolicy,
         reviewedArtifactVersionIds: [],
       });
-      message.success('Rework requested');
+      message.success(t('gate.reworkRequested'));
       await onResolved?.();
       return true;
     } catch (err) {
-      message.errorFrom(err, 'Failed to request rework');
+      message.errorFrom(err, t('gate.requestReworkFailed'));
       await refresh();
       return false;
     } finally {
@@ -168,6 +170,7 @@ export function useGateActions({
     reworkDiscardBlockedReason,
     reworkInstruction,
     reworkRequests,
+    t,
   ]);
 
   const startTakeover = useCallback(
@@ -180,19 +183,19 @@ export function useGateActions({
           comment: takeoverComment || null,
           takeoverMode: mode,
         });
-        message.success('Human takeover started');
+        message.success(t('gate.takeoverStarted'));
         setTakeoverPanelMode(null);
         await refresh();
         return { status: 'started', mode };
       } catch (err) {
-        message.errorFrom(err, 'Failed to start takeover');
+        message.errorFrom(err, t('gate.startTakeoverFailed'));
         await refresh();
         return { status: 'failed' };
       } finally {
         setSubmitting(null);
       }
     },
-    [gateExpectedVersion, gateId, refresh, setTakeoverPanelMode, takeoverComment, takeoverStartMode],
+    [gateExpectedVersion, gateId, refresh, setTakeoverPanelMode, t, takeoverComment, takeoverStartMode],
   );
 
   const continueTakeover = useCallback(
@@ -206,7 +209,7 @@ export function useGateActions({
           expectedRemoteHeadSha: takeoverExpectedRemoteHeadSha.trim() || null,
           allowUnchangedTakeover,
         });
-        message.success('Takeover changes accepted, resuming flow');
+        message.success(t('gate.takeoverChangesAccepted'));
         setTakeoverPanelMode(null);
         if (onResolved) {
           await onResolved();
@@ -217,16 +220,15 @@ export function useGateActions({
       } catch (err) {
         if (!allowUnchangedTakeover && isNoNewTakeoverCommitsConflict(err)) {
           Modal.confirm({
-            title: 'No new remote commits found',
-            content:
-              'The takeover branch has no new remote commits since takeover started. Continue anyway?',
-            okText: 'Continue anyway',
-            cancelText: 'Cancel',
+            title: t('gate.noNewRemoteCommitsTitle'),
+            content: t('gate.noNewRemoteCommitsContent'),
+            okText: t('gate.continueAnyway'),
+            cancelText: t('common.cancel'),
             onOk: () => void continueTakeover(true),
           });
           return false;
         }
-        message.errorFrom(err, 'Failed to continue flow');
+        message.errorFrom(err, t('gate.continueFlowFailed'));
         await refresh();
         return false;
       } finally {
@@ -239,6 +241,7 @@ export function useGateActions({
       onResolved,
       refresh,
       setTakeoverPanelMode,
+      t,
       takeoverComment,
       takeoverExpectedRemoteHeadSha,
     ],
@@ -248,9 +251,7 @@ export function useGateActions({
     if (!gateId || gateExpectedVersion === undefined) return;
     // У гейта вообще нет редактируемых артефактов → редактировать/отправлять нечего.
     if (editableArtifacts.length === 0) {
-      message.warning(
-        'У этого гейта нет редактируемых артефактов. Проверь input-ноду: артефакты в execution_context должны быть modifiable: true и производиться исходной нодой.',
-      );
+      message.warning(t('gate.noEditableArtifacts'));
       return;
     }
     const changedArtifacts = editableArtifacts
@@ -266,11 +267,11 @@ export function useGateActions({
     );
     if (unmodifiedRequired.length > 0) {
       const names = unmodifiedRequired.map((artifact) => artifact.path).join(', ');
-      message.warning(`Перед отправкой нужно изменить обязательные файлы: ${names}`);
+      message.warning(t('gate.mustModifyRequired', { names }));
       return;
     }
     if (changedArtifacts.length === 0) {
-      message.warning('Нет изменённых артефактов для отправки');
+      message.warning(t('gate.noChangedArtifacts'));
       return;
     }
     for (const { content } of changedArtifacts) {
@@ -292,10 +293,10 @@ export function useGateActions({
           content: content || '',
         })),
       });
-      message.success('Input submitted');
+      message.success(t('gate.inputSubmitted'));
       await onResolved?.();
     } catch (err) {
-      message.errorFrom(err, 'Failed to submit input');
+      message.errorFrom(err, t('gate.submitInputFailed'));
       await refresh();
     } finally {
       setSubmitting(null);
@@ -308,6 +309,7 @@ export function useGateActions({
     isArtifactChanged,
     onResolved,
     refresh,
+    t,
   ]);
 
   return {

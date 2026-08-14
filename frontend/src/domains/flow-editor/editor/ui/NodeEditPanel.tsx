@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Tabs, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 import { NodeBasicFields } from './NodeBasicFields';
@@ -24,19 +25,27 @@ import { NodeLinkedResources } from './NodeLinkedResources';
 
 const { Title } = Typography;
 
-const NODE_TYPE_LABELS: Record<string, string> = {
-  ai: 'AI Executor',
-  command: 'Shell Command',
-  human_input: 'Human Input Gate',
-  human_approval: 'Human Approval Gate',
-  terminal: 'Stop Flow',
+const NODE_TYPE_LABEL_KEYS: Record<string, string> = {
+  ai: 'flowEditor.nodeTypeAi',
+  command: 'flowEditor.nodeTypeCommand',
+  human_input: 'flowEditor.nodeTypeHumanInput',
+  human_approval: 'flowEditor.nodeTypeHumanApproval',
+  terminal: 'flowEditor.nodeTypeTerminal',
 };
+
+const INSPECTOR_TABS = [
+  { key: 'general', labelKey: 'flowEditor.tabGeneral' },
+  { key: 'context', labelKey: 'flowEditor.tabContext' },
+  { key: 'instruction', labelKey: 'flowEditor.tabInstruction' },
+  { key: 'runtime', labelKey: 'flowEditor.tabRuntime' },
+] as const;
 
 export interface NodeEditPanelProps {
   editor: UseFlowEditorResult;
 }
 
 export function NodeEditPanel({ editor }: NodeEditPanelProps): JSX.Element {
+  const { t } = useTranslation();
   const { selectedNode, selectedNodeKind } = editor;
   const [activeTab, setActiveTab] = useState<string>('general');
 
@@ -45,8 +54,14 @@ export function NodeEditPanel({ editor }: NodeEditPanelProps): JSX.Element {
   }, [selectedNode?.id]);
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
-  const selectedNodeTitle = (data.title as string) || selectedNode?.id || 'Selected node';
-  const selectedNodeTypeLabel = NODE_TYPE_LABELS[selectedNodeKind] || selectedNodeKind || 'Node';
+  const selectedNodeTitle = (data.title as string) || selectedNode?.id || t('flowEditor.fallbackSelectedNode');
+  const nodeTypeLabelKey = NODE_TYPE_LABEL_KEYS[selectedNodeKind];
+  const selectedNodeTypeLabel = nodeTypeLabelKey
+    ? t(nodeTypeLabelKey)
+    : selectedNodeKind || t('flowEditor.fallbackNode');
+  const tabLabelByKey: Record<string, string> = Object.fromEntries(
+    INSPECTOR_TABS.map(({ key, labelKey }) => [key, t(labelKey)]),
+  );
 
   return (
     <Card className="flow-panel-card">
@@ -61,19 +76,14 @@ export function NodeEditPanel({ editor }: NodeEditPanelProps): JSX.Element {
         className="node-inspector-tabs"
         activeKey={activeTab}
         onChange={setActiveTab}
-        items={[
-          { key: 'general', label: 'General' },
-          { key: 'context', label: 'Context' },
-          { key: 'instruction', label: 'Instruction' },
-          { key: 'runtime', label: 'Runtime' },
-        ]}
+        items={INSPECTOR_TABS.map(({ key, labelKey }) => ({ key, label: t(labelKey) }))}
       />
       <div
         className="form-stack node-inspector-tab-content"
         data-testid="node-inspector-tab-content"
         data-active-tab={activeTab}
         role="tabpanel"
-        aria-label={`${activeTab[0]!.toUpperCase()}${activeTab.slice(1)} node settings`}
+        aria-label={t('flowEditor.ariaNodeTabSettings', { tab: tabLabelByKey[activeTab] ?? activeTab })}
       >
         <NodeBasicFields editor={editor} />
         <div data-inspector-tab-section="context">

@@ -8,6 +8,7 @@
  */
 
 import { Card, Col, Form, Input, Row, Select, Tag } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { UseRunLaunchResult } from '../hooks';
 
 interface ParamsSectionProps {
@@ -15,6 +16,7 @@ interface ParamsSectionProps {
 }
 
 export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
+  const { t } = useTranslation();
   const {
     requiredEnvVars,
     publishModeSelectOptions,
@@ -26,21 +28,21 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
   return (
     <>
       <Form.Item
-        label="Feature request"
+        label={t('runLaunch.fieldFeatureRequest')}
         name="feature_request"
         className="run-launch-control-item"
-        rules={[{ required: true, message: 'Describe feature request' }]}
+        rules={[{ required: true, message: t('runLaunch.validationDescribeFeature') }]}
       >
-        <Input.TextArea rows={6} placeholder="Describe the requested change" />
+        <Input.TextArea rows={6} placeholder={t('runLaunch.placeholderDescribeChange')} />
       </Form.Item>
       {requiredEnvVars.length > 0 && (
-        <Card size="small" title="Environment variables" style={{ marginBottom: 16 }}>
+        <Card size="small" title={t('runLaunch.envVarsTitle')} style={{ marginBottom: 16 }}>
           {requiredEnvVars.map((key) => (
             <Form.Item
               key={key}
               label={`env.${key}`}
               name={['env', key]}
-              rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+              rules={[{ required: true, whitespace: true, message: t('runLaunch.validationEnterEnvValue', { key }) }]}
             >
               <Input />
             </Form.Item>
@@ -59,9 +61,9 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
         <Col xs={24} md={12}>
           <Form.Item
             className="run-launch-publish-mode-item"
-            label="Publish mode"
+            label={t('runLaunch.fieldPublishMode')}
             name="publish_mode"
-            rules={[{ required: true, message: 'Select publish mode' }]}
+            rules={[{ required: true, message: t('runLaunch.validationSelectPublishMode') }]}
           >
             <Select
               options={publishModeSelectOptions}
@@ -75,16 +77,16 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
         </Col>
         <Col xs={24} md={12}>
           <Form.Item
-            label="Gate mode"
+            label={t('runLaunch.fieldGateMode')}
             name="gate_mode"
-            rules={[{ required: true, message: 'Select gate mode' }]}
+            rules={[{ required: true, message: t('runLaunch.validationSelectGateMode') }]}
             initialValue="require_all_gates"
           >
             <Select
               options={[
-                { value: 'skip_all_gates', label: 'Skip all gates' },
-                { value: 'require_all_gates', label: 'Require all gates' },
-                { value: 'require_po_gates_only', label: 'Require PO gates only' },
+                { value: 'skip_all_gates', label: t('runLaunch.gateModeSkipAll') },
+                { value: 'require_all_gates', label: t('runLaunch.gateModeRequireAll') },
+                { value: 'require_po_gates_only', label: t('runLaunch.gateModeRequirePoOnly') },
               ]}
             />
           </Form.Item>
@@ -92,16 +94,16 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
       </Row>
       <Row gutter={12} className="run-launch-control-row run-launch-secondary-fields-row">
         <Col xs={24} md={12}>
-          <Form.Item label="Work branch for all selected repos" name="work_branch">
-            <Input placeholder="run/&lt;runId&gt; (default)" />
+          <Form.Item label={t('runLaunch.fieldWorkBranch')} name="work_branch">
+            <Input placeholder={t('runLaunch.placeholderWorkBranch')} />
           </Form.Item>
         </Col>
         <Col xs={24} md={12}>
-          <Form.Item label="Outbound hooks" name="outbound_hooks">
+          <Form.Item label={t('runLaunch.fieldOutboundHooks')} name="outbound_hooks">
             <Select
               mode="multiple"
               allowClear
-              placeholder="Select hooks for this run"
+              placeholder={t('runLaunch.placeholderSelectHooks')}
               options={outboundHooks.map((hook) => ({
                 value: hook.id,
                 label: `${hook.name} · ${hook.event}`,
@@ -113,16 +115,16 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
       {publishModeValue === 'direct_push' && (
         <Form.Item className="run-launch-warning-item">
           <Tag color="warning" className="run-launch-warning-tag">
-            Warning: If target branch changes before publish, run will fail with PUBLISH_FAILED.
+            {t('runLaunch.warningDirectPush')}
           </Tag>
         </Form.Item>
       )}
       {prModeEnabled && publishModeValue === 'pr' && (
         <Form.Item
-          label="PR commit strategy"
+          label={t('runLaunch.fieldPrCommitStrategy')}
           name="pr_commit_strategy"
           initialValue="squash"
-          rules={[{ required: true, message: 'Select commit strategy' }]}
+          rules={[{ required: true, message: t('runLaunch.validationSelectCommitStrategy') }]}
         >
           <Select options={[{ value: 'squash', label: 'squash' }]} />
         </Form.Item>

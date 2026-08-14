@@ -9,6 +9,7 @@
 import { useMemo } from 'react';
 import { Card, Col, Empty, Row, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { StatusTag } from '@shared/index';
 import { useDeltaSummary } from '../hooks';
 
@@ -20,6 +21,7 @@ interface Metric {
 }
 
 export function DeltaSummaryPage(): JSX.Element {
+  const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
   const { run, artifacts, nodes } = useDeltaSummary(runId);
@@ -35,13 +37,13 @@ export function DeltaSummaryPage(): JSX.Element {
   }, [artifacts, nodes]);
 
   if (!runId) {
-    return <Empty description="Add runId: /delta-summary?runId=..." />;
+    return <Empty description={t('inbox.addRunIdDeltaSummary')} />;
   }
 
   return (
     <div>
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Delta Summary</Title>
+        <Title level={3} style={{ margin: 0 }}>{t('inbox.deltaSummaryTitle')}</Title>
       </div>
       <Row gutter={[16, 16]}>
         {metrics.map((item) => (

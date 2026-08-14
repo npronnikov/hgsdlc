@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message, writeLastRunId } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import { useRunPolling } from '@shared/lib/useRunPolling';
@@ -38,6 +39,7 @@ export interface UseRunDetailResult {
 const POLL_INTERVAL_MS = 2000;
 
 export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
+  const { t } = useTranslation();
   const [run, setRun] = useState<any>(null);
   const [nodes, setNodes] = useState<any[]>([]);
   const [runtimeSettings, setRuntimeSettings] = useState<any>(null);
@@ -93,7 +95,7 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
 
         const expectedFailures = includeRuntimeSettings ? 4 : 3;
         if (!silent && errors.length === expectedFailures) {
-          message.errorFrom(errors[0], 'Failed to load run');
+          message.errorFrom(errors[0], t('runConsole.loadRunFailed'));
         }
       } finally {
         if (!silent) {
@@ -101,7 +103,7 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
         }
       }
     },
-    [runId],
+    [runId, t],
   );
 
   // Стабильная ссылка на актуальный reload для поллинга — чтобы интервал не пересоздавался.

@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 
 import { fetchFlowVersion, type FlowApiResponse } from '../../editor/api/flowApi';
@@ -36,6 +37,7 @@ export interface UseDraftYamlResult {
 
 export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
   const { baseFlowId, draftVersion, onDirtyChange } = args;
+  const { t } = useTranslation();
   const draftVersionValue = draftVersion?.version;
 
   const [flowData, setFlowData] = useState<FlowApiResponse | null>(null);
@@ -62,9 +64,9 @@ export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
         setSavedYaml(nextYaml);
         onDirtyChange?.(false);
       })
-      .catch((err: unknown) => message.errorFrom(err, 'Failed to load draft'))
+      .catch((err: unknown) => message.errorFrom(err, t('flowDebug.toastFailedLoadDraft')))
       .finally(() => setLoading(false));
-  }, [baseFlowId, draftVersionValue, onDirtyChange]);
+  }, [baseFlowId, draftVersionValue, onDirtyChange, t]);
 
   useEffect(() => {
     onDirtyChange?.(yaml !== savedYaml);
@@ -95,13 +97,13 @@ export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
       });
       setSavedYaml(yaml);
       onDirtyChange?.(false);
-      message.success('Draft saved');
+      message.success(t('flowDebug.toastDraftSaved'));
     } catch (err: unknown) {
-      message.errorFrom(err, 'Failed to save draft');
+      message.errorFrom(err, t('flowDebug.toastFailedSaveDraft'));
     } finally {
       setSaving(false);
     }
-  }, [baseFlowId, flowData, onDirtyChange, yaml]);
+  }, [baseFlowId, flowData, onDirtyChange, yaml, t]);
 
   return { flowData, yaml, savedYaml, loading, saving, setYaml, save };
 }

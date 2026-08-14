@@ -12,6 +12,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Descriptions } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import {
   formatRunConsoleUserRequest,
   StatusTag,
@@ -80,75 +81,76 @@ export function RunInfoTab({
   recoverRunLoading,
   onRecoverRun,
 }: RunInfoTabProps): ReactNode {
+  const { t } = useTranslation();
   const runStartedAtLabel = formatDateTime(run?.started_at);
   return (
     <Descriptions size="small" column={1} bordered>
-      <Descriptions.Item label="User Request">
+      <Descriptions.Item label={t('runInfo.userRequest')}>
         <span className="node-detail-user-request">
           <span>{formatRunConsoleUserRequest(run?.feature_request)}</span>
           <Button
-            aria-label="Copy full user request"
+            aria-label={t('runInfo.copyFullUserRequest')}
             className="node-detail-user-request-copy"
             disabled={!hasUserRequest}
             icon={<CopyOutlined />}
             onClick={copyFullUserRequest}
             size="small"
-            title="Copy full user request"
+            title={t('runInfo.copyFullUserRequest')}
             type="text"
           />
         </span>
       </Descriptions.Item>
-      <Descriptions.Item label="Run Status">
+      <Descriptions.Item label={t('runInfo.runStatus')}>
         {run?.status ? <StatusTag value={run.status} /> : '—'}
       </Descriptions.Item>
-      <Descriptions.Item label="Current Node">
+      <Descriptions.Item label={t('runInfo.currentNode')}>
         <span className="mono">{run?.current_node_id || '—'}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Workflow">
+      <Descriptions.Item label={t('runInfo.workflow')}>
         <span className="mono">{run?.flow_canonical_name || '—'}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Target Branch">
+      <Descriptions.Item label={t('runInfo.targetBranch')}>
         <span className="mono">{run?.target_branch || '—'}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Work Branch">
+      <Descriptions.Item label={t('runInfo.workBranch')}>
         <span className="mono">{run?.work_branch || '—'}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Started At">
+      <Descriptions.Item label={t('runInfo.startedAt')}>
         <span className="mono">{runStartedAtLabel}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Elapsed">
+      <Descriptions.Item label={t('runInfo.elapsed')}>
         <RunElapsed
           startedAt={run?.started_at}
           finishedAt={run?.finished_at}
           active={isRunActive}
         />
       </Descriptions.Item>
-      <Descriptions.Item label="Publish Mode">
+      <Descriptions.Item label={t('runInfo.publishMode')}>
         {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
       </Descriptions.Item>
-      <Descriptions.Item label="ACP Process">
+      <Descriptions.Item label={t('runInfo.acpProcess')}>
         {run?.acp_process_status ? <StatusTag value={run.acp_process_status} /> : '—'}
       </Descriptions.Item>
-      <Descriptions.Item label="ACP Command">
+      <Descriptions.Item label={t('runInfo.acpCommand')}>
         <span className="mono">{run?.acp_process_command || '—'}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="ACP PID">
+      <Descriptions.Item label={t('runInfo.acpPid')}>
         <span className="mono">{run?.acp_process_pid || '—'}</span>
       </Descriptions.Item>
       {run?.status === 'crashed' && (
-        <Descriptions.Item label="Recovery">
+        <Descriptions.Item label={t('runInfo.recovery')}>
           <Button type="primary" onClick={onRecoverRun} loading={recoverRunLoading}>
-            Recover run
+            {t('runInfo.recoverRun')}
           </Button>
         </Descriptions.Item>
       )}
       {run?.error_code && (
-        <Descriptions.Item label="Error Code">
+        <Descriptions.Item label={t('runInfo.errorCode')}>
           <span className="mono">{run.error_code}</span>
         </Descriptions.Item>
       )}
       {run?.error_message && (
-        <Descriptions.Item label="Error Message">
+        <Descriptions.Item label={t('runInfo.errorMessage')}>
           {run.error_message}
         </Descriptions.Item>
       )}
@@ -161,18 +163,19 @@ export interface RunTakeoverTabProps {
 }
 
 export function RunTakeoverTab({ takeoverPayload }: RunTakeoverTabProps): ReactNode {
+  const { t } = useTranslation();
   return (
     <Descriptions size="small" column={1} bordered>
-      <Descriptions.Item label="Branch">
+      <Descriptions.Item label={t('runInfo.branch')}>
         <span className="mono">{String(takeoverPayload.takeover_branch || '—')}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Base HEAD">
+      <Descriptions.Item label={t('runInfo.baseHead')}>
         <span className="mono">{String(takeoverPayload.takeover_base_head_sha || '—')}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Started By">
+      <Descriptions.Item label={t('runInfo.startedBy')}>
         <span className="mono">{String(takeoverPayload.takeover_started_by || '—')}</span>
       </Descriptions.Item>
-      <Descriptions.Item label="Started At">
+      <Descriptions.Item label={t('runInfo.startedAt')}>
         <span className="mono">{formatDateTime(takeoverPayload.takeover_started_at)}</span>
       </Descriptions.Item>
     </Descriptions>

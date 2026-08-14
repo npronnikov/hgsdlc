@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { GLOBAL_ROLES, TEAM_ROLES, useAuth } from '@shared/index';
 import {
@@ -83,6 +84,7 @@ export interface UseUsersPageState {
 }
 
 export function useUsersPage(): UseUsersPageState {
+  const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user: currentUser } = useAuth();
   const selectedTeamIdFromUrl = normalizeOptional(searchParams.get('teamId'));
@@ -110,11 +112,11 @@ export function useUsersPage(): UseUsersPageState {
       setTeams(Array.isArray(teamsData) ? teamsData : []);
       setProjects(Array.isArray(projectsData) ? projectsData : []);
     } catch (err) {
-      message.errorFrom(err as Error, 'Failed to load users');
+      message.errorFrom(err as Error, t('users.failedLoadUsers'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   const usersApi = useUsersApi(reload);
   const teamsApi = useTeamsApi(reload);
@@ -236,9 +238,9 @@ export function useUsersPage(): UseUsersPageState {
     () =>
       teams.map((team) => ({
         value: team.id,
-        label: team.status === 'archived' ? `${team.name} (archived)` : team.name,
+        label: team.status === 'archived' ? t('users.archivedOption', { name: team.name }) : team.name,
       })),
-    [teams],
+    [teams, t],
   );
 
   const setSelectedTeamIdFromUrl = useCallback(

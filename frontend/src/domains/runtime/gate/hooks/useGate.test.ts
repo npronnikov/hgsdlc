@@ -288,7 +288,7 @@ describe('useGate', () => {
     await act(async () => { await result.current.submitInput(); });
 
     expect(vi.mocked(apiRequest).mock.calls.some(([p]) => p === '/gates/gate-1/submit-input')).toBe(false);
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('нет редактируемых артефактов'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('no editable artifacts'));
     warnSpy.mockRestore();
   });
 

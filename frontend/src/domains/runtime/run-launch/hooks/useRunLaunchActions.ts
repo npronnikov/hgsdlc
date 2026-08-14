@@ -10,6 +10,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { type FormInstance } from 'antd';
 import { message, isFormValidationError, writeLastRunId } from '@shared/index';
 import type { PipelineProject } from '@domains/project/pipeline';
@@ -58,6 +59,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
   } = args;
 
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [launching, setLaunching] = useState(false);
 
   const prepareRepositoryMapping = (
@@ -74,7 +76,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       return mappingState.effectiveMapping;
     }
     setRepositoryMappingOpen(() => true);
-    message.error('Map flow aliases before launching run');
+    message.error(t('runLaunch.errorMapAliases'));
     return null;
   };
 
@@ -96,7 +98,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         env?: Record<string, string>;
       };
       if (!selectedFlowCanonical) {
-        message.error('Select a flow to launch');
+        message.error(t('runLaunch.errorSelectFlow'));
         return;
       }
       const aliasMapping = prepareRepositoryMapping(values.repository_aliases);
@@ -110,11 +112,11 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         aliasMapping,
       });
       writeLastRunId(response.run_id);
-      message.success(`Flow started: ${response.run_id}`);
+      message.success(t('runLaunch.flowStarted', { runId: response.run_id }));
       navigate(`/run-console?runId=${response.run_id}`);
     } catch (err) {
       if (isFormValidationError(err)) return;
-      message.errorFrom(err, 'Failed to start run');
+      message.errorFrom(err, t('runLaunch.errorStartRun'));
     } finally {
       setLaunching(false);
     }

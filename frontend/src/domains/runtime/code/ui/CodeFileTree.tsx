@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Empty, Tag, Tooltip, Tree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { FileOutlined, FolderOpenOutlined, FolderOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { changeStatusMeta, sortTreeNodes } from '../model/codeReview';
 import type { CodeTreeNode, CodeTreeData, DataSourceAdapter } from '../model/types';
 
@@ -36,8 +38,8 @@ interface CodeFileTreeProps {
   onSelectFile: (selection: TreeSelectFile) => void;
 }
 
-function toTreeNode(node: CodeTreeNodeMeta): CodeTreeDataNode {
-  const meta = changeStatusMeta(node.change_status);
+function toTreeNode(node: CodeTreeNodeMeta, t: TFunction): CodeTreeDataNode {
+  const meta = changeStatusMeta(node.change_status, t);
   const isDir = node.kind === 'dir';
   return {
     key: node.path,
@@ -56,9 +58,9 @@ function toTreeNode(node: CodeTreeNodeMeta): CodeTreeDataNode {
           <span style={{ marginLeft: 6, fontWeight: 700, fontSize: 11 }}>{meta.short}</span>
         )}
         {node.produced && (
-          <Tooltip title="Объявлен как produced_artifact во flow">
+          <Tooltip title={t('code.producedArtifactHint')}>
             <Tag color="purple" style={{ marginInlineStart: 6, marginInlineEnd: 0, lineHeight: '16px' }}>
-              artifact
+              {t('code.artifactTag')}
             </Tag>
           </Tooltip>
         )}
@@ -114,6 +116,7 @@ export default function CodeFileTree({
   dataSource,
   onSelectFile,
 }: CodeFileTreeProps): JSX.Element {
+  const { t } = useTranslation();
   const [rootNodes, setRootNodes] = useState<CodeTreeDataNode[]>([]);
   const [ready, setReady] = useState(true);
 
@@ -128,7 +131,7 @@ export default function CodeFileTree({
       .then((data: CodeTreeData) => {
         if (cancelled) return;
         setReady(data.workspace_ready !== false);
-        setRootNodes(sortTreeNodes(data.nodes || []).map(toTreeNode));
+        setRootNodes(sortTreeNodes(data.nodes || []).map((node) => toTreeNode(node, t)));
       })
       .catch(() => {
         if (!cancelled) setRootNodes([]);
@@ -136,7 +139,7 @@ export default function CodeFileTree({
     return () => {
       cancelled = true;
     };
-  }, [dataSource]);
+  }, [dataSource, t]);
 
   const loadChildren = (treeNode: LoadNodeLike | null): Promise<void> => {
     if (!treeNode || treeNode.rawKind !== 'dir') return Promise.resolve();
@@ -144,7 +147,7 @@ export default function CodeFileTree({
     if (!loadTree) return Promise.resolve();
     return loadTree(treeNode.rawPath || '')
       .then((data: CodeTreeData) => {
-        const children = sortTreeNodes(data.nodes || []).map(toTreeNode);
+        const children = sortTreeNodes(data.nodes || []).map((node) => toTreeNode(node, t));
         setRootNodes((prev) => attachChildren(prev, treeNode.key as React.Key, children));
       })
       .catch(() => {
@@ -156,7 +159,7 @@ export default function CodeFileTree({
   if (!ready) {
     return (
       <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Workspace not ready" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('code.workspaceNotReady')} />
       </div>
     );
   }

@@ -6,6 +6,7 @@
 
 import { useCallback } from 'react';
 import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
   type AdminTeam,
@@ -29,6 +30,7 @@ export interface UseTeamsApi {
 }
 
 export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
+  const { t } = useTranslation();
   const load = useCallback(async (): Promise<AdminTeam[]> => {
     return listAdminTeams();
   }, []);
@@ -42,51 +44,53 @@ export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
             status: values.status,
             resource_version: team.resource_version ?? null,
           });
-          message.success('Team updated');
+          message.success(t('users.teamUpdated'));
         } else {
           await apiCreateTeam({
             name: (values.name || '').trim(),
           });
-          message.success('Team created');
+          message.success(t('users.teamCreated'));
         }
         await reload();
       } catch (err) {
         // Серверная ошибка (конфликт resource_version при rename и т.п.):
         // показываем тост (порт Users.jsx:425) и пробрасываем, чтобы
         // страница не закрывала модал и не звала reload.
-        message.errorFrom(err as Error, 'Failed to save team');
+        message.errorFrom(err as Error, t('users.failedSaveTeam'));
         throw err;
       }
     },
-    [reload],
+    [reload, t],
   );
 
   const confirmStatusChange = useCallback(
     async (team: AdminTeam, status: string) => {
       const isArchive = status === 'archived';
       Modal.confirm({
-        title: `${isArchive ? 'Archive' : 'Restore'} team "${team.name}"?`,
+        title: isArchive
+          ? t('users.archiveTeamTitle', { name: team.name })
+          : t('users.restoreTeamTitle', { name: team.name }),
         content: isArchive
-          ? 'Users and projects stay linked to the team. You can restore it later.'
-          : 'Team will become active again.',
-        okText: isArchive ? 'Archive' : 'Restore',
+          ? t('users.archiveTeamContent')
+          : t('users.restoreTeamContent'),
+        okText: isArchive ? t('users.archive') : t('users.restore'),
         okButtonProps: isArchive ? { danger: true } : undefined,
-        cancelText: 'Cancel',
+        cancelText: t('common.cancel'),
         onOk: async () => {
           try {
             await apiUpdateTeam(team.id, {
               status,
               resource_version: team.resource_version ?? null,
             });
-            message.success(isArchive ? 'Team archived' : 'Team restored');
+            message.success(isArchive ? t('users.teamArchived') : t('users.teamRestored'));
             await reload();
           } catch (err) {
-            message.errorFrom(err as Error, 'Failed to update team');
+            message.errorFrom(err as Error, t('users.failedUpdateTeam'));
           }
         },
       });
     },
-    [reload],
+    [reload, t],
   );
 
   return { load, submit, confirmStatusChange };

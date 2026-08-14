@@ -9,7 +9,7 @@
  *   - TESTIDS.project.team  → Select team в форме (корень AntD Select)
  */
 
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { Button, Card, Dropdown, Form, Input, Modal, Popover, Select, Space } from 'antd';
 import type { MenuProps } from 'antd';
 import {
@@ -21,6 +21,7 @@ import {
   SettingOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
@@ -56,8 +57,8 @@ function shortenMiddle(value: string | null | undefined, maxLength = PROJECT_CAR
   return `${text.slice(0, headLength)}...${text.slice(-tailLength)}`;
 }
 
-function repositoryOverflowLabel(count: number): string {
-  return `+${count} more`;
+function repositoryOverflowLabel(count: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  return t('projects.repoOverflow', { count });
 }
 
 function ProjectRepositoryRow({ repository }: { repository: ProjectRepositoryCard }): JSX.Element {
@@ -76,6 +77,7 @@ function ProjectRepositoryRow({ repository }: { repository: ProjectRepositoryCar
 }
 
 export function ProjectsPage(): JSX.Element {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const navigate = useNavigate();
   const {
@@ -124,10 +126,11 @@ export function ProjectsPage(): JSX.Element {
       const result = validateRepositoryMatchesProvider(
         repo?.repo_url,
         toScmProviderLike(selectedScmProvider),
+        t,
       );
       return !result.valid;
     });
-  }, [selectedScmProvider, watchedRepositories]);
+  }, [selectedScmProvider, t, watchedRepositories]);
 
   // Init form values whenever modal is opened.
   useEffect(() => {
@@ -168,16 +171,16 @@ export function ProjectsPage(): JSX.Element {
     }
   }, [canAssignTeam, editingProject, form, isModalOpen, lockedTeamId]);
 
-  const repositoryUrlFieldPathsWithValues = (): (string | number)[][] => {
+  const repositoryUrlFieldPathsWithValues = useCallback((): (string | number)[][] => {
     const rows = (form.getFieldValue('repositories') as { repo_url?: string }[]) || [];
     return rows
       .map((repository, index) =>
         String(repository?.repo_url || '').trim() ? ['repositories', index, 'repo_url'] : null,
       )
       .filter(Boolean) as (string | number)[][];
-  };
+  }, [form]);
 
-  const revalidateRepositoryUrls = (): void => {
+  const revalidateRepositoryUrls = useCallback((): void => {
     const paths = repositoryUrlFieldPathsWithValues();
     if (paths.length === 0) {
       return;
@@ -185,14 +188,14 @@ export function ProjectsPage(): JSX.Element {
     setTimeout(() => {
       form.validateFields(paths).catch(() => {});
     }, 0);
-  };
+  }, [form, repositoryUrlFieldPathsWithValues]);
 
   useEffect(() => {
     if (!isModalOpen) {
       return;
     }
     revalidateRepositoryUrls();
-  }, [isModalOpen, selectedScmProviderId, form]);
+  }, [isModalOpen, selectedScmProviderId, form, revalidateRepositoryUrls]);
 
   const validateRepositoryUrlForProvider = (
     _: unknown,
@@ -201,19 +204,19 @@ export function ProjectsPage(): JSX.Element {
     const provider = scmProviders.find(
       (item) => item.id === form.getFieldValue('scm_provider_id'),
     );
-    const validation = validateRepositoryMatchesProvider(value, toScmProviderLike(provider));
+    const validation = validateRepositoryMatchesProvider(value, toScmProviderLike(provider), t);
     return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
   };
 
   const projectMenuItems = (project: Project): MenuProps['items'] => {
     const items: NonNullable<MenuProps['items']> = [];
     if (canEditProjectSettings(user)) {
-      items.push({ key: 'settings', label: 'Project Settings', icon: <SettingOutlined /> });
+      items.push({ key: 'settings', label: t('projects.projectSettings'), icon: <SettingOutlined /> });
     }
-    items.push({ key: 'edit', label: 'Edit', icon: <EditOutlined /> });
+    items.push({ key: 'edit', label: t('common.edit'), icon: <EditOutlined /> });
     items.push({
       key: 'delete',
-      label: 'Delete',
+      label: t('common.delete'),
       icon: <DeleteOutlined />,
       danger: true,
       disabled: project.status === 'archived',
@@ -244,8 +247,8 @@ export function ProjectsPage(): JSX.Element {
               value={statusFilter}
               onChange={(v) => setStatusFilter(v as 'active' | 'inactive')}
               options={[
-                { value: 'active', label: 'Active' },
-                { value: 'inactive', label: 'Inactive' },
+                { value: 'active', label: t('projects.statusActive') },
+                { value: 'inactive', label: t('projects.statusInactive') },
               ]}
               style={{ width: 130 }}
             />
@@ -256,7 +259,7 @@ export function ProjectsPage(): JSX.Element {
                 onClick={openCreate}
                 data-testid={TESTIDS.project.new}
               >
-                New project
+                {t('projects.newProject')}
               </Button>
             ) : null}
           </Space>
@@ -264,11 +267,11 @@ export function ProjectsPage(): JSX.Element {
       </HeaderActionsPortal>
       <div className="cards-fullscreen">
         {loading ? (
-          <div className="card-muted">Loading...</div>
+          <div className="card-muted">{t('common.loading')}</div>
         ) : visibleProjects.length === 0 ? (
           <div className="catalog-empty-state">
             <div className="card-muted catalog-empty-state-text">
-              no projects is found press new project to create project
+              {t('projects.noProjects')}
             </div>
           </div>
         ) : (
@@ -285,7 +288,7 @@ export function ProjectsPage(): JSX.Element {
                   className="project-repository-popover"
                   onClick={(event) => event.stopPropagation()}
                 >
-                  <div className="project-repository-popover-title">Checkout repositories</div>
+                  <div className="project-repository-popover-title">{t('projects.checkoutRepositories')}</div>
                   <div className="project-repository-list project-repository-list-full">
                     {repositories.map((repository) => (
                       <ProjectRepositoryRow
@@ -333,7 +336,7 @@ export function ProjectsPage(): JSX.Element {
                   )}
                   <div className="project-repository-panel">
                     <div className="project-repository-panel-header">
-                      <span>Checkout</span>
+                      <span>{t('projects.checkout')}</span>
                       {hiddenRepositoryCount > 0 ? (
                         <Popover
                           trigger="click"
@@ -344,18 +347,18 @@ export function ProjectsPage(): JSX.Element {
                             type="text"
                             size="small"
                             className="project-repository-more"
-                            aria-label={`Show ${hiddenRepositoryCount} more repositories`}
+                            aria-label={t('projects.showMoreRepositories', { count: hiddenRepositoryCount })}
                             onClick={(event) => event.stopPropagation()}
                           >
-                            {repositoryOverflowLabel(hiddenRepositoryCount)}
+                            {repositoryOverflowLabel(hiddenRepositoryCount, t)}
                           </Button>
                         </Popover>
                       ) : null}
                     </div>
                     <div className="project-repository-columns">
-                      <span>repo</span>
-                      <span>url</span>
-                      <span>branch</span>
+                      <span>{t('projects.colRepo')}</span>
+                      <span>{t('projects.colUrl')}</span>
+                      <span>{t('projects.colBranch')}</span>
                     </div>
                     <div className="project-repository-list">
                       {visibleRepositories.map((repository) => (
@@ -367,7 +370,7 @@ export function ProjectsPage(): JSX.Element {
                     </div>
                   </div>
                   <div className="resource-card-footer resource-card-footer-stack project-card-footer">
-                    <span className="resource-canonical mono">Team: {project.team_name || '—'}</span>
+                    <span className="resource-canonical mono">{t('projects.team')}: {project.team_name || '—'}</span>
                   </div>
                 </Card>
               );
@@ -377,13 +380,13 @@ export function ProjectsPage(): JSX.Element {
       </div>
 
       <Modal
-        title={editingProject ? 'Edit project' : 'Add project'}
+        title={editingProject ? t('projects.editProject') : t('projects.addProject')}
         open={isModalOpen}
         onOk={() => form.submit()}
         confirmLoading={submitting}
         onCancel={closeModal}
-        okText={editingProject ? 'Save' : 'Create'}
-        cancelText="Cancel"
+        okText={editingProject ? t('common.save') : t('common.create')}
+        cancelText={t('common.cancel')}
         okButtonProps={{ disabled: hasScmRepositoryMismatch }}
       >
         <Form
@@ -394,27 +397,27 @@ export function ProjectsPage(): JSX.Element {
           }}
         >
           <Form.Item
-            label="Name"
+            label={t('projects.nameLabel')}
             name="name"
-            rules={[{ required: true, message: 'Enter project name' }]}
+            rules={[{ required: true, message: t('projects.enterProjectName') }]}
           >
             <Input />
           </Form.Item>
           <Form.Item
-            label="SCM provider"
+            label={t('projects.scmProvider')}
             name="scm_provider_id"
-            rules={[{ required: true, message: 'Select SCM provider' }]}
+            rules={[{ required: true, message: t('projects.selectScmProvider') }]}
           >
             <Select
               options={scmProviderOptions}
-              placeholder="Select provider"
+              placeholder={t('projects.selectProvider')}
               onChange={revalidateRepositoryUrls}
             />
           </Form.Item>
           <Form.Item
-            label="Repositories"
+            label={t('projects.repositories')}
             required
-            extra="If you use an SSH URL (git@...), SSH keys must be configured on the machine where runtime runs."
+            extra={t('projects.repositoriesHint')}
           >
             <Form.List name="repositories">
               {(fields, { add, remove }) => (
@@ -435,22 +438,22 @@ export function ProjectsPage(): JSX.Element {
                         <Form.Item
                           {...fieldProps}
                           name={[field.name, 'alias']}
-                          rules={[{ required: true, message: 'Alias is required' }]}
+                          rules={[{ required: true, message: t('projects.aliasRequired') }]}
                           style={{ marginBottom: 0 }}
                         >
-                          <Input placeholder="alias" />
+                          <Input placeholder={t('projects.aliasPlaceholder')} />
                         </Form.Item>
                         <Form.Item
                           {...fieldProps}
                           name={[field.name, 'repo_url']}
                           rules={[
-                            { required: true, message: 'Enter repository URL' },
+                            { required: true, message: t('projects.enterRepoUrl') },
                             { validator: validateRepositoryUrlForProvider },
                           ]}
                           style={{ marginBottom: 0 }}
                         >
                           <Input
-                            aria-label={index === 0 ? 'Repository URL' : `Repository URL ${index + 1}`}
+                            aria-label={index === 0 ? t('projects.repoUrlAria') : t('projects.repoUrlAriaN', { index: index + 1 })}
                             placeholder="git@example.com:org/repo.git"
                             onBlur={(event) => {
                               const currentAlias = form.getFieldValue([
@@ -473,7 +476,7 @@ export function ProjectsPage(): JSX.Element {
                           style={{ marginBottom: 0 }}
                         >
                           <Input
-                            aria-label={index === 0 ? 'Default branch' : `Default branch ${index + 1}`}
+                            aria-label={index === 0 ? t('projects.defaultBranchAria') : t('projects.defaultBranchAriaN', { index: index + 1 })}
                             placeholder="main"
                           />
                         </Form.Item>
@@ -481,7 +484,7 @@ export function ProjectsPage(): JSX.Element {
                           type="text"
                           icon={<MinusCircleOutlined />}
                           disabled={index === 0}
-                          aria-label={`Remove repository ${index + 1}`}
+                          aria-label={t('projects.removeRepoAria', { index: index + 1 })}
                           onClick={() => remove(field.name)}
                         />
                       </div>
@@ -492,24 +495,24 @@ export function ProjectsPage(): JSX.Element {
                     icon={<PlusOutlined />}
                     onClick={() => add({ alias: '', repo_url: '', default_branch: 'main' })}
                   >
-                    Repository
+                    {t('projects.repository')}
                   </Button>
                 </Space>
               )}
             </Form.List>
           </Form.Item>
-          <Form.Item label="Description (optional)" name="description">
+          <Form.Item label={t('projects.descriptionOptional')} name="description">
             <TextArea rows={3} />
           </Form.Item>
           <Form.Item
-            label="Team"
+            label={t('projects.team')}
             name="team_id"
-            rules={[{ required: true, message: 'Select a team' }]}
+            rules={[{ required: true, message: t('projects.selectTeam') }]}
           >
             <Select
               options={teamOptions}
               disabled={!canAssignTeam}
-              placeholder="Select team"
+              placeholder={t('projects.selectTeam')}
               data-testid={TESTIDS.project.team}
             />
           </Form.Item>

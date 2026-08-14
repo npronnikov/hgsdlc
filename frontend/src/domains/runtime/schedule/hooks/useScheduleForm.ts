@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Form } from 'antd';
 import {
   message,
@@ -51,6 +52,7 @@ import type {
 const DEFAULT_TIMEZONE = SCHEDULE_DEFAULT_TIMEZONE;
 
 export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResult {
+  const { t } = useTranslation();
   const { projects, flows, projectById, selectedProjectId, setSelectedProjectId } = args;
   const [form] = Form.useForm();
   const [createOpen, setCreateOpen] = useState(false);
@@ -90,12 +92,12 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
     ) {
       options.unshift({
         value: EDITING_FLOW_SENTINEL,
-        label: `${editingSchedule.flow_canonical_name} (current)`,
+        label: t('schedule.currentFlowOption', { name: editingSchedule.flow_canonical_name }),
         canonicalName: editingSchedule.flow_canonical_name,
       });
     }
     return options;
-  }, [editingSchedule, flowIdByCanonicalName, flows]);
+  }, [editingSchedule, flowIdByCanonicalName, flows, t]);
 
   const selectedProject = useMemo<PipelineProject | null>(
     () => projectById.get(selectedProjectId || '') || null,
@@ -255,7 +257,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
         if (!active) return;
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
-        message.errorFrom(err, 'Failed to load flow details');
+        message.errorFrom(err, t('schedule.errorLoadFlowDetails'));
       } finally {
         if (active) setFlowDetailsLoading(false);
       }
@@ -264,7 +266,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
     return () => {
       active = false;
     };
-  }, [selectedFlowId, form, projectById]);
+  }, [selectedFlowId, form, projectById, t]);
 
   // ───────── handlers ─────────
   const handleRepositoryAliasesChange = (aliases: string[] | string): void => {

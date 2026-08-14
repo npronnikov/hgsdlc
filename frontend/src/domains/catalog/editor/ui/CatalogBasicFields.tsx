@@ -12,6 +12,7 @@
  */
 
 import { Card, Input, Select, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { TagSelectOption } from '../model/types';
 import type { CatalogResourceKind } from '../hooks/useCatalogEditor';
 
@@ -26,19 +27,19 @@ const CODING_AGENT_OPTIONS = [
 ];
 
 const PLATFORM_OPTIONS = [
-  { value: 'FRONT', label: 'Frontend' },
-  { value: 'BACK', label: 'Backend' },
-  { value: 'DATA', label: 'Data' },
+  { value: 'FRONT', labelKey: 'catalog.platformFrontend' },
+  { value: 'BACK', labelKey: 'catalog.platformBackend' },
+  { value: 'DATA', labelKey: 'catalog.platformData' },
 ];
 
 const SKILL_KIND_OPTIONS = [
-  { value: 'analysis', label: 'Analysis' },
-  { value: 'code', label: 'Code' },
-  { value: 'review', label: 'Review' },
-  { value: 'refactor', label: 'Refactor' },
-  { value: 'qa', label: 'Qa' },
-  { value: 'ops', label: 'Ops' },
-  { value: 'plan', label: 'Plan' },
+  { value: 'analysis', labelKey: 'catalog.skillKindAnalysis' },
+  { value: 'code', labelKey: 'catalog.skillKindCode' },
+  { value: 'review', labelKey: 'catalog.skillKindReview' },
+  { value: 'refactor', labelKey: 'catalog.skillKindRefactor' },
+  { value: 'qa', labelKey: 'catalog.skillKindQa' },
+  { value: 'ops', labelKey: 'catalog.skillKindOps' },
+  { value: 'plan', labelKey: 'catalog.skillKindPlan' },
 ];
 
 const SCOPE_OPTIONS = [
@@ -115,50 +116,57 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
     versionSelectNode,
     statusNode,
   } = props;
+  const { t } = useTranslation();
   const isSkill = kind === 'skill';
-  const titleText = isSkill ? 'Skill fields' : 'Subagent fields';
-  const idLabel = isSkill ? 'ID Skill' : 'ID Subagent';
+  const titleText = isSkill ? t('catalog.skillFields') : t('catalog.subagentFields');
+  const idLabel = isSkill ? t('catalog.idSkill') : t('catalog.idSubagent');
   const idPlaceholder = isSkill ? 'update-requirements' : 'reviewer';
   const idTitle = isSkill
-    ? 'Stable skill identifier used in canonical_name and references.'
-    : 'Stable subagent identifier used in canonical_name and references.';
+    ? t('catalog.idTitleSkill')
+    : t('catalog.idTitleSubagent');
   const codingAgentTitle = isSkill
-    ? 'Which coding agent this skill is executed with.'
-    : 'Which coding agent this subagent is executed with.';
+    ? t('catalog.codingAgentTitleSkill')
+    : t('catalog.codingAgentTitleSubagent');
   const nameTitle = isSkill
-    ? 'Short display name of the skill in the catalog.'
-    : 'Short display name of the subagent in the catalog.';
+    ? t('catalog.nameTitleSkill')
+    : t('catalog.nameTitleSubagent');
   const namePlaceholder = isSkill ? 'Update requirements' : 'Reviewer';
   const descriptionPlaceholder = isSkill
-    ? 'Brief description of the Skill purpose'
-    : 'Brief description of the Subagent purpose';
+    ? t('catalog.descPlaceholderSkill')
+    : t('catalog.descPlaceholderSubagent');
   const descriptionTitle = isSkill
-    ? 'Short skill purpose description for search and cards.'
-    : 'Short subagent purpose description for search and cards.';
+    ? t('catalog.descTitleSkill')
+    : t('catalog.descTitleSubagent');
   const teamCodeTitle = isSkill
-    ? 'Owner team code for this skill.'
-    : 'Owner team code for this subagent.';
+    ? t('catalog.teamCodeTitleSkill')
+    : t('catalog.teamCodeTitleSubagent');
+  const scopeOptions = SCOPE_OPTIONS.map((option) => ({
+    value: option.value,
+    label: option.value === 'team' ? t('catalog.scopeTeam') : t('catalog.scopeOrganization'),
+  }));
+  const platformOptions = PLATFORM_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
+  const skillKindOptions = SKILL_KIND_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
 
   return (
     <Card className="skill-fields-panel">
       <div className="rule-fields-header">
         <Title level={5} style={{ margin: 0 }}>{titleText}</Title>
-        {!isNew ? versionSelectNode : <span className="rule-version-pill">new</span>}
+        {!isNew ? versionSelectNode : <span className="rule-version-pill">{t('catalog.newPill')}</span>}
       </div>
       <div style={{ marginTop: 8 }}>
-        <Text className="muted">{requiredLabel('Coding agent')}</Text>
+        <Text className="muted">{requiredLabel(t('catalog.codingAgent'))}</Text>
         <Select
           value={codingAgent || undefined}
           onChange={onCodingAgentChange}
           options={CODING_AGENT_OPTIONS}
-          placeholder="Select coding agent"
+          placeholder={t('catalog.selectCodingAgent')}
           title={codingAgentTitle}
           style={{ width: '100%', marginTop: 4 }}
           disabled={!isEditing}
         />
       </div>
       <div style={{ marginTop: 12 }}>
-        <Text className="muted">{requiredLabel('Name')}</Text>
+        <Text className="muted">{requiredLabel(t('catalog.name'))}</Text>
         <Input
           value={name}
           onChange={(event) => onNameChange(event.target.value)}
@@ -180,7 +188,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
         />
       </div>
       <div style={{ marginTop: 12 }}>
-        <Text className="muted">{requiredLabel('Description')}</Text>
+        <Text className="muted">{requiredLabel(t('catalog.description'))}</Text>
         <Input.TextArea
           value={description}
           onChange={(event) => onDescriptionChange(event.target.value)}
@@ -193,7 +201,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
         />
       </div>
       <div style={{ marginTop: 12 }}>
-        <Text className="muted">{requiredLabel('Team code')}</Text>
+        <Text className="muted">{requiredLabel(t('catalog.teamCode'))}</Text>
         <Input
           value={teamCode}
           onChange={(event) => onTeamCodeChange(event.target.value)}
@@ -204,52 +212,52 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
         />
       </div>
       <div style={{ marginTop: 12 }}>
-        <Text className="muted">{requiredLabel('Scope')}</Text>
+        <Text className="muted">{requiredLabel(t('catalog.scope'))}</Text>
         <Select
           value={scope || undefined}
           onChange={onScopeChange}
-          options={SCOPE_OPTIONS}
-          placeholder="Select scope"
+          options={scopeOptions}
+          placeholder={t('catalog.selectScope')}
           style={{ width: '100%', marginTop: 4 }}
           disabled={!isEditing}
         />
       </div>
       {isSkill && onPlatformCodeChange && (
         <div style={{ marginTop: 12 }}>
-          <Text className="muted">{requiredLabel('Platform')}</Text>
+          <Text className="muted">{requiredLabel(t('catalog.platform'))}</Text>
           <Select
             value={platformCode || undefined}
             onChange={onPlatformCodeChange}
-            options={PLATFORM_OPTIONS}
-            placeholder="Select platform"
-            title="Skill target platform: FRONT, BACK, or DATA."
+            options={platformOptions}
+            placeholder={t('catalog.selectPlatform')}
+            title={t('catalog.platformTitle')}
             style={{ width: '100%', marginTop: 4 }}
             disabled={!isEditing}
           />
         </div>
       )}
       <div style={{ marginTop: 12 }}>
-        <Text className="muted">Tags</Text>
+        <Text className="muted">{t('catalog.tags')}</Text>
         <Select
           mode="tags"
           value={tags}
           onChange={onTagsChange}
           options={tagOptions}
-          placeholder="Add tags"
-          title="Tags used for filtering and search."
+          placeholder={t('catalog.addTags')}
+          title={t('catalog.tagsTitle')}
           style={{ width: '100%', marginTop: 4 }}
           disabled={!isEditing}
         />
       </div>
       {isSkill && onSkillKindChange && (
         <div style={{ marginTop: 12 }}>
-          <Text className="muted">{requiredLabel('Skill kind')}</Text>
+          <Text className="muted">{requiredLabel(t('catalog.skillKind'))}</Text>
           <Select
             value={skillKind || undefined}
             onChange={onSkillKindChange}
-            options={SKILL_KIND_OPTIONS}
-            placeholder="Select skill kind"
-            title="Skill type (analysis/code/review/refactor/qa/ops)."
+            options={skillKindOptions}
+            placeholder={t('catalog.selectSkillKind')}
+            title={t('catalog.skillKindTitle')}
             style={{ width: '100%', marginTop: 4 }}
             disabled={!isEditing}
           />
@@ -257,7 +265,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
       )}
       {!isCreateRoute && statusNode && (
         <div style={{ marginTop: 12 }}>
-          <Text className="muted">Publication status</Text>
+          <Text className="muted">{t('catalog.publicationStatus')}</Text>
           <div style={{ marginTop: 4 }}>{statusNode}</div>
         </div>
       )}

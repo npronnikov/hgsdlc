@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { NavigateFunction } from 'react-router-dom';
 import {
   Badge, Button, Card, Dropdown, Space, Switch, Tag, Typography, type MenuProps,
@@ -14,6 +15,7 @@ import {
   useFullscreen,
   TESTIDS,
 } from '@shared/index';
+import type { TFunction } from 'i18next';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   buildRetryableErrorCodeSet,
@@ -53,16 +55,16 @@ import {
 const { Text } = Typography;
 
 const RUN_CONSOLE_VIEW_PANELS = [
-  { key: 'run', label: 'Run' },
-  { key: 'graph', label: 'Graph' },
-  { key: 'timeline', label: 'Execution Timeline' },
-  { key: 'info', label: 'Information' },
-];
+  { key: 'run', labelKey: 'runConsole.panelRun' },
+  { key: 'graph', labelKey: 'runConsole.panelGraph' },
+  { key: 'timeline', labelKey: 'runConsole.executionTimeline' },
+  { key: 'info', labelKey: 'runConsole.information' },
+] as const;
 const INFO_PANEL_HEIGHT_STORAGE_KEY = 'runConsole.infoPanelHeightPx';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-function renderTokenUsageSummary(tokenUsage: any): ReactNode {
+function renderTokenUsageSummary(tokenUsage: any, t: TFunction): ReactNode {
   if (!tokenUsage) {
     return <Text type="secondary">—</Text>;
   }
@@ -76,14 +78,14 @@ function renderTokenUsageSummary(tokenUsage: any): ReactNode {
   };
   return (
     <Space size={6} wrap>
-      <span className="mono">in {formatTokenCount(tokenUsage.input_tokens)}</span>
-      <span className="mono">out {formatTokenCount(tokenUsage.output_tokens)}</span>
-      {tokenPart('cached', tokenUsage.cached_input_tokens)}
-      {tokenPart('cache create', tokenUsage.cache_creation_input_tokens)}
-      {tokenPart('cache read', tokenUsage.cache_read_input_tokens)}
-      {tokenPart('reasoning', tokenUsage.reasoning_output_tokens)}
-      <span className="mono">total {formatTokenCount(tokenUsage.total_tokens)}</span>
-      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
+      <span className="mono">{t('runDetail.tokenIn')} {formatTokenCount(tokenUsage.input_tokens)}</span>
+      <span className="mono">{t('runDetail.tokenOut')} {formatTokenCount(tokenUsage.output_tokens)}</span>
+      {tokenPart(t('runDetail.tokenCached'), tokenUsage.cached_input_tokens)}
+      {tokenPart(t('runDetail.tokenCacheCreate'), tokenUsage.cache_creation_input_tokens)}
+      {tokenPart(t('runDetail.tokenCacheRead'), tokenUsage.cache_read_input_tokens)}
+      {tokenPart(t('runDetail.tokenReasoning'), tokenUsage.reasoning_output_tokens)}
+      <span className="mono">{t('runDetail.tokenTotal')} {formatTokenCount(tokenUsage.total_tokens)}</span>
+      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">{t('runDetail.tokenPartial')}</Tag> : null}
     </Space>
   );
 }
@@ -94,6 +96,7 @@ export interface RunDetailViewProps {
 }
 
 export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
+  const { t } = useTranslation();
   const { run, nodes, runtimeSettings, auditEventsCount, loading, reload } = useRunDetail({ runId });
   const { projects } = useRunProjects();
   const {
@@ -177,10 +180,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       return;
     }
     markGateNotified(gateNotificationKey);
-    const title = gate.gate_kind === 'human_input' ? 'Human Input Gate opened' : 'Human Approval Gate opened';
+    const title = gate.gate_kind === 'human_input' ? t('runConsole.gateInputOpened') : t('runConsole.gateApprovalOpened');
     const body = gate.payload?.user_instructions
       ? String(gate.payload.user_instructions).slice(0, 160)
-      : `Node: ${gate.node_id || 'unknown'}`;
+      : t('runConsole.gateNode', { node: gate.node_id || t('common.unknown') });
     message.info({
       key: `run-${runId}-gate-${gateId}`,
       content: `${title}. ${body}`,
@@ -210,7 +213,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
         })
         .catch(() => {});
     }
-  }, [run?.current_gate, runId]);
+  }, [run?.current_gate, runId, t]);
 
   const prevGateIdRef = useRef<string | null>(null);
   // Срабатывает только при смене gate_id — сравниваем с предыдущим значением через реф.
@@ -437,13 +440,13 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const projectName = resolveRunProjectName(run, projectNames.get(run.project_id));
 
   const runSummaryItems = [
-    { key: 'section-live', section: 'Live' },
-    { key: 'run-status', label: 'Run Status', tone: 'status', value: <StatusTag value={run.status} /> },
-    { key: 'run-type', label: 'Run Type', tone: 'neutral', value: <span className="mono">{runType}</span> },
-    { key: 'current-node', label: 'Current Node', tone: 'neutral', value: <span className="mono">{run.current_node_id || '—'}</span> },
+    { key: 'section-live', section: t('runConsole.sectionLive') },
+    { key: 'run-status', label: t('runConsole.runStatus'), tone: 'status', value: <StatusTag value={run.status} /> },
+    { key: 'run-type', label: t('runConsole.runType'), tone: 'neutral', value: <span className="mono">{runType}</span> },
+    { key: 'current-node', label: t('runConsole.currentNode'), tone: 'neutral', value: <span className="mono">{run.current_node_id || '—'}</span> },
     {
       key: 'current-gate',
-      label: 'Current Gate',
+      label: t('runConsole.currentGate'),
       tone: run.current_gate ? 'gate' : 'neutral',
       value: run.current_gate
         ? <StatusTag value={run.current_gate.status} />
@@ -451,25 +454,25 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     },
     {
       key: 'team',
-      label: 'Team',
+      label: t('runConsole.team'),
       tone: run.team_name ? 'neutral' : 'neutral',
       value: run.team_name
         ? <span className="mono">{run.team_name}</span>
         : <Text type="secondary">—</Text>,
     },
-    { key: 'section-context', section: 'Context' },
-    { key: 'workflow', label: 'Workflow', tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
-    { key: 'project', label: 'Project', tone: 'neutral', value: <span className="mono">{projectName}</span> },
-    { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
-    { key: 'workflow-config-agent', label: 'Workflow Config Agent', tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
-    { key: 'token-usage', label: 'Token Usage', tone: 'metric', value: renderTokenUsageSummary(run.token_usage) },
-    { key: 'audit-events', label: 'Audit Events', tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
+    { key: 'section-context', section: t('runConsole.sectionContext') },
+    { key: 'workflow', label: t('runInfo.workflow'), tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
+    { key: 'project', label: t('runConsole.project'), tone: 'neutral', value: <span className="mono">{projectName}</span> },
+    { key: 'workspace', label: t('runConsole.workspace'), tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
+    { key: 'workflow-config-agent', label: t('runConsole.workflowConfigAgent'), tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
+    { key: 'token-usage', label: t('runDetail.tokenUsage'), tone: 'metric', value: renderTokenUsageSummary(run.token_usage, t) },
+    { key: 'audit-events', label: t('runConsole.auditEvents'), tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
   ];
 
   const infoPanelTitle = infoScope === 'node' && selectedNodeModel ? (
     <Space size={8} wrap>
       <Text strong style={{ fontSize: 13, lineHeight: 1.2 }}>
-        Node: {selectedNodeModel.data?.title || selectedNodeModel.id}
+        {t('runConsole.nodeTitlePrefix', { title: selectedNodeModel.data?.title || selectedNodeModel.id })}
       </Text>
       <Tag>{selectedNodeModel.data?.nodeKind || '—'}</Tag>
       {selectedNodeExecution?.status && (
@@ -478,7 +481,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
         </Tag>
       )}
     </Space>
-  ) : 'Information (Flow)';
+  ) : t('runConsole.informationFlow');
 
   const gateTab = shouldShowRunConsoleGate(run) ? {
     key: 'gate',
@@ -492,8 +495,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const canStopRun = ACTIVE_RUN_STATUSES.includes(run.status);
 
   const centerTabs = [
-    { key: 'graph', label: 'Graph' },
-    { key: 'code', label: 'Code' },
+    { key: 'graph', label: t('runConsole.panelGraph') },
+    { key: 'code', label: t('runConsole.tabCode') },
     ...(gateTab ? [gateTab] : []),
   ];
 
@@ -503,7 +506,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       {
         key: 'show',
         type: 'group',
-        label: 'Show',
+        label: t('runConsole.show'),
         children: RUN_CONSOLE_VIEW_PANELS.map((panel) => {
           const visible = visiblePanels.includes(panel.key);
           return {
@@ -515,7 +518,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             ) as ReactNode,
             label: (
               <span className={`flow-debugger-view-menu-label ${visible ? 'is-visible' : 'is-hidden'}`}>
-                {panel.label}
+                {t(panel.labelKey)}
               </span>
             ) as ReactNode,
           };
@@ -541,17 +544,17 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           <Space wrap>
             {run.status === 'publish_failed' && (
               <Button type="primary" onClick={() => void retryPublishAction()}>
-                Retry publish
+                {t('runConsole.retryPublish')}
               </Button>
             )}
             {run.status === 'crashed' && (
               <Button type="primary" onClick={() => void recoverRunAction()} loading={recovering}>
-                Recover run
+                {t('runConsole.recoverRun')}
               </Button>
             )}
             {canRetryNode && (
               <Button type="primary" onClick={retryNodeAction} icon={<ReloadOutlined />}>
-                Retry node
+                {t('runConsole.retryNode')}
               </Button>
             )}
             {canStopRun && (
@@ -561,11 +564,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 onClick={() => void cancelRunAction()}
                 icon={<MinusCircleOutlined />}
               >
-                Stop
+                {t('runConsole.stop')}
               </Button>
             )}
             <Dropdown trigger={['click']} menu={viewsMenu}>
-              <Button>Views <DownOutlined /></Button>
+              <Button>{t('runConsole.views')} <DownOutlined /></Button>
             </Dropdown>
           </Space>
         </div>
@@ -576,15 +579,15 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           <div className="flow-debugger-left-column run-console-debug-left-column">
             <Card className="flow-debugger-side-card run-console-debug-run-card">
               <div className="flow-debugger-panel-head">
-                <Text strong style={{ fontSize: 12 }}>Run</Text>
+                <Text strong style={{ fontSize: 12 }}>{t('runConsole.panelRun')}</Text>
                 <Button
                   className="flow-debugger-hide-btn"
                   type="text"
                   size="small"
                   icon={<EyeInvisibleOutlined />}
                   onClick={() => hidePanel('run')}
-                  title="Hide"
-                  aria-label="Hide run panel"
+                  title={t('runConsole.hide')}
+                  aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.panelRun') })}
                 />
               </div>
               <div className="run-console-debug-run-body">
@@ -619,7 +622,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
               <div ref={graphPanelRef} className="flow-debugger-graph-shell">
                 <Card className="flow-debugger-center-card">
                   <div className="flow-debugger-panel-head">
-                    <Text strong style={{ fontSize: 12 }}>Graph</Text>
+                    <Text strong style={{ fontSize: 12 }}>{t('runConsole.panelGraph')}</Text>
                     <Space size={4}>
                       <Button
                         className="flow-debugger-hide-btn"
@@ -627,8 +630,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         size="small"
                         icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                         onClick={toggleGraphFullscreen}
-                        title={isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                        aria-label={isGraphFullscreen ? 'Exit fullscreen for graph panel' : 'Fullscreen graph panel'}
+                        title={isGraphFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
+                        aria-label={isGraphFullscreen
+                          ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.panelGraph') })
+                          : t('runConsole.ariaFullscreen', { panel: t('runConsole.panelGraph') })}
                       />
                       <Button
                         className="flow-debugger-hide-btn"
@@ -636,8 +641,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         size="small"
                         icon={<EyeInvisibleOutlined />}
                         onClick={() => hidePanel('graph')}
-                        title="Hide"
-                        aria-label="Hide graph panel"
+                        title={t('runConsole.hide')}
+                        aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.panelGraph') })}
                       />
                     </Space>
                   </div>
@@ -673,7 +678,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         />
                       ) : (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                          <Text type="secondary">Flow snapshot is unavailable for this run</Text>
+                          <Text type="secondary">{t('runConsole.flowSnapshotUnavailable')}</Text>
                         </div>
                       )
                     )}
@@ -715,7 +720,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 className={`run-console-panel-resizer${isInfoPanelResizing ? ' is-active' : ''}`}
                 role="separator"
                 aria-orientation="horizontal"
-                aria-label="Resize information panel"
+                aria-label={t('runConsole.ariaResizeInfoPanel')}
                 tabIndex={0}
                 onMouseDown={startInfoPanelResize}
                 onDoubleClick={resetInfoPanelHeight}
@@ -739,8 +744,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           checked={infoScope === 'node'}
                           onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
                           disabled={!selectedNodeModel}
-                          checkedChildren="Node"
-                          unCheckedChildren="Flow"
+                          checkedChildren={t('runConsole.switchNode')}
+                          unCheckedChildren={t('runConsole.switchFlow')}
                           style={{ width: 'fit-content' }}
                         />
                         <Button
@@ -749,8 +754,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           size="small"
                           icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                           onClick={toggleInfoFullscreen}
-                          title={isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                          aria-label={isInfoFullscreen ? 'Exit fullscreen for information panel' : 'Fullscreen information panel'}
+                          title={isInfoFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
+                          aria-label={isInfoFullscreen
+                            ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.information') })
+                            : t('runConsole.ariaFullscreen', { panel: t('runConsole.information') })}
                         />
                         <Button
                           className="flow-debugger-hide-btn"
@@ -758,8 +765,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           size="small"
                           icon={<EyeInvisibleOutlined />}
                           onClick={() => hidePanel('info')}
-                          title="Hide"
-                          aria-label="Hide information panel"
+                          title={t('runConsole.hide')}
+                          aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.information') })}
                         />
                       </Space>
                     </div>
@@ -788,7 +795,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
               size="small"
               title={(
                 <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                  <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
+                  <Text strong style={{ fontSize: 12 }}>{t('runConsole.executionTimeline')}</Text>
                   <Space size={4}>
                     <Button
                       className="flow-debugger-hide-btn"
@@ -796,8 +803,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                       size="small"
                       icon={isTimelineFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                       onClick={toggleTimelineFullscreen}
-                      title={isTimelineFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                      aria-label={isTimelineFullscreen ? 'Exit fullscreen for timeline panel' : 'Fullscreen timeline panel'}
+                      title={isTimelineFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
+                      aria-label={isTimelineFullscreen
+                        ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.executionTimeline') })
+                        : t('runConsole.ariaFullscreen', { panel: t('runConsole.executionTimeline') })}
                     />
                     <Button
                       className="flow-debugger-hide-btn"
@@ -805,8 +814,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                       size="small"
                       icon={<EyeInvisibleOutlined />}
                       onClick={() => hidePanel('timeline')}
-                      title="Hide"
-                      aria-label="Hide timeline panel"
+                      title={t('runConsole.hide')}
+                      aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.executionTimeline') })}
                     />
                   </Space>
                 </div>
@@ -814,7 +823,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             >
               <div className="run-console-debug-timeline-body">
                 {nodes.length === 0 ? (
-                  <Text type="secondary" style={{ fontSize: 12 }}>No executions yet</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>{t('runConsole.noExecutionsYet')}</Text>
                 ) : (
                   [...nodes].reverse().map((exec) => {
                     const isActive = exec.node_execution_id === selectedNodeExecutionId;

@@ -4,6 +4,7 @@
  */
 
 import { Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 const { Title, Text } = Typography;
 
@@ -18,6 +19,7 @@ export function IdeaStage({
   keepHeadlineSpaceOnStop,
   shouldRender,
 }: IdeaStageProps): JSX.Element | null {
+  const { t } = useTranslation();
   if (!shouldRender) {
     return null;
   }
@@ -26,10 +28,10 @@ export function IdeaStage({
       className={`vp-entry-headline ${isHeadlineHidden ? 'is-hidden' : ''} ${keepHeadlineSpaceOnStop ? 'is-return-prepared' : ''}`}
     >
       <Title level={2} className="vp-entry-title">
-        What are we inventing today?
+        {t('pipeline.headline')}
       </Title>
       <Text className="vp-entry-subtitle">
-        Describe the business request and the system will drive it to a dev-ready result.
+        {t('pipeline.subtitle')}
       </Text>
     </div>
   );

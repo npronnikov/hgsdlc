@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { fetchAuditEvents } from '../api';
 import type { AuditEvent, NodeExecutionLike } from '../model';
@@ -52,6 +53,8 @@ export function useAuditEvents({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const { t } = useTranslation();
 
   const nodeExecutionOptions = useMemo(() => {
     const seen = new Map<string, { value: string; label: string }>();
@@ -103,12 +106,12 @@ export function useAuditEvents({
         setNextCursor(data.next_cursor || null);
         setHasMore(Boolean(data.has_more));
       } catch (err) {
-        message.errorFrom(err, 'Failed to load audit');
+        message.errorFrom(err, t('runInfo.failedToLoadAudit'));
       } finally {
         setLoading(false);
       }
     },
-    [effectiveNodeExecutionId, filterActorType, filterEventType, runId],
+    [effectiveNodeExecutionId, filterActorType, filterEventType, runId, t],
   );
 
   useEffect(() => {

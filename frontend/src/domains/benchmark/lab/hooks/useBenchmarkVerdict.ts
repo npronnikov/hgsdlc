@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
   type AnyRecord,
@@ -94,6 +95,7 @@ export interface UseBenchmarkVerdictResult {
 }
 
 export function useBenchmarkVerdict(args: UseBenchmarkVerdictArgs): UseBenchmarkVerdictResult {
+  const { t } = useTranslation();
   const {
     selectedRun,
     setSelectedRun,
@@ -152,14 +154,14 @@ export function useBenchmarkVerdict(args: UseBenchmarkVerdictArgs): UseBenchmark
         });
         setSelectedRun(data);
         setRuns((prev) => prev.map((item) => (item.id === data.id ? data : item)));
-        message.success('Verdict and comments saved');
+        message.success(t('benchmark.toastVerdictSaved'));
       } catch (err) {
-        message.errorFrom(err as Error, 'Failed to submit verdict');
+        message.errorFrom(err as Error, t('benchmark.toastVerdictFailed'));
       } finally {
         setSubmittingVerdict(false);
       }
     },
-    [selectedRun, reviewComment, lineComments, setSelectedRun, setRuns],
+    [selectedRun, reviewComment, lineComments, setSelectedRun, setRuns, t],
   );
 
   // ───────── Context menu ─────────

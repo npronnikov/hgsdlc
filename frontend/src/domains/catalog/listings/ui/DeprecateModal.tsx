@@ -10,22 +10,23 @@
  */
 
 import { Modal, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
 import type { CatalogItem } from '../model/types';
 import type { CatalogResourceKind } from '../model/types';
 
 const { Text } = Typography;
 
-const KIND_TITLE: Record<CatalogResourceKind, string> = {
-  flows: 'Deprecate flow?',
-  skills: 'Deprecate skill?',
-  subagents: 'Deprecate subagent?',
+const KIND_TITLE_KEY: Record<CatalogResourceKind, string> = {
+  flows: 'catalog.deprecateTitleFlows',
+  skills: 'catalog.deprecateTitleSkills',
+  subagents: 'catalog.deprecateTitleSubagents',
 };
 
 /** У flows текст про "launch and new selections"; у skills/subagents — "new flow selections". */
-const KIND_EXCLUSION_HINT: Record<CatalogResourceKind, string> = {
-  flows: 'After publication this flow will be excluded from launch and new selections.',
-  skills: 'After publication this skill will be excluded from new flow selections.',
-  subagents: 'After publication this subagent will be excluded from new flow selections.',
+const KIND_EXCLUSION_HINT_KEY: Record<CatalogResourceKind, string> = {
+  flows: 'catalog.exclusionHintFlows',
+  skills: 'catalog.exclusionHintSkills',
+  subagents: 'catalog.exclusionHintSubagents',
 };
 
 export interface DeprecateModalProps {
@@ -39,27 +40,28 @@ export interface DeprecateModalProps {
 
 export function DeprecateModal(props: DeprecateModalProps): JSX.Element {
   const { kind, open, target, confirming, onCancel, onConfirm } = props;
+  const { t } = useTranslation();
   const canonicalOrId = target?.canonical || target?.id || '';
   return (
     <Modal
-      title={KIND_TITLE[kind]}
+      title={t(KIND_TITLE_KEY[kind])}
       open={open}
       onCancel={onCancel}
       onOk={onConfirm}
-      okText="Deprecate"
-      cancelText="Cancel"
+      okText={t('catalog.deprecate')}
+      cancelText={t('common.cancel')}
       confirmLoading={confirming}
     >
       <div style={{ display: 'grid', gap: 8 }}>
         <Text>
-          A publication request will be created for <span className="mono">{canonicalOrId}</span> with lifecycle_status=deprecated.
+          {t('catalog.deprecateBodyPrefix')} <span className="mono">{canonicalOrId}</span> {t('catalog.deprecateBodySuffix')}
         </Text>
         <Text type="secondary">
           {target?.scope === 'team'
-            ? 'After approval, deprecation will be finalized in DB without PR.'
-            : 'After approval, deprecation will be published via Pull Request to catalog.'}
+            ? t('catalog.deprecateTeamHint')
+            : t('catalog.deprecateOrgHint')}
         </Text>
-        <Text type="secondary">{KIND_EXCLUSION_HINT[kind]}</Text>
+        <Text type="secondary">{t(KIND_EXCLUSION_HINT_KEY[kind])}</Text>
       </div>
     </Modal>
   );

@@ -1,4 +1,6 @@
 import { Tag } from 'antd';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '@shared/i18n';
 
 /**
  * Перенос frontend/src/components/StatusTag.jsx: status-чип с тон-картой
@@ -55,7 +57,7 @@ const toneMap: Record<string, Tone> = {
 
 export function formatStatusLabel(value: string | null | undefined): string {
   if (!value) {
-    return 'Unknown';
+    return i18n.t('common.unknown');
   }
   return String(value)
     .replace(/_/g, ' ')
@@ -70,10 +72,11 @@ export interface StatusTagProps {
 }
 
 export function StatusTag({ value, ...rest }: StatusTagProps): JSX.Element {
+  const { t } = useTranslation();
   const tone: Tone = (value != null && toneMap[value]) || 'neutral';
   return (
     <Tag className={`status-chip status-chip-${tone}`} {...rest}>
-      {formatStatusLabel(value)}
+      {value ? formatStatusLabel(value) : t('common.unknown')}
     </Tag>
   );
 }

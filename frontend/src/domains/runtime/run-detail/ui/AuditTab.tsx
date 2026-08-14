@@ -10,6 +10,8 @@
 
 import { type ReactNode } from 'react';
 import { Button, Card, Descriptions, Empty, List, Select, Space, Table, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
 import { formatDateTimeRu as formatDate } from '@shared/lib/format';
 import { useAuditEvents } from '../hooks/useAuditEvents';
@@ -93,34 +95,34 @@ function renderAuditData(value: unknown, path = 'root'): ReactNode {
   return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
 }
 
-function renderAgentInputSection(agentInput: Record<string, unknown>): ReactNode {
+function renderAgentInputSection(agentInput: Record<string, unknown>, t: TFunction): ReactNode {
   if (!isPlainObject(agentInput)) {
     return null;
   }
 
   return (
-    <Card size="small" title="Agent Input">
+    <Card size="small" title={t('runInfo.agentInput')}>
       <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Start Node">
+        <Descriptions.Item label={t('runInfo.startNode')}>
           {agentInput.startNode ? 'true' : 'false'}
         </Descriptions.Item>
-        <Descriptions.Item label="Task">
+        <Descriptions.Item label={t('runInfo.task')}>
           {agentInput.task ? <pre className="code-block">{String(agentInput.task)}</pre> : <Text type="secondary">—</Text>}
         </Descriptions.Item>
-        <Descriptions.Item label="Request clarification">
+        <Descriptions.Item label={t('runInfo.requestClarification')}>
           {agentInput.requestClarification
             ? <pre className="code-block">{String(agentInput.requestClarification)}</pre>
             : <Text type="secondary">—</Text>}
         </Descriptions.Item>
-        <Descriptions.Item label="Node Instruction">
+        <Descriptions.Item label={t('runInfo.nodeInstruction')}>
           {agentInput.nodeInstruction
             ? <pre className="code-block">{String(agentInput.nodeInstruction)}</pre>
             : <Text type="secondary">—</Text>}
         </Descriptions.Item>
-        <Descriptions.Item label="Inputs">
+        <Descriptions.Item label={t('runInfo.inputs')}>
           {renderAuditData(agentInput.inputs, 'agent-inputs')}
         </Descriptions.Item>
-        <Descriptions.Item label="Expected Results">
+        <Descriptions.Item label={t('runInfo.expectedResults')}>
           {renderAuditData(agentInput.expectedResults, 'agent-expected')}
         </Descriptions.Item>
       </Descriptions>
@@ -128,7 +130,7 @@ function renderAgentInputSection(agentInput: Record<string, unknown>): ReactNode
   );
 }
 
-function renderResolvedContextSection(resolvedContext: unknown): ReactNode {
+function renderResolvedContextSection(resolvedContext: unknown, t: TFunction): ReactNode {
   if (!Array.isArray(resolvedContext) || resolvedContext.length === 0) {
     return <Text type="secondary">—</Text>;
   }
@@ -152,23 +154,23 @@ function renderResolvedContextSection(resolvedContext: unknown): ReactNode {
           <Card key={`context-${index}`} size="small">
             <Space direction="vertical" size={6} style={{ width: '100%', paddingInline: 6 }}>
               <Space size={8} wrap>
-                <Text className="mono">{(entry.type as string) || 'unknown'}</Text>
+                <Text className="mono">{(entry.type as string) || t('common.unknown')}</Text>
                 {'artifact_ref' === entry.type && (
                   <Tag color={transferMode === 'by_value' ? 'gold' : 'blue'}>
-                    transfer: {transferMode}
+                    {t('runInfo.transfer', { mode: transferMode })}
                   </Tag>
                 )}
                 {Boolean(entry.artifact_key) && <Text className="mono">{String(entry.artifact_key)}</Text>}
               </Space>
               {Boolean(entry.path) && (
                 <Text type="secondary" style={{ wordBreak: 'break-all' }}>
-                  Path: <span className="mono">{String(entry.path)}</span>
+                  {t('runInfo.path')}: <span className="mono">{String(entry.path)}</span>
                 </Text>
               )}
-              {Boolean(entry.source_node_id) && <Text type="secondary">Source node: <span className="mono">{String(entry.source_node_id)}</span></Text>}
+              {Boolean(entry.source_node_id) && <Text type="secondary">{t('runInfo.sourceNode')}: <span className="mono">{String(entry.source_node_id)}</span></Text>}
               {transferMode === 'by_value' && sizeTokensApprox !== null && (
                 <Text type="secondary">
-                  Inline size: ~{sizeTokensApprox} tokens
+                  {t('runInfo.inlineSizeTokens', { count: sizeTokensApprox })}
                   {typeof entry.size_bytes === 'number' ? ` (${entry.size_bytes} B)` : ''}
                 </Text>
               )}
@@ -180,30 +182,30 @@ function renderResolvedContextSection(resolvedContext: unknown): ReactNode {
   );
 }
 
-function renderAuditSections(item: AuditEvent): ReactNode {
+function renderAuditSections(item: AuditEvent, t: TFunction): ReactNode {
   const payload = (item.payload || {}) as Record<string, unknown>;
   const sections: ReactNode[] = [];
 
   sections.push(
-    <Card key="meta" size="small" title="Event">
+    <Card key="meta" size="small" title={t('runInfo.event')}>
       <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Sequence No">{item.sequence_no}</Descriptions.Item>
-        <Descriptions.Item label="Event Type">{item.event_type}</Descriptions.Item>
-        <Descriptions.Item label="Time">{formatDate(item.event_time)}</Descriptions.Item>
-        <Descriptions.Item label="Actor">{item.actor_id || item.actor_type}</Descriptions.Item>
-        <Descriptions.Item label="Node Execution Id">{item.node_execution_id || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Gate Id">{item.gate_id || '—'}</Descriptions.Item>
+        <Descriptions.Item label={t('runInfo.sequenceNo')}>{item.sequence_no}</Descriptions.Item>
+        <Descriptions.Item label={t('runInfo.eventType')}>{item.event_type}</Descriptions.Item>
+        <Descriptions.Item label={t('runInfo.time')}>{formatDate(item.event_time)}</Descriptions.Item>
+        <Descriptions.Item label={t('runInfo.actor')}>{item.actor_id || item.actor_type}</Descriptions.Item>
+        <Descriptions.Item label={t('runInfo.nodeExecutionId')}>{item.node_execution_id || '—'}</Descriptions.Item>
+        <Descriptions.Item label={t('runInfo.gateId')}>{item.gate_id || '—'}</Descriptions.Item>
       </Descriptions>
     </Card>,
   );
 
   if (payload.agent_input) {
-    sections.push(<div key="agent-input">{renderAgentInputSection(payload.agent_input as Record<string, unknown>)}</div>);
+    sections.push(<div key="agent-input">{renderAgentInputSection(payload.agent_input as Record<string, unknown>, t)}</div>);
   }
 
   if (payload.rendered_prompt) {
     sections.push(
-      <Card key="prompt" size="small" title="Prompt Package">
+      <Card key="prompt" size="small" title={t('runInfo.promptPackage')}>
         <pre className="code-block">{String(payload.rendered_prompt)}</pre>
       </Card>,
     );
@@ -211,15 +213,15 @@ function renderAuditSections(item: AuditEvent): ReactNode {
 
   if (payload.resolved_context) {
     sections.push(
-      <Card key="context" size="small" title="Resolved Context">
-        {renderResolvedContextSection(payload.resolved_context)}
+      <Card key="context" size="small" title={t('runInfo.resolvedContext')}>
+        {renderResolvedContextSection(payload.resolved_context, t)}
       </Card>,
     );
   }
 
   if (payload.runtime_files) {
     sections.push(
-      <Card key="runtime-files" size="small" title="Runtime Files">
+      <Card key="runtime-files" size="small" title={t('runInfo.runtimeFiles')}>
         {renderAuditData(payload.runtime_files, 'runtime-files')}
       </Card>,
     );
@@ -231,7 +233,7 @@ function renderAuditSections(item: AuditEvent): ReactNode {
 
   if (Object.keys(remainingPayload).length > 0) {
     sections.push(
-      <Card key="details" size="small" title="Details">
+      <Card key="details" size="small" title={t('runInfo.details')}>
         {renderAuditData(remainingPayload, 'remaining-payload')}
       </Card>,
     );
@@ -255,12 +257,6 @@ const EVENT_TYPE_OPTIONS = [
   { value: 'node_execution_failed', label: 'node_execution_failed' },
 ];
 
-const ACTOR_TYPE_OPTIONS = [
-  { value: 'system', label: 'System' },
-  { value: 'human', label: 'Human' },
-  { value: 'agent', label: 'Agent' },
-];
-
 export function AuditTab({
   runId,
   nodeExecutions = [],
@@ -269,6 +265,7 @@ export function AuditTab({
   autoRefresh = false,
   refreshIntervalMs = 2000,
 }: AuditTabProps): JSX.Element {
+  const { t } = useTranslation();
   const audit = useAuditEvents({
     runId,
     nodeExecutions,
@@ -278,22 +275,28 @@ export function AuditTab({
     refreshIntervalMs,
   });
 
+  const actorTypeOptions = [
+    { value: 'system', label: t('runInfo.actorSystem') },
+    { value: 'human', label: t('runInfo.actorHuman') },
+    { value: 'agent', label: t('runInfo.actorAgent') },
+  ];
+
   const columns = [
     {
-      title: 'Event',
+      title: t('runInfo.event'),
       dataIndex: 'event_type',
       key: 'event_type',
       render: (value: unknown) => <Text strong>{(value as string) || '—'}</Text>,
     },
     {
-      title: 'Actor',
+      title: t('runInfo.actor'),
       dataIndex: 'actor_type',
       key: 'actor_type',
       width: 130,
       render: (value: unknown) => <StatusTag value={(value as string) || '—'} />,
     },
     {
-      title: 'Sequence',
+      title: t('runInfo.colSequence'),
       dataIndex: 'sequence_no',
       key: 'sequence_no',
       width: 120,
@@ -301,7 +304,7 @@ export function AuditTab({
       render: (value: unknown) => <span className="mono">{(value as number | string) ?? '—'}</span>,
     },
     {
-      title: 'Time',
+      title: t('runInfo.time'),
       dataIndex: 'event_time',
       key: 'event_time',
       width: 180,
@@ -315,7 +318,7 @@ export function AuditTab({
         {!hideNodeExecutionFilter && (
           <Select
             allowClear
-            placeholder="Node execution"
+            placeholder={t('runInfo.placeholderNodeExecution')}
             value={audit.filterNodeExecutionId}
             onChange={audit.setFilterNodeExecutionId}
             options={audit.nodeExecutionOptions}
@@ -324,7 +327,7 @@ export function AuditTab({
         )}
         <Select
           allowClear
-          placeholder="Event type"
+          placeholder={t('runInfo.placeholderEventType')}
           value={audit.filterEventType}
           onChange={audit.setFilterEventType}
           style={{ minWidth: 180 }}
@@ -332,16 +335,16 @@ export function AuditTab({
         />
         <Select
           allowClear
-          placeholder="Actor type"
+          placeholder={t('runInfo.placeholderActorType')}
           value={audit.filterActorType}
           onChange={audit.setFilterActorType}
           style={{ minWidth: 120 }}
-          options={ACTOR_TYPE_OPTIONS}
+          options={actorTypeOptions}
         />
       </Space>
       <div className="audit-tab-body">
         {audit.events.length === 0 && !audit.loading ? (
-          <Empty description="No audit events" />
+          <Empty description={t('runInfo.noAuditEvents')} />
         ) : (
           <Table
             size="small"
@@ -351,7 +354,7 @@ export function AuditTab({
             dataSource={audit.events}
             pagination={false}
             expandable={{
-              expandedRowRender: (record: AuditEvent) => renderAuditSections(record),
+              expandedRowRender: (record: AuditEvent) => renderAuditSections(record, t),
               expandedRowKeys: audit.expandedEventKeys,
               onExpand: (expanded: boolean, record: AuditEvent) => {
                 audit.setExpandedEventKeys(expanded ? [record.event_id] : []);
@@ -367,7 +370,7 @@ export function AuditTab({
               onClick={() => audit.fetchMore(audit.nextCursor)}
               loading={audit.loading}
             >
-              Load more
+              {t('common.loadMore')}
             </Button>
           </div>
         )}

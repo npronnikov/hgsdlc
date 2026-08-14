@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth, canViewPublicationQueue, message } from '@shared/index';
 import {
   approveRequest,
@@ -52,6 +53,7 @@ export interface UseRequestsResult {
 }
 
 export function useRequests(): UseRequestsResult {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const canModerate = canViewPublicationQueue(user);
 
@@ -73,11 +75,11 @@ export function useRequests(): UseRequestsResult {
       const { requests } = await listRequests(statusFilter);
       setAllRows(requests);
     } catch (err) {
-      message.errorFrom(err, 'Failed to load requests');
+      message.errorFrom(err, t('catalog.requestsLoadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [canModerate, statusFilter]);
+  }, [canModerate, statusFilter, t]);
 
   useEffect(() => {
     void load();
@@ -124,22 +126,22 @@ export function useRequests(): UseRequestsResult {
   const approve = useCallback(async (row: PublicationRequestRow): Promise<void> => {
     try {
       await approveRequest({ entityType: row.entityType, entityId: row.entityId, version: row.version });
-      message.success('Request approved');
+      message.success(t('catalog.requestApproved'));
       await load();
     } catch (err) {
-      message.errorFrom(err, 'Failed to approve request');
+      message.errorFrom(err, t('catalog.requestApproveFailed'));
     }
-  }, [load]);
+  }, [load, t]);
 
   const retry = useCallback(async (row: PublicationRequestRow): Promise<void> => {
     try {
       await retryRequest({ entityType: row.entityType, entityId: row.entityId, version: row.version });
-      message.success('Retry started');
+      message.success(t('catalog.retryStarted'));
       await load();
     } catch (err) {
-      message.errorFrom(err, 'Failed to retry publication');
+      message.errorFrom(err, t('catalog.retryFailed'));
     }
-  }, [load]);
+  }, [load, t]);
 
   const openRejectDialog = useCallback((row: PublicationRequestRow): void => {
     setRejectTarget(row);
@@ -161,14 +163,14 @@ export function useRequests(): UseRequestsResult {
         entityId: rejectTarget.entityId,
         version: rejectTarget.version,
         reason: rejectReason.trim(),
-      });
-      message.success('Request rejected');
+      }, t);
+      message.success(t('catalog.requestRejected'));
       closeRejectDialog();
       await load();
     } catch (err) {
-      message.errorFrom(err, 'Failed to reject request');
+      message.errorFrom(err, t('catalog.requestRejectFailed'));
     }
-  }, [closeRejectDialog, load, rejectReason, rejectTarget]);
+  }, [closeRejectDialog, load, rejectReason, rejectTarget, t]);
 
   return {
     canModerate,

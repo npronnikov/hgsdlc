@@ -5,7 +5,7 @@
 
 import { Card, Empty, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ACTUAL_GATES_TOOLTIP, WAIT_TIME_TOOLTIP } from '../../lib/autonomyTableCopy';
+import { useTranslation } from 'react-i18next';
 import {
   buildGateSummary,
   buildGateDeltaSummary,
@@ -33,6 +33,7 @@ interface AutonomyFlowTableProps {
 }
 
 export function AutonomyFlowTable({ flows, loading, isEmpty }: AutonomyFlowTableProps): JSX.Element {
+  const { t } = useTranslation();
   const columns: ColumnsType<AutonomyFlowRow> = [
     {
       title: 'Flow',
@@ -47,9 +48,13 @@ export function AutonomyFlowTable({ flows, loading, isEmpty }: AutonomyFlowTable
               <div>
                 <div className="autonomy-project-name">{value}</div>
                 <Text type="secondary">
-                  {formatDecimal(row.structural.nodes_avg)} nodes /{' '}
-                  {formatDecimal(row.structural.input_gates_avg + row.structural.approval_gates_avg)}{' '}
-                  human gates
+                  {t('autonomy.nodesCount', {
+                    count: Number(formatDecimal(row.structural.nodes_avg)) || 0,
+                  })}{' '}/{' '}
+                  {t('autonomy.humanGatesCount', {
+                    count:
+                      Number(formatDecimal(row.structural.input_gates_avg + row.structural.approval_gates_avg)) || 0,
+                  })}
                 </Text>
               </div>
               <div className="autonomy-score-stack">
@@ -62,38 +67,40 @@ export function AutonomyFlowTable({ flows, loading, isEmpty }: AutonomyFlowTable
       ),
     },
     {
-      title: 'Runs',
+      title: t('autonomy.colRuns'),
       key: 'runs',
       width: 180,
       render: (_value: unknown, row: AutonomyFlowRow) => (
         <div className="autonomy-human-load-cell">
           <div className="autonomy-human-load-main">
-            {formatInteger(row.successful_runs_current)} runs
+            {t('autonomy.runsCount', { count: Number(formatInteger(row.successful_runs_current)) || 0 })}
           </div>
           <Text className={`autonomy-delta autonomy-delta-${deltaTone(row.delta_successful_runs)}`}>
-            {signedValue(row.delta_successful_runs)} runs
+            {t('autonomy.runsCount', { count: Number(signedValue(row.delta_successful_runs)) || 0 })}
           </Text>
-          <Text type="secondary">Previous {formatInteger(row.successful_runs_previous)}</Text>
+          <Text type="secondary">{t('autonomy.previousCount', { count: Number(formatInteger(row.successful_runs_previous)) || 0 })}</Text>
         </div>
       ),
     },
     {
-      title: 'Actual gates / run',
+      title: t('autonomy.colActualGates'),
       key: 'actual',
       width: 280,
       render: (_value: unknown, row: AutonomyFlowRow) => (
-        <Tooltip title={ACTUAL_GATES_TOOLTIP} placement="top">
+        <Tooltip title={t('autonomy.actualGatesTooltip')} placement="top">
           <div className="autonomy-human-load-cell">
             <div className="autonomy-human-load-main">
               {buildGateSummary(
                 formatDecimal(row.actual.avg_input_gate_instances_per_successful_run),
                 formatDecimal(row.actual.avg_approval_gate_instances_per_successful_run),
+                t,
               )}
             </div>
             <Text type="secondary">
               {buildGateDeltaSummary(
                 signedValue(row.actual.delta_avg_input_gate_instances_per_successful_run),
                 signedValue(row.actual.delta_avg_approval_gate_instances_per_successful_run),
+                t,
               )}
             </Text>
           </div>
@@ -101,22 +108,24 @@ export function AutonomyFlowTable({ flows, loading, isEmpty }: AutonomyFlowTable
       ),
     },
     {
-      title: 'Wait time',
+      title: t('autonomy.waitTime'),
       key: 'wait_time',
       width: 300,
       render: (_value: unknown, row: AutonomyFlowRow) => (
-        <Tooltip title={WAIT_TIME_TOOLTIP} placement="top">
+        <Tooltip title={t('autonomy.waitTimeTooltip')} placement="top">
           <div className="autonomy-human-load-cell">
             <div className="autonomy-human-load-main">
               {buildWaitSummary(
                 formatMinutes(row.wait_time.avg_input_gate_wait_minutes_per_successful_run),
                 formatMinutes(row.wait_time.avg_approval_gate_wait_minutes_per_successful_run),
+                t,
               )}
             </div>
             <Text type="secondary">
               {buildWaitTotalSummary(
                 formatMinutes(row.wait_time.input_gate_wait_minutes_total),
                 formatMinutes(row.wait_time.approval_gate_wait_minutes_total),
+                t,
               )}
             </Text>
           </div>
@@ -124,13 +133,13 @@ export function AutonomyFlowTable({ flows, loading, isEmpty }: AutonomyFlowTable
       ),
     },
     {
-      title: 'Rework',
+      title: t('autonomy.rework'),
       key: 'rework',
       width: 180,
       render: (_value: unknown, row: AutonomyFlowRow) => (
         <div className="autonomy-risk-cell">
           <div className="autonomy-risk-text autonomy-risk-text-warn">
-            {formatInteger(row.rework.rework_requested_count)} reworks
+            {t('autonomy.reworksCount', { count: Number(formatInteger(row.rework.rework_requested_count)) || 0 })}
           </div>
           <div
             className={`autonomy-risk-text autonomy-delta-${deltaTone(row.rework.delta_rework_requested_count, true)}`}
@@ -144,13 +153,13 @@ export function AutonomyFlowTable({ flows, loading, isEmpty }: AutonomyFlowTable
 
   return (
     <Card
-      title="Flow breakdown inside the project"
+      title={t('autonomy.flowBreakdown')}
       size="small"
       className="autonomy-table-card autonomy-table-card-screen"
       loading={loading}
     >
       {isEmpty ? (
-        <Empty description="No completed production runs for the selected period" />
+        <Empty description={t('autonomy.noCompletedRuns')} />
       ) : (
         <Table<AutonomyFlowRow>
           rowKey="flow_canonical_name"

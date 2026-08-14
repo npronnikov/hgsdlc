@@ -6,6 +6,7 @@
 import { useMemo, useState } from 'react';
 import { Alert, Segmented, Space, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { buildProjectAutonomyCompareLabel } from '../../lib';
 import { useProjectAutonomy } from '../hooks';
@@ -16,17 +17,18 @@ import { AutonomyFlowTable } from './AutonomyFlowTable';
 const { Text } = Typography;
 
 const PERIOD_OPTIONS = [
-  { key: '7d', label: '7 days' },
-  { key: '30d', label: '30 days' },
-  { key: '90d', label: '90 days' },
+  { key: '7d', count: 7 },
+  { key: '30d', count: 30 },
+  { key: '90d', count: 90 },
 ];
 
 export function AutonomyPage(): JSX.Element {
+  const { t } = useTranslation();
   const { projectId } = useParams<{ projectId?: string }>();
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>('30d');
   const { data, loading, error } = useProjectAutonomy(projectId, selectedPeriodKey);
 
-  const summaryCards = useMemo(() => buildSummaryCards(data), [data]);
+  const summaryCards = useMemo(() => buildSummaryCards(data, t), [data, t]);
   const compareLabel = useMemo(
     () => buildProjectAutonomyCompareLabel(data?.period ?? null),
     [data?.period],
@@ -46,7 +48,7 @@ export function AutonomyPage(): JSX.Element {
             <Segmented
               value={selectedPeriodKey}
               options={PERIOD_OPTIONS.map((period) => ({
-                label: period.label,
+                label: t('autonomy.periodDays', { count: period.count }),
                 value: period.key,
               }))}
               onChange={(value) => setSelectedPeriodKey(String(value))}
@@ -59,7 +61,7 @@ export function AutonomyPage(): JSX.Element {
         <Alert
           type="error"
           showIcon
-          message="Failed to load autonomy analytics"
+          message={t('autonomy.failedLoadAnalytics')}
           description={error}
           style={{ marginBottom: 12 }}
         />

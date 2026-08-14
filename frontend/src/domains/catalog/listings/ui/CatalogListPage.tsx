@@ -16,6 +16,7 @@
 
 import { useCallback, useState } from 'react';
 import { Button, Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { useAuth, canManageCatalog as canManageCatalogRbac } from '@shared/index';
 import { useCatalogList } from '../hooks/useCatalogList';
 import type { CatalogItem, CatalogResourceKind } from '../model/types';
@@ -23,22 +24,23 @@ import { CatalogToolbar } from './CatalogToolbar';
 import { CatalogCard } from './CatalogCard';
 import { DeprecateModal } from './DeprecateModal';
 
-const KIND_EMPTY_TEXT: Record<CatalogResourceKind, string> = {
-  flows: 'No flows found. Press "New Flow" to create a new flow.',
-  skills: 'No skills found. Press "New Skill" to create a new skill.',
-  subagents: 'No subagents found. Press "New Subagent" to create a new subagent.',
+const EMPTY_TEXT_KEY: Record<CatalogResourceKind, string> = {
+  flows: 'catalog.emptyFlows',
+  skills: 'catalog.emptySkills',
+  subagents: 'catalog.emptySubagents',
 };
 
-const KIND_REMOVE_TITLE: Record<CatalogResourceKind, string> = {
-  flows: 'Remove draft flow?',
-  skills: 'Remove draft skill?',
-  subagents: 'Remove draft subagent?',
+const REMOVE_TITLE_KEY: Record<CatalogResourceKind, string> = {
+  flows: 'catalog.removeDraftTitleFlows',
+  skills: 'catalog.removeDraftTitleSkills',
+  subagents: 'catalog.removeDraftTitleSubagents',
 };
 
-const KIND_REMOVE_CONTENT: (ref: { id: string; version: string | null }) => string = (ref) => (
-  // source: `Flow ${flow.flowId}@${flow.version} will be removed.`
-  `${ref.id}@${ref.version ?? ''} will be removed.`
-);
+const REMOVE_CONTENT_KEY: Record<CatalogResourceKind, string> = {
+  flows: 'catalog.removeDraftContentFlows',
+  skills: 'catalog.removeDraftContentSkills',
+  subagents: 'catalog.removeDraftContentSubagents',
+};
 
 export interface CatalogListPageProps {
   kind: CatalogResourceKind;
@@ -46,6 +48,7 @@ export interface CatalogListPageProps {
 
 export function CatalogListPage(props: CatalogListPageProps): JSX.Element {
   const { kind } = props;
+  const { t } = useTranslation();
   const { user } = useAuth();
   const canManage = canManageCatalogRbac(user);
 
@@ -73,18 +76,18 @@ export function CatalogListPage(props: CatalogListPageProps): JSX.Element {
   const openRemoveDraftConfirm = useCallback(
     (item: CatalogItem) => {
       Modal.confirm({
-        title: KIND_REMOVE_TITLE[kind],
-        content: `${kind === 'flows' ? 'Flow' : kind === 'skills' ? 'Skill' : 'Subagent'} ${KIND_REMOVE_CONTENT({ id: item.id, version: item.version })}`,
-        okText: 'Remove',
+        title: t(REMOVE_TITLE_KEY[kind]),
+        content: t(REMOVE_CONTENT_KEY[kind], { id: item.id, version: item.version ?? '' }),
+        okText: t('common.remove'),
         okButtonProps: { danger: true },
-        cancelText: 'Cancel',
+        cancelText: t('common.cancel'),
         onOk: async () => {
           // Сообщение об ошибке показывает сам hook (removeDraft); здесь — только триггер.
           await removeDraftMutation({ id: item.id, version: item.version });
         },
       });
     },
-    [kind, removeDraftMutation],
+    [kind, removeDraftMutation, t],
   );
 
   const cardContext = { canManageCatalog: canManage, onDeprecate, onRemoveDraft: openRemoveDraftConfirm };
@@ -116,11 +119,11 @@ export function CatalogListPage(props: CatalogListPageProps): JSX.Element {
 
       <div className="cards-fullscreen">
         {loading ? (
-          <div className="card-muted">Loading...</div>
+          <div className="card-muted">{t('common.loading')}</div>
         ) : items.length === 0 ? (
           <div className="catalog-empty-state">
             <div className="card-muted catalog-empty-state-text">
-              {KIND_EMPTY_TEXT[kind]}
+              {t(EMPTY_TEXT_KEY[kind])}
             </div>
           </div>
         ) : (
@@ -140,7 +143,7 @@ export function CatalogListPage(props: CatalogListPageProps): JSX.Element {
                   loading={loadingMore}
                   disabled={loadingMore}
                 >
-                  Load more
+                  {t('common.loadMore')}
                 </Button>
               )}
             </div>
