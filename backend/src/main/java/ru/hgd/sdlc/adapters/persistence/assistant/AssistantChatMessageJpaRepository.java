@@ -16,8 +16,6 @@ public interface AssistantChatMessageJpaRepository extends JpaRepository<Assista
 
     List<AssistantChatMessageEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId);
 
-    void deleteByConversationId(UUID conversationId);
-
     @Query("select a.content from AssistantChatMessageEntity a "
             + "where a.conversationId = :cid and a.role = 'agent' "
             + "and (a.errorFlag is null or a.errorFlag = false) "
@@ -45,16 +43,16 @@ public interface AssistantChatMessageJpaRepository extends JpaRepository<Assista
             @Param("cid") UUID conversationId, @Param("key") String idempotencyKey);
 
     @Query("select m from AssistantChatMessageEntity m where m.conversationId = :cid "
-            + "order by m.createdAt asc, m.id asc")
+            + "order by m.createdAt desc, m.id desc")
     List<AssistantChatMessageEntity> findFirstPageByConversationId(
             @Param("cid") UUID conversationId, Pageable pageable);
 
     @Query("select m from AssistantChatMessageEntity m where m.conversationId = :cid "
-            + "and (m.createdAt > :after or (m.createdAt = :after and m.id > :afterId)) "
-            + "order by m.createdAt asc, m.id asc")
-    List<AssistantChatMessageEntity> findPageByConversationIdAfter(
+            + "and (m.createdAt < :before or (m.createdAt = :before and m.id < :beforeId)) "
+            + "order by m.createdAt desc, m.id desc")
+    List<AssistantChatMessageEntity> findPageByConversationIdBefore(
             @Param("cid") UUID conversationId,
-            @Param("after") Instant afterCreatedAt,
-            @Param("afterId") UUID afterId,
+            @Param("before") Instant beforeCreatedAt,
+            @Param("beforeId") UUID beforeId,
             Pageable pageable);
 }

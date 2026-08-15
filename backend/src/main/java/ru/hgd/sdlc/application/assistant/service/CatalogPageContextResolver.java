@@ -119,7 +119,7 @@ public class CatalogPageContextResolver implements PageContextResolver {
             fm.put("canonicalName", v.getCanonicalName());
             fm.put("version", v.getVersion());
             fm.put("title", v.getTitle());
-            fm.put("description", AssistantContextRender.redact(AssistantContextRender.capHead(v.getDescription(), DESC_CAP)));
+            fm.put("description", AssistantContextRender.redactCapped(v.getDescription(), DESC_CAP));
             fm.put("status", v.getStatus() == null ? null : v.getStatus().name());
             fm.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
             fm.put("codingAgent", v.getCodingAgent());
@@ -146,7 +146,7 @@ public class CatalogPageContextResolver implements PageContextResolver {
         m.put("canonicalName", canonical);
         m.put("version", version);
         m.put("name", name);
-        m.put("description", AssistantContextRender.redact(AssistantContextRender.capHead(description, DESC_CAP)));
+        m.put("description", AssistantContextRender.redactCapped(description, DESC_CAP));
         m.put("codingAgent", codingAgent);
         m.put("scope", scope);
         if (kind != null) {
@@ -160,55 +160,66 @@ public class CatalogPageContextResolver implements PageContextResolver {
 
     private List<AssistantPageContextService.ContextBlock> flowEditor(ChatContext context, User user) {
         String flowId = AssistantContextRender.firstEntityId(context, "FLOW");
-        if (flowId == null) {
+        // Create screen (/flows/create) ships no FLOW entity id — there is nothing saved
+        // yet, but the live draft + problems must still reach the assistant.
+        ChatChange live = liveFlowEditorChange(context);
+        if (flowId == null && live == null) {
             return List.of();
         }
         authorizationService.requireCatalogView(user);
-        FlowVersion v = flowQueryUseCase.getLatest(flowId);
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("flowId", v.getFlowId());
-        m.put("canonicalName", v.getCanonicalName());
-        m.put("version", v.getVersion());
-        m.put("title", v.getTitle());
-        m.put("description", AssistantContextRender.redact(AssistantContextRender.capHead(v.getDescription(), 1000)));
-        m.put("status", v.getStatus() == null ? null : v.getStatus().name());
-        m.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
-        m.put("publicationStatus", v.getPublicationStatus() == null ? null : v.getPublicationStatus().name());
-        m.put("codingAgent", v.getCodingAgent());
-        m.put("scope", v.getScope());
-        m.put("flowKind", v.getFlowKind());
-        m.put("riskLevel", v.getRiskLevel());
-        m.put("startNodeId", v.getStartNodeId());
-        m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
-        // YAML is structured: keep the HEAD (a truncated tail is invalid YAML). The
-        // capHead marker "…[truncated]" signals the cut. tailOf is reserved for NODE_LOG.
-        m.put("flowYaml", AssistantContextRender.redact(AssistantContextRender.capHead(v.getFlowYaml(), CONTENT_CAP)));
-
         List<AssistantPageContextService.ContextBlock> blocks = new ArrayList<>();
-        blocks.add(new AssistantPageContextService.ContextBlock("FLOW", flowId, AssistantContextRender.json(objectMapper, m)));
+
+        if (flowId != null) {
+            FlowVersion v = flowQueryUseCase.getLatest(flowId);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("flowId", v.getFlowId());
+            m.put("canonicalName", v.getCanonicalName());
+            m.put("version", v.getVersion());
+            m.put("title", v.getTitle());
+            m.put("description", AssistantContextRender.redactCapped(v.getDescription(), 1000));
+            m.put("status", v.getStatus() == null ? null : v.getStatus().name());
+            m.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
+            m.put("publicationStatus", v.getPublicationStatus() == null ? null : v.getPublicationStatus().name());
+            m.put("codingAgent", v.getCodingAgent());
+            m.put("scope", v.getScope());
+            m.put("flowKind", v.getFlowKind());
+            m.put("riskLevel", v.getRiskLevel());
+            m.put("startNodeId", v.getStartNodeId());
+            m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
+            // YAML is structured: keep the HEAD (a truncated tail is invalid YAML). The
+            // capHead marker "…[truncated]" signals the cut. tailOf is reserved for NODE_LOG.
+            m.put("flowYaml", AssistantContextRender.redactCapped(v.getFlowYaml(), CONTENT_CAP));
+            blocks.add(new AssistantPageContextService.ContextBlock("FLOW", flowId, AssistantContextRender.json(objectMapper, m)));
+        }
 
         // Unsaved live editor state — only present when the Flow Editor ships its current
         // (dirty) snapshot. Emitted as a SEPARATE block so the assistant sees both the
         // saved baseline (above) and the in-flight edits on top; distinct source => the
         // page_data dedup never collapses the two. Reuses the same head-cap + redaction
         // path as the saved YAML so secrets are scrubbed and size stays bounded.
-        List<ChatChange> liveChanges = context.changes();
-        if (liveChanges != null && !liveChanges.isEmpty()) {
-            ChatChange live = liveChanges.stream()
-                    .filter(c -> c != null && c.currentYaml() != null && !c.currentYaml().isBlank())
-                    .findFirst()
-                    .orElse(null);
-            if (live != null) {
-                Map<String, Object> u = new LinkedHashMap<>();
-                u.put("flowId", flowId);
-                u.put("selectedNodeId", live.selectedNodeId());
-                u.put("validationErrors", live.validationErrors());
-                u.put("currentYaml", AssistantContextRender.redact(AssistantContextRender.capHead(live.currentYaml(), CONTENT_CAP)));
-                blocks.add(new AssistantPageContextService.ContextBlock(
-                        "FLOW_UNSAVED", flowId, AssistantContextRender.json(objectMapper, u)));
-            }
+        if (live != null) {
+            // 'new' matches the proposals-skill contract for not-yet-saved flows.
+            String unsavedId = flowId != null ? flowId : "new";
+            Map<String, Object> u = new LinkedHashMap<>();
+            u.put("flowId", unsavedId);
+            u.put("selectedNodeId", live.selectedNodeId());
+            u.put("validationErrors", live.validationErrors());
+            u.put("currentYaml", AssistantContextRender.redactCapped(live.currentYaml(), CONTENT_CAP));
+            blocks.add(new AssistantPageContextService.ContextBlock(
+                    "FLOW_UNSAVED", unsavedId, AssistantContextRender.json(objectMapper, u)));
         }
         return blocks;
+    }
+
+    private static ChatChange liveFlowEditorChange(ChatContext context) {
+        List<ChatChange> changes = context.changes();
+        if (changes == null || changes.isEmpty()) {
+            return null;
+        }
+        return changes.stream()
+                .filter(c -> c != null && c.currentYaml() != null && !c.currentYaml().isBlank())
+                .findFirst()
+                .orElse(null);
     }
 
     private List<AssistantPageContextService.ContextBlock> skillEditor(ChatContext context, User user) {
@@ -223,14 +234,14 @@ public class CatalogPageContextResolver implements PageContextResolver {
         m.put("canonicalName", v.getCanonicalName());
         m.put("version", v.getVersion());
         m.put("name", v.getName());
-        m.put("description", AssistantContextRender.redact(AssistantContextRender.capHead(v.getDescription(), 1000)));
+        m.put("description", AssistantContextRender.redactCapped(v.getDescription(), 1000));
         m.put("codingAgent", codingAgent(v.getCodingAgent()));
         m.put("scope", v.getScope());
         m.put("skillKind", v.getSkillKind());
         m.put("status", v.getStatus() == null ? null : v.getStatus().name());
         m.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
         m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
-        m.put("skillMarkdown", AssistantContextRender.redact(AssistantContextRender.capHead(v.getSkillMarkdown(), CONTENT_CAP)));
+        m.put("skillMarkdown", AssistantContextRender.redactCapped(v.getSkillMarkdown(), CONTENT_CAP));
         return List.of(new AssistantPageContextService.ContextBlock("SKILL", skillId, AssistantContextRender.json(objectMapper, m)));
     }
 
@@ -246,14 +257,14 @@ public class CatalogPageContextResolver implements PageContextResolver {
         m.put("canonicalName", v.getCanonicalName());
         m.put("version", v.getVersion());
         m.put("name", v.getName());
-        m.put("description", AssistantContextRender.redact(AssistantContextRender.capHead(v.getDescription(), 1000)));
+        m.put("description", AssistantContextRender.redactCapped(v.getDescription(), 1000));
         m.put("codingAgent", codingAgent(v.getCodingAgent()));
         m.put("scope", v.getScope());
         m.put("status", v.getStatus() == null ? null : v.getStatus().name());
         m.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
         m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
         // Subagent definition is structured content (YAML/markdown-like): keep HEAD.
-        m.put("definitionContent", AssistantContextRender.redact(AssistantContextRender.capHead(v.getDefinitionContent(), CONTENT_CAP)));
+        m.put("definitionContent", AssistantContextRender.redactCapped(v.getDefinitionContent(), CONTENT_CAP));
         return List.of(new AssistantPageContextService.ContextBlock("SUBAGENT", subagentId, AssistantContextRender.json(objectMapper, m)));
     }
 

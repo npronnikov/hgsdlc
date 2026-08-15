@@ -248,7 +248,45 @@ class AssistantPageContextServiceTest {
         assertEquals("FLOW", blocks.get(0).source());
     }
 
-    // -------------------- SKILLS list --------------------
+    // -------------------- FLOW editor create screen: live draft WITHOUT a flow entity --------------------
+
+    @Test
+    void flowEditorCreateModeEmitsUnsavedBlockWithoutFlowEntity() {
+        User user = user();
+        ChatContext ctx = new ChatContext(
+                "q",
+                new ChatContext.UiContext(AssistantScreen.FLOW_EDITOR, "/flows/create", "create", null),
+                List.of(),
+                List.of(new ChatChange(
+                        "id: new\nnodes:\n  - id: CREATE-LIVE-MARKER\n",
+                        null,
+                        List.of("Unreachable node: b"))));
+
+        List<AssistantPageContextService.ContextBlock> blocks =
+                service.resolve(AssistantScreen.FLOW_EDITOR, ctx, user);
+
+        assertEquals(1, blocks.size(), "create screen has no saved flow => only FLOW_UNSAVED: " + blocks);
+        AssistantPageContextService.ContextBlock unsaved = blocks.get(0);
+        assertEquals("FLOW_UNSAVED", unsaved.source());
+        assertEquals("new", unsaved.id(), "unsaved block is keyed 'new' (the proposals-skill contract)");
+        assertTrue(unsaved.body().contains("CREATE-LIVE-MARKER"), "live draft reaches the assistant: " + unsaved.body());
+        assertTrue(unsaved.body().contains("Unreachable node: b"), "problems bar list reaches the assistant: " + unsaved.body());
+        verify(authorizationService).requireCatalogView(user);
+        verify(flowQueryUseCase, never()).getLatest(any());
+    }
+
+    @Test
+    void flowEditorCreateModeWithoutChangesYieldsNothing() {
+        User user = user();
+        ChatContext ctx = new ChatContext(
+                "q",
+                new ChatContext.UiContext(AssistantScreen.FLOW_EDITOR, "/flows/create", "create", null),
+                List.of());
+
+        assertTrue(service.resolve(AssistantScreen.FLOW_EDITOR, ctx, user).isEmpty(),
+                "no entity id + no live draft => no blocks at all");
+        verify(authorizationService, never()).requireCatalogView(any());
+    }
 
     @Test
     void skillsListEmitsSkillMetadata() {

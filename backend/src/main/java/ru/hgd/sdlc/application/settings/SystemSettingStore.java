@@ -19,7 +19,9 @@ public class SystemSettingStore {
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;
-    private static final int DEFAULT_ASSISTANT_TURN_TIMEOUT_SECONDS = 180;
+    // Cold-start turns (agent spawn + full page-context prompt, gateway without
+    // prompt caching) measured ~3min; 180s cut them mid-flight (ACP_TIMEOUT).
+    private static final int DEFAULT_ASSISTANT_TURN_TIMEOUT_SECONDS = 600;
     private static final int DEFAULT_ASSISTANT_CHARS_PER_TOKEN = 3;
     private static final int DEFAULT_ASSISTANT_STALENESS_MARGIN_TOKENS = 130000;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;

@@ -4,6 +4,13 @@ server:
 spring:
   application:
     name: human-guided-sdlc
+  # StreamingResponseBody (assistant NDJSON/SSE) runs as an async MVC request;
+  # without this the container default (30s) kills every turn slower than 30s.
+  # Must stay above the assistant turn timeout (default 600s) or slow turns are
+  # cut mid-stream again.
+  mvc:
+    async:
+      request-timeout: 660000
   shell:
     interactive:
       enabled: false
@@ -51,6 +58,11 @@ auth:
       display-name: Team Member
       password: admin
       team-role: TEAM_MEMBER
+
+assistant:
+  chat:
+    # 0 = keep chats forever
+    retention-days: 30
 
 logging:
   file:

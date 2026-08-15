@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Spin, theme } from 'antd';
-import { ArrowDownOutlined, DownOutlined } from '@ant-design/icons';
+import { ArrowDownOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import type { ChatMessage } from '../model';
+import type { AssistantProposal, ChatMessage } from '../model';
+import { FLOW_EDIT_TYPE } from '../model';
 
 /** Within this distance (px) of the bottom we consider the user "pinned". */
 const STICK_THRESHOLD_PX = 80;
@@ -14,11 +15,16 @@ interface Props {
   error: string | null;
   /** Active thread key; changing it (thread switch) re-pins to the bottom. */
   activeThreadKey: string;
-  /** Newer message pages remain on the server (#18). When true (and onLoadMore
-   *  provided) a "Load more" control is rendered at the bottom of the list. */
+  /** Older message pages remain on the server (LC-3). When true (and onLoadMore
+   *  provided) a "Load more" control is rendered at the top of the list. */
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
+  /** PENDING assistant proposals of the active conversation (FEAT-1 cards). */
+  proposals?: AssistantProposal[];
+  /** Id of a proposal whose decide request is in flight (button spinner). */
+  decidingProposalId?: string | null;
+  onDecideProposal?: (id: string, action: 'accept' | 'decline') => void;
 }
 
 export function AssistantMessageList({
@@ -29,6 +35,9 @@ export function AssistantMessageList({
   hasMore = false,
   loadingMore = false,
   onLoadMore,
+  proposals = [],
+  decidingProposalId = null,
+  onDecideProposal,
 }: Props): JSX.Element {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -36,6 +45,11 @@ export function AssistantMessageList({
   const [atBottom, setAtBottom] = useState(true);
   const [unread, setUnread] = useState(0);
   const prevLenRef = useRef(messages.length);
+  // Prepend (LC-3) detection: the previous top message is still present, but no
+  // longer first — plus the scrollHeight delta needed to anchor the viewport.
+  const prevFirstIdRef = useRef<string | null>(messages[0]?.id ?? null);
+  const prevHeightRef = useRef(0);
+  const lastMutationRef = useRef<'prepend' | 'append' | 'none'>('none');
   const rafRef = useRef<number | null>(null);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
@@ -59,6 +73,7 @@ export function AssistantMessageList({
   // Thread switch: always re-pin to the newest and clear any stale unread count.
   useEffect(() => {
     prevLenRef.current = messages.length;
+    prevFirstIdRef.current = messages[0]?.id ?? null;
     setAtBottom(true);
     setUnread(0);
     // Defer one frame so the new messages are painted before scrolling.
@@ -66,11 +81,36 @@ export function AssistantMessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadKey]);
 
+  // Before paint: keep the viewport anchored when an older page is prepended
+  // (otherwise the whole list visually jumps to a different message).
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const firstId = messages[0]?.id ?? null;
+    const prevFirstId = prevFirstIdRef.current;
+    const isPrepend =
+      el != null && firstId !== prevFirstId && prevFirstId != null
+      && messages.some((m) => m.id === prevFirstId);
+    if (el) {
+      if (isPrepend) {
+        const delta = el.scrollHeight - prevHeightRef.current;
+        if (delta > 0) el.scrollTop += delta;
+        lastMutationRef.current = 'prepend';
+      } else {
+        lastMutationRef.current =
+          firstId === prevFirstId && messages.length === prevLenRef.current ? 'none' : 'append';
+      }
+      prevHeightRef.current = el.scrollHeight;
+    }
+    prevFirstIdRef.current = firstId;
+  }, [messages]);
+
   // New content in the SAME thread: stick to bottom if the user was pinned,
   // otherwise bump the "↓ N new" counter instead of hijacking scroll (#19).
+  // Prepended history pages are not "new" content — no counter, no jump.
   useEffect(() => {
     const delta = messages.length - prevLenRef.current;
     prevLenRef.current = messages.length;
+    if (lastMutationRef.current === 'prepend') return;
     if (delta > 0 && !atBottom) {
       setUnread((u) => u + delta);
     }
@@ -93,7 +133,7 @@ export function AssistantMessageList({
     scrollToBottom('auto');
   }, [scrollToBottom]);
 
-  if (messages.length === 0 && !isTyping && !error) {
+  if (messages.length === 0 && !isTyping && !error && proposals.length === 0) {
     return (
       <div
         data-testid={TESTIDS.assistant.empty}
@@ -120,16 +160,13 @@ export function AssistantMessageList({
           gap: 8,
         }}
       >
-        {messages.map((m) => (
-          <Bubble key={m.id} role={m.role} text={m.text} />
-        ))}
         {hasMore && typeof onLoadMore === 'function' && (
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <Button
               size="small"
               type="link"
               data-testid="assistant-load-more-messages"
-              icon={<DownOutlined />}
+              icon={<UpOutlined />}
               loading={loadingMore}
               onClick={() => onLoadMore?.()}
             >
@@ -137,6 +174,17 @@ export function AssistantMessageList({
             </Button>
           </div>
         )}
+        {messages.map((m) => (
+          <Bubble key={m.id} role={m.role} text={m.text} />
+        ))}
+        {proposals.map((p) => (
+          <ProposalCard
+            key={p.id}
+            proposal={p}
+            deciding={decidingProposalId === p.id}
+            onDecide={onDecideProposal}
+          />
+        ))}
         {isTyping && <TypingBubble />}
         {error && <Alert type="error" showIcon message={error} style={{ margin: 0 }} />}
         <div ref={bottomRef} />
@@ -186,6 +234,68 @@ function Bubble({ role, text }: { role: ChatMessage['role']; text: string }): JS
         }}
       >
         {text}
+      </div>
+    </div>
+  );
+}
+
+// FEAT-1: in-thread card for a PENDING assistant proposal with Accept/Decline.
+function ProposalCard({
+  proposal,
+  deciding,
+  onDecide,
+}: {
+  proposal: AssistantProposal;
+  deciding: boolean;
+  onDecide?: (id: string, action: 'accept' | 'decline') => void;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const { token } = theme.useToken();
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+      <div
+        data-testid={TESTIDS.assistant.proposalCard(proposal.id)}
+        style={{
+          maxWidth: '85%',
+          padding: '8px 12px',
+          borderRadius: token.borderRadiusLG,
+          background: token.colorWarningBg,
+          border: `1px solid ${token.colorWarningBorder}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+        }}
+      >
+        <div style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary }}>
+          {t('assistant.proposalBadge')}
+          {proposal.type === FLOW_EDIT_TYPE ? ` · ${t('assistant.proposalTypeFlowEdit')}` : ''}
+        </div>
+        <div style={{ fontWeight: 600, color: token.colorText }}>{proposal.title}</div>
+        {proposal.description && (
+          <div style={{ whiteSpace: 'pre-wrap', color: token.colorText }}>{proposal.description}</div>
+        )}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Button
+            size="small"
+            type="primary"
+            data-testid={TESTIDS.assistant.proposalAccept(proposal.id)}
+            loading={deciding}
+            disabled={!onDecide}
+            onClick={() => onDecide?.(proposal.id, 'accept')}
+          >
+            {t('assistant.proposalAccept')}
+          </Button>
+          <Button
+            size="small"
+            danger
+            data-testid={TESTIDS.assistant.proposalDecline(proposal.id)}
+            loading={deciding}
+            disabled={!onDecide}
+            onClick={() => onDecide?.(proposal.id, 'decline')}
+          >
+            {t('assistant.proposalDecline')}
+          </Button>
+        </div>
       </div>
     </div>
   );

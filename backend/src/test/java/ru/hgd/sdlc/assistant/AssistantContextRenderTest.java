@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +30,31 @@ class AssistantContextRenderTest {
         assertEquals("abcdefghij", AssistantContextRender.capHead("abcdefghij", 10));
         // One over → truncated with marker.
         assertEquals("abcdefghij…[truncated]", AssistantContextRender.capHead("abcdefghijk", 10));
+    }
+
+    @Test
+    void redactCappedReplacesSecretStraddlingTheCapBoundary() {
+        // PEM whose END marker sits far beyond the cap: redaction must run BEFORE the
+        // head-cap so the whole key is replaced, not truncated mid-body.
+        String pem = "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+                + "b3BlbnNzaC1rZXktdjEAAAAAB3NzaC1yc2EAAAADAQABAAABgQ\n".repeat(100)
+                + "-----END OPENSSH PRIVATE KEY-----";
+        String dirty = "x".repeat(100) + pem;
+
+        String out = AssistantContextRender.redactCapped(dirty, 200);
+        assertTrue(out.contains("[REDACTED:private_key]"), out);
+        assertFalse(out.contains("BEGIN OPENSSH"), out);
+        assertFalse(out.contains("b3BlbnNzaC1rZXk"), out);
+
+        // Cap still bounds the size — applied AFTER redaction, on the safe text.
+        String capped = AssistantContextRender.redactCapped(dirty, 50);
+        assertTrue(capped.endsWith("…[truncated]"), capped);
+        assertFalse(capped.contains("BEGIN OPENSSH"), capped);
+        assertFalse(capped.contains("b3BlbnNzaC1rZXk"), capped);
+
+        // Blank/null keep the JSON-key-omission semantics of redact().
+        assertNull(AssistantContextRender.redactCapped(null, 10));
+        assertNull(AssistantContextRender.redactCapped("   ", 10));
     }
 
     @Test

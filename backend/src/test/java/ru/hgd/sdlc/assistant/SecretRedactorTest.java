@@ -84,6 +84,66 @@ class SecretRedactorTest {
         assertFalse(out.contains("glpat-"));
     }
 
+    // -------------------- platform's own secret formats (SCM PAT, MCP, session tokens) --------------------
+
+    @Test
+    void redactsScmPatShapedTokens() {
+        // scm_providers.api_token tokens of the "...-PAT-..." / "..._PAT_..." shape.
+        String hyphen = "myorg-PAT-4v1nb3t0k3n9q8x2z";
+        assertEquals("[REDACTED:scm_pat]", SecretRedactor.redact(hyphen));
+
+        String underscore = "tenant_PAT_c0ffee00000000000a";
+        assertEquals("[REDACTED:scm_pat]", SecretRedactor.redact(underscore));
+
+        String out = SecretRedactor.redact("credentials: " + hyphen + " rotated");
+        assertFalse(out.contains(hyphen), out);
+    }
+
+    @Test
+    void scmPatMarkerWithShortProseTailStaysUnredacted() {
+        // Length threshold keeps ordinary prose mentioning "PAT" intact.
+        assertEquals("the-PAT-implementation", SecretRedactor.redact("the-PAT-implementation"));
+    }
+
+    @Test
+    void redactsPlatformSecretFieldAssignments() {
+        assertEquals("[REDACTED:password]", SecretRedactor.redact("api_token=n0f0rmatt0k3n"));
+        assertEquals("[REDACTED:password]", SecretRedactor.redact("scm_pat: myorgtok"));
+        assertEquals("[REDACTED:password]", SecretRedactor.redact("secret_value=mcpsec"));
+    }
+
+    @Test
+    void redactsMcpSecretEnvBindings() {
+        // mcp_server_secrets values are formatless; the agent-process env binding
+        // MCP_SECRET_<compact-uuid>=<value> (McpEnvironmentNameUtil) carries them.
+        String binding = "MCP_SECRET_1ABCDEF0123456789ABCDEF012345678=n0f0rmatplatf0rmsec";
+        assertEquals("[REDACTED:mcp_secret]", SecretRedactor.redact(binding));
+
+        String preview = "MCP_PREVIEW_" + "a".repeat(64) + ": somevalue";
+        assertEquals("[REDACTED:mcp_secret]", SecretRedactor.redact(preview));
+
+        String out = SecretRedactor.redact("env | grep MCP\n" + binding);
+        assertFalse(out.contains("n0f0rmatplatf0rmsec"), out);
+    }
+
+    @Test
+    void redactsBearerUuidSessionToken() {
+        // AuthSession tokens are random UUIDs sent as "Bearer <uuid>" (TokenAuthFilter);
+        // AUTH_HEADER already consumes the whole scheme+token form.
+        String uuid = "550e8400-e29b-41d4-a716-446655440000";
+        assertEquals("[REDACTED:auth_header]", SecretRedactor.redact("Authorization: Bearer " + uuid));
+        String out = SecretRedactor.redact("curl -H 'Bearer " + uuid + "'");
+        assertFalse(out.contains(uuid), out);
+    }
+
+    @Test
+    void bareUuidWithoutBearerPrefixStaysUnredacted() {
+        // A bare session UUID is indistinguishable from entity ids (both randomUUID),
+        // so only the "Bearer <uuid>" form is redacted.
+        String uuid = "550e8400-e29b-41d4-a716-446655440000";
+        assertEquals("flow id " + uuid, SecretRedactor.redact("flow id " + uuid));
+    }
+
     @Test
     void redactsAwsAccessKey() {
         String out = SecretRedactor.redact("AKIA" + "A".repeat(16));
@@ -107,6 +167,19 @@ class SecretRedactorTest {
         assertEquals("[REDACTED:password]", SecretRedactor.redact("password=secret"));
         assertEquals("[REDACTED:password]", SecretRedactor.redact("PWD: hunter2"));
         assertEquals("[REDACTED:password]", SecretRedactor.redact("passwd: p@ss"));
+    }
+
+    @Test
+    void redactsQuotedJsonStyleCredentialKeysInFreeText() {
+        // Text bodies (e.g. NODE_LOG stdout) are NOT parsed as JSON: a dumped
+        // credentials fragment with quoted keys must still be caught by the pattern.
+        String out = SecretRedactor.redact("stdout: {\"api_token\": \"r4nd0mHexN0F0rmat9x2K7\"} done");
+        assertTrue(out.contains("[REDACTED:password]"), out);
+        assertFalse(out.contains("r4nd0mHexN0F0rmat9x2K7"), out);
+
+        String single = SecretRedactor.redact("dump 'secret_value': 'mcpsecval' end");
+        assertTrue(single.contains("[REDACTED:password]"), single);
+        assertFalse(single.contains("mcpsecval"), single);
     }
 
     @Test
@@ -157,8 +230,11 @@ class SecretRedactorTest {
                 + "xoxb-" + "d".repeat(20) + "\n"
                 + "AIza" + "e".repeat(35) + "\n"
                 + "sk_live_" + "f".repeat(24) + "\n"
+                + "myorg-PAT-4v1nb3t0k3n9q8x2z\n"
+                + "MCP_SECRET_1ABCDEF0123456789ABCDEF012345678=n0f0rmatplatf0rmsec\n"
                 + "password=hunter2\n"
                 + "api_key=something\n"
+                + "api_token=n0f0rmatt0k3n\n"
                 + "SECRET_KEY=envval\n"
                 + "-----BEGIN PRIVATE KEY-----\nBODY\n-----END PRIVATE KEY-----";
         String once = SecretRedactor.redact(dirty);
@@ -203,6 +279,21 @@ class SecretRedactorTest {
         JsonNode node = MAPPER.readTree(redacted);
         assertEquals("[REDACTED:password]", node.path("outer").path("inner").asText());
         assertEquals("[REDACTED:auth_header]", node.path("arr").get(0).asText());
+    }
+
+    @Test
+    void redactJsonRedactsPlatformSecretKeysByKeyName() throws Exception {
+        // scm_providers.api_token / mcp_server_secrets.secret_value values have no
+        // recognizable format; in JSON they are caught by the key name.
+        String json = "{\"api_token\":\"n0f0rmatt0k3n\",\"apiToken\":\"camelcase\","
+                + "\"binding_key\":\"auth:bearer\",\"secret_value\":\"mcpsec\",\"server_id\":\"ok\"}";
+        JsonNode node = MAPPER.readTree(SecretRedactor.redactJson(json));
+
+        assertEquals("[REDACTED:secret_value]", node.path("api_token").asText());
+        assertEquals("[REDACTED:secret_value]", node.path("apiToken").asText());
+        assertEquals("[REDACTED:secret_value]", node.path("secret_value").asText());
+        assertEquals("auth:bearer", node.path("binding_key").asText());
+        assertEquals("ok", node.path("server_id").asText());
     }
 
     @Test

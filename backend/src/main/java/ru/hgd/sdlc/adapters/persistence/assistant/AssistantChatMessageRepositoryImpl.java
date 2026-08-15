@@ -24,9 +24,6 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
         return repository.save(message);
     }
 
-    // Own physical tx (#4): on a unique-index violation the ConflictException must propagate in
-    // normal control-flow WITHOUT marking the caller's tx rollback-only — otherwise a legit
-    // idempotent-key replay throws UnexpectedRollbackException at the outer commit (HTTP 500).
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public AssistantChatMessageEntity saveAndFlush(AssistantChatMessageEntity message) {
@@ -48,11 +45,6 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
     @Override
     public List<AssistantChatMessageEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId) {
         return repository.findTop20ByConversationIdOrderByCreatedAtDesc(conversationId);
-    }
-
-    @Override
-    public void deleteByConversationId(UUID conversationId) {
-        repository.deleteByConversationId(conversationId);
     }
 
     @Override
@@ -95,10 +87,10 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
     }
 
     @Override
-    public List<AssistantChatMessageEntity> findPageByConversationIdAfter(
-            UUID conversationId, Instant afterCreatedAt, UUID afterId, int limit) {
-        return repository.findPageByConversationIdAfter(
-                conversationId, afterCreatedAt, afterId, PageRequest.ofSize(bounded(limit)));
+    public List<AssistantChatMessageEntity> findPageByConversationIdBefore(
+            UUID conversationId, Instant beforeCreatedAt, UUID beforeId, int limit) {
+        return repository.findPageByConversationIdBefore(
+                conversationId, beforeCreatedAt, beforeId, PageRequest.ofSize(bounded(limit)));
     }
 
     private static int bounded(int limit) {

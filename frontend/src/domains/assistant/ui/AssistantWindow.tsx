@@ -8,7 +8,7 @@ import { AssistantMessageList } from './AssistantMessageList';
 import { AssistantInput } from './AssistantInput';
 import { AssistantToolbar } from './AssistantToolbar';
 import { AssistantConversationBar } from './AssistantConversationBar';
-import { useAssistantChat, useAssistantMode, useAssistantPageContext } from '../hooks';
+import { useAssistantChat, useAssistantMode, useAssistantPageContext, useConversationProposals } from '../hooks';
 
 const WIDTH = 380;
 const HEIGHT = 540;
@@ -22,6 +22,8 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
   const chat = useAssistantChat({ ...assistantMode, pageCtx });
 
   const isChat = assistantMode.mode === 'chat';
+  // FEAT-1: proposal cards for the active conversation (chat mode only).
+  const proposals = useConversationProposals(isChat ? chat.activeConversationId : null);
   // In chat mode the trash button deletes the active conversation; in gate
   // mode it stays "clear local view" (unchanged behavior).
   const clearLabel = isChat ? t('assistant.delete_conversation') : t('assistant.clear');
@@ -134,6 +136,11 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
               hasMore={chat.hasMoreMessages}
               loadingMore={chat.loadingMoreMessages}
               onLoadMore={chat.loadMoreMessages}
+              proposals={proposals.pending}
+              decidingProposalId={proposals.decidingId}
+              onDecideProposal={(id, action) => {
+                void proposals.decide(id, action);
+              }}
             />
 
             <AssistantToolbar

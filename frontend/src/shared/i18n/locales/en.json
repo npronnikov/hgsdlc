@@ -40,7 +40,7 @@
     "default_model": "Default model",
     "no_sessions": "No upstream AI sessions",
     "no_models_acp": "ACP runtime did not report models",
-    "no_models_chat": "No model (chat mode)",
+    "no_models_chat": "Models appear after the first message",
     "new_messages": "↓ {{count}} new",
     "typing": "Assistant is typing…",
     "jump_to_new": "Jump to newest",
@@ -63,7 +63,13 @@
     "gateContextRunPrefix": "Run {{runId}} · ",
     "gateContextNoSession": "no session",
     "gateContextNodeAttempt": "{{node}} · attempt {{attempt}}",
-    "new_messages_one": "↓ {{count}} new"
+    "new_messages_one": "↓ {{count}} new",
+    "proposalBadge": "Assistant proposal",
+    "proposalTypeFlowEdit": "Flow edit",
+    "proposalAccept": "Accept",
+    "proposalDecline": "Decline",
+    "proposalDecideFailed": "Failed to submit the proposal decision",
+    "proposalLoadFailed": "Failed to load proposals"
   },
   "brand": {
     "name": "SDLC",
@@ -168,7 +174,7 @@
     "assistantCharsPerTokenLabel": "Assistant chars per token",
     "assistantCharsPerTokenHint": "Characters-per-token ratio for assistant context accounting",
     "assistantStalenessMarginLabel": "Assistant staleness margin",
-    "assistantStalenessMarginHint": "Token budget treated as stale margin for assistant context"
+    "assistantStalenessMarginHint": "Context dedup freshness threshold: a large (>2048 chars) unchanged block is re-sent to the agent after this many new tokens accumulate"
   },
   "errors": {
     "boundaryTitle": "Something went wrong",
@@ -964,6 +970,10 @@
     "yamlInvalidMapping": "Invalid YAML: expected a mapping at the root",
     "yamlNodesMissing": "Invalid flow YAML: \"nodes\" array is missing or empty",
     "yamlFailedParseNodes": "Failed to parse nodes from YAML",
+    "assistantProposalHint": "The proposed YAML is applied as an unsaved draft — nothing is saved until you press Save.",
+    "assistantProposalApplyFailed": "Failed to apply the assistant proposal",
+    "assistantProposalDeltaStale": "Proposal delta not applied: the flow text changed since the proposal was generated",
+    "assistantProposalDeltaBadRange": "Proposal delta not applied: line coordinates are outside the flow range",
     "publishVersionLabel": "Publish version -> {{version}}",
     "releaseVersionLabel": "Breaking update (major) -> {{version}}",
     "problemsCount_one": "{{count}} problem",
@@ -1018,6 +1028,8 @@
     "tabRuntime": "Runtime",
     "ariaNodeTabSettings": "{{tab}} node settings",
     "contextTypeArtifact": "Artifact",
+    "contextTypeDirectory": "Directory",
+    "contextTypeFile": "File",
     "scopeProject": "Scope: project",
     "scopeRun": "Scope: run",
     "transferByRef": "Transfer: by ref",

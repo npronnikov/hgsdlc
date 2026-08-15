@@ -63,6 +63,24 @@ class FlowServiceTest {
     }
 
     @Test
+    void saveCarriesAllValidationErrorsInException() {
+        setupValidFlowMocks("my-flow");
+        Mockito.when(mockFlowValidator.validate(Mockito.any()))
+                .thenReturn(List.of("Duplicate node id: a", "Unreachable node: b"));
+
+        SaveFlowCommand command = new SaveFlowCommand(
+                "my-flow", "my-flow", "claude", null, "BACK",
+                null, null, null, "organization", null,
+                null, null, null, null, "some-yaml",
+                false, false, null, 0L, null
+        );
+
+        ValidationException thrown = Assertions.assertThrows(ValidationException.class, () -> service.save(command));
+        Assertions.assertEquals("Duplicate node id: a", thrown.getMessage());
+        Assertions.assertEquals(List.of("Duplicate node id: a", "Unreachable node: b"), thrown.getErrors());
+    }
+
+    @Test
     void listLatestPrefersPublishedOverDraft() {
         UUID publishedId = UUID.randomUUID();
         UUID draftId = UUID.randomUUID();

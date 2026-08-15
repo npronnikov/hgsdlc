@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PageSkillResolverTest {
 
     /** NON-underscore {@code .md} files in src/main/resources/assistant/skills/. */
-    private static final int EXPECTED_ALL_SKILL_COUNT = 24;
+    private static final int EXPECTED_ALL_SKILL_COUNT = 25;
 
     private static final Set<String> RUN_STEMS = Set.of(
             "run", "run-status-triage", "run-node-error-codes",

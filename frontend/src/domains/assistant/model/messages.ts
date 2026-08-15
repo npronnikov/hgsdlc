@@ -6,6 +6,14 @@ export interface ChatMessage {
   text: string;
 }
 
+// LC-3: pages grow into the past — an older page fetched by cursor must land
+// BEFORE the cached thread, both halves staying ascending. Dedup by id guards
+// against a cursor/server race re-delivering a boundary message.
+export function prependOlderMessages(cached: ChatMessage[], olderPage: ChatMessage[]): ChatMessage[] {
+  const seen = new Set(cached.map((m) => m.id));
+  return [...olderPage.filter((m) => !seen.has(m.id)), ...cached];
+}
+
 // Backend wire token (AssistantController kindCode): ASSISTANT is a normal chat,
 // GATE is a read-only gate chat surfaced in the same list.
 export type ConversationKind = 'ASSISTANT' | 'GATE';

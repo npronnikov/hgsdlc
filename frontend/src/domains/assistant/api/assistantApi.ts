@@ -1,10 +1,19 @@
-import { apiRequest, streamAssistantChat, withIdempotencyKey, UNAUTHORIZED_EVENT } from '@shared/index';
+import {
+  apiRequest,
+  streamAssistantChat,
+  withIdempotencyKey,
+  notifyUnauthorized,
+  unauthorizedError,
+  API_PREFIX,
+  TOKEN_KEY,
+} from '@shared/index';
 import type { StreamAssistantEvent } from '@shared/index';
 import { v4 as uuidv4 } from 'uuid';
 import type { ChatModelsResponse } from '@domains/runtime/gate';
 import type { ChatMessage, ConversationSummary, ConversationKind, ChatContext, ChatChange, DerivedPageContext } from '../model';
+import { parseAssistantProposal, type AssistantProposal } from '../model';
 
-export type { ConversationSummary, ConversationKind } from '../model';
+export type { ConversationSummary, ConversationKind, AssistantProposal, AssistantProposalStatus } from '../model';
 
 /** Newly-created conversation row — server returns just the id. */
 export interface ConversationCreated {
@@ -36,8 +45,6 @@ interface PageEnvelope<T> {
   nextCursor?: string | null;
 }
 
-const API_PREFIX = '/api';
-const TOKEN_KEY = 'authToken';
 /** Header carrying the opaque next-page cursor (absent at the end). */
 const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
 
@@ -71,10 +78,7 @@ async function fetchJsonWithHeaders(path: string, signal?: AbortSignal): Promise
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(`${API_PREFIX}${path}`, { headers, signal });
   if (!response.ok) {
-    if (response.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/')) {
-      localStorage.removeItem(TOKEN_KEY);
-      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
-    }
+    if (response.status === 401) notifyUnauthorized(path);
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
       const payload = (await response.json()) as {
@@ -88,9 +92,7 @@ async function fetchJsonWithHeaders(path: string, signal?: AbortSignal): Promise
       }
     }
     const text = await response.text();
-    if (response.status === 401) {
-      throw new Error(text || '401-Unauthorized: user is not authorized');
-    }
+    if (response.status === 401) throw unauthorizedError(text);
     throw new Error(text || response.statusText);
   }
   return response;
@@ -141,7 +143,7 @@ export async function createConversation(signal?: AbortSignal): Promise<Conversa
   });
 }
 
-// Pages oldest→newest (forward cursor); maps server role 'agent' → 'assistant'.
+// First page = newest N ascending; the cursor pages into the past (LC-3). Maps 'agent' → 'assistant'.
 export async function fetchConversationMessages(
   conversationId: string,
   opts?: PageOptions,
@@ -178,12 +180,13 @@ export async function renameConversation(
 }
 
 // Streams NDJSON via raw fetch (apiRequest can't stream); Idempotency-Key is per-click.
+// Resolves false when the transport closed without a terminal {done}/{error}.
 export async function streamAssistantMessage(
   conversationId: string,
   context: ChatContext,
   signal: AbortSignal,
   onEvent: (event: StreamAssistantEvent) => void,
-): Promise<void> {
+): Promise<boolean> {
   return streamAssistantChat({
     url: `/api/assistant/conversations/${encodeURIComponent(conversationId)}/chat/stream`,
     body: context,
@@ -193,10 +196,50 @@ export async function streamAssistantMessage(
   });
 }
 
+// ───────── Proposals (FEAT-1) ─────────
+
+/** Owner-scoped proposal list for a conversation (hydrates PENDING cards on thread switch). */
+export async function fetchProposals(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<AssistantProposal[]> {
+  const raw = await apiRequest<unknown[]>(
+    `/assistant/proposals?conversationId=${encodeURIComponent(conversationId)}`,
+    { signal },
+  );
+  return (Array.isArray(raw) ? raw : [])
+    .map(parseAssistantProposal)
+    .filter((p): p is AssistantProposal => p !== null);
+}
+
+/** Owner-wide PENDING list — rehydrates the store after a reload / SSE gap (no conversationId). */
+export async function fetchPendingProposals(
+  signal?: AbortSignal,
+): Promise<AssistantProposal[]> {
+  const raw = await apiRequest<unknown[]>('/assistant/proposals/pending', { signal });
+  return (Array.isArray(raw) ? raw : [])
+    .map(parseAssistantProposal)
+    .filter((p): p is AssistantProposal => p !== null);
+}
+
+/** Accept/decline a proposal; only the owner may decide (404 otherwise), 409 when not PENDING. */
+export async function decideAssistantProposal(
+  proposalId: string,
+  action: 'accept' | 'decline',
+  signal?: AbortSignal,
+): Promise<AssistantProposal | null> {
+  const raw = await apiRequest<unknown>(
+    `/assistant/proposals/${encodeURIComponent(proposalId)}/decide`,
+    { method: 'POST', body: { action }, signal },
+  );
+  return parseAssistantProposal(raw);
+}
+
 export function buildChatContext(
   message: string,
   pageCtx: DerivedPageContext,
   changes: ChatChange[] = [],
+  model?: string,
 ): ChatContext {
   return {
     message,
@@ -207,7 +250,22 @@ export function buildChatContext(
     },
     entity_ids: pageCtx.entity_ids,
     changes,
+    ...(model ? { model } : {}),
   };
+}
+
+// ───────── CHAT mode (model selector) ─────────
+
+/** Selector data for a conversation's agent session; empty until the session
+ *  spawns (it spawns lazily on the first turn). */
+export async function fetchAssistantChatModels(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ChatModelsResponse> {
+  return apiRequest<ChatModelsResponse>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}/chat/models`,
+    { signal },
+  );
 }
 
 // ───────── GATE mode (ask-agent parity) ─────────

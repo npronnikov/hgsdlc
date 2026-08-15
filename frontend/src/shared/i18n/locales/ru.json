@@ -40,7 +40,7 @@
     "default_model": "Модель по умолчанию",
     "no_sessions": "Нет сессий ИИ",
     "no_models_acp": "ACP-рантайм не вернул модели",
-    "no_models_chat": "Нет модели (режим чата)",
+    "no_models_chat": "Список моделей появится после первого сообщения",
     "new_messages": "↓ {{count}} новых",
     "new_messages_one": "↓ {{count}} новое",
     "new_messages_few": "↓ {{count}} новых",
@@ -65,7 +65,13 @@
     "failedToLoadModelsSessions": "Не удалось загрузить модели/сессии",
     "gateContextRunPrefix": "Запуск {{runId}} · ",
     "gateContextNoSession": "нет сессии",
-    "gateContextNodeAttempt": "{{node}} · попытка {{attempt}}"
+    "gateContextNodeAttempt": "{{node}} · попытка {{attempt}}",
+    "proposalBadge": "Предложение ассистента",
+    "proposalTypeFlowEdit": "Изменение Flow",
+    "proposalAccept": "Принять",
+    "proposalDecline": "Отклонить",
+    "proposalDecideFailed": "Не удалось отправить решение по предложению",
+    "proposalLoadFailed": "Не удалось загрузить предложения"
   },
   "brand": {
     "name": "SDLC",
@@ -170,7 +176,7 @@
     "assistantCharsPerTokenLabel": "Символов на токен",
     "assistantCharsPerTokenHint": "Отношение символы/токен для учёта контекста ассистента",
     "assistantStalenessMarginLabel": "Запас на устаревание контекста",
-    "assistantStalenessMarginHint": "Бюджет токенов, выделяемый как запас на устаревание контекста ассистента"
+    "assistantStalenessMarginHint": "Порог свежести дедупа контекста: крупный (>2048 символов) неизменённый блок переотправляется агенту после накопления стольких новых токенов"
   },
   "errors": {
     "boundaryTitle": "Что-то пошло не так",
@@ -966,6 +972,10 @@
     "yamlInvalidMapping": "Некорректный YAML: ожидается mapping в корне",
     "yamlNodesMissing": "Некорректный YAML flow: массив \"nodes\" отсутствует или пуст",
     "yamlFailedParseNodes": "Не удалось разобрать узлы из YAML",
+    "assistantProposalHint": "Предложенный YAML применён как несохранённый черновик — ничего не сохранится, пока вы не нажмёте «Сохранить».",
+    "assistantProposalApplyFailed": "Не удалось применить предложение ассистента",
+    "assistantProposalDeltaStale": "Дельта предложения не применена: текст флоу изменился с момента его генерации",
+    "assistantProposalDeltaBadRange": "Дельта предложения не применена: координаты строк вне диапазона флоу",
     "publishVersionLabel": "Опубликовать версию -> {{version}}",
     "releaseVersionLabel": "Серьёзное обновление (major) -> {{version}}",
     "problemsCount_one": "{{count}} проблема",
@@ -1016,6 +1026,8 @@
     "tabRuntime": "Рантайм",
     "ariaNodeTabSettings": "Настройки узла: {{tab}}",
     "contextTypeArtifact": "Артефакт",
+    "contextTypeDirectory": "Директория",
+    "contextTypeFile": "Файл",
     "scopeProject": "Область: project",
     "scopeRun": "Область: run",
     "transferByRef": "Передача: by ref",

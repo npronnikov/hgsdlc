@@ -17,8 +17,6 @@ public interface AssistantChatMessageRepository {
 
     List<AssistantChatMessageEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId);
 
-    void deleteByConversationId(UUID conversationId);
-
     // Idempotency replay: prior SUCCESS agent reply for the turn keyed by idempotencyKey; error-flagged replies excluded so retry re-runs the agent.
     Optional<String> findAgentReplyByConversationIdAndIdempotencyKey(UUID conversationId, String idempotencyKey);
 
@@ -31,10 +29,10 @@ public interface AssistantChatMessageRepository {
     // True if a prior keyed turn ended in a flagged error — retry may re-run immediately (no in-flight turn to race).
     boolean hasErrorAgentReplyByIdempotencyKey(UUID conversationId, String idempotencyKey);
 
-    /** First page of a conversation, oldest-first (forward cursor pagination). */
+    /** LC-3: first page = the newest N messages of a conversation, rows newest-first. */
     List<AssistantChatMessageEntity> findFirstPageByConversationId(UUID conversationId, int limit);
 
-    /** Page strictly after the ({@code afterCreatedAt}, {@code afterId}) cursor, oldest-first. */
-    List<AssistantChatMessageEntity> findPageByConversationIdAfter(
-            UUID conversationId, Instant afterCreatedAt, UUID afterId, int limit);
+    /** LC-3: page strictly before the ({@code beforeCreatedAt}, {@code beforeId}) cursor, rows newest-first. */
+    List<AssistantChatMessageEntity> findPageByConversationIdBefore(
+            UUID conversationId, Instant beforeCreatedAt, UUID beforeId, int limit);
 }

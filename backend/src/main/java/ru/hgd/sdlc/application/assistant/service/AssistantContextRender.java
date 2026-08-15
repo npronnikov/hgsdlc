@@ -82,6 +82,11 @@ public final class AssistantContextRender {
         return SecretRedactor.redact(raw);
     }
 
+    /** Redact BEFORE head-capping: a secret straddling the cap boundary must be fully replaced first. */
+    public static String redactCapped(String raw, int maxChars) {
+        return capHead(redact(raw), maxChars);
+    }
+
     /** Textual field from a JSON payload; null on missing/invalid (never throws). */
     public static String extractPayloadString(ObjectMapper om, String payloadJson, String fieldName) {
         if (payloadJson == null || payloadJson.isBlank()) {

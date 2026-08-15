@@ -1,0 +1,59 @@
+import { useEffect } from 'react';
+import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
+import { fetchPendingProposals } from '../api';
+import { dispatchAssistantEvent, upsertAssistantProposal } from '../model';
+import { isAbort } from './assistantThreadStore';
+
+// Server never ends the SSE stream on purpose (heartbeat keeps it alive), so a
+// clean return means the socket dropped — resubscribe after a short delay.
+const RECONNECT_DELAY_MS = 5000;
+
+// Per-user SSE subscription (FEAT-1): frames are dispatched by name through the
+// typed registry in model/assistantEvents (`proposal` → store cards + Flow Editor
+// preview, `proposal_decided` → decision sync). Mounted once in AssistantOverlay —
+// alive while logged in.
+export function useAssistantProposalEvents(): void {
+  useEffect(() => {
+    const controller = new AbortController();
+    let stopped = false;
+
+    const handleFrame = ({ event, data }: AssistantSseEvent): void => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        return;
+      }
+      dispatchAssistantEvent(event, parsed);
+    };
+
+    const run = async (): Promise<void> => {
+      while (!stopped) {
+        // The bus has no replay: a frame published while disconnected is gone for
+        // good, so rehydrate the owner's PENDING proposals on every (re)connect (F16).
+        fetchPendingProposals(controller.signal)
+          .then((items) => items.forEach(upsertAssistantProposal))
+          .catch(() => undefined);
+        try {
+          await streamAssistantEvents({
+            path: '/assistant/events',
+            signal: controller.signal,
+            onEvent: handleFrame,
+          });
+        } catch (e) {
+          if (stopped || isAbort(e)) return;
+          // 401 already fired UNAUTHORIZED_EVENT (AuthProvider redirects) — stop retrying.
+          if (((e as Error)?.message ?? '').startsWith('401')) return;
+        }
+        if (stopped) return;
+        await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+      }
+    };
+    void run();
+
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, []);
+}

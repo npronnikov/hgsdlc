@@ -1,13 +1,17 @@
 package ru.hgd.sdlc.application.assistant.port.out;
 
+import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 
 public interface AssistantAcpPort {
 
-    String ask(String sessionKey, String message);
+    String ask(String sessionKey, String message, String model);
 
-    String askStreaming(String sessionKey, String message, AcpTurnListener listener);
+    String askStreaming(String sessionKey, String message, String model, AcpTurnListener listener);
+
+    // Models of the live agent session; empty until the session spawns on the first turn.
+    AssistantChatModels chatModels(String sessionKey);
 
     void cancel(String sessionKey);
 

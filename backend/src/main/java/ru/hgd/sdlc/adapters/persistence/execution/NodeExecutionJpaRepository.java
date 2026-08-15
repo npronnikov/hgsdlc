@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -35,6 +36,8 @@ public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionE
     int countByRunIdAndNodeIdAndStatus(UUID runId, String nodeId, NodeExecutionStatus status);
 
     List<NodeExecutionEntity> findByRunIdOrderByStartedAtAsc(UUID runId);
+
+    List<NodeExecutionEntity> findByRunIdOrderByStartedAtDesc(UUID runId, Pageable pageable);
 
     void deleteByRunIdIn(Collection<UUID> runIds);
 

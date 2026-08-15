@@ -6,20 +6,62 @@
  *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
  */
 
-const API_PREFIX = '/api';
-const TOKEN_KEY = 'authToken';
+export const API_PREFIX = '/api';
+export const TOKEN_KEY = 'authToken';
 
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
 
-function notifyUnauthorized(path: string): void {
+export function notifyUnauthorized(path: string): void {
   if (typeof window === 'undefined') return;
   if (typeof path === 'string' && path.startsWith('/auth/')) return;
   localStorage.removeItem(TOKEN_KEY);
   window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
 }
 
+// Единственная копия текста 401-ошибки: на неё завязан контракт
+// useAssistantProposalEvents (message.startsWith('401')).
+export function unauthorizedError(text: string): Error {
+  return new Error(text || '401-Unauthorized: user is not authorized');
+}
+
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: BodyInit | Record<string, unknown> | null;
+}
+
+interface ApiErrorEnvelope {
+  status?: string;
+  error?: {
+    code?: string;
+    message?: string;
+    details?: { errors?: unknown } | null;
+  };
+}
+
+/**
+ * Ошибка конверта { status:'error', error:{...} }. message — дословно прежний
+ * формат (`code: message` / `message`); errors[] — полный список ошибок валидации
+ * из error.details.errors, когда бэкенд отдаёт все (например, FlowValidator).
+ */
+export class ApiRequestError extends Error {
+  readonly code?: string;
+  readonly errors: string[];
+
+  constructor(message: string, code: string | undefined, errors: string[]) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.code = code;
+    this.errors = errors;
+  }
+}
+
+function envelopeError(payload: ApiErrorEnvelope, statusText: string): ApiRequestError {
+  const code = payload?.error?.code;
+  const message = payload?.error?.message || statusText;
+  const rawErrors = payload?.error?.details?.errors;
+  const errors = Array.isArray(rawErrors)
+    ? rawErrors.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : [];
+  return new ApiRequestError(code ? `${code}: ${message}` : message, code, errors);
 }
 
 function toBody(body: ApiRequestOptions['body']): BodyInit | null {
@@ -55,21 +97,14 @@ export async function apiRequest<T = unknown>(
 
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as {
-        status?: string;
-        error?: { code?: string; message?: string };
-      };
+      const payload = (await response.json()) as ApiErrorEnvelope;
       if (payload?.status === 'error') {
-        const code = payload.error?.code;
-        const message = payload.error?.message || response.statusText;
-        throw new Error(code ? `${code}: ${message}` : message);
+        throw envelopeError(payload, response.statusText);
       }
     }
 
     const text = await response.text();
-    if (response.status === 401) {
-      throw new Error(text || '401-Unauthorized: user is not authorized');
-    }
+    if (response.status === 401) throw unauthorizedError(text);
     throw new Error(text || response.statusText);
   }
 
@@ -112,9 +147,7 @@ export async function apiRequestBlob(
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
     const text = await response.text();
-    if (response.status === 401) {
-      throw new Error(text || '401-Unauthorized: user is not authorized');
-    }
+    if (response.status === 401) throw unauthorizedError(text);
     throw new Error(text || response.statusText);
   }
 
@@ -153,7 +186,7 @@ export async function streamAssistantChat({
   onEvent: (event: StreamAssistantEvent) => void;
   /** Extra request headers (e.g. Idempotency-Key); merged over the defaults. */
   headers?: Record<string, string>;
-}): Promise<void> {
+}): Promise<boolean> {
   const token = localStorage.getItem(TOKEN_KEY);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -173,20 +206,13 @@ export async function streamAssistantChat({
     if (response.status === 401) notifyUnauthorized(path);
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as {
-        status?: string;
-        error?: { code?: string; message?: string };
-      };
+      const payload = (await response.json()) as ApiErrorEnvelope;
       if (payload?.status === 'error') {
-        const code = payload.error?.code;
-        const msg = payload.error?.message || response.statusText;
-        throw new Error(code ? `${code}: ${msg}` : msg);
+        throw envelopeError(payload, response.statusText);
       }
     }
     const text = await response.text();
-    if (response.status === 401) {
-      throw new Error(text || '401-Unauthorized: user is not authorized');
-    }
+    if (response.status === 401) throw unauthorizedError(text);
     throw new Error(text || response.statusText);
   }
 
@@ -254,4 +280,7 @@ export async function streamAssistantChat({
       // reader уже отпущен/отменён — игнорируем.
     }
   }
+  // false = транспорт закрылся (или висит) без {done}/{error} — ход оборван
+  // на середине; вызывающий должен показать ошибку, а не молча зависнуть.
+  return finished;
 }

@@ -9,12 +9,18 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantController;
+import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
+import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -22,6 +28,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -31,11 +38,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -74,7 +84,11 @@ class AssistantControllerTest {
     void setUp() {
         adapter = mock(AssistantAcpAdapter.class);
         chatService = mock(AssistantChatService.class);
-        streamHandler = new AssistantStreamHandler(objectMapper, chatService);
+        AssistantProposalRepository proposalRepository = mock(AssistantProposalRepository.class);
+        when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
+        streamHandler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
+                proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
         controller = new AssistantController(adapter, chatService, streamHandler);
 
         userId = UUID.randomUUID();
@@ -118,9 +132,10 @@ class AssistantControllerTest {
         body.writeTo(out);
 
         JsonNode[] events = readLines(out);
-        assertEquals(2, count(events, "message"), "agent text chunks emitted once each");
-        assertEquals("Hello", events[0].get("text").asText());
-        assertEquals(" world", events[1].get("text").asText());
+        // SEC-3: a reply shorter than the redaction holdback window is flushed
+        // as one coalesced message before done (chunks are append-only to the client).
+        assertEquals(1, count(events, "message"), "short reply flushed as one coalesced message");
+        assertEquals("Hello world", events[0].get("text").asText());
         assertEquals(1, count(events, "done"), "done emitted exactly once");
         assertEquals(0, count(events, "error"), "no error on the happy path");
         assertEquals("done", events[events.length - 1].get("type").asText(),
@@ -135,8 +150,8 @@ class AssistantControllerTest {
         // heartbeat intervals so at least one ping reliably lands between the
         // chunk and the terminal done (2x margin guards against CI scheduling
         // jitter on the shared heartbeat pool).
-        when(adapter.askStreaming(anyString(), anyString(), any())).thenAnswer(inv -> {
-            AcpTurnListener listener = inv.getArgument(2);
+        when(adapter.askStreaming(anyString(), anyString(), nullable(String.class), any())).thenAnswer(inv -> {
+            AcpTurnListener listener = inv.getArgument(3);
             listener.onMessage("thinking");
             Thread.sleep(1500);
             return "end_turn";
@@ -158,7 +173,7 @@ class AssistantControllerTest {
     @Test
     void chatStreamAcpFailureEmitsExactlyOneErrorLineAndPersistsErrorFlaggedOnce() throws Exception {
         UUID conv = UUID.randomUUID();
-        when(adapter.askStreaming(anyString(), anyString(), any()))
+        when(adapter.askStreaming(anyString(), anyString(), nullable(String.class), any()))
                 .thenThrow(new AcpRuntimeException("ACP_ASSISTANT_FAILED", "internal boom"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
@@ -219,7 +234,7 @@ class AssistantControllerTest {
         assertEquals(0, count(events, "error"), "no error on the replay path");
         assertEquals(0, count(events, "ping"), "no turn runs -> no heartbeat");
         assertEquals("done", events[events.length - 1].get("type").asText());
-        verify(adapter, never()).askStreaming(anyString(), anyString(), any());
+        verify(adapter, never()).askStreaming(anyString(), anyString(), nullable(String.class), any());
         verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
         // Replay short-circuits before warmth/prompt/persistUserMessage, so the
         // reservation is not touched and the agent is not started.
@@ -254,7 +269,7 @@ class AssistantControllerTest {
         assertEquals(0, count(events, "error"));
         assertEquals("done", events[events.length - 1].get("type").asText());
         verify(chatService, times(1)).persistUserMessage(any(), anyString(), any());
-        verify(adapter, never()).askStreaming(anyString(), anyString(), any());
+        verify(adapter, never()).askStreaming(anyString(), anyString(), nullable(String.class), any());
         verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
     }
 
@@ -285,8 +300,8 @@ class AssistantControllerTest {
         // The agent emits one chunk, then blocks until the heartbeat failure is
         // observed; after release every write to the stream is broken, so the
         // follow-up chunk surfaces as a client-gone exception.
-        when(adapter.askStreaming(anyString(), anyString(), any())).thenAnswer(inv -> {
-            AcpTurnListener listener = inv.getArgument(2);
+        when(adapter.askStreaming(anyString(), anyString(), nullable(String.class), any())).thenAnswer(inv -> {
+            AcpTurnListener listener = inv.getArgument(3);
             listener.onMessage("half answer");
             turnBlocked.countDown();
             // The cancelRunner below flips the stream to failing; wait for it.
@@ -343,11 +358,90 @@ class AssistantControllerTest {
         verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false), any());
     }
 
+    /**
+     * SEC-3 + F12 on the sync fallback: the live (non-replay) {@code /chat} reply
+     * is EXACTLY the persisted text — redacted (SEC-3, done inside saveAgentReply)
+     * and stripped of assistant-proposal blocks (FEAT-1) — so first response and
+     * idempotent replay render identically.
+     */
+    @Test
+    void chatSyncLiveReplyIsRedactedBeforeReturningToClient() {
+        UUID conv = UUID.randomUUID();
+        when(adapter.ask(anyString(), anyString(), nullable(String.class)))
+                .thenReturn("done. Authorization: Bearer abcdef1234567890");
+        // saveAgentReply is the component that redacts/strips in production — mirror it here.
+        when(chatService.saveAgentReply(any(), anyString(), any()))
+                .thenAnswer(inv -> SecretRedactor.redact(inv.getArgument(1)));
+
+        AssistantController.ChatResponse response = controller.chat(
+                conv, context("list my env", AssistantScreen.RUN_CONSOLE), null, auth);
+
+        assertTrue(response.reply().contains("[REDACTED:auth_header]"));
+        assertFalse(response.reply().contains("abcdef1234567890"));
+    }
+
+    /** F12: the sync response must return the persisted (proposal-stripped) text, not the raw reply. */
+    @Test
+    void chatSyncLiveReplyReturnsPersistedTextAsDisplayed() {
+        UUID conv = UUID.randomUUID();
+        when(adapter.ask(anyString(), anyString(), nullable(String.class))).thenReturn("raw agent reply");
+        when(chatService.saveAgentReply(any(), anyString(), any())).thenReturn("persisted text");
+
+        AssistantController.ChatResponse response = controller.chat(
+                conv, context("hi", AssistantScreen.RUN_CONSOLE), null, auth);
+
+        assertEquals("persisted text", response.reply());
+    }
+
+    /** Chat-mode model selector data: the endpoint maps the session's models and keeps the owner check. */
+    @Test
+    void chatModelsReturnsSessionModelsAfterOwnerCheck() {
+        UUID conv = UUID.randomUUID();
+        when(adapter.chatModels(conv.toString())).thenReturn(new AssistantChatModels(
+                List.of(new AssistantChatModels.Model("qwen-max", "Qwen Max", "flagship")),
+                "qwen-max"));
+
+        AssistantController.ChatModelsResponse response = controller.chatModels(conv, auth);
+
+        verify(chatService).requireAssistantKind(conv, userId);
+        assertEquals(1, response.availableModels().size());
+        assertEquals("qwen-max", response.availableModels().get(0).modelId());
+        assertEquals("Qwen Max", response.availableModels().get(0).name());
+        assertEquals("qwen-max", response.currentModelId());
+    }
+
+    /** No live session yet (it spawns on the first turn): the selector gets an empty list, not an error. */
+    @Test
+    void chatModelsEmptyWhenNoSessionYet() {
+        UUID conv = UUID.randomUUID();
+        when(adapter.chatModels(conv.toString())).thenReturn(AssistantChatModels.empty());
+
+        AssistantController.ChatModelsResponse response = controller.chatModels(conv, auth);
+
+        assertTrue(response.availableModels().isEmpty());
+        assertNull(response.currentModelId());
+    }
+
+    /** The ChatContext model selection is forwarded to the ACP turn (chat-mode selector). */
+    @Test
+    void chatStreamForwardsSelectedModelToAdapter() throws Exception {
+        UUID conv = UUID.randomUUID();
+        scriptAdapterTurn("ok", " done", "end_turn");
+        ChatContext ctx = new ChatContext("hi",
+                new ChatContext.UiContext(AssistantScreen.RUN_CONSOLE, "/run", "stub", null),
+                null, List.of(), "qwen-max");
+
+        StreamingResponseBody body = controller.chatStream(conv, ctx, null, auth).getBody();
+        body.writeTo(new ByteArrayOutputStream());
+
+        verify(adapter).askStreaming(eq(conv.toString()), anyString(), eq("qwen-max"), any());
+    }
+
     // ---- harness helpers ----
 
     private void scriptAdapterTurn(String chunk1, String chunk2, String stopReason) {
-        when(adapter.askStreaming(anyString(), anyString(), any())).thenAnswer(inv -> {
-            AcpTurnListener listener = inv.getArgument(2);
+        when(adapter.askStreaming(anyString(), anyString(), nullable(String.class), any())).thenAnswer(inv -> {
+            AcpTurnListener listener = inv.getArgument(3);
             listener.onMessage(chunk1);
             listener.onMessage(chunk2);
             return stopReason;

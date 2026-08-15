@@ -4,3 +4,9 @@ export { AssistantOverlay } from './ui';
 // so the flow-editor imports it via `@domains/assistant` (not a deep import).
 export { setFlowEditorLiveState, resetFlowEditorLiveState } from './model';
 export type { FlowEditorLiveSnapshot } from './model';
+// Proposals (FEAT-1): the flow-editor consumes the latest flow_edit record to
+// preview the assistant's YAML as an unsaved draft and to decide it in place.
+export { useAssistantProposals } from './hooks';
+export { decideAssistantProposal } from './api';
+export { dismissAssistantProposal, flowEditPayloadOf, FLOW_EDIT_TYPE } from './model';
+export type { AssistantProposal, FlowEditPayload, FlowEditDelta } from './model';

@@ -1,11 +1,14 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -75,6 +78,14 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
     @Override
     public List<NodeExecutionEntity> findByRunIdOrderByStartedAtAsc(UUID runId) {
         return repository.findByRunIdOrderByStartedAtAsc(runId);
+    }
+
+    @Override
+    public List<NodeExecutionEntity> findRecentByRunIdOrderByStartedAtAsc(UUID runId, int limit) {
+        List<NodeExecutionEntity> recent = new ArrayList<>(
+                repository.findByRunIdOrderByStartedAtDesc(runId, PageRequest.ofSize(limit)));
+        Collections.reverse(recent);
+        return recent;
     }
     @Override
     public List<NodeExecutionEntity> findByRunIdAndStatusInOrderByStartedAtDesc(

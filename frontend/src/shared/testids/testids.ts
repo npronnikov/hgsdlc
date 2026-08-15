@@ -97,6 +97,9 @@ export const TESTIDS = {
     rename: 'assistant-rename', // rename Button in AssistantConversationBar (ASSISTANT only)
     renameInput: 'assistant-rename-input', // Input inside the rename Modal
     readOnly: 'assistant-read-only', // read-only notice shown when a GATE conversation is selected
+    proposalCard: (id: string) => `assistant-proposal-card-${id}`, // FEAT-1 card in the message list
+    proposalAccept: (id: string) => `assistant-proposal-accept-${id}`, // Accept Button on the card
+    proposalDecline: (id: string) => `assistant-proposal-decline-${id}`, // Decline Button on the card
   },
 } as const;
 

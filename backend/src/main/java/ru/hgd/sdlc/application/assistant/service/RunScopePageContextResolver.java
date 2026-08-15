@@ -120,7 +120,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("id", caseId.toString());
         root.put("name", theCase.getName());
-        root.put("instruction", AssistantContextRender.redact(AssistantContextRender.capHead(theCase.getInstruction(), 1000)));
+        root.put("instruction", AssistantContextRender.redactCapped(theCase.getInstruction(), 1000));
         root.put("projectId", theCase.getProjectId() == null ? null : theCase.getProjectId().toString());
         root.put("artifactA", theCase.getArtifactType() + ":" + theCase.getArtifactId());
         root.put("artifactB", theCase.getArtifactBType() + ":" + theCase.getArtifactBId());
@@ -174,7 +174,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
             rm.put("approvalCount", r.getApprovalCount());
             rm.put("requiredApprovals", r.getRequiredApprovals());
             rm.put("updatedAt", r.getUpdatedAt() == null ? null : r.getUpdatedAt().toString());
-            rm.put("lastError", AssistantContextRender.redact(AssistantContextRender.capHead(r.getLastError(), LAST_ERROR_CAP)));
+            rm.put("lastError", AssistantContextRender.redactCapped(r.getLastError(), LAST_ERROR_CAP));
             PublicationJob j = latestJobByRequest.get(r.getId());
             if (j != null) {
                 Map<String, Object> jm = new LinkedHashMap<>();
@@ -184,7 +184,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
                 jm.put("commitSha", j.getCommitSha());
                 jm.put("branchName", j.getBranchName());
                 jm.put("prUrl", j.getPrUrl());
-                jm.put("error", AssistantContextRender.redact(AssistantContextRender.capHead(j.getError(), LAST_ERROR_CAP)));
+                jm.put("error", AssistantContextRender.redactCapped(j.getError(), LAST_ERROR_CAP));
                 rm.put("latestJob", jm);
             }
             items.add(rm);
@@ -239,7 +239,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
             gm.put("openedAt", g.getOpenedAt() == null ? null : g.getOpenedAt().toString());
             String instruction = AssistantContextRender.extractPayloadString(objectMapper, g.getPayloadJson(), "user_instructions");
             if (instruction != null) {
-                gm.put("instruction", AssistantContextRender.redact(AssistantContextRender.capHead(instruction, INSTRUCTION_CAP)));
+                gm.put("instruction", AssistantContextRender.redactCapped(instruction, INSTRUCTION_CAP));
             }
             items.add(gm);
             n++;

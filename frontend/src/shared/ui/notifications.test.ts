@@ -174,4 +174,44 @@ describe('notifications adapter', () => {
       description: 'Failed to save draft: Version conflict detected while saving the latest draft revision',
     });
   });
+
+  it('renders multi-error validation lists with a count and bullets, mapping items through toRussianError', () => {
+    message.errorFrom(
+      {
+        message: 'validation_error: Duplicate node id: a',
+        errors: ['Duplicate node id: a', 'Unreachable node: b'],
+      },
+      'Failed to save Flow',
+    );
+
+    expect(notificationSpies.staticError).toHaveBeenCalledWith({
+      message: 'Error',
+      description: 'Failed to save Flow (2):\n• Duplicate node ID: a\n• Unreachable node: b',
+      style: { whiteSpace: 'pre-line' },
+    });
+  });
+
+  it('caps the error list at 10 entries with a remainder marker', () => {
+    const errors = Array.from({ length: 12 }, (_, i) => `Error ${i + 1}`);
+    message.errorFrom({ errors }, 'Failed to save Flow');
+
+    const shown = errors.slice(0, 10).map((item) => `• ${item}`);
+    expect(notificationSpies.staticError).toHaveBeenCalledWith({
+      message: 'Error',
+      description: `Failed to save Flow (12):\n${shown.join('\n')}\n… +2`,
+      style: { whiteSpace: 'pre-line' },
+    });
+  });
+
+  it('keeps the single-error format when the list has one entry', () => {
+    message.errorFrom(
+      { message: 'validation_error: Duplicate node id: a', errors: ['Duplicate node id: a'] },
+      'Failed to save Flow',
+    );
+
+    expect(notificationSpies.staticError).toHaveBeenCalledWith({
+      message: 'Error',
+      description: 'Failed to save Flow: validation_error: Duplicate node id: a',
+    });
+  });
 });

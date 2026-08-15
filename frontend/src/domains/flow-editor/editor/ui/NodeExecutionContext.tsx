@@ -125,68 +125,66 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
                 }}
               />
             </div>
-            {entry.type === 'artifact_ref' && (
-              <div className="context-row-fields">
+            <div className="context-row-fields">
+              <Select
+                value={(entry.scope as string) || 'run'}
+                options={scopeOptions}
+                disabled={isReadOnly || executionContextAutoManaged}
+                title={t('flowEditor.tipArtifactScope')}
+                onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
+                  scope: value,
+                })}
+              />
+              {selectedNodeKind === 'ai' && entry.type === 'artifact_ref' && (
                 <Select
-                  value={(entry.scope as string) || 'run'}
-                  options={scopeOptions}
-                  disabled={isReadOnly || executionContextAutoManaged}
-                  title={t('flowEditor.tipArtifactScope')}
+                  value={(entry.transfer_mode as string) || 'by_ref'}
+                  options={transferModeOptions}
+                  disabled={isReadOnly}
+                  title={t('flowEditor.tipTransferMode')}
                   onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
-                    scope: value,
+                    transfer_mode: value,
                   })}
                 />
-                {selectedNodeKind === 'ai' && (
-                  <Select
-                    value={(entry.transfer_mode as string) || 'by_ref'}
-                    options={transferModeOptions}
-                    disabled={isReadOnly}
-                    title={t('flowEditor.tipTransferMode')}
-                    onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
-                      transfer_mode: value,
-                    })}
-                  />
-                )}
-                {shouldShowExecutionContextSourceNode(entry.scope as string) && (
-                  <Select
-                    value={(entry.node_id as string) || undefined}
-                    options={nodeIdOptions.filter((opt) => opt.value !== selectedNode?.id)}
-                    placeholder={isExecutionContextSourceNodeRequired(entry.scope as string)
-                      ? t('flowEditor.phSourceNode')
-                      : t('flowEditor.phSourceNodeOptional')}
-                    disabled={isReadOnly || executionContextAutoManaged}
-                    title={isExecutionContextSourceNodeRequired(entry.scope as string)
-                      ? t('flowEditor.tipSourceNodeRequired')
-                      : t('flowEditor.tipSourceNodeOptional')}
-                    allowClear
-                    popupClassName="node-source-select-dropdown"
-                    popupMatchSelectWidth
-                    getPopupContainer={(trigger) => trigger.parentElement || document.body}
-                    onChange={(value: string) => updateSelectedNodeList('executionContext', index, { node_id: value || '' })}
-                  />
-                )}
-                {selectedNodeKind === 'human_input' && (
-                  <Select
-                    value={entry.modifiable === true ? 'yes' : 'no'}
-                    options={modifiableOptions}
-                    disabled={isReadOnly}
-                    title={t('flowEditor.tipModifiable')}
-                    onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
-                      modifiable: value === 'yes',
-                      required: value === 'yes' ? (entry.required !== false) : false,
-                    })}
-                  />
-                )}
-                <Input
-                  className="context-field-full"
-                  value={(entry.path as string) || ''}
-                  placeholder={entry.scope === 'project' ? projectPathPlaceholder(entry.scope) : t('flowEditor.phFileName')}
+              )}
+              {entry.type === 'artifact_ref' && shouldShowExecutionContextSourceNode(entry.scope as string) && (
+                <Select
+                  value={(entry.node_id as string) || undefined}
+                  options={nodeIdOptions.filter((opt) => opt.value !== selectedNode?.id)}
+                  placeholder={isExecutionContextSourceNodeRequired(entry.scope as string)
+                    ? t('flowEditor.phSourceNode')
+                    : t('flowEditor.phSourceNodeOptional')}
                   disabled={isReadOnly || executionContextAutoManaged}
-                  title={entry.scope === 'project' ? projectPathTitle(entry.scope) : t('flowEditor.tipPathInput')}
-                  onChange={(event) => updateSelectedNodeList('executionContext', index, { path: event.target.value })}
+                  title={isExecutionContextSourceNodeRequired(entry.scope as string)
+                    ? t('flowEditor.tipSourceNodeRequired')
+                    : t('flowEditor.tipSourceNodeOptional')}
+                  allowClear
+                  popupClassName="node-source-select-dropdown"
+                  popupMatchSelectWidth
+                  getPopupContainer={(trigger) => trigger.parentElement || document.body}
+                  onChange={(value: string) => updateSelectedNodeList('executionContext', index, { node_id: value || '' })}
                 />
-              </div>
-            )}
+              )}
+              {selectedNodeKind === 'human_input' && (
+                <Select
+                  value={entry.modifiable === true ? 'yes' : 'no'}
+                  options={modifiableOptions}
+                  disabled={isReadOnly}
+                  title={t('flowEditor.tipModifiable')}
+                  onChange={(value: string) => updateSelectedNodeList('executionContext', index, {
+                    modifiable: value === 'yes',
+                    required: value === 'yes' ? (entry.required !== false) : false,
+                  })}
+                />
+              )}
+              <Input
+                className="context-field-full"
+                value={(entry.path as string) || ''}
+                placeholder={entry.scope === 'project' ? projectPathPlaceholder(entry.scope) : t('flowEditor.phFileName')}
+                disabled={isReadOnly || executionContextAutoManaged}
+                title={entry.scope === 'project' ? projectPathTitle(entry.scope) : t('flowEditor.tipPathInput')}
+                onChange={(event) => updateSelectedNodeList('executionContext', index, { path: event.target.value })}
+              />
+            </div>
           </div>
         ))}
         {!executionContextAutoManaged && (

@@ -18,7 +18,8 @@ interface Props {
   disabled: boolean;
 }
 
-// Selector row: model always shown; session only in gate mode. Switching retargets the next question only — never wipes the thread.
+// Selector row: model always shown (gate: run session models; chat: conversation agent
+// session models); session only in gate mode. Switching retargets the next question only.
 export function AssistantToolbar({
   mode,
   model,
@@ -63,14 +64,12 @@ export function AssistantToolbar({
           disabled={selectDisabled}
           optionFilterProp="label"
           notFoundContent={
-            isGate
-              ? selectorsReady
-                ? t('assistant.no_models_acp')
-                : <Spin size="small" />
-              : t('assistant.no_models_chat')
+            selectorsReady
+              ? t(isGate ? 'assistant.no_models_acp' : 'assistant.no_models_chat')
+              : <Spin size="small" />
           }
           style={{ flex: 1, minWidth: 0 }}
-          options={isGate ? normalizeModelOptions(modelOptions, model) : []}
+          options={normalizeModelOptions(modelOptions, model)}
         />
       </div>
       {isGate && contextHint && (

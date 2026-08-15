@@ -21,7 +21,8 @@ public final class PageDataFence {
         if (budget.exhausted()) {
             return;
         }
-        String cappedBody = body == null ? "{}" : body;
+        // Redact BEFORE capping: a secret straddling the cap boundary must be fully replaced first.
+        String cappedBody = body == null ? "{}" : redactBody(body);
         if (cappedBody.length() > PER_BLOCK_CEILING) {
             cappedBody = AssistantContextRender.capHead(cappedBody, PER_BLOCK_CEILING);
         }
@@ -53,6 +54,17 @@ public final class PageDataFence {
             budget.consume(marker.length());
         }
         budget.stop();
+    }
+
+    // Central SEC-4 guard: every page_data body is redacted here regardless of producer.
+    // JSON goes through the tree-walking redactor (greedy \S+ patterns must not cross
+    // structure); redactJson falls back to redact on unparseable input, so it never leaks.
+    private static String redactBody(String body) {
+        String trimmed = body.stripLeading();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            return SecretRedactor.redactJson(body);
+        }
+        return SecretRedactor.redact(body);
     }
 
     // Neutralize fence-break tokens in fenced JSON content: only <>& need escaping

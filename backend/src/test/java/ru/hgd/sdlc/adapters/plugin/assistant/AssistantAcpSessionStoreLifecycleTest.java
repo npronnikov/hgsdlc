@@ -6,11 +6,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.InOrder;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
-import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 import java.nio.file.Files;
@@ -28,9 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,7 +41,7 @@ import static org.mockito.Mockito.when;
  * Regression coverage for the session-lifecycle surfaces fixed in ranks #1/#2/#3:
  * getOrCreate reuse (no double-spawn), turn-aware LRU eviction, evict-on-delete,
  * @PreDestroy shutdown, the ACP_ASSISTANT_BUSY refusal, and the per-user
- * concurrent-turn cap. Uses the package-visible {@code SessionFactory} seam so no
+ * concurrent-turn cap. Overrides the package-visible {@code createSession} seam so no
  * real OS process is spawned.
  */
 class AssistantAcpSessionStoreLifecycleTest {
@@ -48,12 +51,17 @@ class AssistantAcpSessionStoreLifecycleTest {
 
     private final AtomicInteger sessionIdSeq = new AtomicInteger();
 
-    private AssistantAcpSessionStore newStore(int maxSessions, AssistantAcpSessionStore.SessionFactory factory) {
-        return newStore(maxSessions, mock(AcpProcessManager.class), factory);
+    @FunctionalInterface
+    interface SpawnFn {
+        AssistantAcpSessionStore.RawSession create(String key) throws Exception;
+    }
+
+    private AssistantAcpSessionStore newStore(int maxSessions, SpawnFn spawn) {
+        return newStore(maxSessions, mock(AcpProcessManager.class), spawn);
     }
 
     private AssistantAcpSessionStore newStore(
-            int maxSessions, AcpProcessManager processManager, AssistantAcpSessionStore.SessionFactory factory
+            int maxSessions, AcpProcessManager processManager, SpawnFn spawn
     ) {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
@@ -63,12 +71,15 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         when(processManager.liveCount()).thenReturn(0);
         return new AssistantAcpSessionStore(
-                mock(AgentTemplateLoader.class),
                 mock(ObjectMapper.class),
                 mock(PageSkillResolver.class),
                 settings,
-                processManager,
-                factory);
+                processManager) {
+            @Override
+            RawSession createSession(String key) throws Exception {
+                return spawn.create(key);
+            }
+        };
     }
 
     private AssistantAcpSessionStore.RawSession raw(AcpClientSideConnection connection) throws Exception {
@@ -76,8 +87,16 @@ class AssistantAcpSessionStoreLifecycleTest {
     }
 
     private AssistantAcpSessionStore.RawSession raw(AcpClientSideConnection connection, Process process) throws Exception {
+        return raw(connection, process, null);
+    }
+
+    private AssistantAcpSessionStore.RawSession raw(
+            AcpClientSideConnection connection, Process process,
+            AcpClientSideConnection.SessionModelState models
+    ) throws Exception {
         Path ws = Files.createDirectory(tempDir.resolve("ws-" + sessionIdSeq.incrementAndGet()));
-        return new AssistantAcpSessionStore.RawSession(connection, "sid-" + sessionIdSeq.get(), ws, process);
+        return new AssistantAcpSessionStore.RawSession(
+                connection, "sid-" + sessionIdSeq.get(), models, ws, process);
     }
 
     private static AcpClientSideConnection connection(boolean alive, boolean activeTurn) {
@@ -286,12 +305,15 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(4);
         AssistantAcpSessionStore store = new AssistantAcpSessionStore(
-                mock(AgentTemplateLoader.class),
                 mock(ObjectMapper.class),
                 mock(PageSkillResolver.class),
                 settings,
-                pm,
-                key -> raw(connection(true, false)));
+                pm) {
+            @Override
+            RawSession createSession(String key) throws Exception {
+                return raw(connection(true, false));
+            }
+        };
 
         AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("a"));
         assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "shared acp_max_live_processes gate refuses spawn");
@@ -343,6 +365,50 @@ class AssistantAcpSessionStoreLifecycleTest {
         pool.shutdown();
 
         assertEquals(1, creates.get(), "concurrent cold acquire spawns the OS process exactly once");
+    }
+
+    @Test
+    void chatModelsReportsSpawnModelsAndEmptyBeforeSession() throws Exception {
+        AcpClientSideConnection conn = connection(true, false);
+        AcpClientSideConnection.SessionModelState models = new AcpClientSideConnection.SessionModelState(
+                List.of(new AcpClientSideConnection.ModelInfo("qwen-max", "Qwen Max", null)), "qwen-max");
+        AssistantAcpSessionStore store = newStore(2, key -> raw(conn, null, models));
+
+        assertTrue(store.chatModels("a").availableModels().isEmpty(),
+                "no live session yet -> empty list (the selector shows its hint)");
+
+        store.acquire("a");
+        AssistantChatModels reported = store.chatModels("a");
+        assertEquals(1, reported.availableModels().size());
+        assertEquals("qwen-max", reported.availableModels().get(0).modelId());
+        assertEquals("Qwen Max", reported.availableModels().get(0).name());
+        assertEquals("qwen-max", reported.currentModelId());
+    }
+
+    @Test
+    void askAppliesRequestedModelBeforePromptAndSkipsUnknownOrRepeated() throws Exception {
+        AcpClientSideConnection conn = connection(true, false);
+        when(conn.prompt(any(), any(), any(), any(), any()))
+                .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", ""));
+        AcpClientSideConnection.SessionModelState models = new AcpClientSideConnection.SessionModelState(
+                List.of(new AcpClientSideConnection.ModelInfo("qwen-max", null, null),
+                        new AcpClientSideConnection.ModelInfo("qwen-plus", null, null)),
+                "qwen-max");
+        AssistantAcpSessionStore store = newStore(2, key -> raw(conn, null, models));
+        store.acquire("a");
+
+        store.askStreaming("a", "hello", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
+        InOrder order = inOrder(conn);
+        order.verify(conn).setModel("sid-1", "qwen-plus");
+        order.verify(conn).prompt(eq("sid-1"), any(), any(), any(), any());
+        assertEquals("qwen-plus", store.chatModels("a").currentModelId(),
+                "chatModels reflects the applied selection");
+
+        // Same model again -> no redundant set_model.
+        store.askStreaming("a", "again", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
+        // Unknown model -> skipped, the turn still runs on the current model.
+        store.askStreaming("a", "third", "gpt-unknown", () -> AcpTurnPolicy.ASK_AGENT);
+        verify(conn, times(1)).setModel(any(), any());
     }
 
     @Test

@@ -6,13 +6,15 @@ import {
   buildChatContext,
   createConversation,
   deleteConversation,
+  fetchAssistantChatModels,
   fetchConversationMessages,
   listConversations,
   renameConversation as renameConversationApi,
 } from '../api';
 import type { ConversationSummary } from '../api';
+import type { ChatModelOption } from '@domains/runtime/gate';
 import type { ChatMessage, DerivedPageContext } from '../model';
-import { AssistantScreen, buildFlowEditorChanges } from '../model';
+import { AssistantScreen, buildFlowEditorChanges, prependOlderMessages } from '../model';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 
@@ -44,16 +46,21 @@ export interface UseAssistantThreads {
   selectConversation: (id: string) => void;
   newChat: () => Promise<void>;
   send: (text: string) => Promise<void>;
-  /** Newer message pages remain on the server for the active conversation (#18). */
+  /** Older message pages remain on the server for the active conversation (LC-3). */
   hasMoreMessages: boolean;
   loadingMoreMessages: boolean;
-  /** Fetch the next (newer) page of messages and append. No-op at end. */
+  /** Fetch the next (older) page of messages and prepend (LC-3). No-op at end. */
   loadMoreMessages: () => void;
   // Returns true if deleted (server-confirmed or aborted-mid-delete); false if the delete failed.
   clear: () => Promise<boolean>;
   /** Owner-checked rename of a conversation; updates the local list. */
   renameConversation: (id: string, title: string) => Promise<boolean>;
   ready: boolean;
+  /** Chat-mode model selector: list from the conversation's agent session. */
+  model: string;
+  setModel: (value: string) => void;
+  modelOptions: ChatModelOption[];
+  modelsReady: boolean;
 }
 
 export function useAssistantThreads({
@@ -81,10 +88,62 @@ export function useAssistantThreads({
   const [hasMoreConversations, setHasMoreConversations] = useState(false);
   const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
 
-  // Messages: oldest-first, cursor → newer; per-conversation cursor in a ref Map preserves pagination across switches.
+  // Messages: first page = newest N (ascending, LC-3); the cursor leads into the
+  // past. Per-conversation cursor in a ref Map preserves pagination across switches.
   const messageCursorsRef = useRef<Map<string, string | null>>(new Map());
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadingMoreMessages, setLoadingMoreMessages] = useState(false);
+
+  // ─── Chat-mode model selector (#models): sourced from the conversation's ACP
+  // session; the list is empty until the session spawns on the first turn, so it
+  // is re-fetched after each completed turn (isTyping false→true→false re-runs it).
+  // The selection is PER-CONVERSATION (each conversation has its own agent
+  // session): an un-sent pick lives in modelPickRef until the turn consumes it,
+  // after which the session's authoritative current_model_id wins (self-heals a
+  // pick the agent silently did not apply).
+  const [model, setModelState] = useState('');
+  const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
+  const [modelsReady, setModelsReady] = useState(false);
+  const modelPickRef = useRef<Map<string, string>>(new Map());
+  const setModel = useCallback(
+    (value: string) => {
+      setModelState(value);
+      if (!activeConversationId) return;
+      if (value) modelPickRef.current.set(activeConversationId, value);
+      else modelPickRef.current.delete(activeConversationId);
+    },
+    [activeConversationId],
+  );
+  useEffect(() => {
+    if (mode !== 'chat' || !activeConversationId) {
+      setModelOptions([]);
+      setModelState('');
+      setModelsReady(false);
+      return;
+    }
+    // Adopt this conversation's un-sent pick (if any) right away, so a switch
+    // never flashes the previous conversation's model.
+    setModelState(modelPickRef.current.get(activeConversationId) ?? '');
+    setModelsReady(false);
+    if (isTyping) return;
+    let active = true;
+    const controller = new AbortController();
+    void fetchAssistantChatModels(activeConversationId, controller.signal)
+      .then((data) => {
+        if (!active) return;
+        setModelOptions(data.available_models ?? []);
+        setModelState(modelPickRef.current.get(activeConversationId) || data.current_model_id || '');
+        setModelsReady(true);
+      })
+      .catch((e) => {
+        // Not fatal: the selector stays enabled with its empty hint.
+        if (active && !isAbort(e)) setModelsReady(true);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [mode, activeConversationId, isTyping]);
 
   // Refs guard "Load more" against double-fetch (the loadingMore* state is async, so two clicks in one cycle both pass).
   const loadingMoreConvRef = useRef(false);
@@ -156,7 +215,7 @@ export function useAssistantThreads({
     let active = true;
     const controller = new AbortController();
     setIsTyping(true);
-    // Page 1 (oldest N); nextCursor points forward to newer pages (#18).
+    // Page 1 = newest N, ascending; nextCursor leads into the past (LC-3).
     void fetchConversationMessages(activeConversationId, { signal: controller.signal })
       .then((page) => {
         if (!active) return;
@@ -267,8 +326,8 @@ export function useAssistantThreads({
         const changes = pageCtx.screen === AssistantScreen.FlowEditor
           ? buildFlowEditorChanges()
           : [];
-        const ctx = buildChatContext(trimmed, pageCtx, changes);
-        await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
+        const ctx = buildChatContext(trimmed, pageCtx, changes, model || undefined);
+        const finished = await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
           if (controller.signal.aborted) return;
           if (event.type === 'message' && typeof event.text === 'string') {
             appendChunk(k, placeholderId, event.text);
@@ -279,6 +338,11 @@ export function useAssistantThreads({
           }
           // 'ping' = heartbeat keepalive (no-op); 'done' resolves streamAssistantChat, isTyping cleared in finally.
         });
+        if (!controller.signal.aborted && !finished) {
+          // Транспорт оборвался до {done}/{error} (прокси/таймаут на середине хода).
+          setError(t('assistant.streamFailed'));
+          dropEmptyPlaceholder(k, placeholderId);
+        }
       } catch (e) {
         if (!isAbort(e)) {
           setError((e as Error)?.message ?? t('assistant.requestFailed'));
@@ -287,17 +351,18 @@ export function useAssistantThreads({
         // the empty placeholder symmetrically (#19); no-op if partial text arrived.
         dropEmptyPlaceholder(k, placeholderId);
       } finally {
-        // Drop the forward cursor: the optimistic pair is the newest tail, and
-        // server-persisted copies (server ids) must not render beside it.
-        messageCursorsRef.current.set(k, null);
+        // The turn consumed the model pick; the post-turn refetch adopts the
+        // session's authoritative current model (self-heals a silently skipped one).
+        modelPickRef.current.delete(k);
+        // The backward cursor (into the past) never re-fetches the optimistic
+        // tail, so the pagination position survives a send (LC-3).
         if (activeThreadKeyRef.current === k) {
           setIsTyping(false);
-          setHasMoreMessages(false);
         }
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, activeConversationId, conversations, pageCtx, setDraft, threadsRef, messageCursorsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setHasMoreMessages, setError, appendChunk, dropEmptyPlaceholder, t],
+    [isTyping, resolving, mode, activeConversationId, conversations, pageCtx, model, setDraft, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, appendChunk, dropEmptyPlaceholder, t],
   );
 
   const selectConversation = useCallback(
@@ -446,7 +511,7 @@ export function useAssistantThreads({
       });
   }, [mode, setConversations, setError, t]);
 
-  // ─── Load more messages (#18): append the next (newer) page ───
+  // ─── Load more messages (#18 + LC-3): prepend the next (older) page ───
   const loadMoreMessages = useCallback(() => {
     if (mode !== 'chat' || !activeConversationId) return;
     const cursor = messageCursorsRef.current.get(activeConversationId) ?? null;
@@ -457,10 +522,9 @@ export function useAssistantThreads({
     const controller = new AbortController();
     void fetchConversationMessages(k, { cursor, signal: controller.signal })
       .then((page) => {
-        // Messages are oldest-first; pages go newer → append at the bottom.
+        // Messages are oldest-first; pages go older → prepend at the top.
         const cached = threadsRef.current.get(k) ?? [];
-        const seen = new Set(cached.map((m) => m.id));
-        const merged = [...cached, ...page.items.filter((m) => !seen.has(m.id))];
+        const merged = prependOlderMessages(cached, page.items);
         threadsRef.current.set(k, merged);
         messageCursorsRef.current.set(k, page.nextCursor);
         // Only the still-active thread owns the visible messages + flag (#19
@@ -494,5 +558,9 @@ export function useAssistantThreads({
     clear,
     renameConversation,
     ready,
+    model,
+    setModel,
+    modelOptions,
+    modelsReady,
   };
 }

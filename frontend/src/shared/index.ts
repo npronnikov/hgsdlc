@@ -93,13 +93,24 @@ export {
 } from '@shared/ui/HumanFormViewer';
 
 export {
+  API_PREFIX,
+  TOKEN_KEY,
   UNAUTHORIZED_EVENT,
+  notifyUnauthorized,
+  unauthorizedError,
+  ApiRequestError,
   type ApiRequestOptions,
   apiRequest,
   apiRequestBlob,
   type StreamAssistantEvent,
   streamAssistantChat,
 } from '@shared/api/request';
+
+export {
+  type AssistantSseEvent,
+  parseSseFrame,
+  streamAssistantEvents,
+} from '@shared/api/sse';
 
 export {
   idempotencyHeader,

@@ -28,19 +28,19 @@ Legacy-алиасы (нормализуются ДО валидации): `type:
 ## Поля ноды по kind (REQUIRED / опционально)
 | kind | REQUIRED | ключевые опциональные |
 |---|---|---|
-| `ai` | id, title, type, execution_context, routing_type | instruction (обязат. для start ai), model, skill_refs, subagent_refs, mcp_refs, retry_policy, produced_artifacts, expected_mutations, on_success, on_failure, кастомные `on_*` |
-| `command` | id, title, type, on_success | instruction, execution_context, command_spec, success_exit_codes, idempotent, retry_policy, produced_artifacts, expected_mutations, on_failure, кастомные `on_*` |
+| `ai` | id, title, type, execution_context, routing_type | instruction (обязат. для start ai), model, skill_refs, subagent_refs, mcp_refs, retry_policy, produced_artifacts, expected_mutations, on_success, кастомные `on_*` |
+| `command` | id, title, type, on_success | instruction, execution_context, command_spec, success_exit_codes, idempotent, retry_policy, produced_artifacts, expected_mutations, кастомные `on_*` |
 | `human_approval` | id, title, type, execution_context, on_approve, on_rework | instruction, allowed_roles, allowed_actions, review_artifacts, produced_artifacts, expected_mutations |
 | `human_input` | id, title, type, instruction, execution_context (≥1), on_submit, on_rework | input_artifact, output_artifact, allowed_roles, completion_policy, produced_artifacts, expected_mutations |
 | `terminal` | id, title, type, execution_context | instruction, produced_artifacts, expected_mutations |
 
-Вид ноды фиксирован при создании — сменить kind нельзя, только удалить и пересоздать.
+Вид ноды фиксирован при создании — сменить kind нельзя, только удалить и пересоздать. `on_failure` у ai/command ЗАПРЕЩЁН валидатором (unrecoverable-ошибки идут неявно в `failure_node_id` — см. flow-validation); значение `on_failure` в enum TransitionName существует только для этого неявного маршрута.
 
 ## Handlers и HandlerConfig
 - `ai`/`command`: предопределённые `on_success`, `on_failure` + КАСТОМНЫЕ `on_<route>` (любой ключ `on_*` кроме системных; нужны для `routing_type: dynamic`). Поля handler: `transition` (обязат., target node id), `max_loop_count` (≥1), `session_policy`, `keep_changes`.
 - `human_approval`: `on_approve`, `on_rework`. `human_input`: `on_submit`, `on_rework`. Handler гейта = ТОЛЬКО `transition` (без `max_loop_count`/`session_policy`/`keep_changes` — эти параметры задаёт рецензент в UI при rework).
 - `terminal`: handlers отсутствуют.
-- `routing_type`: `static` = ровно один `on_success` (поле `route` из step-summary игнорируется); `dynamic` = ≥1 кастомный `on_*` (AI выбирает ветку через `route` в step-summary — значение должно дословно совпадать с ключом handler, с префиксом `on_`).
+- `routing_type`: `static` = ровно один `on_success` (поле `route` из step-summary игнорируется); `dynamic` = ≥1 route-handler — рекомендуется кастомный `on_*`, валидатор принимает также `on_success`/`on_rework` (AI выбирает ветку через `route` в step-summary — значение должно дословно совпадать с ключом handler, с префиксом `on_`).
 
 ## Переиспользуемые shapes
 - execution_context entry: `type` (обязат.), `path`, `scope`, `required` (обязат.), `modifiable`, `node_id`, `transfer_mode`.

@@ -16,9 +16,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -58,6 +60,7 @@ class AssistantPromptBuilderTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ObjectMapper objectMapper;
     private PageSkillResolver pageSkillResolver;
+    private SettingsService settingsService;
     private AssistantPageContextService pageContextService;
     private AssistantPromptBuilder builder;
 
@@ -68,12 +71,13 @@ class AssistantPromptBuilderTest {
         nodeExecutionRepository = mock(ExecutionNodeExecutionRepository.class);
         objectMapper = new ObjectMapper();
         pageSkillResolver = mock(PageSkillResolver.class);
+        settingsService = mock(SettingsService.class);
         pageContextService = mock(AssistantPageContextService.class);
         // No global guidance by default -> existing prompt-shape assertions stay valid.
         when(pageSkillResolver.globalGuidance()).thenReturn(Optional.empty());
         RunContextFetcher fetcher = new RunContextFetcher(authorizationService, runtimeQueryService,
                 nodeExecutionRepository, objectMapper);
-        PromptAssembler assembler = new PromptAssembler(pageSkillResolver);
+        PromptAssembler assembler = new PromptAssembler(pageSkillResolver, settingsService);
         builder = new AssistantPromptBuilder(fetcher, assembler, pageContextService);
     }
 
@@ -183,6 +187,19 @@ class AssistantPromptBuilderTest {
         assertEquals(0, countOccurrences(composed, "<page_data"), composed);
     }
 
+    @Test
+    void promptPinsReplyLanguageFromRuntimeSettings() {
+        when(settingsService.getPromptLanguage()).thenReturn("ru");
+        ChatContext context = new ChatContext(
+                "привет",
+                new ChatContext.UiContext(AssistantScreen.SKILLS, "/skills", "view", null),
+                List.of());
+
+        String composed = builder.build(List.of(), context, user());
+
+        assertTrue(composed.contains("in Russian"), composed);
+    }
+
     // -------------------- per-block ceiling: truncate inside the fence --------------------
 
     @Test
@@ -200,13 +217,14 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder()
                 .id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        // 25 events with a 1200-char actor id -> audit JSON body well over the 24 KiB ceiling.
+        // 25 events with a 3000-char actor id -> even the failure-first-selected 10
+        // produce an audit JSON body well over the 24 KiB ceiling.
         List<AuditEventEntity> fat = new java.util.ArrayList<>();
         for (int i = 0; i < 25; i++) {
             fat.add(AuditEventEntity.builder()
                     .id(UUID.randomUUID()).runId(runId).sequenceNo(i)
                     .eventType("NODE_LOG").eventTime(Instant.now())
-                    .actorType(ActorType.SYSTEM).actorId("x".repeat(1200))
+                    .actorType(ActorType.SYSTEM).actorId("x".repeat(3000))
                     .build());
         }
 
@@ -399,10 +417,11 @@ class AssistantPromptBuilderTest {
         assertEquals(3, first.inlinedBlocks(), "cold turn inlines RUN/PROJECT/AUDIT: " + first);
         assertEquals(0, first.dedupedBlocks(), "cold turn dedupes nothing: " + first);
 
-        // Warm turn: same bodies -> all three skipped (deduped), none inlined.
+        // Warm turn: same run row -> the run-fetch freshness gate skips the heavy chain; the
+        // cheap head blocks (RUN/PROJECT) are still attempted and deduped, none inlined.
         AssistantPromptBuilder.BuildResult second = builder.buildWithCounts(List.of(), context, user, dedup);
         assertEquals(0, second.inlinedBlocks(), "warm turn inlines nothing: " + second);
-        assertEquals(3, second.dedupedBlocks(), "warm turn dedupes all unchanged blocks: " + second);
+        assertEquals(2, second.dedupedBlocks(), "warm turn dedupes the attempted RUN/PROJECT blocks: " + second);
 
         // Mutate the run -> RUN body changes and re-inlines; PROJECT/AUDIT stay deduped.
         run.setStatus(RunStatus.WAITING_GATE);
@@ -489,13 +508,323 @@ class AssistantPromptBuilderTest {
         when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
         when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(exec));
+        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(exec));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
         assertTrue(composed.contains("NODE_EXECUTIONS"), "timeline block must emit: " + composed);
         assertTrue(composed.contains("node-2"), composed);
         assertTrue(composed.contains("CMD_FAIL"), composed);
+        assertWellFormedFences(composed);
+    }
+
+    // -------------------- context sufficiency on failures --------------------
+
+    @Test
+    void nodeExecutionsInlineFailureDetailsAndRedactThem() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.FAILED)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+        NodeExecutionEntity exec = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).nodeId("node-2").nodeKind("command")
+                .attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(Instant.now()).finishedAt(Instant.now())
+                .errorCode("COMMAND_EXECUTION_FAILED")
+                .errorMessage("git boom; token=sk-ant-abcdefghijklmnop")
+                .stepSummaryJson("{\"route\":\"done\"}")
+                .agentSessionId("sess-42")
+                .effectiveModel("claude-sonnet-5")
+                .build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(exec));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertTrue(composed.contains("claude-sonnet-5"), "effectiveModel must appear: " + composed);
+        assertTrue(composed.contains("sess-42"), composed);
+        // stepSummary is embedded as a JSON string value, so inner quotes come escaped.
+        assertTrue(composed.contains("\\\"route\\\":\\\"done\\\""), composed);
+        assertTrue(composed.contains("git boom"), composed);
+        assertTrue(composed.contains("[REDACTED:api_key]"), composed);
+        assertFalse(composed.contains("sk-ant-abcdefghijklmno"), "node errorMessage secret must be gone: " + composed);
+        assertWellFormedFences(composed);
+    }
+
+    @Test
+    void nodeLogIsReadFromLastFailedCommandNodeNotMovedOnCurrentNode() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID failedExecId = UUID.randomUUID();
+        User user = user();
+
+        // After a failure the currentNodeId already moved on to terminal.
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.FAILED)
+                .currentNodeId("terminal").flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+        NodeExecutionEntity aiOk = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).nodeId("node-1").nodeKind("ai")
+                .attemptNo(1).status(NodeExecutionStatus.SUCCEEDED).startedAt(Instant.now()).build();
+        NodeExecutionEntity cmdFailed = NodeExecutionEntity.builder()
+                .id(failedExecId).runId(runId).nodeId("node-2").nodeKind("command")
+                .attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(Instant.now()).finishedAt(Instant.now())
+                .errorCode("COMMAND_EXECUTION_FAILED").build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(aiOk, cmdFailed));
+        when(runtimeQueryService.findNodeLog(runId, failedExecId, 0L))
+                .thenReturn(new NodeLogResult("checkout: repository not found", 0L, false));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertTrue(composed.contains("NODE_LOG"), composed);
+        assertTrue(composed.contains("repository not found"), "failed node log must be inlined: " + composed);
+        // the currentNodeId fallback must not even be consulted
+        verify(nodeExecutionRepository, never())
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
+        assertWellFormedFences(composed);
+    }
+
+    // -------------------- redact must run BEFORE every cap/tail window --------------------
+
+    private static final String PEM_KEY = "-----BEGIN RSA PRIVATE KEY-----\n"
+            + "MIIEpAIBAAKCAQEA0123456789abcdefghijklmnopqrstuvwxyzAA\n"
+            + "-----END RSA PRIVATE KEY-----";
+
+    @Test
+    void runFieldSecretStraddlingTheCapBoundaryIsFullyRedacted() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.FAILED)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                // The PEM starts 20 chars before the 1000-char RUN-field cap: capping first
+                // would cut the END fence off and leak the head of the key.
+                .errorMessage("x".repeat(980) + PEM_KEY)
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertFalse(composed.contains("BEGIN RSA PRIV"), "a key cut by the cap must not leak its head: " + composed);
+        assertTrue(composed.contains("REDACTED"), "the straddling key must be replaced before the cap: " + composed);
+        assertWellFormedFences(composed);
+    }
+
+    @Test
+    void nodeFieldSecretsStraddlingTheCapBoundaryAreFullyRedacted() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.FAILED)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+        NodeExecutionEntity exec = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).nodeId("node-2").nodeKind("command")
+                .attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(Instant.now()).finishedAt(Instant.now())
+                // Both secrets start within 20 chars of the 400-char node-field cap.
+                .errorMessage("y".repeat(385) + PEM_KEY)
+                .stepSummaryJson("z".repeat(385) + "sk-ant-" + "B".repeat(40))
+                .build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt()))
+                .thenReturn(List.of(exec));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertFalse(composed.contains("BEGIN RSA PRIV"), "PEM head must not survive the 400-char cap: " + composed);
+        assertFalse(composed.contains("sk-ant-"), "a partially capped sk- key must not leak: " + composed);
+        assertFalse(composed.contains("BBBBBBBBBB"), "key material must not leak: " + composed);
+        assertTrue(composed.contains("REDACTED"), composed);
+        assertWellFormedFences(composed);
+    }
+
+    @Test
+    void nodeLogTailWindowStartingInsideAKeyStillRedacts() {
+        assertNodeLogTailRedacts("github_pat_" + "Z".repeat(82), "ZZZZZZZZZZ");
+    }
+
+    @Test
+    void nodeLogTailWindowStartingInsideAnApiKeyStillRedacts() {
+        assertNodeLogTailRedacts("sk-ant-" + "C".repeat(40), "CCCCCCCCCC");
+    }
+
+    /** The 8 KiB tail window starts a few chars INSIDE the secret, so its matching prefix is cut off. */
+    private void assertNodeLogTailRedacts(String secret, String leakedBodyFragment) {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID failedExecId = UUID.randomUUID();
+        User user = user();
+        // filler(100) + secret + filler(8150): the window [len-8192, len) opens inside the secret.
+        String log = "p".repeat(100) + secret + "q".repeat(8150);
+
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.FAILED)
+                .currentNodeId("terminal").flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+        NodeExecutionEntity cmdFailed = NodeExecutionEntity.builder()
+                .id(failedExecId).runId(runId).nodeId("node-2").nodeKind("command")
+                .attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(Instant.now()).finishedAt(Instant.now()).build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt()))
+                .thenReturn(List.of(cmdFailed));
+        when(runtimeQueryService.findNodeLog(runId, failedExecId, 0L))
+                .thenReturn(new NodeLogResult(log, 0L, false));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertFalse(composed.contains(leakedBodyFragment), "tail-first would leave the cut-open key visible: " + composed);
+        assertTrue(composed.contains("REDACTED"), "redact must run before the tail window: " + composed);
+        assertWellFormedFences(composed);
+    }
+
+    @Test
+    void artifactsListInlinesArtifactPath() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.COMPLETED)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(runtimeQueryService.findArtifacts(runId)).thenReturn(List.of(ArtifactVersionEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).artifactKey("report").nodeId("node-1")
+                .path("reports/out.md").sizeBytes(42L).versionNo(1).createdAt(Instant.now())
+                .build()));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertTrue(composed.contains("ARTIFACTS_LIST"), composed);
+        assertTrue(composed.contains("reports/out.md"), "artifact path must appear: " + composed);
+        assertWellFormedFences(composed);
+    }
+
+    @Test
+    void auditSelectionIsFailureFirstBeyondTheTailWindow() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.FAILED)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+
+        // 15 events newest-first: the only failure sits at the oldest end, far
+        // outside a plain last-10 window.
+        List<AuditEventEntity> events = new java.util.ArrayList<>();
+        for (int seq = 15; seq >= 2; seq--) {
+            events.add(AuditEventEntity.builder()
+                    .id(UUID.randomUUID()).runId(runId).sequenceNo(seq)
+                    .eventType("transition_applied").eventTime(Instant.now())
+                    .actorType(ActorType.SYSTEM).actorId("noise-" + seq)
+                    .build());
+        }
+        events.add(AuditEventEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).sequenceNo(1L)
+                .eventType("node_execution_failed").eventTime(Instant.now())
+                .actorType(ActorType.SYSTEM).actorId("system")
+                .build());
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(events, null, false));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertTrue(composed.contains("failure-first"), "selection marker must appear: " + composed);
+        assertTrue(composed.contains("node_execution_failed"), "failure event must survive selection: " + composed);
+        assertTrue(composed.contains("noise-15"), "newest filler event must be kept: " + composed);
+        assertFalse(composed.contains("noise-6"), "oldest filler events must be dropped: " + composed);
+        assertWellFormedFences(composed);
+    }
+
+    @Test
+    void flowNodesBlockInlinesCompactSnapshot() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+
+        String snapshot = """
+                {"canonical_name":"flow-A","coding_agent":"claude","start_node_id":"n1","failure_node_id":"n9","nodes":[
+                  {"id":"n1","node_kind":"ai","model":"claude-sonnet-5","routing_type":"dynamic",
+                   "instruction":"SECRET-PROSE-XYZ must not be inlined",
+                   "retry_policy":{"on_errors":["ACP_TIMEOUT"]},"skill_refs":["catalog/review"]},
+                  {"id":"n2","node_kind":"command","command_engine":"bash","success_exit_codes":[0,1],
+                   "on_success":{"transition":"n9","max_loop_count":2},
+                   "produced_artifacts":[{"path":"reports/out.md","required":true}]}]}
+                """;
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.RUNNING)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                .flowSnapshotJson(snapshot)
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertTrue(composed.contains("FLOW_NODES"), "flow structure block must emit: " + composed);
+        assertTrue(composed.contains("ACP_TIMEOUT"), composed);
+        assertTrue(composed.contains("on_success"), composed);
+        assertTrue(composed.contains("reports/out.md"), composed);
+        assertTrue(composed.contains("bash"), composed);
+        assertFalse(composed.contains("SECRET-PROSE-XYZ"), "prose fields must be dropped");
         assertWellFormedFences(composed);
     }
 

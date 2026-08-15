@@ -22,6 +22,8 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageJpaReposit
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
@@ -54,6 +56,7 @@ import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
@@ -181,6 +184,13 @@ public class PersistenceAdaptersConfig {
             AssistantChatMessageJpaRepository assistantChatMessageRepository
     ) {
         return new AssistantChatMessageRepositoryImpl(assistantChatMessageRepository);
+    }
+
+    @Bean
+    public AssistantProposalRepository assistantProposalRepository(
+            AssistantProposalJpaRepository assistantProposalJpaRepository
+    ) {
+        return new AssistantProposalRepositoryImpl(assistantProposalJpaRepository);
     }
 
     @Bean

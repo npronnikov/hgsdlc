@@ -5,12 +5,14 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantLimits;
@@ -18,73 +20,40 @@ import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Comparator;
-import java.util.Set;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class AssistantAcpSessionStore {
 
     static final String ASSISTANT_WORKSPACE_PREFIX = "hgsdlc-assistant-";
 
     private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
 
-    private static final Set<String> SUPPORTED_AGENTS =
-            Set.of("claude", "qwen", "gigacode", "codex", "opencode");
-
-    private final AgentTemplateLoader agentTemplateLoader;
     private final ObjectMapper objectMapper;
     private final SkillMaterializerPort skillMaterializer;
     private final SettingsService settingsService;
     private final AcpProcessManager processManager;
-    private final SessionFactory sessionFactory;
 
-    private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
+    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> userTurnCounters = new ConcurrentHashMap<>();
 
-    // Keyed by sessionKey: a cold dedupFor() before the session exists must record into the same state the Session later adopts.
-    private final ConcurrentHashMap<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
-
-    // Bounds concurrent assistant turns per user.
-    private final ConcurrentHashMap<String, AtomicInteger> userTurnCounters = new ConcurrentHashMap<>();
-
-    @Autowired
-    public AssistantAcpSessionStore(
-            AgentTemplateLoader agentTemplateLoader,
-            ObjectMapper objectMapper,
-            SkillMaterializerPort skillMaterializer,
-            SettingsService settingsService,
-            AcpProcessManager processManager
-    ) {
-        this(agentTemplateLoader, objectMapper, skillMaterializer, settingsService, processManager, null);
-    }
-
-    AssistantAcpSessionStore(
-            AgentTemplateLoader agentTemplateLoader,
-            ObjectMapper objectMapper,
-            SkillMaterializerPort skillMaterializer,
-            SettingsService settingsService,
-            AcpProcessManager processManager,
-            SessionFactory sessionFactory
-    ) {
-        this.agentTemplateLoader = agentTemplateLoader;
-        this.objectMapper = objectMapper;
-        this.skillMaterializer = skillMaterializer;
-        this.settingsService = settingsService;
-        this.processManager = processManager;
-        this.sessionFactory = sessionFactory != null ? sessionFactory : this::createSession;
-    }
-
-    public String ask(String sessionKey, String message) {
+    public String ask(String sessionKey, String message, String model) {
         StringBuilder collected = new StringBuilder();
         AcpTurnListener collector = new AcpTurnListener() {
             @Override
@@ -99,15 +68,14 @@ public class AssistantAcpSessionStore {
                 }
             }
         };
-        askStreaming(sessionKey, message, collector);
+        askStreaming(sessionKey, message, model, collector);
         return collected.toString();
     }
 
-    public String askStreaming(String sessionKey, String message, AcpTurnListener listener) {
+    public String askStreaming(String sessionKey, String message, String model, AcpTurnListener listener) {
         Session s = getOrCreate(sessionKey);
-        // touch() at the START of the turn: an active session must not look stale
-        // to eviction/the sweeper while a long generation is in flight.
         touch(s);
+        applyModel(s, model);
         try {
             String stopReason = s.getConnection()
                     .prompt(s.getSessionId(), message, AcpTurnPolicy.ASK_AGENT, listener, limits().turnTimeout())
@@ -126,6 +94,39 @@ public class AssistantAcpSessionStore {
         Session s = sessions.get(sessionKey);
         if (s != null) {
             s.getConnection().abortActiveTurn("client disconnected");
+        }
+    }
+
+    /** Models reported by the live session; empty until the session spawns on the first turn. */
+    public AssistantChatModels chatModels(String sessionKey) {
+        Session s = sessionKey == null ? null : sessions.get(sessionKey);
+        if (s == null || !s.getConnection().isAlive()) {
+            return AssistantChatModels.empty();
+        }
+        return new AssistantChatModels(
+                s.getAvailableModels().stream()
+                        .map(m -> new AssistantChatModels.Model(m.modelId(), m.name(), m.description()))
+                        .toList(),
+                s.getCurrentModelId());
+    }
+
+    // Gate-path semantics (AcpRuntimeAdapter.selectModel): apply only a KNOWN model — an
+    // empty list means the agent did not report models, so trust the request. A failed or
+    // unknown set_model never fails the turn: the agent keeps its current model.
+    private void applyModel(Session s, String model) {
+        if (model == null || model.equals(s.getCurrentModelId())) {
+            return;
+        }
+        List<AcpClientSideConnection.ModelInfo> available = s.getAvailableModels();
+        if (!available.isEmpty() && available.stream().noneMatch(m -> model.equals(m.modelId()))) {
+            log.debug("assistant model [{}] not reported by session; keeping current model", model);
+            return;
+        }
+        try {
+            s.getConnection().setModel(s.getSessionId(), model);
+            s.setCurrentModelId(model);
+        } catch (Exception ex) {
+            log.warn("assistant set_model failed; keeping current model: {}", ex.toString());
         }
     }
 
@@ -182,11 +183,6 @@ public class AssistantAcpSessionStore {
             return new Entry(existing, false);
         }
         if (existing != null) {
-            // Clear dedup in place BEFORE closeQuiet: the new wrap() adopts this same state via
-            // dedupStateFor(key).computeIfAbsent and would otherwise re-adopt the STALE offsets.
-            // Uncleared, a cold respawn (includeHistory=true) sees every page_data block as
-            // seen()->skipped, and skipped blocks never record(), so page_data is silently absent
-            // for the rest of the conversation.
             dedupStateFor(key).clear();
             closeQuiet(existing);
         }
@@ -221,7 +217,7 @@ public class AssistantAcpSessionStore {
         }
         Session created;
         try {
-            created = wrap(sessionFactory.create(key), key);
+            created = wrap(createSession(key), key);
         } catch (Exception ex) {
             throw ex instanceof AcpRuntimeException acp
                     ? acp
@@ -239,37 +235,58 @@ public class AssistantAcpSessionStore {
     }
 
     private Session wrap(RawSession raw, String key) {
+        AcpClientSideConnection.SessionModelState models = raw.models();
         return new Session(
                 raw.connection(),
                 raw.sessionId(),
                 raw.workspace(),
                 raw.process(),
                 System.currentTimeMillis(),
-                dedupStateFor(key)
+                dedupStateFor(key),
+                models == null || models.availableModels() == null ? List.of() : models.availableModels(),
+                models == null ? null : models.currentModelId()
         );
     }
 
-    private RawSession createSession(String key) {
+    // Spawn seam: tests override this instead of spawning a real agent process.
+    RawSession createSession(String key) throws Exception {
+        Process process = null;
+        Path workspace = null;
         try {
             String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
             String agent = codingAgent == null
                     ? "claude"
-                    : SUPPORTED_AGENTS.contains(codingAgent) ? codingAgent : "qwen";
-            String command = agentTemplateLoader.defaultAgentLaunchCommand(agent);
-            Path workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
+                    : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
+            String command = settingsService.getRuntimeAgentLaunchCommand(agent);
+            workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
             try {
                 skillMaterializer.materializeInto(workspace.resolve("." + agent).resolve("skills"));
             } catch (RuntimeException ex) {
                 log.debug("assistant page-skill materialize failed: {}", ex.toString());
             }
-            Process process = new ProcessBuilder("bash", "-lc", command)
+            process = new ProcessBuilder("bash", "-lc", command)
                     .directory(workspace.toFile())
                     .start();
             AcpClientSideConnection connection = new AcpClientSideConnection(process, workspace, objectMapper);
-            connection.initialize();
-            String sessionId = connection.newSession(workspace).sessionId();
-            return new RawSession(connection, sessionId, workspace, process);
+            // A mute-but-alive agent (npx stuck downloading, waiting on login) must fail into the
+            // cleanup path instead of blocking the store monitor forever.
+            Duration handshakeTimeout = limits().turnTimeout();
+            connection.initialize(handshakeTimeout);
+            AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
+            return new RawSession(connection, created.sessionId(), created.models(), workspace, process);
         } catch (Exception ex) {
+            // A throw after spawn must not leave a live agent tree or a temp workspace behind:
+            // the session is not yet in `sessions`, so no sweeper/eviction path would ever clean it.
+            if (process != null) {
+                try {
+                    processManager.destroyProcessTree(process);
+                } catch (Exception killEx) {
+                    log.debug("assistant failed-spawn process destroy failed: {}", killEx.getMessage());
+                }
+            }
+            if (workspace != null) {
+                deleteQuiet(workspace);
+            }
             log.error("assistant session create failed: {}", ex.getMessage(), ex);
             throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
         }
@@ -385,9 +402,8 @@ public class AssistantAcpSessionStore {
         for (var entry : sessions.entrySet()) {
             Session s = entry.getValue();
             AcpClientSideConnection conn = s.getConnection();
-            if (!conn.isAlive()) {
-                evict(entry.getKey());
-            } else if (!conn.hasActiveTurn() && s.getLastUsedMillis() < cutoff) {
+            if (!conn.isAlive() 
+                || (!conn.hasActiveTurn() && s.getLastUsedMillis() < cutoff)) {
                 evict(entry.getKey());
             }
         }
@@ -404,13 +420,6 @@ public class AssistantAcpSessionStore {
     }
 
     private void closeQuiet(Session s) {
-        // Kill the tree BEFORE closing the connection: destroyProcessTree snapshots descendants()
-        // of the LIVE bash parent (not process.destroy — bash doesn't forward SIGTERM). Closing first
-        // could kill bash, emptying the tree so the agent child escapes (reparented to pid 1 with env
-        // creds) and deleteQuiet then wipes files from under the live orphan. Shares only the
-        // capture-before-close invariant with AcpProcessManager.destroy() (snapshot descendants()
-        // while bash is alive); the kill-vs-close order is intentionally inverted here (kill first)
-        // — do NOT "normalize" it to destroy()'s capture→close→kill, that reintroduces the orphan race.
         try {
             processManager.destroyProcessTree(s.getProcess());
         } catch (Exception ex) {
@@ -447,24 +456,25 @@ public class AssistantAcpSessionStore {
         private final String sessionId;
         private final Path workspace;
         private final Process process;
+        @Setter
         private volatile long lastUsedMillis;
         private final SessionDedupState dedup;
-
-        void setLastUsedMillis(long lastUsedMillis) {
-            this.lastUsedMillis = lastUsedMillis;
-        }
+        private final List<AcpClientSideConnection.ModelInfo> availableModels;
+        // Updated after a successful set_model so chatModels() reflects the choice.
+        @Setter
+        private volatile String currentModelId;
     }
 
     private record Entry(Session session, boolean freshlyCreated) {
     }
 
-    /** Process-spawn seam: the real impl spawns bash+agent; tests inject a fake. */
-    @FunctionalInterface
-    interface SessionFactory {
-        RawSession create(String key) throws Exception;
-    }
-
-    record RawSession(AcpClientSideConnection connection, String sessionId, Path workspace, Process process) {
+    record RawSession(
+            AcpClientSideConnection connection,
+            String sessionId,
+            AcpClientSideConnection.SessionModelState models,
+            Path workspace,
+            Process process
+    ) {
     }
 
     static final class SessionDedupState {
@@ -477,16 +487,11 @@ public class AssistantAcpSessionStore {
         }
     }
 
+    @RequiredArgsConstructor
     private static final class SessionDedup implements ContextDedup {
         private final SessionDedupState state;
         private final long marginChars;
         private final int largeBlockFloor;
-
-        SessionDedup(SessionDedupState state, long marginChars, int largeBlockFloor) {
-            this.state = state;
-            this.marginChars = marginChars;
-            this.largeBlockFloor = largeBlockFloor;
-        }
 
         @Override
         public boolean seen(String hash) {

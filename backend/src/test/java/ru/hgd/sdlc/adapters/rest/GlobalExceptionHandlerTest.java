@@ -11,12 +11,15 @@ import org.springframework.http.ResponseEntity;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GlobalExceptionHandlerTest {
@@ -36,6 +39,34 @@ class GlobalExceptionHandlerTest {
                         && event.getFormattedMessage().contains("request_failed error_code=internal_error handler=global_exception")
                         && event.getThrowableProxy() != null
         ));
+    }
+
+    @Test
+    void handleValidationMirrorsFullErrorListIntoDetails() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleValidation(
+                new ValidationException("Duplicate node id: a", List.of("Duplicate node id: a", "Unreachable node: b")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("validation_error", response.getBody().error().code());
+        assertEquals("Duplicate node id: a", response.getBody().error().message(),
+                "message stays the first error for existing consumers");
+        assertEquals(List.of("Duplicate node id: a", "Unreachable node: b"),
+                response.getBody().error().details().get("errors"));
+    }
+
+    @Test
+    void handleValidationWithoutErrorListOmitsDetails() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleValidation(new ValidationException("title is required"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("validation_error", response.getBody().error().code());
+        assertNull(response.getBody().error().details());
     }
 
     @Test

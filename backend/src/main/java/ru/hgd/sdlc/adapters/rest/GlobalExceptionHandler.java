@@ -28,7 +28,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<ApiError> handleValidation(ValidationException ex) {
-        return error(HttpStatus.BAD_REQUEST, "validation_error", ex.getMessage());
+        // Multi-error sources (e.g. FlowValidator) keep message = first error for existing
+        // consumers and mirror the full list into details.errors for clients that show all.
+        Map<String, Object> details = ex.getErrors() == null ? null : Map.of("errors", ex.getErrors());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiError.of("validation_error", ex.getMessage(), details));
     }
 
     @ExceptionHandler(NotFoundException.class)

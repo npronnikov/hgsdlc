@@ -175,3 +175,5 @@ databaseChangeLog:
       file: db/changelog/091-audit-event-time-index.sql
   - include:
       file: db/changelog/092-assistant.sql
+  - include:
+      file: db/changelog/093-assistant-hardening.sql

@@ -18,9 +18,10 @@ description: "Каталог и редактор флоу — навигация
 
 ## Редактирование и валидация графа
 - Маппинг цели→kind: `ai` (кодинг-агент), `command` (shell), `human_approval` (гейт approve/rework), `human_input` (гейт ввода), `terminal` (конец). Kind фиксирован при создании — сменить нельзя, только удалить и пересоздать.
-- Маршрутизация по kind: `ai`/`command` → `on_success`; `human_approval` → `on_approve` + `on_rework`; `human_input` → `on_submit`; `terminal` → без исходящих рёбер. Негистовая не-terminal нода без `on_success` — тупик, отметь его.
+- Маршрутизация по kind: `ai`/`command` → `on_success`; `human_approval` → `on_approve` + `on_rework`; `human_input` → `on_submit` + `on_rework`; `terminal` → без исходящих рёбер. Негистовая не-terminal нода без `on_success` — тупик, отметь его.
 - При соединении на canvas модалка «Select link type» показывает валидные route-метки для источника; выбери точную. Если у источника один route — он применяется по умолчанию без модалки.
-- Problems bar: декодируй пункт за пунктом и дай фикс — duplicate node id → переименуй; missing Name/Instruction → заполни; unreachable terminal → добавь путь к `terminal`; dangling edge → подключи цель или удали.
+- Problems bar: декодируй пункт за пунктом и дай фикс — duplicate node id → переименуй; `Unreachable node: <id>` → добавь путь из `start_node_id` (недостижим любой узел, не только terminal); missing Name/Instruction → заполни; executor без `on_success` / start-ai или human-нода без обязательных полей → добавь handler/поля.
+- Контекст FLOW_EDITOR уже несёт page_data: блок FLOW — сохранённая версия (flowYaml), блок FLOW_UNSAVED — живой драфт редактора (currentYaml, selectedNodeId, validationErrors из Problems bar; на `/flows/create` — единственный источник). Не проси пользователя переслать YAML или тексты проблем — решай по этим блокам.
 - Полная матрица полей/handlers по kind и каноничный пример — см. flow-yaml. Правила отбраковки и runtime-коды — см. flow-validation. Шаблоны `${...}` в instruction — см. flow-freemarker.
 - YAML-редактор: Ctrl/Cmd+S применяет YAML и сохраняет одним действием; иначе дерево применяет само через ~900ms. Dirty guard хранит ручные правки над авто-применённым результатом — скажи пользователю сохраниться, а не отменять.
 - Node id уникальны. Как только id ссылается из ребра — rename блокируется; переподключи/удали ребро перед переименованием. Стабильная схема имён (глаголы шагов) спасает от боли с переименованием.

@@ -77,7 +77,7 @@ public class ProjectPageContextResolver implements PageContextResolver {
             pm.put("id", p.getId() == null ? null : p.getId().toString());
             pm.put("name", p.getName());
             pm.put("status", p.getStatus() == null ? null : p.getStatus().name());
-            pm.put("description", AssistantContextRender.redact(AssistantContextRender.capHead(p.getDescription(), DESC_CAP)));
+            pm.put("description", AssistantContextRender.redactCapped(p.getDescription(), DESC_CAP));
             pm.put("teamId", p.getTeamId() == null ? null : p.getTeamId().toString());
             pm.put("scmProviderId", p.getScmProviderId() == null ? null : p.getScmProviderId().toString());
             items.add(pm);
@@ -159,15 +159,15 @@ public class ProjectPageContextResolver implements PageContextResolver {
         root.put("repositories", repos);
         ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.getTemplates(projectId);
         Map<String, Object> tm = new LinkedHashMap<>();
-        tm.put("publishCommitMessageTemplate", AssistantContextRender.redact(AssistantContextRender.capHead(templates.publishCommitMessageTemplate(), TEMPLATE_CAP)));
-        tm.put("humanApprovalCommitMessageTemplate", AssistantContextRender.redact(AssistantContextRender.capHead(templates.humanApprovalCommitMessageTemplate(), TEMPLATE_CAP)));
-        tm.put("publishPrTitleTemplate", AssistantContextRender.redact(AssistantContextRender.capHead(templates.publishPrTitleTemplate(), TEMPLATE_CAP)));
-        tm.put("publishPrBodyTemplate", AssistantContextRender.redact(AssistantContextRender.capHead(templates.publishPrBodyTemplate(), TEMPLATE_CAP)));
+        tm.put("publishCommitMessageTemplate", AssistantContextRender.redactCapped(templates.publishCommitMessageTemplate(), TEMPLATE_CAP));
+        tm.put("humanApprovalCommitMessageTemplate", AssistantContextRender.redactCapped(templates.humanApprovalCommitMessageTemplate(), TEMPLATE_CAP));
+        tm.put("publishPrTitleTemplate", AssistantContextRender.redactCapped(templates.publishPrTitleTemplate(), TEMPLATE_CAP));
+        tm.put("publishPrBodyTemplate", AssistantContextRender.redactCapped(templates.publishPrBodyTemplate(), TEMPLATE_CAP));
         root.put("templates", tm);
-        root.put("rulesBootstrapMarkdown", AssistantContextRender.redact(AssistantContextRender.capHead(project.rulesBootstrapMarkdown(), RULES_BOOTSTRAP_CAP)));
+        root.put("rulesBootstrapMarkdown", AssistantContextRender.redactCapped(project.rulesBootstrapMarkdown(), RULES_BOOTSTRAP_CAP));
         try {
             List<String> aliases = project.repositories().stream().map(ProjectRepositoryResult::alias).toList();
-            root.put("generatedRepositoryRulesMarkdown", AssistantContextRender.redact(AssistantContextRender.capHead(repositoryRulesBootstrapSection.render(aliases), GENERATED_RULES_CAP)));
+            root.put("generatedRepositoryRulesMarkdown", AssistantContextRender.redactCapped(repositoryRulesBootstrapSection.render(aliases), GENERATED_RULES_CAP));
         } catch (RuntimeException ex) {
             log.debug("assistant page-context: generated rules render failed: {}", ex.toString());
         }

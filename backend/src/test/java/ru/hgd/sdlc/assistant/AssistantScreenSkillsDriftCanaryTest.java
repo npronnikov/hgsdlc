@@ -6,7 +6,9 @@ import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.assistant.ProposalKind;
 
 import java.net.URI;
 import java.net.URL;
@@ -44,13 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       is treated as an intentional subset and is exempt (e.g. a screen that
  *       documents only the LOCKED publication states). This keeps the canary
  *       free of false positives; the trade-off is that an unpinned enum can
- *       still drift silently. The one concrete live drift — {@code _global.md}
- *       listing publication statuses without {@code DRAFT} — is pinned
- *       explicitly by {@link #knownDriftGlobalMdPublicationStatusOmitsDraftOnly}
- *       so it is tracked rather than silently exempt. Of the six {@code TRACKED}
- *       enums only {@code RunStatus} is currently pinned via the {@code "полный"}
- *       marker (run.md, run-status-triage.md); the rest are unguarded until a
- *       skill author opts them in.</li>
+ *       still drift silently. Pinned via the {@code "полный"} marker today:
+ *       {@code RunStatus} (run.md, run-status-triage.md), {@code PublicationStatus}
+ *       and {@code SkillLifecycleStatus} (_global.md); the rest are unguarded
+ *       until a skill author opts them in.</li>
  *   <li>Tracked enum classes are listed in {@link #TRACKED}. Adding a Java enum
  *       here is always safe: until a skill pins it with {@code "полный"}, it is
  *       simply not checked. Authoring a {@code "полный enum `X`"} line in a
@@ -73,7 +72,9 @@ class AssistantScreenSkillsDriftCanaryTest {
             "AcpProcessStatus", AcpProcessStatus.class,
             "PublicationStatus", PublicationStatus.class,
             "NodeExecutionStatus", NodeExecutionStatus.class,
-            "RunPublishStatus", RunPublishStatus.class);
+            "RunPublishStatus", RunPublishStatus.class,
+            "SkillLifecycleStatus", SkillLifecycleStatus.class,
+            "ProposalKind", ProposalKind.class);
 
     @Test
     void pinnedFullEnumListsInSkillsMatchJavaEnumExactly() throws Exception {
@@ -141,56 +142,6 @@ class AssistantScreenSkillsDriftCanaryTest {
                 "the phantom value must be visible in the parsed skill list");
     }
 
-    /**
-     * Known-drift pin (#17): {@code _global.md} authoritatively enumerates the
-     * publication statuses ("Используй точные значения enum: ... статусы
-     * публикации `...`") but OMITS {@code DRAFT}, which is a real
-     * {@link PublicationStatus} value. That line carries no {@code "полный"}
-     * marker, so the opt-in canary above exempts it; without this pin the drift
-     * would be invisible — a green canary on a live, agent-facing bug (an agent
-     * reading {@code _global.md} would treat {@code draft} as non-existent).
-     *
-     * <p>This test pins the CURRENT (drifted) state so:
-     * <ul>
-     *   <li>the drift is explicit and tracked in the suite, not a silent
-     *       false-green;</li>
-     *   <li>any FURTHER drift (another status added/removed/renamed) fails the
-     *       build — the diff must stay exactly {@code {draft}};</li>
-     *   <li>when {@code _global.md} is fixed to include {@code draft} AND gains
-     *       a {@code "полный enum PublicationStatus"} marker, this assertion
-     *       breaks on purpose: delete it and let the main canary own
-     *       {@code PublicationStatus}.</li>
-     * </ul>
-     * The content fix lives in a skill file (outside this cohort's file scope);
-     * this pin is the honest resolution available from the test layer.
-     */
-    @Test
-    void knownDriftGlobalMdPublicationStatusOmitsDraftOnly() throws Exception {
-        Path global = skillFiles().stream()
-                .filter(p -> p.getFileName().toString().equals("_global.md"))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("_global.md skill not found"));
-        String text = Files.readString(global, StandardCharsets.UTF_8);
-        List<String> listed = extractPublicationStatusList(text);
-        assertFalse(listed.isEmpty(),
-                "_global.md must list publication statuses (\"статусы публикации `...`\")");
-
-        Set<String> javaValues = lower(javaEnumValues(PublicationStatus.class));
-        Set<String> listedLower = lower(listed);
-        Set<String> missing = new TreeSet<>(javaValues);
-        missing.removeAll(listedLower);
-        Set<String> extra = new TreeSet<>(listedLower);
-        extra.removeAll(javaValues);
-
-        assertEquals(Set.of("draft"), missing,
-                "expected the ONLY known drift to be the omitted DRAFT. If _global.md was "
-                        + "fixed (draft added), add a \"полный enum PublicationStatus\" marker "
-                        + "to _global.md and delete this known-drift pin so the main canary "
-                        + "owns PublicationStatus.");
-        assertTrue(extra.isEmpty(),
-                "_global.md lists publication statuses unknown to PublicationStatus: " + extra);
-    }
-
     // ---- parsing ----
 
     private record PinnedList(String line, List<String> values) {}
@@ -251,22 +202,6 @@ class AssistantScreenSkillsDriftCanaryTest {
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .collect(Collectors.toList());
-    }
-
-    /**
-     * Extract the publication-status pipe-list from {@code _global.md}: anchor
-     * on the Russian authority phrase {@code "статусы публикации"} and take the
-     * first backtick pipe-list that follows it.
-     */
-    private static List<String> extractPublicationStatusList(String text) {
-        int anchor = text.indexOf("статусы публикации");
-        assertTrue(anchor >= 0,
-                "_global.md must anchor publication statuses with \"статусы публикации\"");
-        Pattern pipe = Pattern.compile("`([A-Za-z0-9_]+(?:\\s*\\|\\s*[A-Za-z0-9_]+)+)`");
-        Matcher m = pipe.matcher(text.substring(anchor));
-        assertTrue(m.find(),
-                "a backtick pipe-list must follow \"статусы публикации\" in _global.md");
-        return tokenize(m.group(1));
     }
 
     private static String render(List<Drift> drifts) {

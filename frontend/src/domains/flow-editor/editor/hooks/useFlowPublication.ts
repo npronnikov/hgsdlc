@@ -14,6 +14,7 @@ import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import {
+  ApiRequestError,
   message,
   toRussianError,
 } from '@shared/index';
@@ -205,7 +206,14 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       }
       return true;
     } catch (err) {
-      message.error(toRussianError((err as { message?: string })?.message, (err as { message?: string })?.message || t('flowEditor.toastFailedSaveFlow')));
+      // Бэкенд отдаёт все ошибки графа списком (error.details.errors) — errorFrom
+      // рендерит и локализует их разом; единственная ошибка — прежний тост.
+      const apiErrors = err instanceof ApiRequestError ? err.errors : [];
+      if (apiErrors.length > 1) {
+        message.errorFrom(err, t('flowEditor.toastFailedSaveFlow'));
+      } else {
+        message.error(toRussianError((err as { message?: string })?.message, (err as { message?: string })?.message || t('flowEditor.toastFailedSaveFlow')));
+      }
       return false;
     }
   }, [

@@ -34,7 +34,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 ### По AUDIT.eventType
 
 - `node_validation_failed` → гейт `human_input` перешёл в `FAILED_VALIDATION`, ввод отклонён (required-артефакт отсутствует/пуст/не изменён). Гейт НЕ закрыт — пересабмить с реальным содержимым.
-- `node_validation_ignored` → soft-ветка: required артефакт/мутация отсутствует, но нода `SUCCEEDED` (`fail_on_missing_declared_output=false` / `fail_on_missing_expected_mutation=false`). Зелёный ран с дырой — инспектируй payload.
+- `node_validation_ignored` → soft-ветка «зелёный ран с дырой» — разбор в §2.6.
 - `human_takeover_validation_failed` → Complete takeover отклонён (sha/branch/commits mismatch); ран остался `HUMAN_TAKEOVER`, повторяемо. См. §2.3.
 - `human_takeover_fetch_failed` → git fetch/reset упал на Complete; ран `HUMAN_TAKEOVER`, детали в payload.
 - `token_usage_unavailable` / `token_usage_capture_failed` → 0 токенов у finished AI-ноды; не баг выполнения.
@@ -176,4 +176,3 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 - Пустой NODE_LOG при RUNNING AI-ноде — не зависание: одна NDJSON-строка длиннее 256KB без '\n'. Сначала сырой лог, потом вывод.
 - Оптимистичная блокировка (409 expected_gate_version / schedule_lock_conflict) — всегда refresh + повтор, не угадывай версию.
 - Никогда не повторяй / не запрашивай замаскированные (`***`) payload секретов и не проси вставить весь NODE_LOG инлайн — ссылайся на него.
-

@@ -5,7 +5,7 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 
 # run-status-triage — скилл разбора проблем
 
-Режим поиска: ПО СТАТУСУ РАНА (первый взгляд ассистента). Применяй, когда статус рана — сам сигнал, а на ноде часто нет читаемого errorCode. Это глубокая справка: `run.md` даёт упрощённый набор из 7 статусов и утверждает, что `queued`/`cancelled` не существуют. Здесь покрыт полный `RunStatus = CREATED|RUNNING|QUEUED|WAITING_GATE|HUMAN_TAKEOVER|WAITING_PUBLISH|PUBLISH_FAILED|CRASHED|COMPLETED|FAILED|CANCELLED`, включая 4 статуса, которые `run.md` опускает (`QUEUED`, `CANCELLED`, `WAITING_PUBLISH`, `HUMAN_TAKEOVER`), плюс ловушки stuck-RUNNING и unrecoverable-CREATED.
+Режим поиска: ПО СТАТУСУ РАНА (первый взгляд ассистента). Применяй, когда статус рана — сам сигнал, а на ноде часто нет читаемого errorCode. Это глубокая справка поверх краткой карты статусов в `run.md`: здесь полный `RunStatus = CREATED|RUNNING|QUEUED|WAITING_GATE|HUMAN_TAKEOVER|WAITING_PUBLISH|PUBLISH_FAILED|CRASHED|COMPLETED|FAILED|CANCELLED` с разбором каждого статуса, плюс ловушки stuck-RUNNING и unrecoverable-CREATED.
 
 Ассистент НЕ зовёт API и НЕ видит экран — только советует. Веди разбор наблюдаемым сигналом (`run.status`, `run.errorCode`, `run.errorMessage`, `run.acpProcessStatus`, `gate.status`/`gate.assigneeRole`, AUDIT eventType+payload, NODE_LOG), затем «почему» (путь в коде), затем «что делать» (действие пользователя). Не выдумывай коды — используй дословно значения из каталога ниже.
 
@@ -149,9 +149,8 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 - **«Ран упал — что нажать»** — CRASHED → Recover (+Resume). FAILED → Retry (если код в ретраябельном наборе) или новый run. PUBLISH_FAILED → Retry publish. CANCELLED → необратим, новый run. CREATED застрял без тика → unrecoverable-CREATED (пересоздать).
 
 ## Подводные камни
-- `run.md` перечисляет лишь 7 статусов и отрицает `queued`/`cancelled`; здесь — полный enum. На странице RUN_LAUNCH/RUN_CONSOLE статус QUEUED/CANCELLED/WAITING_PUBLISH/HUMAN_TAKEOVER реален — не «не выдумывай», а разбирай по этой справке.
+- `run.md` перечисляет полный enum коротким списком; здесь — глубокий разбор каждого. На странице RUN_LAUNCH/RUN_CONSOLE статус QUEUED/CANCELLED/WAITING_PUBLISH/HUMAN_TAKEOVER реален — разбирай по этой справке.
 - В стиках без errorCode (QUEUED, RUNNING-stuck, CANCELLED) причина часто НЕ в `run.errorCode`, а в `queuedReason`/audit reason/`acpProcessStatus` — ищи сигнал там, не требуй errorCode.
 - Recover переводит CRASHED→RUNNING, но НЕ запускает tick — всегда дополняй Resume. `resumeRun` бесполезен для QUEUED (только scheduler).
 - CREATED исключён из `restartRecoveryStatuses` — застрявший в CREATED run рестарт НЕ вылечит; только пересоздание/ручное удаление.
 - acpProcessStatus SUSPENDED/STOPPED — не сбой, а lifecycle sweep/MCP-change/orphan-cleanup; run при этом может быть здоров. Трактуй как «сессия потеряна», а не как «ран упал».
-

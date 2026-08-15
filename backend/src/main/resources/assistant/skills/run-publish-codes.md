@@ -37,6 +37,7 @@ description: "Поиск: **BY PUBLISH ERROR CODE** (git/PR pipeline). Разб�
 | `WORKSPACE_REPOSITORY_MISSING` | «Selected repositories are missing git worktrees: <aliases>»; publishMode=LOCAL | MIX валидных и невалидных git-probe (RunPublishService.checkGitWorkspaces); все-невалидны → тихий skip, все-валидны → ок | восстановить ВСЕ worktrees → Retry publish; если workspace утерян — пересоздать run |
 | `MULTIREPO_PR_UNSUPPORTED` | «PR publishing is not supported for multi-repository runs»; publishMode=PR, репо >1 | createFinalCommits: PR=squash определён только для одного репо (RunPublishService) | **БЛОК**: сменить publishMode на BRANCH/DIRECT_PUSH/LOCAL или re-launch с одним репо |
 | `UNSUPPORTED_PR_COMMIT_STRATEGY` | «Unsupported pr_commit_strategy»; publishMode=PR | `pr_commit_strategy != SQUASH` (единственное значение enum PrCommitStrategy) (RunPublishService) | **БЛОК**: re-launch с `pr_commit_strategy=SQUASH` |
+| `TEMPLATE_SYNTAX_ERROR` / `TEMPLATE_VAR_UNRESOLVED` | «…template syntax error…»/«…variable is unresolved…» при publish_failed, шаг commit/create_pr | FreeMarker-ошибка в `publish_commit_message`/`publish_pr_title`/`publish_pr_body` (Settings, читаются live) | править шаблон в Settings → Retry publish; полный разбор — `run-node-error-codes` |
 
 ### step = push  (преимущественно DIRECT_PUSH)
 
@@ -94,4 +95,3 @@ description: "Поиск: **BY PUBLISH ERROR CODE** (git/PR pipeline). Разб�
 - `PR_CREATION_FAILED` после AUDIT `publish_push_succeeded`: ветка уже в remote, retry безопасен (find-or-create по `pr_url`), повторный push не нужен.
 - `publishStatus` — отдельное поле; `RunStatus=waiting_publish` сохраняется и во время активного publish, поэтому «ждёт» ≠ «зависло».
 - `publish_commit_skipped` → status `completed` (НЕ `publish_failed`): это «успех без коммита», не падение — не предлагай Retry publish.
-

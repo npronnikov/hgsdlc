@@ -50,19 +50,28 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public void initialize() {
-        await(client.call("initialize", new InitializeParams(
+        initialize(null);
+    }
+
+    // timeout == null -> unbounded wait (run-path behavior).
+    public void initialize(Duration timeout) {
+        await(bounded(client.call("initialize", new InitializeParams(
                 PROTOCOL_VERSION,
                 new ClientCapabilities(new FsCapability(true, true), false),
                 new ClientInfo("hgsdlc-backend", "0.1.0")
-        ), InitializeResult.class));
+        ), InitializeResult.class), timeout));
     }
 
     public SessionResult newSession(Path cwd) {
-        NewSessionResult result = await(client.call(
+        return newSession(cwd, null);
+    }
+
+    public SessionResult newSession(Path cwd, Duration timeout) {
+        NewSessionResult result = await(bounded(client.call(
                 "session/new",
                 new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
                 NewSessionResult.class
-        ));
+        ), timeout));
         return new SessionResult(result.sessionId(), result.models());
     }
 
@@ -147,6 +156,10 @@ public class AcpClientSideConnection implements AutoCloseable {
      */
     public boolean hasActiveTurn() {
         return activeTurn.get() != null;
+    }
+
+    private static <T> CompletableFuture<T> bounded(CompletableFuture<T> future, Duration timeout) {
+        return timeout == null ? future : future.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private <T> T await(CompletableFuture<T> future) {
@@ -348,11 +361,11 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record SessionModelState(List<ModelInfo> availableModels, String currentModelId) {
+    public record SessionModelState(List<ModelInfo> availableModels, String currentModelId) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ModelInfo(String modelId, String name, String description) {
+    public record ModelInfo(String modelId, String name, String description) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

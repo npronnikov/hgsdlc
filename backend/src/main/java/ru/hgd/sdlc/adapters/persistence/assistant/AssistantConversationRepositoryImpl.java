@@ -25,17 +25,23 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
 
     @Override
     public Optional<AssistantConversationEntity> findById(UUID id) {
-        return repository.findById(id);
+        return repository.findByIdAndDeletedAtIsNull(id);
     }
 
     @Override
     public List<AssistantConversationEntity> findByOwnerUserIdOrderByUpdatedAtDesc(UUID ownerUserId) {
-        return repository.findByOwnerUserIdOrderByUpdatedAtDesc(ownerUserId);
+        return repository.findByOwnerUserIdAndDeletedAtIsNullOrderByUpdatedAtDesc(ownerUserId);
     }
 
+    // LC-1 soft-delete: mark deleted_at; the row and its messages stay for audit.
     @Override
     public void deleteById(UUID id) {
-        repository.deleteById(id);
+        repository.findById(id).ifPresent(conversation -> {
+            if (conversation.getDeletedAt() == null) {
+                conversation.setDeletedAt(Instant.now());
+                repository.save(conversation);
+            }
+        });
     }
 
     @Override
@@ -52,17 +58,27 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
 
     @Override
     public long countByOwnerUserId(UUID ownerUserId) {
-        return repository.countByOwnerUserId(ownerUserId);
+        return repository.countByOwnerUserIdAndDeletedAtIsNull(ownerUserId);
     }
 
     @Override
     public long countByOwnerUserIdAndConversationKind(UUID ownerUserId, ConversationKind conversationKind) {
-        return repository.countByOwnerUserIdAndConversationKind(ownerUserId, conversationKind);
+        return repository.countByOwnerUserIdAndConversationKindAndDeletedAtIsNull(ownerUserId, conversationKind);
     }
 
     @Override
     public void deleteGateLinksByConversationId(UUID conversationId) {
         gateConversationLinkRepository.deleteByConversationId(conversationId);
+    }
+
+    @Override
+    public int softDeleteByDeadAuthSession(Instant now) {
+        return repository.softDeleteByDeadAuthSession(now);
+    }
+
+    @Override
+    public int softDeleteInactiveAssistantBefore(Instant cutoff, Instant now) {
+        return repository.softDeleteInactiveBefore(now, cutoff, ConversationKind.ASSISTANT);
     }
 
     private static int bounded(int limit) {
