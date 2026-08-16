@@ -4,12 +4,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
+import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler.CancelRunner;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler.StreamTurnRequest;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler.TurnRunner;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpClientGoneException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -32,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,6 +46,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Deterministic tests for {@link AssistantStreamHandler}: the NDJSON terminal
@@ -55,6 +62,9 @@ import static org.mockito.Mockito.verify;
  */
 class AssistantStreamHandlerTest {
 
+    private static final String VALID_BLOCK = """
+            {"type":"flow_edit","title":"Add approval gate","description":"Inserts a gate","payload":{"flowId":"11111111-1111-1111-1111-111111111111","yaml":"nodes:\\n  - id: n1\\n"}}""";
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private AssistantChatService chatService;
     private AssistantStreamHandler handler;
@@ -62,7 +72,11 @@ class AssistantStreamHandlerTest {
     @BeforeEach
     void setUp() {
         chatService = mock(AssistantChatService.class);
-        handler = new AssistantStreamHandler(objectMapper, chatService);
+        AssistantProposalRepository proposalRepository = mock(AssistantProposalRepository.class);
+        when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
+        handler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
+                proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
     }
 
     @Test
@@ -78,10 +92,10 @@ class AssistantStreamHandlerTest {
         handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
 
         JsonNode[] events = readLines(out);
+        // short reply stays under the holdback window mid-stream and is flushed as one message before done
+        assertEquals(2, events.length);
         assertEquals("message", events[0].get("type").asText());
-        assertEquals("Hello", events[0].get("text").asText());
-        assertEquals("message", events[1].get("type").asText());
-        assertEquals(" world", events[1].get("text").asText());
+        assertEquals("Hello world", events[0].get("text").asText());
         assertEquals("done", events[events.length - 1].get("type").asText(),
                 "done must be the terminal (last) line");
         assertEquals(1, count(events, "done"), "done emitted exactly once");
@@ -183,6 +197,244 @@ class AssistantStreamHandlerTest {
         assertEquals(2, events.length);
         assertEquals("message", events[0].get("type").asText());
         assertEquals("cached agent reply", events[0].get("text").asText());
+        assertEquals("done", events[1].get("type").asText());
+    }
+
+    // ---- SEC-3: outgoing NDJSON redaction with a sliding holdback ----
+
+    @Test
+    void secretSplitAcrossChunkBoundaryIsRedactedInStream() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String secret = "sk-ANTHROPICSECRET1234567890";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "sk-ANTHROPICSE");
+            listener.onMessage("CRET1234567890");
+            listener.onMessage(pad(140));
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        JsonNode[] events = readLines(out);
+        String streamed = joinedMessageText(events);
+        assertTrue(count(events, "message") >= 2,
+                "the secret must be redacted by a mid-stream drain, not only by the terminal flush");
+        assertTrue(streamed.contains("[REDACTED:api_key]"));
+        assertFalse(streamed.contains(secret), "complete secret must never reach the stream");
+        assertFalse(streamed.contains("sk-ANTHROPICSE"), "partial secret prefix must not leak either");
+        assertEquals("done", events[events.length - 1].get("type").asText());
+    }
+
+    @Test
+    void oversizedSingleTokenSecretIsHeldWholeUntilComplete() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(140) + "sk-" + "A".repeat(150));
+            listener.onMessage("A".repeat(150));
+            listener.onMessage(pad(140));
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        assertTrue(streamed.contains("[REDACTED:api_key]"));
+        assertFalse(streamed.contains("A".repeat(20)),
+                "no fragment of the 300-char key body may stream out unredacted");
+    }
+
+    @Test
+    void bearerValueArrivingInLaterChunksIsStitchedBeforeEmission() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(150) + "Authorization: Bearer tok_" + "v".repeat(100));
+            listener.onMessage("v".repeat(100));
+            listener.onMessage(pad(140));
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        assertTrue(streamed.contains("[REDACTED:auth_header]"));
+        assertFalse(streamed.contains("Bearer tok_"), "the Bearer introducer must not detach from its value");
+        assertFalse(streamed.contains("v".repeat(10)), "no fragment of the auth value may leak");
+    }
+
+    /**
+     * "key : value" (YAML permits the space before the colon): a cut landing in that space used to
+     * emit the key alone, and the next slice started at ": value" where no key word precedes the
+     * value — sweeping every tail length walks the emission cut across the whole key/separator
+     * region, so no alignment may leak the raw value.
+     */
+    @Test
+    void credentialWithSpaceBeforeSeparatorStaysRedactedAtEveryCutAlignment() throws Exception {
+        String[][] cases = {
+                {"password : hunter2supersecret", "hunter2supersecret", "[REDACTED:password]"},
+                {"api_token : n0f0rmatvalue", "n0f0rmatvalue", "[REDACTED:password]"},
+                {"MCP_SECRET_1a2b3c4d5e6f7890 : mcpval-abc123", "mcpval-abc123", "[REDACTED:mcp_secret]"}
+        };
+        for (String[] c : cases) {
+            for (int i = 100; i <= 135; i++) {
+                final int tailLen = i;
+                UUID conv = UUID.randomUUID();
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                TurnRunner runner = (key, prompt, listener) -> {
+                    listener.onMessage(pad(140) + " " + c[0] + " " + pad(tailLen));
+                    listener.onMessage(pad(140));
+                    return "end_turn";
+                };
+
+                handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+                String streamed = joinedMessageText(readLines(out));
+                assertFalse(streamed.contains(c[1]),
+                        "value leaked at tailLen=" + tailLen + " for: " + c[0]);
+                assertTrue(streamed.contains(c[2]),
+                        "sentinel missing at tailLen=" + tailLen + " for: " + c[0]);
+            }
+        }
+    }
+
+    @Test
+    void pemBlockSplitAcrossChunksIsRedactedInStream() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC0";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(140) + "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADA");
+            listener.onMessage("NBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC0\n-----END PRIVATE KEY-----\n");
+            listener.onMessage(pad(140));
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        JsonNode[] events = readLines(out);
+        String streamed = joinedMessageText(events);
+        assertTrue(streamed.contains("[REDACTED:private_key]"));
+        assertFalse(streamed.contains(body), "PEM body lines must not stream out unredacted");
+        assertTrue(count(events, "message") >= 2, "block was drained mid-stream, not only flushed");
+    }
+
+    // ---- F12: a ```assistant-proposal block never renders as reply text ----
+
+    @Test
+    void proposalBlockNeverStreamsRawAndIsStrippedAtFlush() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "before block\n\n" + block.substring(0, 40));
+            listener.onMessage(block.substring(40));
+            listener.onMessage("\nafter block");
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        JsonNode[] events = readLines(out);
+        String streamed = joinedMessageText(events);
+        assertTrue(streamed.contains("before block"), "text before the block streams normally");
+        assertTrue(streamed.contains("after block"), "tail after the block is flushed");
+        assertFalse(streamed.contains("assistant-proposal"), "the fenced block must never render as reply text");
+        assertFalse(streamed.contains("11111111-1111"), "the block payload must never stream raw");
+        assertEquals("done", events[events.length - 1].get("type").asText());
+    }
+
+    @Test
+    void malformedProposalBlockIsHeldAndReleasedAtFlush() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String broken = "```assistant-proposal\n{not json at all\n```";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "intro\n\n" + broken + "\n");
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        assertTrue(streamed.contains(broken), "a malformed block stays visible (never silently swallowed)");
+    }
+
+    @Test
+    void erroredTurnFlushesValidProposalBlockRawLikeTheStoredRow() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "intro\n\n" + block.substring(0, 40));
+            listener.onMessage(block.substring(40));
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "x");
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
+        verify(chatService).saveAgentReply(eq(conv), persisted.capture(), eq(true), eq("stream-key"));
+        assertTrue(persisted.getValue().contains(block),
+                "errorFlag=true row keeps the block inline (saveAgentReply skips extraction)");
+        assertTrue(streamed.contains(block),
+                "the flush must show what the error row stores — stripping here would hide text that reappears raw after reload");
+    }
+
+    @Test
+    void clientGoneFlushStillStripsValidProposalBlockLikeTheStoredPartial() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "intro\n\n" + block.substring(0, 40));
+            listener.onMessage(block.substring(40));
+            throw new AcpClientGoneException(new IOException("broken pipe"));
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        assertFalse(streamed.contains("assistant-proposal"),
+                "a client-gone partial persists errorFlag=false (extraction strips the row), so the flush strips too");
+        verify(chatService).saveAgentReply(eq(conv), anyString(), eq(false), eq("stream-key"));
+    }
+
+    @Test
+    void shortReplyWithSecretIsFlushedRedactedBeforeDone() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String secret = "ghp_" + "B".repeat(36);
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage("here is your token " + secret);
+            return "end_turn";
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        JsonNode[] events = readLines(out);
+        assertEquals(2, events.length);
+        assertEquals("message", events[0].get("type").asText(),
+                "holdback tail must be flushed as a message BEFORE done");
+        assertTrue(events[0].get("text").asText().contains("[REDACTED:github_token]"));
+        assertFalse(events[0].get("text").asText().contains(secret));
+        assertEquals("done", events[1].get("type").asText());
+    }
+
+    @Test
+    void emitCachedReplyRedactsSecretsInReplayedMessage() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String token = "glpat-" + "C".repeat(24);
+
+        handler.emitCachedReply(out, "cached reply mentioning " + token);
+
+        JsonNode[] events = readLines(out);
+        assertEquals(2, events.length);
+        assertEquals("message", events[0].get("type").asText());
+        assertTrue(events[0].get("text").asText().contains("[REDACTED:gitlab_token]"));
+        assertFalse(events[0].get("text").asText().contains(token));
         assertEquals("done", events[1].get("type").asText());
     }
 
@@ -297,6 +549,26 @@ class AssistantStreamHandlerTest {
             events[i] = objectMapper.readTree(lines[i]);
         }
         return events;
+    }
+
+    /** Inert filler (words + spaces, no secret-shaped bytes) pushing text past the 128-char holdback window. */
+    private static String pad(int len) {
+        StringBuilder sb = new StringBuilder(len + 8);
+        while (sb.length() < len) {
+            sb.append("lorem ipsum dolor sit amet ");
+        }
+        sb.setLength(len);
+        return sb.toString();
+    }
+
+    private static String joinedMessageText(JsonNode[] events) {
+        StringBuilder sb = new StringBuilder();
+        for (JsonNode e : events) {
+            if ("message".equals(e.get("type").asText())) {
+                sb.append(e.get("text").asText());
+            }
+        }
+        return sb.toString();
     }
 
     private static long count(JsonNode[] events, String type) {

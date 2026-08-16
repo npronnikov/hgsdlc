@@ -332,7 +332,7 @@ Cleanup — единственный сигнал серверу об уходе
 
 | Экран | fetched-context | caps | RBAC | Skill | Пример вопроса |
 |------|-----------------|------|------|-------|----------------|
-| OVERVIEW | OVERVIEW{9 KPI, health, recentRuns, gateInbox} | — | user-scoped | overview.md | «Что упало за 24ч?», «Какой гейт висит дольше всех?» |
+| OVERVIEW | OVERVIEW{9 KPI, health, recentRuns, gateInbox} | — | user-scoped | overview.md, run-status-triage.md | «Что упало за 24ч?», «Какой гейт висит дольше всех?» |
 | PROJECTS | PROJECTS_LIST{count,truncated,projects} | 20 / desc 200c | `listAccessibleProjects` (team) | project.md | «Сколько у меня проектов?», «active/inactive?» |
 | PROJECT_SETTINGS | PROJECT_SETTINGS{repos,templates(4),rulesBootstrap,generatedRules} | repoUrl 80c, templ 2048c, rules 8192/4096c | `requireProjectView` (team) | project.md | «Почему 409 на сохранении репо?», «Как сменить SCM?» |
 | AUTONOMY | AUTONOMY{period,summary,flows} | flows 10 | `requireProjectView` (team) | project.md | «Выросла ли автономность?», «Где узкое место ожидания?» |
@@ -344,14 +344,14 @@ Cleanup — единственный сигнал серверу об уходе
 | SUBAGENTS | SUBAGENTS_LIST | 20 | auth | subagent.md | «Чем subagent от skill?», «Какие активны?» |
 | SUBAGENT_EDITOR | SUBAGENT{…,definitionContent} | 16 KiB tail | `requireCatalogView` (auth) | subagent.md | «Какой формат definition?», «Как повысить версию?» |
 | REQUESTS | PUBLICATION_REQUESTS{…,latestJob} | 20 / lastError 512c | `isPlatformOperator` (op) | requests.md | «Почему публикация упала?», «Сколько апрувов нужно?» |
-| PRODUCT_PIPELINE | LAUNCH_COMPOSER{projects,launchableFlows} | 20 | team + global flows | product-pipeline.md | «Какие флоу можно запустить?», «Почему моего нет в списке?» |
-| RUN_LAUNCH | LAUNCH_COMPOSER (идентичен) | 20 | тот же | product-pipeline.md+run.md | «Что нужно для запуска?», «Что значит publish mode?» |
+| PRODUCT_PIPELINE | LAUNCH_COMPOSER{projects,launchableFlows} | 20 | team + global flows | product-pipeline.md, run.md, run-publish-codes.md | «Какие флоу можно запустить?», «Почему моего нет в списке?» |
+| RUN_LAUNCH | LAUNCH_COMPOSER (идентичен) | 20 | тот же | run.md | «Что нужно для запуска?», «Что значит publish mode?» |
 | SCHEDULE | SCHEDULE_LIST | 20 | `listAccessibleSchedules` (user) | schedule.md | «Почему расписание не сработало?», «Как поставить на паузу?» |
 | GATES_INBOX | GATES_INBOX{…,instruction} | 15 / instr 240c | `findGateInbox` (user) | gate.md | «Какие гейты ждут меня?», «approval vs input?» |
-| RUN_CONSOLE | RUN-centric | log 200 стр/16 KiB, audit 10, exec 50 | `requireRunView` (team) | run.md+4 | «Failed — что делать?», «Что значит errorCode X?» |
-| HUMAN_GATE | RUN-centric + GATE_CHANGES | changes 50/50 | `requireRunView` (team) | gate.md | «Апрувить или на доработку?», «Что в диффе?» |
-| AUDIT_RUNTIME | RUN-centric, AUDIT 50 | audit 50 | `requireRunView` (team) | audit.md | «Что произошло в ране?», «На какой ноде сбой?» |
-| AUDIT_AGENT | RUN-centric, AGENT-only | audit 10 | `requireRunView` (team) | audit.md | «Что агент делал?», «Сколько шагов сделал?» |
+| RUN_CONSOLE | RUN-centric | log 200 стр/8 KiB, audit 10, exec 50 | `requireRunView` (team) | run.md+4 | «Failed — что делать?», «Что значит errorCode X?» |
+| HUMAN_GATE | RUN-centric + GATE_CHANGES | changes 50/50 | `requireRunView` (team) | gate.md, run-status-triage.md, run-actions-and-symptoms.md | «Апрувить или на доработку?», «Что в диффе?» |
+| AUDIT_RUNTIME | RUN-centric, AUDIT 50 | audit 50 | `requireRunView` (team) | audit.md, run-status-triage.md | «Что произошло в ране?», «На какой ноде сбой?» |
+| AUDIT_AGENT | RUN-centric, AGENT-only | audit 10 | `requireRunView` (team) | audit.md, run-status-triage.md | «Что агент делал?», «Сколько шагов сделал?» |
 | AUDIT_REVIEW | RUN-centric (без линзы) | audit 10 | `requireRunView` (team) | audit.md | «Какой человеческий вердикт?», «Кто апрувил?» |
 | PROMPT_PACKAGE | нет (static-страница) | — | нет | prompt-package.md | «Где мой system_header?» *(не live)* |
 | ARTIFACTS | RUN-centric ARTIFACTS_LIST | 20 metadata | `requireRunView` (team) | artifacts.md | «Какие артефакты созданы?», «Где содержимое?» |
@@ -364,7 +364,7 @@ Cleanup — единственный сигнал серверу об уходе
 
 ### RUN-centric экраны: линзы внутри `appendRunBlock`
 
-Базовый набор (общий): RUN(scalars, ≤1000c/field), GATE, PROJECT, AUDIT(10 соб., payload≤1024c), NODE_EXECUTIONS(≤50), ARTIFACTS_LIST(≤20, metadata), RUN_REPOSITORIES(≤10: commitSha/prUrl/prNumber), GATE_ASK, NODE_LOG(tail 200 строк/16 KiB). Гейт — `requireRunView(runId,user)` (team IDOR) до fetch. Экранные линзы поверх:
+Базовый набор (общий): RUN(scalars, ≤1000c/field), GATE, PROJECT, AUDIT(10 соб., payload≤1024c), NODE_EXECUTIONS(≤50), ARTIFACTS_LIST(≤20, metadata), RUN_REPOSITORIES(≤10: commitSha/prUrl/prNumber), GATE_ASK, NODE_LOG(tail 200 строк/8 KiB). Гейт — `requireRunView(runId,user)` (team IDOR) до fetch. Экранные линзы поверх:
 
 - **RUN_CONSOLE** — базовый; «ран failed» → failed=нода упала→retry node; crashed=процесс умер→recover run; publish_failed→retry publish (run.md). «errorCode X?» → run-node-error-codes.md.
 - **HUMAN_GATE** — базовый + **единственный экран с `GATE_CHANGES`**: `gitSummary{filesChanged,addedLines,removedLines,statusLabel}`, `gitChanges[≤50]`, `runScopeChanges[≤50]`. «апрувить или доработку?» → доработка требует комментария, возвращает на пред. ноду.
@@ -378,7 +378,7 @@ Cleanup — единственный сигнал серверу об уходе
 ### Каталоги и редакторы
 
 - Списки (FLOWS/SKILLS/SUBAGENTS через `CatalogPageContextResolver`): глобальные `listLatest()`, 20 шт., auth-only (каталог global-read по дизайну). Вопросы → фильтры по `status`/`lifecycleStatus`/`scope`.
-- **FLOW_EDITOR — единственный экран с живым `flowYaml`** в промпте: `flowYaml = redact(tailOf(getFlowYaml(), 16 KiB))`. Без `FLOW` entity_id — пусто. NB: `coding_agent` НЕ хранится в теле YAML (только форма создания) — агент объяснит это из skill, не из flowYaml. on_failure запрещён на ai/command (flow-validation.md); 5 маркеров FreeMarker (flow-freemarker.md); node kind для AI = `ai` (flow-yaml.md).
+- **FLOW_EDITOR — единственный экран с живым `flowYaml`** в промпте: `flowYaml = redact(capHead(getFlowYaml(), 16 KiB))` (голова сохраняется, хвост режется маркером `…[truncated]`). Без `FLOW` entity_id — пусто. NB: `coding_agent` НЕ хранится в теле YAML (только форма создания) — агент объяснит это из skill, не из flowYaml. on_failure запрещён на ai/command (flow-validation.md); 5 маркеров FreeMarker (flow-yaml.md, раздел «Шаблонизация instruction»); node kind для AI = `ai` (flow-yaml.md).
 - **SKILL_EDITOR / SUBAGENT_EDITOR** — content-tail 16 KiB (`skillMarkdown` / `definitionContent`); format definition = TOML или MD с YAML-frontmatter (subagent.md).
 
 ### Admin-поверхность
@@ -514,10 +514,10 @@ Lifecycle-инварианты покрыты unit-тестами через `Se
 | Группа | Файлы | Назначение |
 |---|---|---|
 | **Run-scoped (5)** | `run.md`, `run-status-triage.md`, `run-node-error-codes.md`, `run-publish-codes.md`, `run-actions-and-symptoms.md` | live-ран: запуск, статусы, ~50 errorCode, ~22 кода публикации, симптомы «зелёного рана» |
-| **Catalog/flow (6)** | `flow.md`, `flow-yaml.md`, `flow-freemarker.md`, `flow-validation.md`, `skill.md`, `subagent.md` | YAML-схема, FreeMarker, validation-расхождения фронт/бэк, публикация skill/subagent |
+| **Catalog/flow (5)** | `flow.md`, `flow-yaml.md`, `flow-validation.md`, `skill.md`, `subagent.md` | YAML-схема + FreeMarker (раздел в flow-yaml), validation-расхождения фронт/бэк, публикация skill/subagent |
 | **Page-специфичные (13)** | `overview`, `project`, `gate`, `audit`, `artifacts`, `delta-summary`, `prompt-package`, `product-pipeline`, `requests`, `schedule`, `settings`, `users`, `benchmark` | один .md ↔ одна страница |
 
-Run-справочник deliberately разложен на два слоя глубины: `run.md` (12 KiB) — компактный гайд «первое действие» с **полным 11-статусным enum'ом `RunStatus`**; под ним — 4 большие тематические справки (16–32 KiB), куда агент идёт за per-status лестницами, декодированием кодов и симптомами. Split по глубине, а не по множеству статусов.
+Run-справочник deliberately разложен на два слоя глубины: `run.md` (10 KiB) — хаб с картой контекста RUN-цепочки, таблицей «вопрос → справочник» и **полным 11-статусным enum'ом `RunStatus`** (единственный держатель — дубль в справочниках убран 2026-08-16, канарей пинит только run.md); под ним — 4 тематические справки (16–33 KiB) с per-status лестницами, декодированием кодов и симптомами; каноническая симптом-карта частых жалоб держится в `run-status-triage`. Split по глубине, а не по множеству статусов.
 
 ### Материализация: 24 как `<stem>/SKILL.md`, `_global` — отдельно
 
@@ -556,7 +556,6 @@ Run-справочник deliberately разложен на два слоя гл
 
 ### Известные пробелы каталога (STALE / i18n)
 
-- **STALE doc-bug**: `run-status-triage.md` в двух местах всё ещё описывает `run.md` как 7-статусный, отрицающий `queued`/`cancelled`. Это **фактически ложь** после обновления `run.md` до полного 11-статусного enum'а — два файла согласованы, но `status-triage` сам себя противопоставляет устаревшему образу соседа. Агент получит верный enum из обоих, но дезориентируется; должен быть вычищен.
 - **i18n**: skills — **RU-only**, EN-версий нет (как и весь фронт-каркас i18n остаётся RU-первичным).
 
 ---
@@ -619,7 +618,7 @@ Floor эмитит ровно 7 типов `entity_id`:
 | `RUN_REPOSITORIES` | per-repo publish/push/PR-статусы, commitSha, prUrl, prNumber — единственный источник sha/PR | 10 |
 | `GATE_ASK` | `user_instructions` из payload gate (если есть) | redact + 1000 |
 | `GATE_CHANGES` | git-дифф под ревью: summary + gitChanges + runScopeChanges | 50 каждого — **только на `HUMAN_GATE`** |
-| `NODE_LOG` | лог currentNodeId: tail + redact | 200 строк / 16 KiB |
+| `NODE_LOG` | лог последней FAILED non-ai ноды (fallback — currentNodeId): tail + redact | 200 строк / 8 KiB |
 
 Каждый fetch в try/catch — сбой блока логируется на debug и не валит весь prompt → graceful degradation: gate/log/artifacts могут отсутствовать, но `RUN`-скаляры и `AUDIT` доходят всегда.
 

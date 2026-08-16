@@ -14,6 +14,17 @@ public interface ContextDedup {
         return seen(hash);
     }
 
+    // Whole-run freshness gate: the caller skips an entire fetch chain when the run's cheap
+    // freshness token is unchanged. Routes through shouldSkip/record with a "large block"
+    // profile so margin/staleness semantics stay identical to a single big block.
+    default boolean shouldSkipRun(String hash) {
+        return shouldSkip(hash, Integer.MAX_VALUE);
+    }
+
+    default void recordRun(String hash) {
+        record(hash, 0);
+    }
+
     // SHA-256 of source+id+body truncated to 128-bit; source+id prefix makes equal bodies from different entities hash distinctly.
     static String blockHash(String source, String id, String body) {
         // Fields joined with \u0001 so entity boundaries are unambiguous: bare

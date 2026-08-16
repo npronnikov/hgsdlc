@@ -25,6 +25,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 // Orchestrates the streaming turn; takes the ACP call as a TurnRunner lambda so this handler has no ACP-adapter dependency.
 @Slf4j
@@ -39,6 +41,20 @@ public class AssistantStreamHandler {
 
     /** Marker appended to a partial reply persisted after the client vanished. */
     public static final String INTERRUPTED_NOTE = "_[ответ прерван отключением клиента]_";
+
+    /** Sliding tail kept un-emitted so a secret split across chunk boundaries is stitched before redaction. */
+    static final int HOLDBACK_CHARS = 128;
+
+    private static final String PEM_BEGIN = "-----BEGIN";
+    private static final String PEM_END = "-----END";
+
+    // Value-form secret introducer at the emission cut (Bearer <tok>, token: value, KEY=value):
+    // the \S+ value has not arrived yet (or is still held back).
+    private static final Pattern DANGLING_SECRET_INTRODUCER =
+            Pattern.compile("(?i)(?:bearer|[A-Za-z][A-Za-z0-9_-]{1,40}\\s*[:=])\\s*$");
+
+    // Separator + value still held RIGHT of the cut ("key : value"): the key word ending at the cut must stay held too.
+    private static final Pattern SEPARATOR_AHEAD = Pattern.compile("\\s*[:=]");
 
     // Client-facing message derived ONLY from this map (never the raw exception — may carry secrets).
     // Keep an entry for EVERY thrown AcpRuntimeException code; AssistantStreamHandlerTest pins the union
@@ -68,11 +84,17 @@ public class AssistantStreamHandler {
 
     private final ObjectMapper objectMapper;
     private final AssistantChatService chatService;
+    private final AssistantProposalService proposalService;
     private final ScheduledExecutorService heartbeatExecutor;
 
-    public AssistantStreamHandler(ObjectMapper objectMapper, AssistantChatService chatService) {
+    public AssistantStreamHandler(
+            ObjectMapper objectMapper,
+            AssistantChatService chatService,
+            AssistantProposalService proposalService
+    ) {
         this.objectMapper = objectMapper;
         this.chatService = chatService;
+        this.proposalService = proposalService;
         this.heartbeatExecutor = Executors.newScheduledThreadPool(HEARTBEAT_POOL_SIZE, runnable -> {
             Thread t = new Thread(runnable, "assistant-heartbeat");
             t.setDaemon(true);
@@ -119,6 +141,8 @@ public class AssistantStreamHandler {
         OutputStream out = req.out;
         // StringBuffer + synchronized(out): append and snapshot share one monitor.
         StringBuffer collected = new StringBuffer();
+        // Emission tail: only text that cannot be part of an unfinished secret drains out of here (SEC-3).
+        StringBuffer holdback = new StringBuffer();
         AtomicBoolean persisted = new AtomicBoolean(false);
         AtomicBoolean clientGone = new AtomicBoolean(false);
         // Set before the terminal line and checked inside the out monitor so no ping can be written after done/error.
@@ -133,11 +157,17 @@ public class AssistantStreamHandler {
             @Override
             public void onMessage(String chunk) {
                 String safe = chunk == null ? "" : chunk;
+                String emit;
                 synchronized (out) {
                     collected.append(safe);
+                    holdback.append(safe);
+                    emit = drainEmit(holdback);
+                }
+                if (emit == null) {
+                    return;
                 }
                 try {
-                    writeNdjsonLine(out, messageEvent(safe));
+                    writeNdjsonLine(out, messageEvent(emit));
                 } catch (IOException ex) {
                     // client gone — surface so the cancel bridge fires.
                     throw new AcpClientGoneException(ex);
@@ -174,6 +204,8 @@ public class AssistantStreamHandler {
 
         try {
             String stopReason = req.turnRunner.run(req.sessionKey, req.composedPrompt, listener);
+            // Full flush BEFORE the terminal line so no reply text is stranded in the holdback.
+            flushHeldBeforeTerminal(out, holdback);
             String reply = snapshot(out, collected);
             boolean persistOk = persistOnce(persisted,
                     () -> chatService.saveAgentReply(req.conversationId, trimOrEmpty(reply), false, req.idempotencyKey));
@@ -206,6 +238,7 @@ public class AssistantStreamHandler {
                     (System.nanoTime() - req.startedNanos) / 1_000_000L, null, errorCode(ex));
             // DO NOT rethrow — a JSON error over the stream would corrupt it.
             terminated.set(true);
+            emitHeldTailQuiet(out, holdback, !errorFlag);
             if (!gone) {
                 if (!persistOk) {
                     writeQuiet(out, persistFailedEvent());
@@ -223,9 +256,9 @@ public class AssistantStreamHandler {
         writeNdjsonLine(out, errorEvent(code, message));
     }
 
-    /** Idempotent replay over the stream: replay the cached reply then terminate. */
+    /** Idempotent replay over the stream: replay the cached reply (redacted) then terminate. */
     public void emitCachedReply(OutputStream out, String reply) throws IOException {
-        writeNdjsonLine(out, messageEvent(reply == null ? "" : reply));
+        writeNdjsonLine(out, messageEvent(SecretRedactor.redact(reply == null ? "" : reply)));
         writeNdjsonLine(out, doneEvent("end_turn"));
     }
 
@@ -316,6 +349,135 @@ public class AssistantStreamHandler {
         synchronized (out) {
             return collected.toString();
         }
+    }
+
+    // ---- SEC-3: redacted NDJSON emission with a sliding holdback ----
+
+    /**
+     * Drains everything past a {@link #HOLDBACK_CHARS}-wide tail, with the cut moved left so no
+     * secret-shaped region is ever split: a secret straddling the cut would be redacted partially
+     * (prefix sentinel'd, body leaked raw on the next drain). Emitted text always passes redact().
+     */
+    private static String drainEmit(StringBuffer holdback) {
+        if (holdback.length() <= HOLDBACK_CHARS) {
+            return null;
+        }
+        int cut = holdback.length() - HOLDBACK_CHARS;
+        int prev;
+        do {
+            prev = cut;
+            cut = pemGate(holdback, cut);
+            cut = proposalGate(holdback, cut);
+            cut = introducerGate(holdback, cut);
+            cut = tokenSafeCut(holdback, cut);
+            cut = separatorAheadGate(holdback, cut);
+        } while (cut > 0 && cut != prev);
+        if (cut <= 0) {
+            return null;
+        }
+        String head = holdback.substring(0, cut);
+        holdback.delete(0, cut);
+        return SecretRedactor.redact(head);
+    }
+
+    /** Terminal flush: everything still held goes out redacted before done/error. */
+    private String flushHoldback(OutputStream out, StringBuffer holdback, boolean stripProposals) {
+        synchronized (out) {
+            if (holdback.length() == 0) {
+                return null;
+            }
+            String tail = holdback.toString();
+            holdback.setLength(0);
+            String redacted = SecretRedactor.redact(tail);
+            // Strip valid blocks only when the persist path does (errorFlag rows keep them inline): flushed text == stored row.
+            return stripProposals ? proposalService.stripValidBlocks(redacted) : redacted;
+        }
+    }
+
+    /** Success-path flush: a failed write means the client vanished mid-flush — surface as client-gone. */
+    private void flushHeldBeforeTerminal(OutputStream out, StringBuffer holdback) {
+        String tail = flushHoldback(out, holdback, true);
+        if (tail != null) {
+            try {
+                writeNdjsonLine(out, messageEvent(tail));
+            } catch (IOException ex) {
+                throw new AcpClientGoneException(ex);
+            }
+        }
+    }
+
+    private void emitHeldTailQuiet(OutputStream out, StringBuffer holdback, boolean stripProposals) {
+        String tail = flushHoldback(out, holdback, stripProposals);
+        if (tail != null) {
+            writeQuiet(out, messageEvent(tail));
+        }
+    }
+
+    // A PEM block spans newlines so the token gate cannot hold it as one unit: hold from an unclosed BEGIN.
+    private static int pemGate(StringBuffer buf, int cut) {
+        int from = 0;
+        while (true) {
+            int begin = buf.indexOf(PEM_BEGIN, from);
+            if (begin < 0 || begin >= cut) {
+                return cut;
+            }
+            int end = buf.indexOf(PEM_END, begin);
+            int close = end < 0 ? -1 : buf.indexOf("-----", end + PEM_END.length());
+            int eol = end < 0 ? -1 : buf.indexOf("\n", end);
+            // complete only once the END line (closing dashes + newline) sits inside the emitted part
+            if (close < 0 || eol < 0 || close > eol || eol >= cut) {
+                return begin;
+            }
+            from = eol;
+        }
+    }
+
+    // A ```assistant-proposal fence must never stream out raw (F12): hold from its opener, so the
+    // whole block (plus any tail after it) waits for the terminal flush, which mirrors the persist
+    // path — the live display then matches the persisted row.
+    private static int proposalGate(StringBuffer buf, int cut) {
+        int open = buf.indexOf(AssistantProposalService.PROPOSAL_FENCE_OPEN);
+        if (open < 0 || open >= cut) {
+            return cut;
+        }
+        return open;
+    }
+
+    // "Bearer" / "token:" / "KEY=" at the cut: the \S+ value has not arrived (or is still held) — hold the introducer too.
+    private static int introducerGate(StringBuffer buf, int cut) {
+        while (cut > 0) {
+            Matcher m = DANGLING_SECRET_INTRODUCER.matcher(buf.substring(0, cut));
+            if (!m.find()) {
+                return cut;
+            }
+            cut = m.start();
+        }
+        return 0;
+    }
+
+    // Never split a whitespace-free run: scalar secrets (sk-…, ghp_…, JWT, base64) are single runs of any length.
+    private static int tokenSafeCut(StringBuffer buf, int cut) {
+        while (cut > 0 && cut < buf.length()
+                && !Character.isWhitespace(buf.charAt(cut - 1))
+                && !Character.isWhitespace(buf.charAt(cut))) {
+            cut--;
+        }
+        return cut;
+    }
+
+    // Cut in the whitespace BEFORE a separator ("password : value"): the introducer gate only looks left of the
+    // cut, so the key would emit alone and the next slice would start at ": value" with no key word to redact on.
+    private static int separatorAheadGate(StringBuffer buf, int cut) {
+        if (cut <= 0 || cut >= buf.length() || !SEPARATOR_AHEAD.matcher(buf.substring(cut)).lookingAt()) {
+            return cut;
+        }
+        while (cut > 0 && Character.isWhitespace(buf.charAt(cut - 1))) {
+            cut--;
+        }
+        while (cut > 0 && !Character.isWhitespace(buf.charAt(cut - 1))) {
+            cut--;
+        }
+        return cut;
     }
 
     private static String trimOrEmpty(String s) {

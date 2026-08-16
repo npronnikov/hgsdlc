@@ -150,6 +150,24 @@ describe('useFlowEditor', () => {
     expect(outputYaml).toContain('multirepository: true');
   });
 
+  it('silently re-imports the empty-canvas snapshot (proposal baseline restore), manual import still validates', async () => {
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.latestPublishedVersion).toBe('1.0'));
+    act(() => {
+      result.current.setNodes(() => []);
+    });
+
+    const snapshot = result.current.buildFlowYaml();
+    expect(result.current.importFlowYaml(snapshot, { silent: true })).toBe(true);
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.importFlowYaml(snapshot)).toBe(false);
+  });
+
   it('preserves max_loop_count on a cyclic on_success transition across editor round-trip', async () => {
     const CYCLIC_FLOW_YAML = `
 id: cyclic-flow

@@ -37,13 +37,13 @@ public class PageSkillResolver implements SkillMaterializerPort {
     // Per-screen stems for the one-line hint; empty = no hint (names only, does not materialize).
     private static final Map<AssistantScreen, List<String>> STEMS_BY_SCREEN = Map.ofEntries(
             Map.entry(AssistantScreen.RUN_CONSOLE, RUN_CONSOLE_STEMS),
-            Map.entry(AssistantScreen.RUN_LAUNCH, List.of("run", "run-publish-codes")),
+            Map.entry(AssistantScreen.RUN_LAUNCH, List.of("run")),
             Map.entry(AssistantScreen.FLOW_DEBUG, List.of(
-                    "run", "run-status-triage", "run-node-error-codes", "run-actions-and-symptoms")),
-            Map.entry(AssistantScreen.HUMAN_GATE, List.of("gate", "run-publish-codes", "run-actions-and-symptoms")),
+                    "flow", "run", "run-status-triage", "run-node-error-codes", "run-actions-and-symptoms")),
+            Map.entry(AssistantScreen.HUMAN_GATE, List.of("gate", "run-status-triage", "run-actions-and-symptoms")),
             Map.entry(AssistantScreen.GATES_INBOX, List.of("gate", "run-actions-and-symptoms")),
-            Map.entry(AssistantScreen.FLOW_EDITOR, List.of("flow", "flow-yaml", "flow-freemarker", "flow-validation")),
-            Map.entry(AssistantScreen.FLOWS, List.of("flow", "flow-yaml", "flow-validation")),
+            Map.entry(AssistantScreen.FLOW_EDITOR, List.of("flow", "flow-yaml", "flow-validation", "proposals")),
+            Map.entry(AssistantScreen.FLOWS, List.of("flow", "flow-yaml", "flow-validation", "proposals")),
             Map.entry(AssistantScreen.SKILL_EDITOR, List.of("skill")),
             Map.entry(AssistantScreen.SKILLS, List.of("skill")),
             Map.entry(AssistantScreen.SUBAGENT_EDITOR, List.of("subagent")),
@@ -53,15 +53,16 @@ public class PageSkillResolver implements SkillMaterializerPort {
             Map.entry(AssistantScreen.AUDIT_REVIEW, List.of("audit")),
             Map.entry(AssistantScreen.ARTIFACTS, List.of("artifacts")),
             Map.entry(AssistantScreen.DELTA_SUMMARY, List.of("delta-summary")),
-            Map.entry(AssistantScreen.OVERVIEW, List.of("overview")),
+            Map.entry(AssistantScreen.OVERVIEW, List.of("overview", "run-status-triage")),
             Map.entry(AssistantScreen.PROJECTS, List.of("project")),
             Map.entry(AssistantScreen.PROJECT_SETTINGS, List.of("project")),
+            Map.entry(AssistantScreen.AUTONOMY, List.of("project")),
             Map.entry(AssistantScreen.SETTINGS, List.of("settings")),
             Map.entry(AssistantScreen.USERS, List.of("users")),
             Map.entry(AssistantScreen.BENCHMARK, List.of("benchmark")),
             Map.entry(AssistantScreen.BENCHMARK_LAB, List.of("benchmark")),
             Map.entry(AssistantScreen.REQUESTS, List.of("requests")),
-            Map.entry(AssistantScreen.PRODUCT_PIPELINE, List.of("product-pipeline")),
+            Map.entry(AssistantScreen.PRODUCT_PIPELINE, List.of("product-pipeline", "run", "run-publish-codes")),
             Map.entry(AssistantScreen.PROMPT_PACKAGE, List.of("prompt-package")),
             Map.entry(AssistantScreen.SCHEDULE, List.of("schedule")));
 

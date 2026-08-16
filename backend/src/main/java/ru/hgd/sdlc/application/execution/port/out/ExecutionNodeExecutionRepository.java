@@ -43,6 +43,9 @@ public interface ExecutionNodeExecutionRepository {
 
     List<NodeExecutionEntity> findByRunIdOrderByStartedAtAsc(UUID runId);
 
+    // The most recent `limit` executions of the run, oldest-first (bounded window).
+    List<NodeExecutionEntity> findRecentByRunIdOrderByStartedAtAsc(UUID runId, int limit);
+
     List<NodeExecutionEntity> findByRunIdAndStatusInOrderByStartedAtDesc(UUID runId, List<NodeExecutionStatus> statuses);
 
     List<NodeExecutionEntity> findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(

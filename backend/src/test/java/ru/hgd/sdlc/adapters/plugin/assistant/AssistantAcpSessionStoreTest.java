@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
-import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,7 +21,6 @@ class AssistantAcpSessionStoreTest {
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         return new AssistantAcpSessionStore(
-                mock(AgentTemplateLoader.class),
                 mock(ObjectMapper.class),
                 mock(PageSkillResolver.class),
                 settings,

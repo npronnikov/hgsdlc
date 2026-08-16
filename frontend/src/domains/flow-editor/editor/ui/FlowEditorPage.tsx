@@ -39,6 +39,7 @@ import { FlowMetaPanel, FlowVersionPanel } from './FlowMetaPanel';
 import { NodeEditPanel } from './NodeEditPanel';
 import { FlowOutline } from './FlowOutline';
 import { useFlowEditor } from '../hooks/useFlowEditor';
+import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { findFlowYamlNodeIdAtOffset } from '../../lib';
 
 const { Text } = Typography;
@@ -155,6 +156,10 @@ export function FlowEditorPage(): JSX.Element {
   const isCreateMode = flowId === 'create' || location.pathname.endsWith('/flows/create');
   const [startedInCreateMode] = useState<boolean>(isCreateMode);
   const editor = useFlowEditor({ flowId, isCreateMode });
+  // FEAT-1: live-preview an assistant flow_edit proposal as an unsaved draft and
+  // react to decisions made on the chat card (accept keeps the draft, decline
+  // reverts). The decision UI lives in the chat card only — no editor banner.
+  useFlowEditProposal(editor, flowId, isCreateMode);
 
   const {
     flowMeta, nodes, edges, onNodesChange,

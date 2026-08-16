@@ -268,7 +268,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
 
         List<String> validationErrors = flowValidator.validate(model);
         if (!validationErrors.isEmpty()) {
-            throw new ValidationException(validationErrors.getFirst());
+            throw new ValidationException(validationErrors.getFirst(), validationErrors);
         }
         if (publish && lifecycleStatus == FlowLifecycleStatus.ACTIVE) {
             validateReferences(model, codingAgent);
@@ -498,14 +498,18 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                 }
             }
         }
+        List<String> referenceErrors = new ArrayList<>();
         if (!brokenSkills.isEmpty()) {
-            throw new ValidationException("Referenced skills not published: " + String.join(", ", brokenSkills));
+            referenceErrors.add("Referenced skills not published: " + String.join(", ", brokenSkills));
         }
         if (!deprecatedSkills.isEmpty()) {
-            throw new ValidationException("Referenced skills are deprecated: " + String.join(", ", deprecatedSkills));
+            referenceErrors.add("Referenced skills are deprecated: " + String.join(", ", deprecatedSkills));
         }
         if (!mismatchedSkills.isEmpty()) {
-            throw new ValidationException("Referenced skills mismatch coding_agent: " + String.join(", ", mismatchedSkills));
+            referenceErrors.add("Referenced skills mismatch coding_agent: " + String.join(", ", mismatchedSkills));
+        }
+        if (!referenceErrors.isEmpty()) {
+            throw new ValidationException(referenceErrors.getFirst(), referenceErrors);
         }
     }
 

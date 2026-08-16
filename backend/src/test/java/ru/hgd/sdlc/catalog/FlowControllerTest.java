@@ -182,6 +182,70 @@ class FlowControllerTest {
                 .andExpect(jsonPath("$.error.code").value("forbidden"));
     }
 
+    @Test
+    void saveFlowReturnsAllValidationErrorsInDetails() throws Exception {
+        String token = loginAsTestUser();
+        String flowId = "flow-ctrl-broken-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+
+        var bodyMap = new java.util.HashMap<String, Object>();
+        bodyMap.put("flow_id", flowId);
+        bodyMap.put("flow_yaml", brokenFlowYaml(flowId));
+        bodyMap.put("resource_version", 0);
+        bodyMap.put("coding_agent", "stub");
+        bodyMap.put("team_code", "qa");
+        bodyMap.put("platform_code", "BACK");
+        bodyMap.put("tags", List.of());
+        bodyMap.put("flow_kind", "analysis");
+        bodyMap.put("risk_level", "low");
+        bodyMap.put("scope", "organization");
+        bodyMap.put("lifecycle_status", "ACTIVE");
+        String body = objectMapper.writeValueAsString(bodyMap);
+
+        mockMvc.perform(post("/api/flows/{flowId}/save", flowId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value("Terminal node cannot have transitions: orphan"))
+                .andExpect(jsonPath("$.error.details.errors").isArray())
+                .andExpect(jsonPath("$.error.details.errors.length()").value(2))
+                .andExpect(jsonPath("$.error.details.errors[0]").value("Terminal node cannot have transitions: orphan"))
+                .andExpect(jsonPath("$.error.details.errors[1]").value("Unreachable node: orphan"));
+    }
+
+    private String brokenFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Broken Flow
+                description: Multi-error validation fixture
+                status: draft
+                start_node_id: start
+                failure_node_id: done
+
+                nodes:
+                  - id: start
+                    title: Start
+                    type: ai
+                    routing_type: static
+                    instruction: Do work.
+                    execution_context: []
+                    on_success: { transition: done }
+                  - id: orphan
+                    title: Orphan
+                    type: terminal
+                    execution_context: []
+                    on_success: { transition: done }
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """.formatted(flowId, flowId);
+    }
+
     private String minimalFlowYaml(String flowId) {
         return """
                 id: %s

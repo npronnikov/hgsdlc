@@ -11,10 +11,12 @@ import java.util.UUID;
 public interface AssistantConversationRepository {
     AssistantConversationEntity save(AssistantConversationEntity conversation);
 
+    /** Active (non-deleted) conversation lookup; soft-deleted rows read as absent (LC-1). */
     Optional<AssistantConversationEntity> findById(UUID id);
 
     List<AssistantConversationEntity> findByOwnerUserIdOrderByUpdatedAtDesc(UUID ownerUserId);
 
+    /** Soft-delete: sets deleted_at and keeps the row with its messages for audit (LC-1). No-op if already deleted. */
     void deleteById(UUID id);
 
     /** First page of an owner's conversations, newest-first (backward cursor pagination). */
@@ -32,4 +34,10 @@ public interface AssistantConversationRepository {
 
     /** Drop gate_conversation_link rows pointing at this conversation (#6: avoid orphaned links FK-violating the next gate-ask). */
     void deleteGateLinksByConversationId(UUID conversationId);
+
+    /** LC-2: soft-delete conversations whose recorded auth session is gone or expired; returns rows marked. */
+    int softDeleteByDeadAuthSession(Instant now);
+
+    /** LC-2: soft-delete ASSISTANT conversations inactive since before the cutoff; returns rows marked. */
+    int softDeleteInactiveAssistantBefore(Instant cutoff, Instant now);
 }

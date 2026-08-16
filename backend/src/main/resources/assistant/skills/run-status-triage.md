@@ -5,7 +5,7 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 
 # run-status-triage — скилл разбора проблем
 
-Режим поиска: ПО СТАТУСУ РАНА (первый взгляд ассистента). Применяй, когда статус рана — сам сигнал, а на ноде часто нет читаемого errorCode. Это глубокая справка: `run.md` даёт упрощённый набор из 7 статусов и утверждает, что `queued`/`cancelled` не существуют. Здесь покрыт полный `RunStatus = CREATED|RUNNING|QUEUED|WAITING_GATE|HUMAN_TAKEOVER|WAITING_PUBLISH|PUBLISH_FAILED|CRASHED|COMPLETED|FAILED|CANCELLED`, включая 4 статуса, которые `run.md` опускает (`QUEUED`, `CANCELLED`, `WAITING_PUBLISH`, `HUMAN_TAKEOVER`), плюс ловушки stuck-RUNNING и unrecoverable-CREATED.
+Режим поиска: ПО СТАТУСУ РАНА (первый взгляд ассистента). Применяй, когда статус рана — сам сигнал, а на ноде часто нет читаемого errorCode. Это глубокая справка поверх `run.md` (там — краткая карта статусов и единственный полный список значений): здесь разбор каждого статуса, ловушки stuck-RUNNING и unrecoverable-CREATED, и каноническая симптом-карта частых жалоб (на неё ссылается `run-actions-and-symptoms`).
 
 Ассистент НЕ зовёт API и НЕ видит экран — только советует. Веди разбор наблюдаемым сигналом (`run.status`, `run.errorCode`, `run.errorMessage`, `run.acpProcessStatus`, `gate.status`/`gate.assigneeRole`, AUDIT eventType+payload, NODE_LOG), затем «почему» (путь в коде), затем «что делать» (действие пользователя). Не выдумывай коды — используй дословно значения из каталога ниже.
 
@@ -13,14 +13,14 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 
 | RUN.status | Смысл | Первое действие |
 |---|---|---|
-| QUEUED | ждёт слот ACP (`queuedReason=acp_capacity`) | ждать авто-промоушена (~10с) ИЛИ освободить слот / поднять `acp_max_live_processes` |
+| QUEUED | ждёт слот ACP (audit reason `acp_capacity`; поля `queuedReason` в page_data нет) | ждать авто-промоушена (~10с) ИЛИ освободить слот / поднять `acp_max_live_processes` |
 | RUNNING + errorCode=null и нет тика | silent-hang (7 ловушек ниже) | найти симптом; как правило рестарт backend → CRASHED → Recover+Resume |
 | WAITING_GATE | ждёт человека (норма) ИЛИ stuck-closed-gate | gate открыт — ждать `assigneeRole`; APPROVED/SUBMITTED + currentNodeId не сдвинут — flow fix |
-| WAITING_PUBLISH | publish-пайплайн | есть `publish_started` — ждёт; нет — Retry publish / рестарт |
+| WAITING_PUBLISH | publish-пайплайн | есть `publish_started` — ждёт; нет — Retry publish / рестарт (карта шаг→код→фикс — `run-publish-codes`) |
 | HUMAN_TAKEOVER | ручной takeover | см. `run-actions-and-symptoms.md` |
 | CRASHED | умер после рестарта backend | Recover → Resume |
 | CANCELLED | отменён пользователем (финал) | необратим — новый run |
-| PUBLISH_FAILED | шаг публикации упал | Retry publish |
+| PUBLISH_FAILED | шаг публикации упал | Retry publish (разбор по шагу/коду — `run-publish-codes`) |
 | FAILED | терминал по неудаче | Retry (если код ретраябельный) или новый run |
 | COMPLETED | успех (может быть misleading) | проверить publish для non-git воркспейсов |
 
@@ -39,7 +39,7 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 | gate_opened | гейт открыт — ждёт решения |
 
 ## QUEUED — ждёт слот ACP
-Сигнал: `RUN.status=QUEUED`, `queuedReason=acp_capacity`, audit `run_queued {reason=acp_capacity}`, currentNodeId на AI-ноде. Две формы:
+Сигнал: `RUN.status=QUEUED`, audit `run_queued {reason=acp_capacity}`, currentNodeId на AI-ноде (поля `queuedReason` в page_data нет — причина живёт в audit reason). Две формы:
 - **pre-check** — нет `node_execution`: capacity-проверка до `createNodeExecution` (RunStepService) → `markRunQueued`. Токенов/логов ещё неоткуда взять.
 - **mid-turn** — node CANCELLED, `errorCode=capacity_requeue`, audit `node_execution_cancelled {reason=capacity_requeue}` → run QUEUED. (Внутренний код `ACP_PROCESS_LIMIT_REACHED` перехватывается и теряется; наружу фиксируется только `capacity_requeue`.)
 
@@ -64,7 +64,7 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 Действие: сообщить причину из errorMessage; часто пересоздание run помогает (если транзиентно) или правка данных flow (null-поля).
 
 ## RUNNING-stuck — 7 silent-hang (нет errorCode)
-Общий признак: `RUN.status=RUNNING`, `errorCode=null`, `errorMessage=null`; tick больше не возобновляется. Во всех случаях `dispatchProcessRunStep` catch(Exception) (RuntimeCommandService) ТОЛЬКО ЛОГИРУЕТ — статусы run/node остаются RUNNING. Диагностируется по отсутствию ожидаемых audit/NODE_LOG (backend-логи ассистенту недоступны). Рестарт backend → CRASHED/RUNTIME_CRASHED → Recover+Resume.
+Общий признак: `RUN.status=RUNNING`, `errorCode=null`, `errorMessage=null`; tick больше не возобновляется. Во всех случаях `dispatchProcessRunStep` catch(Exception) (RuntimeCommandService) ТОЛЬКО ЛОГИРУЕТ — статусы run/node остаются RUNNING. Диагностируется по отсутствию ожидаемых audit/NODE_LOG-событий (backend-логи ассистенту недоступны; но пустой NODE_LOG на RUNNING ai-ноде сам по себе — не признак зависания, см. Симптом-карту). Рестарт backend → CRASHED/RUNTIME_CRASHED → Recover+Resume.
 
 | Симптом (наблюдаемый) | Почему | Действие |
 |---|---|---|
@@ -138,20 +138,21 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 | `ACP_PROCESS_LIMIT_REACHED` | внутренний transient (НЕ сохраняется) | не виден в page_data | `AcpProcessManager.ensureRunProcess`; конвертируется в CapacityUnavailable | — (наблюдаемый код = `capacity_requeue`) |
 | `RUNTIME_CRASHED` | run + node errorCode | run CRASHED после рестарта; errorMessage «Run crashed after backend restart reconciliation...» | `recoverActiveRuns` markRunCrashed для RUNNING-ранов | Recover → Resume |
 | `validation_error` | HTTP 400 (не сохраняется на run) | gate-операция 400; гейт остаётся в текущем статусе | см. WAITING_GATE stuck-trap и формы | по сообщению |
-| `acp_capacity` | run.queuedReason (НЕ errorCode) | run QUEUED + queuedReason=acp_capacity | capacity gate pre-check/mid-turn | см. QUEUED |
+| `acp_capacity` | audit `run_queued` reason (НЕ errorCode; в page_data не приходит) | run QUEUED по capacity | capacity gate pre-check/mid-turn | см. QUEUED |
 | `workspace_not_git_repository` | audit publish_commit_skipped reason | COMPLETED, publishMode=local, коммита нет | local-publish без git-репо у воркспейса | ничего чинить не надо; пояснить, что коммит не предполагался |
 
-## Симптом-карта (частые жалобы)
-- **«Зависло / не двигается»** — сначала проверь `run.status`. QUEUED(acp_capacity) → ждать слот. RUNNING + errorCode=null + нет тика → одна из 7 silent-hang (рестарт → CRASHED → Recover+Resume). WAITING_GATE с открытым гейтом → норма. WAITING_PUBLISH без `publish_started` → publish-stuck. command RUNNING + `command_invocation_started` без `finished` → долгая команда или git-lock сериализация (ждать / Cancel).
+## Симптом-карта (частые жалобы) — канонический держатель
+
+Дубликата в `run-actions-and-symptoms` больше нет: жалобы ниже разбираются здесь; action-специфичные (takeover-409, «зелёный ран», 0 токенов) остаются там.
+- **«Зависло / не двигается»** — сначала проверь `run.status`. QUEUED(acp_capacity) → ждать слот. RUNNING + errorCode=null + нет тика → одна из 7 silent-hang (рестарт → CRASHED → Recover+Resume). Но: RUNNING на ai-ноде + пустой NODE_LOG → возможно, одна NDJSON-строка длиннее 256KB без '\n' — НЕ зависание (`run-actions-and-symptoms` §2.7); RUNNING + нода FAILED + currentNodeId не двинулся → auto-retry escape, лечится Resume (`run-node-error-codes`); RUNNING + acpProcessStatus=ACTIVE + лог не растёт → надвигается ACP_TIMEOUT (ждать/таймаут). WAITING_GATE с открытым гейтом → норма. WAITING_PUBLISH без `publish_started` → publish-stuck. command RUNNING + `command_invocation_started` без `finished` → долгая команда или git-lock сериализация (ждать / Cancel).
 - **«Гейт недоступен / ждёт роль»** — `gate.assigneeRole`: действовать может только она или оператор. «Waiting for <role>» = текущий пользователь не может. Stuck-closed-gate (APPROVED + currentNodeId не сдвинут) → flow fix оператором.
-- **«Публикация не идёт»** — WAITING_PUBLISH. Нет `publish_started` → taskExecutor насыщен → Retry publish / рестарт. `publish_started` без терминала → поток умер → рестарт→PUBLISH_INTERRUPTED→Retry.
+- **«Публикация не идёт»** — WAITING_PUBLISH. Нет `publish_started` → taskExecutor насыщен → Retry publish / рестарт. `publish_started` без терминала → поток умер → рестарт→PUBLISH_INTERRUPTED→Retry. Разбор кодов и шагов — `run-publish-codes`.
 - **«Спиннер стоит»** — поллинг идёт каждые ~2с, поэтому вид может отставать; спиннер ставится на паузу, пока открыт human-гейт или после терминала. Сначала проверь status, потом делай вывод о зависании.
 - **«Ран упал — что нажать»** — CRASHED → Recover (+Resume). FAILED → Retry (если код в ретраябельном наборе) или новый run. PUBLISH_FAILED → Retry publish. CANCELLED → необратим, новый run. CREATED застрял без тика → unrecoverable-CREATED (пересоздать).
 
 ## Подводные камни
-- `run.md` перечисляет лишь 7 статусов и отрицает `queued`/`cancelled`; здесь — полный enum. На странице RUN_LAUNCH/RUN_CONSOLE статус QUEUED/CANCELLED/WAITING_PUBLISH/HUMAN_TAKEOVER реален — не «не выдумывай», а разбирай по этой справке.
-- В стиках без errorCode (QUEUED, RUNNING-stuck, CANCELLED) причина часто НЕ в `run.errorCode`, а в `queuedReason`/audit reason/`acpProcessStatus` — ищи сигнал там, не требуй errorCode.
+- `run.md` — единственный держатель полного списка статусов (коротким списком); здесь — глубокий разбор каждого. На странице RUN_LAUNCH/RUN_CONSOLE статус QUEUED/CANCELLED/WAITING_PUBLISH/HUMAN_TAKEOVER реален — разбирай по этой справке.
+- В стиках без errorCode (QUEUED, RUNNING-stuck, CANCELLED) причина часто НЕ в `run.errorCode`, а в audit reason (`run_queued`, publish-события) и `acpProcessStatus` — ищи сигнал там, не требуй errorCode (поля `queuedReason` в page_data нет).
 - Recover переводит CRASHED→RUNNING, но НЕ запускает tick — всегда дополняй Resume. `resumeRun` бесполезен для QUEUED (только scheduler).
 - CREATED исключён из `restartRecoveryStatuses` — застрявший в CREATED run рестарт НЕ вылечит; только пересоздание/ручное удаление.
 - acpProcessStatus SUSPENDED/STOPPED — не сбой, а lifecycle sweep/MCP-change/orphan-cleanup; run при этом может быть здоров. Трактуй как «сессия потеряна», а не как «ран упал».
-

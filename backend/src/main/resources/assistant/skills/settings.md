@@ -11,7 +11,7 @@ description: "Админская конфигурация платформы —
 - Переключение кодинг-агента end-to-end: выстави `coding_agent` (`qwen|claude|gigacode|codex|opencode`), используй Load Defaults
   чтобы обновить и `agent_launch_command`, и `agent_settings_json`, затем Save. Команда должна соответствовать
   `coding_agent`; меняй их парой, иначе агент не запустится.
-- JSON настроек попадает в per-agent файл в воркспейсе рана — `.claude` / `.qwen` / `.gigacode` / `.codex`.
+- JSON настроек попадает в per-agent файл воркспейса рана — `.<agent>/settings.json` (`.claude` / `.qwen` / `.gigacode` / `.codex`), а для `opencode` — `opencode.json` в корне воркспейса.
   На этот таргет направляй вопросы вида «куда делась эта настройка».
 - Переопределения Danger Zone применяются к каждому воркспейсу рана: `workspace_root` (куда складываются артефакты), login shell,
   локальный git-identity, под которым авторятся коммиты рана, и включён ли файл настроек агента.

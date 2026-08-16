@@ -2,20 +2,24 @@ package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
+import ru.hgd.sdlc.domain.auth.AuthSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -37,6 +41,11 @@ public class AssistantChatService {
 
     public static final int MAX_CONVERSATIONS_PER_USER = 20;
 
+    /** LC-4 input caps — enforced before any persist/fetch/ACP work. */
+    public static final int MAX_MESSAGE_BYTES = 32 * 1024;
+    public static final int MAX_ENTITY_IDS = 50;
+    public static final int MAX_MODEL_ID_LENGTH = 200;
+
     /** Default page sizes for cursor pagination (overridable via ?limit=). */
     public static final int DEFAULT_CONVERSATION_LIMIT = 50;
     public static final int DEFAULT_MESSAGE_LIMIT = 200;
@@ -52,6 +61,9 @@ public class AssistantChatService {
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository chatMessageRepository;
     private final AssistantPromptBuilder assistantPromptBuilder;
+    private final AuthSessionRepository authSessionRepository;
+    private final AssistantChatProperties chatProperties;
+    private final AssistantProposalService assistantProposalService;
 
     // Striped per-owner lock: serialize count-check-save so the cap survives same-owner TOCTOU (#11, single-instance).
     private final ConcurrentMap<UUID, Object> createConversationLocks = new ConcurrentHashMap<>();
@@ -66,8 +78,10 @@ public class AssistantChatService {
         return pageOf(rows, pageSize, c -> new Cursor(c.getUpdatedAt(), c.getId()));
     }
 
+    // LC-2: the chat is bound to the caller's auth session (bearer token) so the sweep can retire it
+    // when that session expires or is revoked; a null/unknown token simply leaves the chat unbound.
     @Transactional
-    public AssistantConversationEntity createConversation(UUID ownerUserId) {
+    public AssistantConversationEntity createConversation(UUID ownerUserId, String authToken) {
         // Serialize count-check-save per owner: cap must survive same-owner TOCTOU (#11).
         Object lock = createConversationLocks.computeIfAbsent(ownerUserId, k -> new Object());
         synchronized (lock) {
@@ -79,37 +93,78 @@ public class AssistantChatService {
                         "Conversation limit reached (" + MAX_CONVERSATIONS_PER_USER
                                 + ") — delete an existing conversation first");
             }
+            UUID authSessionId = authSessionRepository.findByToken(authToken)
+                    .map(AuthSession::getId)
+                    .orElse(null);
             Instant now = Instant.now();
             return conversationRepository.save(AssistantConversationEntity.builder()
                     .id(UUID.randomUUID())
                     .ownerUserId(ownerUserId)
                     .title(PLACEHOLDER_TITLE)
                     .conversationKind(ConversationKind.ASSISTANT)
+                    .authSessionId(authSessionId)
                     .createdAt(now)
                     .updatedAt(now)
                     .build());
         }
     }
 
+    // LC-4: message/entity_ids caps are checked before any persist/fetch/ACP work (400 up front).
+    // Passing validation implies context != null and message non-blank — callers use fields directly.
+    public static void validateTurnInput(ChatContext context) {
+        String message = context == null ? null : context.message();
+        if (message == null || message.isBlank()) {
+            throw new ValidationException("message is required");
+        }
+        if (message.getBytes(StandardCharsets.UTF_8).length > MAX_MESSAGE_BYTES) {
+            throw new ValidationException("message must be at most " + (MAX_MESSAGE_BYTES / 1024) + "KB");
+        }
+        if (context.entityIds() != null && context.entityIds().size() > MAX_ENTITY_IDS) {
+            throw new ValidationException("entity_ids must contain at most " + MAX_ENTITY_IDS + " items");
+        }
+        if (context.model() != null && context.model().length() > MAX_MODEL_ID_LENGTH) {
+            throw new ValidationException("model must be at most " + MAX_MODEL_ID_LENGTH + " characters");
+        }
+    }
+
+    // LC-3: first page = newest N (returned oldest-first so the client renders as before); the cursor
+    // of the oldest row in the page leads the next page further into the past.
     @Transactional(readOnly = true)
-    public MessagePage getMessages(UUID conversationId, UUID ownerUserId, Integer limit, Cursor after) {
+    public MessagePage getMessages(UUID conversationId, UUID ownerUserId, Integer limit, Cursor before) {
         requireOwnedConversation(conversationId, ownerUserId);
         int pageSize = limit == null ? DEFAULT_MESSAGE_LIMIT : limit;
         int fetchSize = pageSize + 1;
-        List<AssistantChatMessageEntity> rows = after == null
+        List<AssistantChatMessageEntity> rows = before == null
                 ? chatMessageRepository.findFirstPageByConversationId(conversationId, fetchSize)
-                : chatMessageRepository.findPageByConversationIdAfter(conversationId, after.at(), after.id(), fetchSize);
+                : chatMessageRepository.findPageByConversationIdBefore(conversationId, before.at(), before.id(), fetchSize);
         return messagePageOf(rows, pageSize);
     }
 
+    // LC-1 soft-delete: the row and its messages stay for audit; every read (list, messages, rename,
+    // idempotency entry) treats the conversation as gone.
     @Transactional
     public void deleteConversation(UUID conversationId, UUID ownerUserId) {
         requireOwnedConversation(conversationId, ownerUserId);
-        chatMessageRepository.deleteByConversationId(conversationId);
-        // #6: drop the gate link too — migration 094 has no FK link->conversation, so leaving it
-        // orphans the link and the next gate-ask FK-violates on writeMessage.
+        // #6: drop the gate link too — a link to a soft-deleted conversation must not resurrect the chat;
+        // the next gate-ask recreates a fresh one (resolveOrCreateConversation self-heal).
         conversationRepository.deleteGateLinksByConversationId(conversationId);
         conversationRepository.deleteById(conversationId);
+    }
+
+    // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
+    @Scheduled(cron = "0 11 * * * *")
+    @Transactional
+    public void sweepExpiredConversations() {
+        Instant now = Instant.now();
+        int bySession = conversationRepository.softDeleteByDeadAuthSession(now);
+        int byRetention = 0;
+        if (chatProperties.getRetentionDays() > 0) {
+            byRetention = conversationRepository.softDeleteInactiveAssistantBefore(
+                    now.minus(Duration.ofDays(chatProperties.getRetentionDays())), now);
+        }
+        if (bySession > 0 || byRetention > 0) {
+            log.info("assistant_chat_sweep bySession={} byRetention={}", bySession, byRetention);
+        }
     }
 
     // Throws NotFoundException for missing OR not-owned (no cross-tenant leak). Call FIRST so a non-owner can't reset another tenant's dedup.
@@ -168,7 +223,7 @@ public class AssistantChatService {
                     .id(UUID.randomUUID())
                     .conversationId(conversationId)
                     .role("user")
-                    .content(message)
+                    .content(SecretRedactor.redact(message))
                     .idempotencyKey(key)
                     .turnId(turnId)
                     .createdAt(Instant.now())
@@ -197,29 +252,45 @@ public class AssistantChatService {
         }
     }
 
-    /** Persist the agent's reply (or a safe error note) AFTER the turn. */
+    /** Persist the agent's reply (or a safe error note) AFTER the turn; returns the persisted text. */
     @Transactional
-    public void saveAgentReply(UUID conversationId, String agentContent, String idempotencyKey) {
-        saveAgentReply(conversationId, agentContent, false, idempotencyKey);
+    public String saveAgentReply(UUID conversationId, String agentContent, String idempotencyKey) {
+        return saveAgentReply(conversationId, agentContent, false, idempotencyKey);
     }
 
     // errorFlag=true marks a turn-failed error note: replay excludes it so a retry re-runs the agent.
     // The reply is stamped with the SAME turnId as the keyed USER message (resolved by idempotencyKey) so replay
     // binds to the exact turn and a later successful turn can never masquerade as this turn's reply.
     @Transactional
-    public void saveAgentReply(UUID conversationId, String agentContent, boolean errorFlag, String idempotencyKey) {
+    public String saveAgentReply(UUID conversationId, String agentContent, boolean errorFlag, String idempotencyKey) {
         String turnId = resolveTurnId(conversationId, idempotencyKey);
+        String content = SecretRedactor.redact(agentContent == null ? "" : agentContent);
+        if (!errorFlag) {
+            // FEAT-1: lift assistant-proposal blocks out of the persisted text into PENDING rows + SSE.
+            content = stripAndCreateProposals(conversationId, content);
+        }
         chatMessageRepository.save(AssistantChatMessageEntity.builder()
                 .id(UUID.randomUUID())
                 .conversationId(conversationId)
                 .role("agent")
-                .content(agentContent == null ? "" : agentContent)
+                .content(content)
                 .idempotencyKey(null)
                 .errorFlag(errorFlag)
                 .turnId(turnId)
                 .createdAt(Instant.now())
                 .build());
         touchConversationUpdatedAt(conversationId);
+        return content;
+    }
+
+    private String stripAndCreateProposals(UUID conversationId, String content) {
+        UUID ownerUserId = conversationRepository.findById(conversationId)
+                .map(AssistantConversationEntity::getOwnerUserId)
+                .orElse(null);
+        if (ownerUserId == null) {
+            return content;
+        }
+        return assistantProposalService.extractAndCreate(conversationId, ownerUserId, content);
     }
 
     private String resolveTurnId(UUID conversationId, String idempotencyKey) {
@@ -295,13 +366,14 @@ public class AssistantChatService {
         return new ConversationPage(page, next);
     }
 
-    private MessagePage messagePageOf(List<AssistantChatMessageEntity> rows, int pageSize) {
-        boolean hasMore = rows.size() > pageSize;
-        List<AssistantChatMessageEntity> page = hasMore ? rows.subList(0, pageSize) : rows;
+    // LC-3: rows arrive newest-first; trim to the page, emit oldest-first, cursor at the oldest row.
+    private MessagePage messagePageOf(List<AssistantChatMessageEntity> rowsNewestFirst, int pageSize) {
+        boolean hasMore = rowsNewestFirst.size() > pageSize;
+        List<AssistantChatMessageEntity> page = hasMore ? rowsNewestFirst.subList(0, pageSize) : rowsNewestFirst;
         Cursor next = (hasMore && !page.isEmpty())
                 ? new Cursor(page.get(page.size() - 1).getCreatedAt(), page.get(page.size() - 1).getId())
                 : null;
-        return new MessagePage(page, next);
+        return new MessagePage(reverse(page), next);
     }
 
     /** Conversation list item returned by {@link #listConversations}. */

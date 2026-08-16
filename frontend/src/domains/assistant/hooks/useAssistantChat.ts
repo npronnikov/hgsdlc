@@ -25,7 +25,7 @@ export interface UseAssistantChat {
   /** Per-thread draft (chat input), persisted to sessionStorage (#19). */
   draft: string;
   setDraft: (value: string) => void;
-  /** Selectors (gate mode only; empty/disabled in chat mode). */
+  /** Selectors: model from the active engine (gate fetch / chat conversation session); session is gate-only. */
   model: string;
   session: string;
   modelOptions: ChatModelOption[];
@@ -43,7 +43,7 @@ export interface UseAssistantChat {
   hasMoreConversations: boolean;
   loadingMoreConversations: boolean;
   loadMoreConversations: () => void;
-  /** Newer message pages remain on the server for the active conversation (#18). */
+  /** Older message pages remain on the server for the active conversation (LC-3). */
   hasMoreMessages: boolean;
   loadingMoreMessages: boolean;
   loadMoreMessages: () => void;
@@ -184,13 +184,13 @@ export function useAssistantChat({
     clear,
     draft,
     setDraft,
-    model: gate.model,
+    model: mode === 'gate' ? gate.model : threads.model,
     session: gate.session,
-    modelOptions: gate.modelOptions,
+    modelOptions: mode === 'gate' ? gate.modelOptions : threads.modelOptions,
     sessionOptions: gate.sessionOptions,
-    setModel: gate.setModel,
+    setModel: mode === 'gate' ? gate.setModel : threads.setModel,
     setSession: gate.setSession,
-    selectorsReady: gate.selectorsReady,
+    selectorsReady: mode === 'gate' ? gate.selectorsReady : threads.modelsReady,
     contextHint: gate.contextHint,
     conversations: threads.conversations,
     activeConversationId,

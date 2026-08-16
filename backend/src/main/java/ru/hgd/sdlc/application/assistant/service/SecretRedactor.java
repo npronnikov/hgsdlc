@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 // Patterns run in fixed order (PEM first); sentinels carry no trigger bytes so redact() is idempotent. Use redactJson for JSON.
@@ -39,6 +41,11 @@ public final class SecretRedactor {
     private static final Pattern SLACK_TOKEN = Pattern.compile("xox[baprs]-[A-Za-z0-9-]{10,}");
     private static final Pattern GOOGLE_KEY = Pattern.compile("AIza[0-9A-Za-z_-]{35}");
 
+    // 6b. Platform SCM PAT (scm_providers.api_token): "...-PAT-..."/"..._PAT_..."-shaped tokens.
+    // Runs AFTER GitHub patterns so github_pat_ keeps its own sentinel.
+    private static final Pattern SCM_PAT_TOKEN = Pattern.compile(
+            "(?i)\\b[A-Za-z0-9]+[-_]PAT[-_][A-Za-z0-9_.-]{15,}");
+
     // 7. JWT: three base64url segments, the first two opening with eyJ ("{\"").
     private static final Pattern JWT = Pattern.compile(
             "eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
@@ -52,11 +59,25 @@ public final class SecretRedactor {
     private static final Pattern ENV_SECRET = Pattern.compile(
             "(?i)\\b(SECRET|TOKEN|PASSWORD)_?KEY?\\s*=\\s*\\S+");
 
-    // 10. Bare credential assignment (YAML/env). \S+ value is safe: NOT applied to serialized JSON (use redactJson).
+    // 9b. Platform MCP secrets (mcp_server_secrets): agent-env bindings MCP_SECRET_<id>=<value>
+    // (McpEnvironmentNameUtil); value format is arbitrary, so bind on the env name.
+    private static final Pattern MCP_SECRET_BINDING = Pattern.compile(
+            "(?i)\\bMCP_(?:SECRET|PREVIEW)_[0-9A-Za-z_]*\\s*[:=]\\s*\\S+");
+
+    // 10. Bare credential assignment (YAML/env; the optional closing quote also catches
+    // JSON-style keys dumped in free text, e.g. NODE_LOG stdout carrying {"api_token": "..."}) .
+    // \S+ value is safe: NOT applied to serialized JSON (use redactJson).
+    // api_token/scm_pat/secret_value are the platform's own storage fields (scm_providers, mcp_server_secrets).
     private static final Pattern CREDENTIAL_ASSIGNMENT = Pattern.compile(
-            "(?i)(password|passwd|pwd|secret|api[_-]?key|auth[_-]?token|access[_-]?token|"
-                    + "scm[_-]?token|webhook[_-]?secret|client[_-]?secret|private[_-]?key|"
-                    + "connection[_-]?string)\\s*[:=]\\s*\\S+");
+            "(?i)(password|passwd|pwd|secret|secret[_-]?value|api[_-]?key|api[_-]?token|"
+                    + "auth[_-]?token|access[_-]?token|scm[_-]?token|scm[_-]?pat|"
+                    + "webhook[_-]?secret|client[_-]?secret|private[_-]?key|"
+                    + "connection[_-]?string)[\"']?\\s*[:=]\\s*\\S+");
+
+    // Platform secret-bearing JSON keys (scm_providers.api_token, mcp_server_secrets.secret_value):
+    // values have no recognizable format, so in JSON they are caught by key name.
+    private static final Set<String> SECRET_VALUE_KEYS = Set.of("apitoken", "secretvalue", "scmpat");
+    private static final Pattern KEY_SEPARATORS = Pattern.compile("[_-]");
 
     public static String redact(String input) {
         if (input == null || input.isEmpty()) {
@@ -72,9 +93,11 @@ public final class SecretRedactor {
         s = GITLAB_TOKEN.matcher(s).replaceAll("[REDACTED:gitlab_token]");
         s = SLACK_TOKEN.matcher(s).replaceAll("[REDACTED:slack_token]");
         s = GOOGLE_KEY.matcher(s).replaceAll("[REDACTED:google_key]");
+        s = SCM_PAT_TOKEN.matcher(s).replaceAll("[REDACTED:scm_pat]");
         s = JWT.matcher(s).replaceAll("[REDACTED:jwt]");
         s = AWS_KEY_PAIR.matcher(s).replaceAll("[REDACTED:aws_key]");
         s = AWS_KEY.matcher(s).replaceAll("[REDACTED:aws_key]");
+        s = MCP_SECRET_BINDING.matcher(s).replaceAll("[REDACTED:mcp_secret]");
         s = ENV_SECRET.matcher(s).replaceAll("[REDACTED:env_secret]");
         s = CREDENTIAL_ASSIGNMENT.matcher(s).replaceAll("[REDACTED:password]");
         return s;
@@ -105,7 +128,7 @@ public final class SecretRedactor {
         }
         if (node.isObject()) {
             ObjectNode obj = MAPPER.createObjectNode();
-            node.fields().forEachRemaining(e -> obj.set(e.getKey(), redactNode(e.getValue())));
+            node.fields().forEachRemaining(e -> obj.set(e.getKey(), redactField(e.getKey(), e.getValue())));
             return obj;
         }
         if (node.isArray()) {
@@ -116,5 +139,20 @@ public final class SecretRedactor {
             return arr;
         }
         return node;
+    }
+
+    private static JsonNode redactField(String key, JsonNode value) {
+        if (value != null && value.isTextual() && isSecretValueKey(key)) {
+            return TextNode.valueOf("[REDACTED:secret_value]");
+        }
+        return redactNode(value);
+    }
+
+    private static boolean isSecretValueKey(String key) {
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        String normalized = KEY_SEPARATORS.matcher(key.toLowerCase(Locale.ROOT)).replaceAll("");
+        return SECRET_VALUE_KEYS.contains(normalized);
     }
 }

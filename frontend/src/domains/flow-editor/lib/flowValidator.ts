@@ -23,7 +23,10 @@ import type {
   CatalogItem,
 } from './types';
 
+// Wire enum — must mirror the backend FlowValidator set (directory_ref | file_ref | artifact_ref).
 export const EXECUTION_CONTEXT_TYPES = [
+  { value: 'directory_ref', labelKey: 'flowEditor.contextTypeDirectory' },
+  { value: 'file_ref', labelKey: 'flowEditor.contextTypeFile' },
   { value: 'artifact_ref', labelKey: 'flowEditor.contextTypeArtifact' },
 ] as const;
 

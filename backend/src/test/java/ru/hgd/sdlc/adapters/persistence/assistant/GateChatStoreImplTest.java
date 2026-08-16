@@ -32,6 +32,7 @@ class GateChatStoreImplTest {
     void setUp() {
         jdbcTemplate.execute("DELETE FROM gate_conversation_link");
         jdbcTemplate.execute("DELETE FROM assistant_chat_messages");
+        jdbcTemplate.execute("DELETE FROM assistant_proposals");
         jdbcTemplate.execute("DELETE FROM assistant_conversations");
         ownerUserId = UUID.randomUUID();
         jdbcTemplate.update(
@@ -107,7 +108,7 @@ class GateChatStoreImplTest {
     }
 
     @Test
-    void deleteByGateIdsPurgesLinkConversationAndMessages() {
+    void deleteByGateIdsSoftDeletesConversationAndKeepsMessages() {
         UUID gateId = UUID.randomUUID();
         UUID conversationId = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId);
         gateChatStore.writeMessage(conversationId, "user", "hello");
@@ -116,8 +117,32 @@ class GateChatStoreImplTest {
         gateChatStore.deleteByGateIds(List.of(gateId));
 
         Assertions.assertEquals(0, count("gate_conversation_link"));
-        Assertions.assertEquals(0, count("assistant_conversations"));
-        Assertions.assertEquals(0, count("assistant_chat_messages"));
+        Assertions.assertEquals(1, count("assistant_conversations"),
+                "LC-1: the conversation row stays, soft-deleted");
+        Assertions.assertEquals(2, count("assistant_chat_messages"),
+                "LC-1: messages stay for audit");
+        Integer marked = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM assistant_conversations WHERE deleted_at IS NOT NULL",
+                Integer.class);
+        Assertions.assertEquals(1, marked);
+    }
+
+    @Test
+    void softDeletedGateConversationIsNotResurrectedOnNextAsk() {
+        UUID gateId = UUID.randomUUID();
+        UUID first = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId);
+
+        jdbcTemplate.update("UPDATE assistant_conversations SET deleted_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now()), first);
+
+        UUID second = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId);
+
+        Assertions.assertNotEquals(first, second, "a soft-deleted gate chat must not be reused");
+        Assertions.assertEquals(1, count("gate_conversation_link"));
+        Integer linkToSecond = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM gate_conversation_link WHERE conversation_id = ?",
+                Integer.class, second);
+        Assertions.assertEquals(1, linkToSecond);
     }
 
     @Test

@@ -86,6 +86,17 @@ public class AssistantPromptBuilder {
             }
             return skip;
         }
+
+        // Run-level freshness bypasses the block counters: one skipped fetch is not one skipped block.
+        @Override
+        public boolean shouldSkipRun(String hash) {
+            return delegate.shouldSkipRun(hash);
+        }
+
+        @Override
+        public void recordRun(String hash) {
+            delegate.recordRun(hash);
+        }
     }
 
     private String compose(

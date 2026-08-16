@@ -32,17 +32,14 @@ public class GateChatStoreImpl implements GateChatStore {
 
     @Override
     public UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId) {
-        // Concurrent FIRST asks race on read-then-create; the gate_id PK fence ensures only one conversation wins.
-        Optional<GateConversationLink> existing = linkRepository.findByGateId(gateId);
-        if (existing.isPresent()) {
-            UUID conversationId = existing.get().getConversationId();
-            // Self-heal (#6): a leftover link whose conversation was deleted would FK-violate the
-            // next writeMessage. deleteConversation now drops links; this guards orphans from older
-            // paths. Drop the dead link (flush before re-inserting the same gate_id PK) and recreate.
-            if (conversationRepository.findById(conversationId).isPresent()) {
+        Optional<GateConversationLink> existingLinkToGate = linkRepository.findByGateId(gateId);
+        if (existingLinkToGate.isPresent()) {
+            UUID conversationId = existingLinkToGate.get().getConversationId();
+            boolean isNotDeleted = conversationRepository.findById(conversationId).isPresent();
+            if (isNotDeleted) {
                 return conversationId;
             }
-            linkRepository.delete(existing.get());
+            linkRepository.delete(existingLinkToGate.get());
             linkRepository.flush();
         }
         Instant now = Instant.now();
@@ -99,7 +96,6 @@ public class GateChatStoreImpl implements GateChatStore {
         if (links.isEmpty()) {
             return;
         }
-        // Conversation delete cascades to messages (migration 090); deleteById no-ops if absent.
         for (GateConversationLink link : links) {
             conversationRepository.deleteById(link.getConversationId());
         }

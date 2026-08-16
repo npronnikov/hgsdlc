@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { App as AntdApp, notification as staticNotification } from 'antd';
 import { i18n } from '@shared/i18n';
+import { toRussianError } from '@shared/lib/errorMessages';
 
 type NotificationInstance = ReturnType<typeof AntdApp.useApp>['notification'];
 
@@ -63,6 +64,35 @@ function extractErrorReason(error: unknown): string {
     return normalizeReasonText((error as { message?: unknown }).message);
   }
   return '';
+}
+
+function extractErrorList(error: unknown): string[] {
+  if (error && typeof error === 'object' && Array.isArray((error as { errors?: unknown }).errors)) {
+    const items = (error as { errors: unknown[] }).errors;
+    return items
+      .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      .map(normalizeReasonText);
+  }
+  return [];
+}
+
+const ERROR_LIST_LIMIT = 10;
+
+// Мульти-ошибки валидации (ApiRequestError.errors) рендерятся списком: заголовок =
+// fallback + счётчик, строки через '\n' (notification со style whiteSpace:pre-line).
+// Каждая строка проходит toRussianError — сырые бэкендовые тексты локализуются
+// единообразно для всех вызывателей errorFrom (editor/debug/publish).
+function errorListDescription(fallback: string, errors: string[]): string | null {
+  if (errors.length < 2) {
+    return null;
+  }
+  const shown = errors.slice(0, ERROR_LIST_LIMIT);
+  const rest = errors.length - shown.length;
+  const lines = shown.map((item) => `• ${shortenReason(toRussianError(item, item))}`);
+  if (rest > 0) {
+    lines.push(`… +${rest}`);
+  }
+  return `${normalizeReasonText(fallback)} (${errors.length}):\n${lines.join('\n')}`;
 }
 
 function shortenReason(reason: string, maxLength = ERROR_REASON_LIMIT): string {
@@ -136,8 +166,15 @@ export const message = {
   warning: (input: NotificationInput) => open('info', input),
   info: (input: NotificationInput) => open('info', input),
   error: (input: NotificationInput) => open('error', input),
-  errorFrom: (error: unknown, fallback: string, options?: { maxReasonLength?: number }) =>
-    open('error', formatErrorMessage(fallback, error, options)),
+  errorFrom: (error: unknown, fallback: string, options?: { maxReasonLength?: number }) => {
+    const list = extractErrorList(error);
+    const listDescription = errorListDescription(fallback, list);
+    if (listDescription !== null) {
+      open('error', { description: listDescription, style: { whiteSpace: 'pre-line' } });
+      return;
+    }
+    open('error', formatErrorMessage(fallback, error, options));
+  },
 };
 
 export function NotificationBootstrap(): null {

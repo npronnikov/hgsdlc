@@ -71,7 +71,7 @@ export interface UseFlowVersionsResult {
   hasPublicationRequest: boolean;
   // handlers
   handleVersionSelect: (value: string, opts?: { keepEditing?: boolean }) => Promise<boolean>;
-  startDraftFromPublished: () => void;
+  startDraftFromPublished: () => Promise<void>;
   beginEditDraft: () => Promise<void>;
   loadFlowVersions: (id: string) => Promise<void>;
 }
@@ -180,7 +180,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     }
   }, [versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setNodes, setSelectedNodeId, setIsEditing, t]);
 
-  const startDraftFromPublished = useCallback((): void => {
+  const startDraftFromPublished = useCallback(async (): Promise<void> => {
     if (!canManageCatalog) {
       return;
     }
@@ -202,7 +202,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       // Перезагружаем существующий драфт с сервера (как v1 — handleVersionSelect),
       // иначе сохранились бы ноды текущей (опубликованной) версии с resource_version
       // драфта -> молчаливый перезапись драфта (потеря данных).
-      void handleVersionSelect(draftForMajor.value, { keepEditing: true });
+      await handleVersionSelect(draftForMajor.value, { keepEditing: true });
       return;
     }
     setResourceVersion(0);

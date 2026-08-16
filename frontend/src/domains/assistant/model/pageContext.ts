@@ -68,6 +68,8 @@ export interface ChatContext {
   ui: ChatUi;
   entity_ids: EntityId[];
   changes: ChatChange[];
+  /** Selected model for the turn (chat mode); omitted = agent default. */
+  model?: string;
 }
 
 // URL-derived; mode is optional so subset-readers stay valid.
