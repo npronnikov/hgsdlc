@@ -179,7 +179,9 @@ export function NodeExecutionContext({ editor }: NodeExecutionContextProps): JSX
               <Input
                 className="context-field-full"
                 value={(entry.path as string) || ''}
-                placeholder={entry.scope === 'project' ? projectPathPlaceholder(entry.scope) : t('flowEditor.phFileName')}
+                placeholder={entry.scope === 'project'
+                  ? projectPathPlaceholder(entry.scope)
+                  : entry.type === 'artifact_ref' ? t('flowEditor.phFileName') : 'path'}
                 disabled={isReadOnly || executionContextAutoManaged}
                 title={entry.scope === 'project' ? projectPathTitle(entry.scope) : t('flowEditor.tipPathInput')}
                 onChange={(event) => updateSelectedNodeList('executionContext', index, { path: event.target.value })}

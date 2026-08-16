@@ -7,33 +7,27 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantProposalController;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.auth.User;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,13 +38,13 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * FEAT-1 REST coverage: proposal list/decide over MockMvc (owner scoping, 404/409/400/401) and
- * the SSE stream pinned by materializing {@code body.writeTo(...)} — MockMvc does not wait for
- * the StreamingResponseBody async worker, so the endpoint is exercised via the autowired
- * controller (the project's streaming-mockmvc gotcha).
+ * the SSE stream via the real MVC async wiring — emitter writes land in the mock response, and
+ * a client disconnect is simulated with asyncContext.complete().
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -70,16 +64,16 @@ class AssistantProposalControllerTest {
     private AssistantProposalService proposalService;
 
     @Autowired
-    private AssistantProposalController proposalController;
-
-    @Autowired
     private AssistantConversationRepository conversationRepository;
 
     @Autowired
-    private UserRepository userRepository;
+    private AssistantEventBus eventBus;
 
     @Autowired
-    private AssistantEventBus eventBus;
+    private AssistantProposalController proposalController;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Test
     void decideAcceptReturnsUpdatedProposal() throws Exception {
@@ -257,101 +251,78 @@ class AssistantProposalControllerTest {
         String token = loginAs("test", "test");
         UUID conversationId = createConversation(token);
         UUID owner = ownerOf(conversationId);
-        User principal = userRepository.findByUsername("test").orElseThrow();
-        Authentication authentication = mock(Authentication.class);
-        when(authentication.getPrincipal()).thenReturn(principal);
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        StreamingResponseBody body = proposalController.events(authentication).getBody();
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        Future<?> streamed;
-        try {
-            streamed = executor.submit(() -> {
-                try {
-                    body.writeTo(out);
-                } catch (IOException ex) {
-                    throw new UncheckedIOException(ex);
-                }
-            });
+        MvcResult result = mockMvc.perform(get("/api/assistant/events")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        MockHttpServletResponse response = result.getResponse();
+        waitForContains(response, ":connected");
 
-            waitForContains(out, ": connected");
+        createProposal(conversationId, owner);
+        waitForContains(response, "event:proposal\n");
+        String wire = sseContent(response);
+        assertTrue(wire.contains("\"title\":\"Add approval gate\""));
+        assertTrue(wire.contains("\"status\":\"PENDING\""));
+        assertFalse(wire.contains("event:proposal_decided"), "nothing decided yet");
 
-            createProposal(conversationId, owner);
-            waitForContains(out, "event: proposal\n");
-            AssistantProposalEntity proposal = proposalService.list(owner, conversationId).get(0);
-            String wire = out.toString(StandardCharsets.UTF_8);
-            assertTrue(wire.contains("\"title\":\"Add approval gate\""));
-            assertTrue(wire.contains("\"status\":\"PENDING\""));
-            assertFalse(wire.contains("event: proposal_decided"), "nothing decided yet");
+        AssistantProposalEntity proposal = proposalService.list(owner, conversationId).get(0);
+        mockMvc.perform(post("/api/assistant/proposals/{id}/decide", proposal.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"accept\"}"))
+                .andExpect(status().isOk());
+        waitForContains(response, "event:proposal_decided\n");
+        assertTrue(sseContent(response).contains("\"status\":\"ACCEPTED\""));
 
-            mockMvc.perform(post("/api/assistant/proposals/{id}/decide", proposal.getId())
-                            .header("Authorization", "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"action\":\"accept\"}"))
-                    .andExpect(status().isOk());
-            waitForContains(out, "event: proposal_decided\n");
-            assertTrue(out.toString(StandardCharsets.UTF_8).contains("\"status\":\"ACCEPTED\""));
-        } finally {
-            executor.shutdownNow();
-        }
-        // Interrupt ends the parked body; the unsubscribe must have run with it.
-        streamed.get(10, TimeUnit.SECONDS);
-        int sizeAfterClose = out.size();
+        // Client disconnect completes the async request — the subscription must go with it.
+        result.getRequest().getAsyncContext().complete();
+        int sizeAfterClose = response.getContentAsByteArray().length;
         eventBus.publish(owner, new AssistantEventBus.Event(AssistantEventType.PROPOSAL, "{}"));
         Thread.sleep(150);
-        assertEquals(sizeAfterClose, out.size(), "events after the stream closed must not be delivered");
+        assertEquals(sizeAfterClose, response.getContentAsByteArray().length,
+                "events after the stream closed must not be delivered");
     }
 
     /**
      * F15: eventBus.publish must not block on a wedged (half-open, no FIN) subscriber.
-     * The per-connection writer owns the socket; publish only offers to its queue, so a
-     * write stuck holding the monitor pins that virtual thread — never the publisher.
+     * Subscribers only hand the frame to the writer executor; a send stuck holding the
+     * emitter monitor (ResponseBodyEmitter.send is synchronized) pins the writer
+     * thread — never the publishing request thread.
      */
     @Test
     void publishDoesNotBlockWhenTheConnectionWriterIsWedged() throws Exception {
         User principal = userRepository.findByUsername("test").orElseThrow();
-        UUID owner = principal.getId();
         Authentication authentication = mock(Authentication.class);
         when(authentication.getPrincipal()).thenReturn(principal);
 
-        CountDownLatch writeStarted = new CountDownLatch(1);
+        SseEmitter emitter = proposalController.events(authentication).getBody();
+
+        CountDownLatch writeWedged = new CountDownLatch(1);
         CountDownLatch releaseWrite = new CountDownLatch(1);
-        OutputStream wedged = new OutputStream() {
-            @Override
-            public void write(int b) throws IOException {
-                writeStarted.countDown();
+        Thread wedged = new Thread(() -> {
+            synchronized (emitter) {
+                writeWedged.countDown();
                 try {
                     releaseWrite.await(10, TimeUnit.SECONDS);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 }
-                throw new IOException("broken pipe");
             }
-        };
-        StreamingResponseBody body = proposalController.events(authentication).getBody();
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        try {
-            Future<?> streamed = executor.submit(() -> {
-                try {
-                    body.writeTo(wedged);
-                } catch (IOException ex) {
-                    throw new UncheckedIOException(ex);
-                }
-            });
-            assertTrue(writeStarted.await(5, TimeUnit.SECONDS),
-                    "the writer must reach the (wedged) connected-comment write");
+        });
+        wedged.start();
+        assertTrue(writeWedged.await(5, TimeUnit.SECONDS),
+                "a send must be wedged holding the emitter monitor before publish");
 
-            long started = System.nanoTime();
-            eventBus.publish(owner, new AssistantEventBus.Event(AssistantEventType.PROPOSAL, "{}"));
-            long publishMillis = (System.nanoTime() - started) / 1_000_000L;
-            assertTrue(publishMillis < 1_000,
-                    "publish must stay non-blocking while the writer is stuck in write(), took " + publishMillis + "ms");
+        long started = System.nanoTime();
+        eventBus.publish(principal.getId(), new AssistantEventBus.Event(AssistantEventType.PROPOSAL, "{}"));
+        long publishMillis = (System.nanoTime() - started) / 1_000_000L;
+        assertTrue(publishMillis < 1_000,
+                "publish must stay non-blocking while a subscriber send is wedged, took " + publishMillis + "ms");
 
-            releaseWrite.countDown();
-            streamed.get(10, TimeUnit.SECONDS);
-        } finally {
-            executor.shutdownNow();
-        }
+        releaseWrite.countDown();
+        wedged.join(10_000);
+        emitter.complete();
     }
 
     private String loginAs(String username, String password) throws Exception {
@@ -389,15 +360,19 @@ class AssistantProposalControllerTest {
         return proposalService.list(ownerUserId, conversationId).get(0).getId();
     }
 
-    private static void waitForContains(ByteArrayOutputStream out, String needle) throws InterruptedException {
+    private static void waitForContains(MockHttpServletResponse response, String needle) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5_000;
         while (System.currentTimeMillis() < deadline) {
-            if (out.toString(StandardCharsets.UTF_8).contains(needle)) {
+            if (sseContent(response).contains(needle)) {
                 return;
             }
             Thread.sleep(25);
         }
-        String wire = out.toString(StandardCharsets.UTF_8);
+        String wire = sseContent(response);
         assertTrue(wire.contains(needle), "expected SSE stream to contain <" + needle + ">, got: " + wire);
+    }
+
+    private static String sseContent(MockHttpServletResponse response) {
+        return new String(response.getContentAsByteArray(), StandardCharsets.UTF_8);
     }
 }

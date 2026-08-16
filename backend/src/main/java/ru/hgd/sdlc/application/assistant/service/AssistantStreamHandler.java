@@ -238,7 +238,7 @@ public class AssistantStreamHandler {
                     (System.nanoTime() - req.startedNanos) / 1_000_000L, null, errorCode(ex));
             // DO NOT rethrow — a JSON error over the stream would corrupt it.
             terminated.set(true);
-            emitHeldTailQuiet(out, holdback);
+            emitHeldTailQuiet(out, holdback, !errorFlag);
             if (!gone) {
                 if (!persistOk) {
                     writeQuiet(out, persistFailedEvent());
@@ -380,22 +380,23 @@ public class AssistantStreamHandler {
         return SecretRedactor.redact(head);
     }
 
-    /** Terminal flush: everything still held goes out redacted (valid proposal blocks stripped) before done/error. */
-    private String flushHoldback(OutputStream out, StringBuffer holdback) {
+    /** Terminal flush: everything still held goes out redacted before done/error. */
+    private String flushHoldback(OutputStream out, StringBuffer holdback, boolean stripProposals) {
         synchronized (out) {
             if (holdback.length() == 0) {
                 return null;
             }
             String tail = holdback.toString();
             holdback.setLength(0);
-            // Same order as the persist path (redact → strip) so the flushed text matches the stored row.
-            return proposalService.stripValidBlocks(SecretRedactor.redact(tail));
+            String redacted = SecretRedactor.redact(tail);
+            // Strip valid blocks only when the persist path does (errorFlag rows keep them inline): flushed text == stored row.
+            return stripProposals ? proposalService.stripValidBlocks(redacted) : redacted;
         }
     }
 
     /** Success-path flush: a failed write means the client vanished mid-flush — surface as client-gone. */
     private void flushHeldBeforeTerminal(OutputStream out, StringBuffer holdback) {
-        String tail = flushHoldback(out, holdback);
+        String tail = flushHoldback(out, holdback, true);
         if (tail != null) {
             try {
                 writeNdjsonLine(out, messageEvent(tail));
@@ -405,8 +406,8 @@ public class AssistantStreamHandler {
         }
     }
 
-    private void emitHeldTailQuiet(OutputStream out, StringBuffer holdback) {
-        String tail = flushHoldback(out, holdback);
+    private void emitHeldTailQuiet(OutputStream out, StringBuffer holdback, boolean stripProposals) {
+        String tail = flushHoldback(out, holdback, stripProposals);
         if (tail != null) {
             writeQuiet(out, messageEvent(tail));
         }
@@ -432,8 +433,8 @@ public class AssistantStreamHandler {
     }
 
     // A ```assistant-proposal fence must never stream out raw (F12): hold from its opener, so the
-    // whole block (plus any tail after it) waits for the terminal flush where valid blocks are
-    // stripped and malformed ones released — the live display then matches the persisted row.
+    // whole block (plus any tail after it) waits for the terminal flush, which mirrors the persist
+    // path — the live display then matches the persisted row.
     private static int proposalGate(StringBuffer buf, int cut) {
         int open = buf.indexOf(AssistantProposalService.PROPOSAL_FENCE_OPEN);
         if (open < 0 || open >= cut) {

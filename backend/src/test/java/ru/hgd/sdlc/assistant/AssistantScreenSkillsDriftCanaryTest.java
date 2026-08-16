@@ -140,6 +140,13 @@ class AssistantScreenSkillsDriftCanaryTest {
                 "the synthetic drift (phantom value + missing values) must be detected as a mismatch");
         assertTrue(skillValues.contains("phantom_value"),
                 "the phantom value must be visible in the parsed skill list");
+
+        List<PinnedList> singleValue = extractPinnedLists(
+                "Вид — в точности (полный enum `ProposalKind = flow_edit`); других нет.",
+                "ProposalKind");
+        assertEquals(1, singleValue.size(),
+                "a single-value inline list (no pipe) must pin the enum too");
+        assertEquals(Set.of("flow_edit"), lower(singleValue.get(0).values));
     }
 
     // ---- parsing ----
@@ -166,7 +173,7 @@ class AssistantScreenSkillsDriftCanaryTest {
         // lowercase "полный" used in skills.
         Pattern inlineEq = Pattern.compile(
                 "(?iu)полный\\s+(?:enum\\s+)?`" + Pattern.quote(enumName)
-                        + "\\s*=\\s*([A-Za-z0-9_]+(?:\\s*\\|\\s*[A-Za-z0-9_]+)+)`");
+                        + "\\s*=\\s*([A-Za-z0-9_]+(?:\\s*\\|\\s*[A-Za-z0-9_]+)*)`");
         // anchorOnly demands a closing backtick RIGHT AFTER the enum name, so it
         // never matches inside the inline `Enum = ...` form (no double count).
         Pattern anchorOnly = Pattern.compile(

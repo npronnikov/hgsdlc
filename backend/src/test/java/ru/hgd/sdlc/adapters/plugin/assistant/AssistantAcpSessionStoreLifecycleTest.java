@@ -399,7 +399,7 @@ class AssistantAcpSessionStoreLifecycleTest {
 
         store.askStreaming("a", "hello", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
         InOrder order = inOrder(conn);
-        order.verify(conn).setModel("sid-1", "qwen-plus");
+        order.verify(conn).setModel(eq("sid-1"), eq("qwen-plus"), any());
         order.verify(conn).prompt(eq("sid-1"), any(), any(), any(), any());
         assertEquals("qwen-plus", store.chatModels("a").currentModelId(),
                 "chatModels reflects the applied selection");
@@ -408,7 +408,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         store.askStreaming("a", "again", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
         // Unknown model -> skipped, the turn still runs on the current model.
         store.askStreaming("a", "third", "gpt-unknown", () -> AcpTurnPolicy.ASK_AGENT);
-        verify(conn, times(1)).setModel(any(), any());
+        verify(conn, times(1)).setModel(any(), any(), any());
     }
 
     @Test

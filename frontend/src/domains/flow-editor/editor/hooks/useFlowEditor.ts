@@ -78,7 +78,7 @@ export interface UseFlowEditorResult {
   canEditCurrentDraft: boolean;
   canDeleteDraft: boolean;
   handleVersionSelect: ReturnType<typeof useFlowVersions>['handleVersionSelect'];
-  startDraftFromPublished: () => void;
+  startDraftFromPublished: () => Promise<void>;
   beginEditDraft: () => Promise<void>;
   /** Отмена правок, возврат к сохранённой/опубликованной версии. Порт useFlowEditor.js:701-725. */
   cancelEdit: () => Promise<boolean>;

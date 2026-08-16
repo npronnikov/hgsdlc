@@ -33,6 +33,12 @@ describe('applyFlowDelta', () => {
     if (result.ok) expect(result.text.startsWith('# header\nid: f')).toBe(true);
   });
 
+  it('treats the explicit empty range endLine 0 at startLine 1 as insertion', () => {
+    const result = applyFlowDelta(BASE, delta({ startLine: 1, endLine: 0, content: '# header' }));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.text.startsWith('# header\nid: f')).toBe(true);
+  });
+
   it('appends after the last line (startLine = length + 1)', () => {
     const result = applyFlowDelta(BASE, delta({ startLine: 8, content: '# footer' }));
     expect(result.ok).toBe(true);

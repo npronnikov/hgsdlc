@@ -124,6 +124,8 @@ export function useAssistantThreads({
     // Adopt this conversation's un-sent pick (if any) right away, so a switch
     // never flashes the previous conversation's model.
     setModelState(modelPickRef.current.get(activeConversationId) ?? '');
+    // A failed/in-flight refetch must not keep the previous conversation's list.
+    setModelOptions([]);
     setModelsReady(false);
     if (isTyping) return;
     let active = true;
@@ -317,6 +319,8 @@ export function useAssistantThreads({
         return next;
       });
 
+      // Consumed only when the turn reached the agent (a chunk or {done}); a pre-agent failure keeps the pick.
+      let turnReachedAgent = false;
       try {
         // Выводим каждый чанк сразу, как пришёл; переключение треда отменяет
         // контроллер, а ref-гард (#19) направляет чанки в правильный кэш.
@@ -330,7 +334,10 @@ export function useAssistantThreads({
         const finished = await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
           if (controller.signal.aborted) return;
           if (event.type === 'message' && typeof event.text === 'string') {
+            turnReachedAgent = true;
             appendChunk(k, placeholderId, event.text);
+          } else if (event.type === 'done') {
+            turnReachedAgent = true;
           } else if (event.type === 'error') {
             setError(event.message || event.code || t('assistant.streamFailed'));
             // Симметрично catch-abort: убираем пустой плейсхолдер (#19).
@@ -351,9 +358,9 @@ export function useAssistantThreads({
         // the empty placeholder symmetrically (#19); no-op if partial text arrived.
         dropEmptyPlaceholder(k, placeholderId);
       } finally {
-        // The turn consumed the model pick; the post-turn refetch adopts the
+        // A completed turn consumes the pick: the post-turn refetch adopts the
         // session's authoritative current model (self-heals a silently skipped one).
-        modelPickRef.current.delete(k);
+        if (turnReachedAgent) modelPickRef.current.delete(k);
         // The backward cursor (into the past) never re-fetches the optimistic
         // tail, so the pagination position survives a send (LC-3).
         if (activeThreadKeyRef.current === k) {

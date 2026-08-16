@@ -191,6 +191,21 @@ describe('notifications adapter', () => {
     });
   });
 
+  it('maps FlowValidator items that previously fell through to raw English onto flowEditor.val* keys', () => {
+    message.errorFrom(
+      {
+        errors: ['failure_node_id is required', 'AI node requires routing_type: n1'],
+      },
+      'Failed to save Flow',
+    );
+
+    expect(notificationSpies.staticError).toHaveBeenCalledWith({
+      message: 'Error',
+      description: 'Failed to save Flow (2):\n• failure_node_id is not set.\n• AI node requires routing_type: n1',
+      style: { whiteSpace: 'pre-line' },
+    });
+  });
+
   it('caps the error list at 10 entries with a remainder marker', () => {
     const errors = Array.from({ length: 12 }, (_, i) => `Error ${i + 1}`);
     message.errorFrom({ errors }, 'Failed to save Flow');

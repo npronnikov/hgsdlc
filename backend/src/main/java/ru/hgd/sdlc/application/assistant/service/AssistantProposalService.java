@@ -247,7 +247,11 @@ public class AssistantProposalService {
         if (endLine == null || endLine.isNull()) {
             return startLine <= baseLineCount + 1;
         }
-        int end = positiveIntOrZero(endLine);
+        // 0 (startLine-1 at the top) is the insertion encoding the client accepts too.
+        if (!endLine.isIntegralNumber() || endLine.asInt() < 0) {
+            return false;
+        }
+        int end = endLine.asInt();
         return end >= startLine - 1 && end <= baseLineCount && startLine <= baseLineCount + 1;
     }
 

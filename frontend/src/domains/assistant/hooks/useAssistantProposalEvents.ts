@@ -1,7 +1,12 @@
 import { useEffect } from 'react';
 import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
 import { fetchPendingProposals } from '../api';
-import { dispatchAssistantEvent, upsertAssistantProposal } from '../model';
+import {
+  dismissAssistantProposal,
+  dispatchAssistantEvent,
+  getAssistantProposals,
+  upsertAssistantProposal,
+} from '../model';
 import { isAbort } from './assistantThreadStore';
 
 // Server never ends the SSE stream on purpose (heartbeat keeps it alive), so a
@@ -30,9 +35,20 @@ export function useAssistantProposalEvents(): void {
     const run = async (): Promise<void> => {
       while (!stopped) {
         // The bus has no replay: a frame published while disconnected is gone for
-        // good, so rehydrate the owner's PENDING proposals on every (re)connect (F16).
+        // good, so rehydrate the owner's PENDING proposals on every (re)connect
+        // (F16). The list is authoritative — a local PENDING record absent from it
+        // was decided elsewhere during the gap (its Accept/Decline would 409).
+        const beforeFetch = new Set(getAssistantProposals().map((p) => p.id));
         fetchPendingProposals(controller.signal)
-          .then((items) => items.forEach(upsertAssistantProposal))
+          .then((items) => {
+            const live = new Set(items.map((p) => p.id));
+            items.forEach(upsertAssistantProposal);
+            // The beforeFetch guard keeps a frame arriving mid-flight from being
+            // dismissed against a snapshot taken before its proposal existed.
+            getAssistantProposals()
+              .filter((p) => p.status === 'PENDING' && beforeFetch.has(p.id) && !live.has(p.id))
+              .forEach((p) => dismissAssistantProposal(p.id));
+          })
           .catch(() => undefined);
         try {
           await streamAssistantEvents({

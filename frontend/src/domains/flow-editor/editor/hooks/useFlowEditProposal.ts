@@ -66,15 +66,23 @@ export function useFlowEditProposal(
     appliedIdRef.current = id;
     setAppliedId(id);
   }, []);
-  // Delta proposals refused by applyFlowDelta (stale base / bad range): the warning
-  // must fire once per proposal, not on every proposals-store emission.
-  const refusedIdRef = useRef<string | null>(null);
+  // One warning and one apply attempt per proposal: refused deltas and failed
+  // imports must not re-fire on every proposals-store emission.
+  const warnedIdRef = useRef<string | null>(null);
   // Pre-proposal editing state (restored on decline) + whether we flipped the
   // editor into edit mode ourselves (then decline exits editing entirely).
   // One baseline per preview chain: a follow-up proposal for the same flow
   // must not overwrite it with the previous preview's yaml (R5).
   const preProposalYamlRef = useRef<string | null>(null);
   const enteredEditRef = useRef(false);
+
+  // The preview chain is over (accepted anywhere): a later same-flow proposal
+  // must start a fresh chain and snapshot the current state as baseline.
+  const endChain = useCallback((): void => {
+    markApplied(null);
+    preProposalYamlRef.current = null;
+    enteredEditRef.current = false;
+  }, [markApplied]);
 
   const discardPreview = useCallback((): void => {
     const e = editorRef.current;
@@ -102,8 +110,15 @@ export function useFlowEditProposal(
       dismissAssistantProposal(p.id);
       return;
     }
+    if (p.status === 'ACCEPTED') {
+      // Accepted on another surface (chat card): the preview stays as the
+      // unsaved draft and the chain ends exactly like a banner accept.
+      if (appliedIdRef.current === p.id) endChain();
+      dismissAssistantProposal(p.id);
+      return;
+    }
 
-    if (appliedIdRef.current === p.id) return;
+    if (appliedIdRef.current === p.id || warnedIdRef.current === p.id) return;
     void (async () => {
       // Resolve the proposed yaml BEFORE touching the editor. A delta always applies
       // to buildFlowYaml() — the exact currentYaml the editor page publishes in
@@ -116,14 +131,10 @@ export function useFlowEditProposal(
       } else if (edit.delta) {
         const applied = applyFlowDelta(e.buildFlowYaml(), edit.delta);
         if (!applied.ok) {
-          if (refusedIdRef.current !== p.id) {
-            refusedIdRef.current = p.id;
-            message.warning(t(applied.reason === 'bad-range'
-              ? 'flowEditor.assistantProposalDeltaBadRange'
-              : 'flowEditor.assistantProposalDeltaStale'));
-          }
-          // Accepted elsewhere (chat card): the never-applied record is consumed.
-          if (p.status === 'ACCEPTED') dismissAssistantProposal(p.id);
+          warnedIdRef.current = p.id;
+          message.warning(t(applied.reason === 'bad-range'
+            ? 'flowEditor.assistantProposalDeltaBadRange'
+            : 'flowEditor.assistantProposalDeltaStale'));
           return;
         }
         proposed = applied.text;
@@ -138,21 +149,25 @@ export function useFlowEditProposal(
         if (e.currentStatus === 'draft') {
           await e.beginEditDraft();
         } else if (e.latestPublishedVersion) {
-          e.startDraftFromPublished();
+          await e.startDraftFromPublished();
         } else {
           e.setIsEditing(true);
         }
+        // A decision (or a newer proposal) may land while the edit-mode entry
+        // is awaited — the re-run effect has handled it; importing now would
+        // apply a decided-away proposal over the reverted editor.
+        const current = recordRef.current;
+        if (current?.p.id !== p.id || current.p.status !== 'PENDING') return;
       }
       const ok = editorRef.current.importFlowYaml(proposed);
       if (!ok) {
+        warnedIdRef.current = p.id;
         message.error(t('flowEditor.assistantProposalApplyFailed'));
         return;
       }
       markApplied(p.id);
-      // Accepted elsewhere (chat card): apply once, then the record is consumed.
-      if (p.status === 'ACCEPTED') dismissAssistantProposal(p.id);
     })();
-  }, [record, discardPreview, markApplied, t]);
+  }, [record, discardPreview, endChain, markApplied, t]);
 
   const accept = useCallback((): void => {
     const current = recordRef.current;
@@ -166,14 +181,12 @@ export function useFlowEditProposal(
         // The draft stays for an explicit user save; the record must not
         // resurrect the preview on a later editor remount. The chain ends here:
         // a later same-flow proposal snapshots the accepted state as baseline.
-        markApplied(null);
-        preProposalYamlRef.current = null;
-        enteredEditRef.current = false;
+        endChain();
         dismissAssistantProposal(id);
       })
       .catch(() => message.error(t('assistant.proposalDecideFailed')))
       .finally(() => setDeciding(false));
-  }, [markApplied, t]);
+  }, [endChain, t]);
 
   const decline = useCallback((): void => {
     const current = recordRef.current;
@@ -187,12 +200,17 @@ export function useFlowEditProposal(
       .finally(() => setDeciding(false));
   }, [discardPreview, t]);
 
+  // The banner may only claim a live applied preview: a refused or failed
+  // proposal must not render "applied as draft" with a permanently dead Accept.
+  const active = record != null && record.p.status === 'PENDING'
+    && editor.canManageCatalog && appliedId === record.p.id;
+
   return {
-    open: record != null && record.p.status === 'PENDING' && editor.canManageCatalog,
+    open: active,
     title: record?.p.title ?? '',
     description: record?.p.description ?? null,
     deciding,
-    canAccept: record != null && record.p.status === 'PENDING' && appliedId === record.p.id,
+    canAccept: active,
     accept,
     decline,
   };

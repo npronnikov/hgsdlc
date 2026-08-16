@@ -148,7 +148,10 @@ public class RunContextFetcher {
         // fully re-fetched every turn (wide audit scan, 256KB node log, flow-snapshot parse).
         // While the run row is unchanged and no staleness margin has been crossed, the whole
         // fetch chain is skipped — the previous turn's blocks are already in the session history.
-        String runFetchHash = ContextDedup.blockHash("RUN_FETCH", String.valueOf(runId), runFreshnessToken(run));
+        // The token must also key the screen (audit fetch is screen-shaped) and the audit count.
+        long auditTotal = countAuditSafe(runId);
+        String runFetchHash = ContextDedup.blockHash("RUN_FETCH", String.valueOf(runId),
+                screen + "|" + auditTotal + "|" + runFreshnessToken(run));
         boolean skipRunFetch = dedup != null && dedup.shouldSkipRun(runFetchHash);
 
         PageDataFence.appendBlock(blocks, "RUN", String.valueOf(runId), runScalarsJson(run), budget, dedup);
@@ -204,7 +207,6 @@ public class RunContextFetcher {
                 audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_SCAN_LIMIT);
                 selection = "failure-first";
             }
-            long auditTotal = countAuditSafe(runId);
             PageDataFence.appendBlock(blocks, "AUDIT", String.valueOf(runId),
                     auditJson(audit, auditTotal, selection), budget, dedup);
         } catch (RuntimeException ex) {

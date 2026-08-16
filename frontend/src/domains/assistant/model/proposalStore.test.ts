@@ -75,6 +75,18 @@ describe('flowEditPayloadOf', () => {
     expect(flowEditPayloadOf(noYaml)).toBeNull();
     expect(FLOW_EDIT_TYPE).toBe('flow_edit');
   });
+
+  it('parses a delta, with endLine 0 = insertion at the top (backend contract)', () => {
+    const deltaOf = (delta: Record<string, unknown>) =>
+      parseAssistantProposal(wireProposal({ payload: { flowId: 'f-1', delta } }))!;
+    expect(flowEditPayloadOf(deltaOf({ startLine: 1, endLine: 0, content: '# top', baseLineCount: 7 })))
+      .toEqual({ flowId: 'f-1', delta: { startLine: 1, endLine: 0, content: '# top', baseLineCount: 7 } });
+    expect(flowEditPayloadOf(deltaOf({ startLine: 3, content: 'x', baseLineCount: 7 })))
+      .toEqual({ flowId: 'f-1', delta: { startLine: 3, content: 'x', baseLineCount: 7 } });
+    expect(flowEditPayloadOf(deltaOf({ startLine: 1, endLine: 1.5, content: 'x', baseLineCount: 7 }))).toBeNull();
+    expect(flowEditPayloadOf(deltaOf({ startLine: 0, content: 'x', baseLineCount: 7 }))).toBeNull();
+    expect(flowEditPayloadOf(deltaOf({ startLine: 1, content: 'x' }))).toBeNull();
+  });
 });
 
 describe('proposal store', () => {

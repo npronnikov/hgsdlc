@@ -23,6 +23,7 @@ vi.mock('@domains/assistant', async (importOriginal) => {
 
 const decideSpy = vi.mocked(decideAssistantProposal);
 const warnSpy = vi.spyOn(message, 'warning');
+const errorSpy = vi.spyOn(message, 'error');
 
 // The editor's yaml is stateful: buildFlowYaml must reflect what importFlowYaml
 // last applied, so a wrongly snapshotted baseline is observable in the restore.
@@ -68,6 +69,7 @@ describe('useFlowEditProposal (F13: per-open-flow selection)', () => {
     resetAssistantProposals();
     decideSpy.mockClear();
     warnSpy.mockClear();
+    errorSpy.mockClear();
     seq = 0;
   });
 
@@ -199,7 +201,7 @@ describe('useFlowEditProposal (F13: per-open-flow selection)', () => {
     const { result } = renderHook(() => useFlowEditProposal(editor, 'flow-a'));
 
     await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalled());
-    expect(result.current.open).toBe(true);
+    expect(result.current.open).toBe(false);
     expect(result.current.canAccept).toBe(false);
     act(() => {
       result.current.accept();
@@ -241,7 +243,8 @@ describe('useFlowEditProposal (F13: per-open-flow selection)', () => {
     const editor = fakeEditor('flow-a');
     const { result } = renderHook(() => useFlowEditProposal(editor, 'flow-a'));
 
-    await waitFor(() => expect(result.current.open).toBe(true));
+    await waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1));
+    expect(result.current.open).toBe(false);
     expect(editor.importFlowYaml).not.toHaveBeenCalled();
     expect(editor.startDraftFromPublished).not.toHaveBeenCalled();
     expect(result.current.canAccept).toBe(false);
@@ -272,7 +275,8 @@ describe('useFlowEditProposal (F13: per-open-flow selection)', () => {
     const editor = fakeEditor('flow-a');
     (editor as { isEditing: boolean }).isEditing = false;
     const { result } = renderHook(() => useFlowEditProposal(editor, 'flow-a'));
-    await waitFor(() => expect(result.current.open).toBe(true));
+    await waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1));
+    expect(result.current.open).toBe(false);
     expect(editor.importFlowYaml).not.toHaveBeenCalled();
 
     act(() => {
@@ -299,5 +303,99 @@ describe('useFlowEditProposal (F13: per-open-flow selection)', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the apply-failure error once, not on every proposals-store emission', async () => {
+    upsertAssistantProposal(proposal('flow-a'));
+    const editor = fakeEditor('flow-a');
+    editor.importFlowYaml = vi.fn(() => false);
+    renderHook(() => useFlowEditProposal(editor, 'flow-a'));
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1));
+    act(() => {
+      upsertAssistantProposal(proposal('flow-b'));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('chat-card accept ends the chain: a follow-up proposal snapshots the accepted draft as baseline', async () => {
+    const a = proposal('flow-a');
+    upsertAssistantProposal(a);
+    const editor = fakeEditor('flow-a');
+    const { result } = renderHook(() => useFlowEditProposal(editor, 'flow-a'));
+    await waitFor(() => expect(result.current.canAccept).toBe(true));
+
+    act(() => {
+      upsertAssistantProposal({ ...a, status: 'ACCEPTED' });
+    });
+
+    const b = { ...proposal('flow-a'), payload: { flowId: 'flow-a', yaml: 'nodes-flow-a-2' } };
+    act(() => {
+      upsertAssistantProposal(b);
+    });
+    await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalledWith('nodes-flow-a-2'));
+
+    act(() => {
+      upsertAssistantProposal({ ...b, status: 'DECLINED' });
+    });
+    await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalledWith('nodes-flow-a', { silent: true }));
+    expect(editor.importFlowYaml).not.toHaveBeenCalledWith('pre-yaml', { silent: true });
+  });
+
+  it('does not import the preview when the proposal is declined cross-tab while edit-mode entry is awaited', async () => {
+    let resolveEntry!: () => void;
+    const entry = new Promise<void>((resolve) => { resolveEntry = resolve; });
+    const a = proposal('flow-a');
+    upsertAssistantProposal(a);
+    const editor = fakeEditor('flow-a');
+    (editor as { isEditing: boolean }).isEditing = false;
+    (editor as { currentStatus: string }).currentStatus = 'draft';
+    editor.beginEditDraft = vi.fn(() => entry);
+    const { result } = renderHook(() => useFlowEditProposal(editor, 'flow-a'));
+
+    await waitFor(() => expect(editor.beginEditDraft).toHaveBeenCalled());
+    expect(editor.importFlowYaml).not.toHaveBeenCalled();
+    act(() => {
+      upsertAssistantProposal({ ...a, status: 'DECLINED' });
+    });
+    await act(async () => {
+      resolveEntry();
+    });
+    expect(editor.importFlowYaml).not.toHaveBeenCalled();
+    expect(result.current.open).toBe(false);
+  });
+
+  it('view-mode entry waits for the draft reload before importing the preview', async () => {
+    let resolveEntry!: () => void;
+    const entry = new Promise<void>((resolve) => { resolveEntry = resolve; });
+    upsertAssistantProposal(proposal('flow-a'));
+    const editor = fakeEditor('flow-a');
+    (editor as { isEditing: boolean }).isEditing = false;
+    editor.startDraftFromPublished = vi.fn(() => entry);
+    renderHook(() => useFlowEditProposal(editor, 'flow-a'));
+
+    await waitFor(() => expect(editor.startDraftFromPublished).toHaveBeenCalled());
+    expect(editor.importFlowYaml).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveEntry();
+    });
+    await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalledWith('nodes-flow-a'));
+  });
+
+  it("create screen decline restores the pre-proposal snapshot via a silent import", async () => {
+    const p = proposal('new');
+    upsertAssistantProposal(p);
+    const editor = fakeEditor('');
+    const { result } = renderHook(() => useFlowEditProposal(editor, 'create', true));
+    await waitFor(() => expect(result.current.canAccept).toBe(true));
+
+    act(() => {
+      result.current.decline();
+    });
+
+    await waitFor(() => expect(decideSpy).toHaveBeenCalledWith(p.id, 'decline'));
+    expect(editor.importFlowYaml).toHaveBeenCalledWith('pre-yaml', { silent: true });
+    expect(result.current.open).toBe(false);
   });
 });

@@ -89,20 +89,19 @@ export function flowEditPayloadOf(proposal: AssistantProposal): FlowEditPayload 
 function parseFlowEditDelta(raw: unknown): FlowEditDelta | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const d = raw as Record<string, unknown>;
-  const startLine = positiveInt(d.startLine);
-  const baseLineCount = positiveInt(d.baseLineCount);
-  // endLine is optional: absent (or explicit null, as the backend tolerates) = pure
-  // insertion; present but invalid = malformed.
-  const endLine = d.endLine == null ? undefined : positiveInt(d.endLine);
+  const startLine = intAtLeast(d.startLine, 1);
+  const baseLineCount = intAtLeast(d.baseLineCount, 1);
+  // endLine optional: absent/null, or 0 = the startLine-1 insertion encoding (top of
+  // file, as the backend tolerates); present but otherwise invalid = malformed.
+  const endLine = d.endLine == null ? undefined : intAtLeast(d.endLine, 0);
   if (startLine === null || baseLineCount === null || endLine === null || typeof d.content !== 'string') {
     return null;
   }
   return { startLine, endLine, content: d.content, baseLineCount };
 }
 
-function positiveInt(raw: unknown): number | null {
-  if (raw === undefined) return null;
-  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 ? raw : null;
+function intAtLeast(raw: unknown, min: number): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= min ? raw : null;
 }
 
 // ─── Store ───

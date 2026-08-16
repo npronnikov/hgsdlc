@@ -42,6 +42,9 @@ public class AssistantAcpSessionStore {
 
     static final String ASSISTANT_WORKSPACE_PREFIX = "hgsdlc-assistant-";
 
+    private static final long HANDSHAKE_TIMEOUT_SECONDS = 240;
+    private static final Duration SET_MODEL_TIMEOUT = Duration.ofSeconds(60);
+
     private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
 
     private final ObjectMapper objectMapper;
@@ -123,7 +126,7 @@ public class AssistantAcpSessionStore {
             return;
         }
         try {
-            s.getConnection().setModel(s.getSessionId(), model);
+            s.getConnection().setModel(s.getSessionId(), model, SET_MODEL_TIMEOUT);
             s.setCurrentModelId(model);
         } catch (Exception ex) {
             log.warn("assistant set_model failed; keeping current model: {}", ex.toString());
@@ -269,8 +272,10 @@ public class AssistantAcpSessionStore {
                     .start();
             AcpClientSideConnection connection = new AcpClientSideConnection(process, workspace, objectMapper);
             // A mute-but-alive agent (npx stuck downloading, waiting on login) must fail into the
-            // cleanup path instead of blocking the store monitor forever.
-            Duration handshakeTimeout = limits().turnTimeout();
+            // cleanup path instead of blocking the store monitor forever. Capped below turnTimeout:
+            // a second full turn budget would push spawn+prompt past the async request-timeout.
+            Duration handshakeTimeout = Duration.ofSeconds(
+                    Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
             connection.initialize(handshakeTimeout);
             AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
             return new RawSession(connection, created.sessionId(), created.models(), workspace, process);

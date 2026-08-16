@@ -55,7 +55,7 @@ export function AssistantToolbar({
           />
         )}
         <Select
-          allowClear
+          allowClear={isGate}
           showSearch
           data-testid={TESTIDS.assistant.modelSelect}
           value={model || undefined}

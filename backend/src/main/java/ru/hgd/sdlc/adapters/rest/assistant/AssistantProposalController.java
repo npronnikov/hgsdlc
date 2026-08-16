@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
@@ -26,13 +26,12 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 @Slf4j
@@ -41,46 +40,40 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class AssistantProposalController {
     static final long SSE_HEARTBEAT_MILLIS = 10_000L;
-    static final int MAX_QUEUED_FRAMES = 128;
+
+    // The only thread allowed to touch an SSE socket: subscribers merely enqueue, so a
+    // wedged client can never stall the publishing request threads (F15).
+    private static final ScheduledExecutorService SSE_WRITER = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "assistant-sse-writer");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final AssistantProposalService proposalService;
     private final AssistantEventBus eventBus;
     private final ObjectMapper objectMapper;
 
+    // SseEmitter parks no async worker thread, unlike an endless StreamingResponseBody loop.
     @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<StreamingResponseBody> events(Authentication authentication) {
+    public ResponseEntity<SseEmitter> events(Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        UUID userId = user.getId();
-        StreamingResponseBody body = out -> {
-            BlockingQueue<AssistantEventBus.Event> frames = new LinkedBlockingQueue<>();
-            Runnable unsubscribe = eventBus.subscribe(userId, frames::offer);
-            try {
-                writeComment(out, "connected");
-                while (true) {
-                    AssistantEventBus.Event event = frames.poll(SSE_HEARTBEAT_MILLIS, TimeUnit.MILLISECONDS);
-                    if (event == null) {
-                        writeComment(out, "ping");
-                    } else {
-                        writeFrame(out, event);
-                    }
-                    if (frames.size() > MAX_QUEUED_FRAMES) {
-                        return;
-                    }
-                }
-            } catch (IOException | InterruptedException ex) {
-                // socket died or the container is closing the async worker — both end this connection
-                if (ex instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
-            } finally {
-                unsubscribe.run();
-            }
-        };
+        SseEmitter emitter = new SseEmitter(0L);
+        ScheduledFuture<?> heartbeat = SSE_WRITER.scheduleAtFixedRate(
+                () -> write(emitter, SseEmitter.event().comment("ping")),
+                SSE_HEARTBEAT_MILLIS, SSE_HEARTBEAT_MILLIS, TimeUnit.MILLISECONDS);
+        Runnable unsubscribe = eventBus.subscribe(user.getId(),
+                event -> SSE_WRITER.execute(() -> write(emitter,
+                        SseEmitter.event().name(event.type().getWireName()).data(event.json()))));
+        emitter.onCompletion(() -> {
+            heartbeat.cancel(false);
+            unsubscribe.run();
+        });
+        SSE_WRITER.execute(() -> write(emitter, SseEmitter.event().comment("connected")));
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache")
                 .header("X-Accel-Buffering", "no")
-                .body(body);
+                .body(emitter);
     }
 
     @GetMapping("/proposals")
@@ -141,18 +134,12 @@ public class AssistantProposalController {
         }
     }
 
-    private static void writeFrame(OutputStream out, AssistantEventBus.Event event) throws IOException {
-        synchronized (out) {
-            out.write(("event: " + event.type().getWireName() + "\ndata: " + event.json() + "\n\n")
-                    .getBytes(StandardCharsets.UTF_8));
-            out.flush();
-        }
-    }
-
-    private static void writeComment(OutputStream out, String comment) throws IOException {
-        synchronized (out) {
-            out.write((": " + comment + "\n\n").getBytes(StandardCharsets.UTF_8));
-            out.flush();
+    private static void write(SseEmitter emitter, SseEmitter.SseEventBuilder frame) {
+        try {
+            emitter.send(frame);
+        } catch (IOException | IllegalStateException ex) {
+            // dead socket or already-completed emitter — both end this connection
+            emitter.completeWithError(ex);
         }
     }
 

@@ -142,6 +142,21 @@ class AssistantProposalServiceTest {
     }
 
     @Test
+    void extractAcceptsZeroEndLineAsTopInsertion() throws Exception {
+        String block = "```assistant-proposal\n"
+                + "{\"type\":\"flow_edit\",\"title\":\"Шапка\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":1,\"endLine\":0,\"content\":\"# top\",\"baseLineCount\":7}}}\n```";
+
+        String stripped = service.extractAndCreate(conversationId, owner, "a\n" + block + "\nb");
+
+        assertFalse(stripped.contains("assistant-proposal"));
+        ArgumentCaptor<AssistantProposalEntity> cap = ArgumentCaptor.forClass(AssistantProposalEntity.class);
+        verify(proposalRepository, times(1)).save(cap.capture());
+        JsonNode delta = objectMapper.readTree(cap.getValue().getPayloadJson()).path("delta");
+        assertEquals(0, delta.path("endLine").asInt());
+        assertEquals(1, events.size());
+    }
+
+    @Test
     void extractKeepsIncompleteDeltaInline() {
         String noBaseCount = "```assistant-proposal\n"
                 + "{\"type\":\"flow_edit\",\"title\":\"Нет baseLineCount\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":3,\"content\":\"a: 1\"}}}\n```";
@@ -151,9 +166,11 @@ class AssistantProposalServiceTest {
                 + "{\"type\":\"flow_edit\",\"title\":\"Диапазон вне базы\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":500,\"content\":\"a: 1\",\"baseLineCount\":87}}}\n```";
         String endBeforeStart = "```assistant-proposal\n"
                 + "{\"type\":\"flow_edit\",\"title\":\"endLine раньше startLine\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":12,\"endLine\":3,\"content\":\"a: 1\",\"baseLineCount\":87}}}\n```";
+        String fractionalEnd = "```assistant-proposal\n"
+                + "{\"type\":\"flow_edit\",\"title\":\"Дробный endLine\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":1,\"endLine\":1.5,\"content\":\"a: 1\",\"baseLineCount\":7}}}\n```";
 
         String stripped = service.extractAndCreate(conversationId, owner,
-                "before\n" + noBaseCount + "\n" + noContent + "\n" + beyondBase + "\n" + endBeforeStart + "\nafter");
+                "before\n" + noBaseCount + "\n" + noContent + "\n" + beyondBase + "\n" + endBeforeStart + "\n" + fractionalEnd + "\nafter");
 
         verify(proposalRepository, times(0)).save(any());
         assertTrue(events.isEmpty());
@@ -161,6 +178,7 @@ class AssistantProposalServiceTest {
         assertTrue(stripped.contains(noContent), "delta without content is malformed and stays inline");
         assertTrue(stripped.contains(beyondBase), "a range beyond baseLineCount can never apply and stays inline");
         assertTrue(stripped.contains(endBeforeStart), "endLine before startLine-1 can never apply and stays inline");
+        assertTrue(stripped.contains(fractionalEnd), "non-integer endLine is malformed and stays inline");
     }
 
     @Test

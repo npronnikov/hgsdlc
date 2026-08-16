@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
@@ -358,6 +359,47 @@ class AssistantStreamHandlerTest {
 
         String streamed = joinedMessageText(readLines(out));
         assertTrue(streamed.contains(broken), "a malformed block stays visible (never silently swallowed)");
+    }
+
+    @Test
+    void erroredTurnFlushesValidProposalBlockRawLikeTheStoredRow() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "intro\n\n" + block.substring(0, 40));
+            listener.onMessage(block.substring(40));
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "x");
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
+        verify(chatService).saveAgentReply(eq(conv), persisted.capture(), eq(true), eq("stream-key"));
+        assertTrue(persisted.getValue().contains(block),
+                "errorFlag=true row keeps the block inline (saveAgentReply skips extraction)");
+        assertTrue(streamed.contains(block),
+                "the flush must show what the error row stores — stripping here would hide text that reappears raw after reload");
+    }
+
+    @Test
+    void clientGoneFlushStillStripsValidProposalBlockLikeTheStoredPartial() throws Exception {
+        UUID conv = UUID.randomUUID();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
+        TurnRunner runner = (key, prompt, listener) -> {
+            listener.onMessage(pad(160) + "intro\n\n" + block.substring(0, 40));
+            listener.onMessage(block.substring(40));
+            throw new AcpClientGoneException(new IOException("broken pipe"));
+        };
+
+        handler.streamTurn(req(out, conv, "hi", runner, k -> {}));
+
+        String streamed = joinedMessageText(readLines(out));
+        assertFalse(streamed.contains("assistant-proposal"),
+                "a client-gone partial persists errorFlag=false (extraction strips the row), so the flush strips too");
+        verify(chatService).saveAgentReply(eq(conv), anyString(), eq(false), eq("stream-key"));
     }
 
     @Test

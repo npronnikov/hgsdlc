@@ -342,9 +342,10 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
       ? (parsed as { nodes: unknown[] }).nodes
       : [];
     if (parsedNodesArr.length === 0) {
-      return failImport(t('flowEditor.yamlNodesMissing'));
-    }
-    if (parsedNodes.length === 0) {
+      // Пустой граф — легальное состояние холста (create-экран): тихий системный
+      // импорт снапшота buildFlowYaml() обязан округляться; ручной ввод валидируется.
+      if (!silent) return failImport(t('flowEditor.yamlNodesMissing'));
+    } else if (parsedNodes.length === 0) {
       return failImport(t('flowEditor.yamlFailedParseNodes'));
     }
 

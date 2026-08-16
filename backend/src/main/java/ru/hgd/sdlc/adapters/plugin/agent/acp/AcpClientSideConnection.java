@@ -85,7 +85,16 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public void setModel(String sessionId, String modelId) {
-        await(client.call("session/set_model", new SetSessionModelParams(sessionId, modelId), SetSessionModelResult.class));
+        setModel(sessionId, modelId, null);
+    }
+
+    // timeout == null -> unbounded wait (run-path behavior).
+    public void setModel(String sessionId, String modelId, Duration timeout) {
+        await(bounded(client.call(
+                "session/set_model",
+                new SetSessionModelParams(sessionId, modelId),
+                SetSessionModelResult.class
+        ), timeout));
     }
 
     public PromptTurnResult prompt(

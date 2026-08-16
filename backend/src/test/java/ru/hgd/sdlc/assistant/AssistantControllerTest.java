@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
-import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -38,7 +37,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -358,29 +356,7 @@ class AssistantControllerTest {
         verify(chatService, times(1)).saveAgentReply(eq(conv), anyString(), eq(false), any());
     }
 
-    /**
-     * SEC-3 + F12 on the sync fallback: the live (non-replay) {@code /chat} reply
-     * is EXACTLY the persisted text — redacted (SEC-3, done inside saveAgentReply)
-     * and stripped of assistant-proposal blocks (FEAT-1) — so first response and
-     * idempotent replay render identically.
-     */
-    @Test
-    void chatSyncLiveReplyIsRedactedBeforeReturningToClient() {
-        UUID conv = UUID.randomUUID();
-        when(adapter.ask(anyString(), anyString(), nullable(String.class)))
-                .thenReturn("done. Authorization: Bearer abcdef1234567890");
-        // saveAgentReply is the component that redacts/strips in production — mirror it here.
-        when(chatService.saveAgentReply(any(), anyString(), any()))
-                .thenAnswer(inv -> SecretRedactor.redact(inv.getArgument(1)));
-
-        AssistantController.ChatResponse response = controller.chat(
-                conv, context("list my env", AssistantScreen.RUN_CONSOLE), null, auth);
-
-        assertTrue(response.reply().contains("[REDACTED:auth_header]"));
-        assertFalse(response.reply().contains("abcdef1234567890"));
-    }
-
-    /** F12: the sync response must return the persisted (proposal-stripped) text, not the raw reply. */
+    /** F12: the sync response must return the persisted (redacted, proposal-stripped) text, not the raw reply. */
     @Test
     void chatSyncLiveReplyReturnsPersistedTextAsDisplayed() {
         UUID conv = UUID.randomUUID();

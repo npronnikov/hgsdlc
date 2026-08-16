@@ -158,7 +158,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
                 new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                log.info("[acp stderr] {}", line);
+                log.debug("[acp stderr] {}", line);
             }
         } catch (IOException ignored) {
         }
