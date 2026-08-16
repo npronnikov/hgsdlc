@@ -972,7 +972,6 @@
     "yamlInvalidMapping": "Некорректный YAML: ожидается mapping в корне",
     "yamlNodesMissing": "Некорректный YAML flow: массив \"nodes\" отсутствует или пуст",
     "yamlFailedParseNodes": "Не удалось разобрать узлы из YAML",
-    "assistantProposalHint": "Предложенный YAML применён как несохранённый черновик — ничего не сохранится, пока вы не нажмёте «Сохранить».",
     "assistantProposalApplyFailed": "Не удалось применить предложение ассистента",
     "assistantProposalDeltaStale": "Дельта предложения не применена: текст Flow изменился с момента его генерации",
     "assistantProposalDeltaBadRange": "Дельта предложения не применена: координаты строк вне диапазона Flow",

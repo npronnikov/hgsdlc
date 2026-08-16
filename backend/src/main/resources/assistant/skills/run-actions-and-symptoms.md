@@ -8,7 +8,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕЛЯ / ОШИБКЕ ДЕЙСТВИЯ / НЕ-ОШИБОЧНОМУ СИМПТОМУ (без `run.errorCode`). Применяется, когда пользователь нажал действие и получил HTTP 4xx, либо «зелёный ран выглядит неправильным». Дополняет run.md матрицей 4xx-гардов действий и диагностикой «ран зелёный, но чего-то не хватает».
 
 ## Что наблюдать в page_data
-- `RUN.status` (RunStatus: `CREATED|RUNNING|QUEUED|WAITING_GATE|HUMAN_TAKEOVER|WAITING_PUBLISH|PUBLISH_FAILED|CRASHED|COMPLETED|FAILED|CANCELLED`), `RUN.errorCode`, `RUN.errorMessage`, `RUN.currentNodeId`, `RUN.acpProcessStatus`.
+- `RUN.status` (полный список значений — в `run.md`, здесь не дублируется), `RUN.errorCode`, `RUN.errorMessage`, `RUN.currentNodeId`, `RUN.acpProcessStatus`.
 - `GATE.status`, `GATE.gateKind` (`human_approval|human_input`), `GATE.assigneeRole`.
 - `AUDIT.eventType` + замаскированный payload; `NODE_LOG.content` (хвост, замаскирован).
 - Коды из сообщений об ошибке действия — дословно: `conflict|unprocessable_entity|forbidden|not_found|ACP_*|MCP_*|PRE_ATTEMPT_SHA_NOT_FOUND|failed_to_create|fallback_current_model`.
@@ -23,7 +23,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 |---|---|---|---|
 | `CREATED` | не стартовал | (тело недоступно) | — |
 | `RUNNING` | агент/команда выполняется | Cancel | Recover/Retry/Takeover → 409 |
-| `QUEUED` | ждёт слота | Resume / Cancel | Retry/Recover → 409 |
+| `QUEUED` | ждёт слота | Cancel (Resume для QUEUED НЕ работает — `resumeRun` не обрабатывает его, поднимает только scheduler) | Retry/Recover → 409 |
 | `WAITING_GATE` | гейт открыт | approve/rework, submit, Start takeover, gate ask | Complete takeover → 409 |
 | `HUMAN_TAKEOVER` | оператор ведёт | Complete takeover | любое иное тело → 409 |
 | `WAITING_PUBLISH` / `PUBLISH_FAILED` | публикация | Retry publish | Retry run/Recover → 409 |
@@ -59,8 +59,8 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 
 | Действие-ошибка | Симптом (сообщение) | Почему | Что делать |
 |---|---|---|---|
-| Recover вне CRASHED | 409 «Recovery is allowed only for crashed runs» | `recoverCrashedRun` требует status==CRASHED (RunLifecycleService). | FAILED→Retry; PUBLISH_FAILED→Retry publish; QUEUED→Resume. |
-| Retry вне FAILED | 409 «Retry is allowed only for failed runs» | `retryRun` требует status==FAILED. | CRASHED→Recover; PUBLISH_FAILED→Retry publish; QUEUED→Resume. |
+| Recover вне CRASHED | 409 «Recovery is allowed only for crashed runs» | `recoverCrashedRun` требует status==CRASHED (RunLifecycleService). | FAILED→Retry; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
+| Retry вне FAILED | 409 «Retry is allowed only for failed runs» | `retryRun` требует status==FAILED. | CRASHED→Recover; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry неподдерживаемого errorCode | 409 «Retry is not supported for error code: <RUN.errorCode>» | errorCode не в `runtime-retryable-node-error-codes` (RuntimeRetryProperties). | Стартуй новый ран; либо оператор добавляет код в allowlist. |
 | Retry без failed-execution | 409 «No failed node execution found for retry» | Нет FAILED NodeExecution с тем же errorCode (история счищена / рассинхрон). | Стартуй новый ран. |
 | Retry rollback не-AI | 400 «Manual retry rollback requires AI execution» | rollback-путь определён только для AI-нод (RevisitWorkspaceService). | Для не-AI сбоя — править flow и новый ран. |
@@ -111,6 +111,8 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 
 ### 2.6 Зелёный ран — некодовые предупреждения (audit / mcp_snapshot warnings)
 
+⚠ Первые три строки (MCP) из page_data НЕ наблюдаемы — `mcp_snapshot` в контекст не инлайнится: не диагностируй MCP-коды из контекста и не называй код по догадке; триажь по жалобе пользователя («нет MCP-инструментов у агента») и направляй в Settings→MCP / лог агента в UI. Остальные сигналы таблицы — из AUDIT-блока.
+
 | Сигнал | Почему | Что делать |
 |---|---|---|
 | warning `MCP_REF_NOT_FOUND` (mcp_snapshot, ref в skipped_refs) | MCP-сервера с таким canonical name нет в настройках (либо конфиг silently dropped) (McpRunSnapshotService). | Создать/включить сервер с этим name в Settings→MCP; если существует — пересохранить его config_json валидным JSON; перезапустить ран. |
@@ -124,6 +126,8 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 
 ### 2.7 Телеметрия и отображение
 
+Сырые файлы логов (`agent.stdout.log` и т.п.) лежат в воркспейсе рана на бэкенд-хосте — тебе они недоступны; советы «открыть сырой лог» адресованы пользователю-оператору (в UI — вкладка Node log).
+
 | Жалоба | Сигнал | Почему | Что делать |
 |---|---|---|---|
 | «0 токенов у finished AI-ноды» | аудит `token_usage_unavailable` (source=unavailable), `tokenUsageJson.known=false` | Агент не эмитит распознаваемый usage (TokenUsageCaptureService). | Не баг; проверить agent.stdout.log, что usage вообще печатается. |
@@ -133,37 +137,20 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 | «Лог дублирует/роняет текст» (qwen/gigacode) | — | Дедуп по endsWith-эвристике парсера (QwenAgentLogParser / GigacodeAgentLogParser). | Косметика; читать сырой stdout. |
 | GET node-log → HTTP 500 | — | parseChunk бросает неперехваченный Error/RuntimeException (напр. StackOverflow на вложенном JSON); readAiNodeLog ловит только IOException (NodeLogService). | Перезагрузить чанк; открыть сырой лог; сообщить о баге. |
 
-## 3. Симптом-карта частых жалоб
+## 3. Симптом-карта: что осталось здесь
 
-**«Ран упал — что нажать»** — по RUN.status:
-- `FAILED` → Retry; но Retry только если errorCode ∈ retryable + упавшая нода AI + есть `preAttemptSha`. Иначе 409 «not supported for error code» / «requires AI execution» / `PRE_ATTEMPT_SHA_NOT_FOUND` → стартуй новый ран.
-- `CRASHED` → Recover (не Retry!).
-- `PUBLISH_FAILED` / `WAITING_PUBLISH` → Retry publish (не Retry run, не Recover).
-- `RUNNING` / `QUEUED` застрял → Cancel (или Resume для QUEUED).
-- `WAITING_GATE` → см. «гейт» ниже.
-
-**«Гейт недоступен / ждёт роль»**:
-- «Waiting for <role>» / 403 «Actor role is not allowed» → у пользователя нет роли из allowedRoles (дефолт `TEAM_MEMBER`); пусть действует assigneeRole или platform-operator. Не предлагай кнопки, которых нет.
-- 422 в Ask → нет upstream SUCCEEDED AI-сессии; Ask недоступен, используй Rework / Takeover.
-- 403 «Benchmark gates must be resolved from Benchmark Lab» → только через Benchmark Lab.
-- 409 «expected_gate_version mismatch» → refresh + повтор.
+Каноническая симптом-карта частых жалоб — «ран упал — что нажать», «гейт недоступен / ждёт роль», «зависло / не двигается / спиннер стоит», «публикация не идёт» — держится в `run-status-triage` (§ «Симптом-карта»); туда и веди эти жалобы. Гард-детали Retry (retryable + AI + `preAttemptSha`) — §2.2 выше; пайплайн публикации — `run-publish-codes`. Здесь — только action-специфичные жалобы:
 
 **«Takeover не завершается / 409»**: Complete идемпотентно повторяем, пока ран `HUMAN_TAKEOVER`. Сначала смотри аудит: `human_takeover_validation_failed` → sha/branch/commits (refetch sha / rebase на baseline / сделать коммит или `allow_unchanged_takeover`); `human_takeover_fetch_failed` → git-проблема fetch/reset. 400 «payload incomplete» / «metadata missing» → cancel + re-Start. stranded RUNNING после Complete (currentNodeId не двинулся) → cancel + новый ран.
 
-**«Зависло / не двигается / спиннер стоит»**:
-- `RUNNING` + currentNodeId=AI + NODE_LOG пустой → скорее всего длинная NDJSON-строка без '\n', не зависание (читай agent.stdout.log).
-- `WAITING_GATE` → ждёт оператора/роль; это не зависание.
-- `QUEUED` → ждёт слота.
-- Спиннер на паузе при открытом human-гейте или после завершения флоу — норма.
+**«Зелёный ран, но чего-то не хватает»** (нет errorCode):
+- Нет MCP-инструментов у агента → в контексте не диагностируется (§2.6): типовые причины — сервер не создан/отключён (`MCP_REF_NOT_FOUND`/`MCP_REF_DISABLED`) или coding_agent-опечатка; проверяется в Settings→MCP.
+- Required артефакт/мутация отсутствует → аудит `node_validation_ignored` (soft-ветка `fail_on_missing_*=false`) — см. §2.6.
+- Ран на «не той» модели → `selectionReason=fallback_current_model` (§2.6).
+- Маршрут пошёл не туда → `ai_static_route_ignored` (§2.6).
+- 0 токенов → `token_usage_unavailable` (§2.7) — не баг выполнения.
 
-**«Публикация не идёт»**: `WAITING_PUBLISH` / `PUBLISH_FAILED` → Retry publish. 409 «blocking run is in status publish_failed» → resolve blocking run (Retry publish или Cancel) на той же ветке. Не путать Retry publish (терминал-публикация) с Retry run (упавшая AI-нода).
-
-**«Зелёный ран, но чего-то не хватает»** (нет errorCode — смотри audit / mcp_snapshot):
-- Нет MCP-инструментов → warning `MCP_REF_NOT_FOUND` / `MCP_REF_DISABLED` (создать/включить сервер) или coding_agent-опечатка (пустой renderer).
-- Required артефакт/мутация отсутствует → аудит `node_validation_ignored` (soft-ветка `fail_on_missing_*=false`).
-- Ран на «не той» модели → `fallback_current_model`.
-- Маршрут пошёл не туда → `ai_static_route_ignored` (static routing отбросил route).
-- 0 токенов → `token_usage_unavailable` (агент не эмитит usage).
+**«Гейт-Ask молчит / 422»** → нет upstream SUCCEEDED AI-сессии; Ask недоступен, используй Rework / Takeover (§2.1).
 
 ## Подводные камни
 - Не путай три recovery-пути: `FAILED`→**Retry** (нода), `CRASHED`→**Recover** (процесс), `PUBLISH_FAILED`/`WAITING_PUBLISH`→**Retry publish**. Recover на FAILED даёт 409; Retry на CRASHED даёт 409.

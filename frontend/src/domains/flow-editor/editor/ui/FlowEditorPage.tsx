@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, ReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
   BugOutlined,
   CompressOutlined,
@@ -156,9 +156,10 @@ export function FlowEditorPage(): JSX.Element {
   const isCreateMode = flowId === 'create' || location.pathname.endsWith('/flows/create');
   const [startedInCreateMode] = useState<boolean>(isCreateMode);
   const editor = useFlowEditor({ flowId, isCreateMode });
-  // FEAT-1: banner over the workspace while an assistant flow_edit proposal is
-  // previewed as an unsaved draft (apply/discard live in the hook).
-  const proposal = useFlowEditProposal(editor, flowId, isCreateMode);
+  // FEAT-1: live-preview an assistant flow_edit proposal as an unsaved draft and
+  // react to decisions made on the chat card (accept keeps the draft, decline
+  // reverts). The decision UI lives in the chat card only — no editor banner.
+  useFlowEditProposal(editor, flowId, isCreateMode);
 
   const {
     flowMeta, nodes, edges, onNodesChange,
@@ -374,49 +375,6 @@ export function FlowEditorPage(): JSX.Element {
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
-      {proposal.open && (
-        <Alert
-          type="info"
-          showIcon
-          data-testid="flow-editor-assistant-proposal-banner"
-          style={{ margin: '8px 12px 0' }}
-          message={t('assistant.proposalBadge')}
-          description={(
-            <>
-              <Text strong>{proposal.title}</Text>
-              {proposal.description && (
-                <div style={{ whiteSpace: 'pre-wrap' }}>{proposal.description}</div>
-              )}
-              <div className="muted" style={{ marginTop: 4 }}>
-                {t('flowEditor.assistantProposalHint')}
-              </div>
-            </>
-          )}
-          action={(
-            <Space>
-              <Button
-                size="small"
-                type="primary"
-                data-testid="flow-editor-assistant-proposal-accept"
-                loading={proposal.deciding}
-                disabled={!proposal.canAccept}
-                onClick={proposal.accept}
-              >
-                {t('assistant.proposalAccept')}
-              </Button>
-              <Button
-                size="small"
-                danger
-                data-testid="flow-editor-assistant-proposal-decline"
-                loading={proposal.deciding}
-                onClick={proposal.decline}
-              >
-                {t('assistant.proposalDecline')}
-              </Button>
-            </Space>
-          )}
-        />
-      )}
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
