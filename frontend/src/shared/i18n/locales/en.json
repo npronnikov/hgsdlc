@@ -970,7 +970,6 @@
     "yamlInvalidMapping": "Invalid YAML: expected a mapping at the root",
     "yamlNodesMissing": "Invalid flow YAML: \"nodes\" array is missing or empty",
     "yamlFailedParseNodes": "Failed to parse nodes from YAML",
-    "assistantProposalHint": "The proposed YAML is applied as an unsaved draft — nothing is saved until you press Save.",
     "assistantProposalApplyFailed": "Failed to apply the assistant proposal",
     "assistantProposalDeltaStale": "Proposal delta not applied: the flow text changed since the proposal was generated",
     "assistantProposalDeltaBadRange": "Proposal delta not applied: line coordinates are outside the flow range",

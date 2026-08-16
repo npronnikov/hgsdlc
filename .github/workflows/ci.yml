@@ -21,9 +21,20 @@ concurrency:
 permissions:
   contents: read
 
+# Двухслойный конвейер: сначала дешёвые гейты (сборка + typecheck + lint),
+# затем тесты. Каждый тест ждёт только свой гейт (пайплайн, не барьер):
+#
+#   backend-build ──┬─→ backend-test
+#   frontend-checks ┼─→ frontend-test
+#   frontend-build ─┴─→ e2e
+#
+# Падение сборки/линта отсекает дорогие прогоны, а e2e не ждёт юнит-тесты —
+# стартует сразу после сборки. Компиляция не дублируется бустом: setup-gradle
+# кэширует build cache между job'ами, `--build-cache` даёт cache-hit на class'ах.
+# Цена параллельности — npm ci в каждом frontend-job'е (~15-25s с кэшем setup-node).
 jobs:
-  backend:
-    name: Backend (build + test)
+  backend-build:
+    name: Backend (build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,8 +51,31 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build & test
-        run: ./gradlew build --no-daemon --stacktrace
+      # Компиляция main + test и jar; сами тесты — в backend-test.
+      - name: Build (no tests)
+        run: ./gradlew assemble testClasses --no-daemon --stacktrace --build-cache
+
+  backend-test:
+    name: Backend (test)
+    runs-on: ubuntu-latest
+    needs: [backend-build]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test
+        run: ./gradlew test --no-daemon --stacktrace --build-cache
 
       - name: Upload test report
         if: failure()
@@ -51,8 +85,8 @@ jobs:
           path: backend/build/reports/tests/test
           retention-days: 7
 
-  frontend:
-    name: Frontend (typecheck + test + lint + build)
+  frontend-checks:
+    name: Frontend (typecheck + lint)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,25 +102,61 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
-
       - name: Lint
         run: npm run lint
 
+  frontend-test:
+    name: Frontend (vitest)
+    runs-on: ubuntu-latest
+    needs: [frontend-checks]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Test
+        run: npm test
+
+  frontend-build:
+    name: Frontend (build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # NODE_OPTIONS зашит в сам script "build" (monaco/reactflow/antd не влезают в 2GB heap).
       - name: Build
         run: npm run build
-        # Prod-сборка (monaco/reactflow/antd) не влезает в дефолтный ~2GB heap Node на раннере.
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
 
       # Готовый dist переиспользуется job'ом e2e (vite preview без повторной сборки).
-      # Экономит ~25-30s на каждом прогоне; без этого шага e2e собирал бы фронт заново.
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
         with:
@@ -107,9 +177,11 @@ jobs:
         || github.event_name == 'pull_request'
         || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
       }}
-    needs: [backend, frontend]
+    # Гейт на сборку и линт (не на юнит-тесты): e2e идёт параллельно с
+    # backend-test и frontend-test — свой результат даёт независимо от них.
+    needs: [backend-build, frontend-checks, frontend-build]
     # Стенд: backend поднимается bootRun'ом (профиль e2e → стаб claude-агента);
-    # dist приходит артефактом из frontend-job'а — НЕ пересобирается.
+    # dist приходит артефактом из frontend-build — НЕ пересобирается.
     steps:
       - uses: actions/checkout@v4
 
@@ -131,12 +203,19 @@ jobs:
             frontend/package-lock.json
             e2e/package-lock.json
 
+      # Chromium (~150MB) кэшируется между прогонами; ключ — lockfile e2e (версия Playwright).
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+
       # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
       - name: Start backend (H2, e2e profile)
         working-directory: backend
-        run: SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
+        run: SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon --build-cache > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
 
-      # Готовый dist приходит артефактом из frontend-job'а (без повторной сборки).
+      # Готовый dist приходит артефактом из frontend-build (без повторной сборки).
       # Кладём его по тому же пути, где его ждёт vite.config (frontend/dist),
       # чтобы `vite preview` поднял именно ту сборку, которую мы только что собрали.
       - name: Download frontend dist
@@ -152,10 +231,9 @@ jobs:
       - name: Install frontend deps (for vite preview CLI) & start preview
         working-directory: frontend
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
           VITE_PREVIEW_PORT: '4173'
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npx vite preview --strictPort > "$GITHUB_WORKSPACE/preview.log" 2>&1 &
 
       - name: Wait for stand
@@ -164,10 +242,11 @@ jobs:
           e2e/scripts/wait-for.sh http://localhost:8080/api/flows 180
           e2e/scripts/wait-for.sh http://localhost:4173 60
 
+      # install идемпотентен: при попадании кэша браузеров шаг сводится к системным deps.
       - name: Install e2e deps + browser
         working-directory: e2e
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
 
       - name: Run Playwright

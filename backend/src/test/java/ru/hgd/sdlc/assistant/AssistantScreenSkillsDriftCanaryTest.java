@@ -47,9 +47,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       documents only the LOCKED publication states). This keeps the canary
  *       free of false positives; the trade-off is that an unpinned enum can
  *       still drift silently. Pinned via the {@code "полный"} marker today:
- *       {@code RunStatus} (run.md, run-status-triage.md), {@code PublicationStatus}
- *       and {@code SkillLifecycleStatus} (_global.md); the rest are unguarded
- *       until a skill author opts them in.</li>
+ *       {@code RunStatus} (run.md — the sole holder), {@code PublicationStatus}
+ *       and {@code SkillLifecycleStatus} (_global.md), {@code ProposalKind}
+ *       (proposals.md); the rest are unguarded until a skill author opts
+ *       them in.</li>
  *   <li>Tracked enum classes are listed in {@link #TRACKED}. Adding a Java enum
  *       here is always safe: until a skill pins it with {@code "полный"}, it is
  *       simply not checked. Authoring a {@code "полный enum `X`"} line in a

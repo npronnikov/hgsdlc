@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -227,6 +228,62 @@ class AcpClientSideConnectionTest {
         process.assertNoFailure();
     }
 
+    @Test
+    void newSessionDerivesModelsFromConfigOptionsAndSetsModelViaSetConfigOption() throws Exception {
+        ScriptedAcpProcess process = new ScriptedAcpProcess(objectMapper, List.of(
+                """
+                {"sessionId":"s1","configOptions":[
+                  {"id":"mode","currentValue":"default","options":[]},
+                  {"id":"model","currentValue":"opus","options":[
+                    {"value":"default","name":"Default (recommended)"},
+                    {"value":"sonnet","name":"Sonnet","description":"Custom Sonnet model"}
+                  ]}
+                ]}
+                """,
+                "{}"
+        ));
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpClientSideConnection.SessionResult session = connection.newSession(workspaceRoot);
+            assertEquals("s1", session.sessionId());
+            assertEquals(2, session.models().availableModels().size());
+            assertEquals("default", session.models().availableModels().get(0).modelId());
+            assertEquals("sonnet", session.models().availableModels().get(1).modelId());
+            assertEquals("Custom Sonnet model", session.models().availableModels().get(1).description());
+            assertEquals("opus", session.models().currentModelId());
+
+            connection.setModel("s1", "sonnet", Duration.ofSeconds(2));
+        }
+
+        process.assertNoFailure();
+        assertEquals(2, process.requests().size());
+        assertEquals("session/new", process.method(0));
+        assertEquals("session/set_config_option", process.method(1));
+        assertEquals("model", process.param(1, "configId").asText());
+        assertEquals("sonnet", process.param(1, "value").asText());
+        assertEquals("s1", process.param(1, "sessionId").asText());
+    }
+
+    @Test
+    void setModelKeepsLegacySessionSetModelWhenModelsFieldReported() throws Exception {
+        ScriptedAcpProcess process = new ScriptedAcpProcess(objectMapper, List.of(
+                """
+                {"sessionId":"s2","models":{"availableModels":[{"modelId":"m1","name":"One"}],"currentModelId":"m1"}}
+                """,
+                "{}"
+        ));
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpClientSideConnection.SessionResult session = connection.newSession(workspaceRoot);
+            assertEquals(1, session.models().availableModels().size());
+            assertEquals("m1", session.models().currentModelId());
+
+            connection.setModel("s2", "m1", Duration.ofSeconds(2));
+        }
+
+        process.assertNoFailure();
+        assertEquals("session/set_model", process.method(1));
+        assertEquals("m1", process.param(1, "modelId").asText());
+    }
+
     private boolean hasCause(Throwable ex, Class<? extends Throwable> type) {
         Throwable current = ex;
         while (current != null) {
@@ -367,6 +424,136 @@ class AcpClientSideConnectionTest {
         @Override
         public long pid() {
             return 4242L;
+        }
+    }
+
+    // Serves scripted results for requests in arrival order and records the raw requests.
+    private static final class ScriptedAcpProcess extends Process {
+        private final ObjectMapper objectMapper;
+        private final List<String> results;
+        private final List<String> requests = java.util.Collections.synchronizedList(new ArrayList<>());
+        private final PipedOutputStream agentToClient = new PipedOutputStream();
+        private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
+        private final PipedOutputStream clientToAgent = new PipedOutputStream();
+        private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
+        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final Thread agentThread;
+        private volatile boolean alive = true;
+
+        ScriptedAcpProcess(ObjectMapper objectMapper, List<String> results) throws IOException {
+            this.objectMapper = objectMapper;
+            this.results = results;
+            this.agentThread = new Thread(this::serve, "scripted-acp-agent");
+            this.agentThread.setDaemon(true);
+            this.agentThread.start();
+        }
+
+        private void serve() {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
+                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
+                String line;
+                int index = 0;
+                while ((line = reader.readLine()) != null) {
+                    requests.add(line);
+                    JsonNode request = objectMapper.readTree(line);
+                    // JSON-RPC framing is line-delimited: compact scripted results so
+                    // pretty-printed text blocks don't split one response into many lines.
+                    JsonNode result = index < results.size()
+                            ? objectMapper.readTree(results.get(index))
+                            : objectMapper.createObjectNode();
+                    writer.write("{\"jsonrpc\":\"2.0\",\"id\":" + request.path("id").asLong()
+                            + ",\"result\":" + objectMapper.writeValueAsString(result) + "}");
+                    writer.write('\n');
+                    writer.flush();
+                    index++;
+                }
+            } catch (Throwable ex) {
+                failure.set(ex);
+            } finally {
+                alive = false;
+            }
+        }
+
+        List<String> requests() {
+            return requests;
+        }
+
+        String method(int index) throws Exception {
+            return objectMapper.readTree(requests.get(index)).path("method").asText();
+        }
+
+        JsonNode param(int index, String name) throws Exception {
+            return objectMapper.readTree(requests.get(index)).path("params").path(name);
+        }
+
+        void assertNoFailure() throws Exception {
+            agentThread.join(1000);
+            Throwable ex = failure.get();
+            if (ex instanceof Exception exception) {
+                throw exception;
+            }
+            if (ex != null) {
+                throw new AssertionError(ex);
+            }
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return clientToAgent;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return clientInput;
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return stderr;
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            agentThread.join();
+            return 0;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            agentThread.join(unit.toMillis(timeout));
+            return !agentThread.isAlive();
+        }
+
+        @Override
+        public int exitValue() {
+            if (alive) {
+                throw new IllegalThreadStateException("scripted ACP process still alive");
+            }
+            return 0;
+        }
+
+        @Override
+        public void destroy() {
+            alive = false;
+            try {
+                clientToAgent.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                agentToClient.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive;
+        }
+
+        @Override
+        public long pid() {
+            return 4243L;
         }
     }
 
