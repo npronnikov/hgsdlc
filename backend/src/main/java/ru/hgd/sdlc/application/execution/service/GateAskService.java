@@ -177,6 +177,7 @@ public class GateAskService {
                     runWorkspaceRoot,
                     prompt,
                     stdoutPath,
+                    stderrPath,
                     model,
                     sessionId
             ), listener);

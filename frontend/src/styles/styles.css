@@ -2120,7 +2120,21 @@ body {
 
 .node-detail-log-viewer {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   height: 100%;
+  min-height: 0;
+}
+
+.node-detail-log-switch {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+}
+
+.node-detail-log-editor {
+  flex: 1;
   min-height: 0;
 }
 

@@ -67,6 +67,8 @@ class GateAskServiceTest {
         Assertions.assertEquals("session-1", requestCaptor.getValue().sessionId());
         Assertions.assertEquals("o4-mini", requestCaptor.getValue().requestedModel());
         Assertions.assertEquals("codex", requestCaptor.getValue().codingAgent());
+        Assertions.assertTrue(requestCaptor.getValue().stdoutPath().toString().endsWith(".stdout.log"));
+        Assertions.assertTrue(requestCaptor.getValue().stderrPath().toString().endsWith(".stderr.log"));
         ArgumentCaptor<String> roleCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> contentCaptor = ArgumentCaptor.forClass(String.class);
         Mockito.verify(fixture.gateChatStore, Mockito.times(2))

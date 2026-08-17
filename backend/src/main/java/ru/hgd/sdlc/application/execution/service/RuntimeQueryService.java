@@ -251,6 +251,11 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
+    public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
+        return nodeLogService.readNodeLog(runId, nodeExecutionId, offset, source);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);

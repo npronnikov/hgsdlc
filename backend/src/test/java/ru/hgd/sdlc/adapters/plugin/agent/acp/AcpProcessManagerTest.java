@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -30,6 +31,36 @@ import java.util.stream.Stream;
 class AcpProcessManagerTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void failedSpawnWritesStderrDumpBeforeRethrowing() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(64);
+        Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude"))
+                .thenReturn("echo agent-crashed 1>&2; sleep 1");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Path stderrDump = tempDir.resolve("agent.stderr.log");
+
+        AcpRuntimeException ex = Assertions.assertThrows(
+                AcpRuntimeException.class,
+                () -> manager.ensureRunProcess(run, "claude", java.util.List.of(), java.util.Map.of(), "", stderrDump)
+        );
+
+        Assertions.assertEquals("ACP_PROCESS_TERMINATED", ex.getErrorCode());
+        Assertions.assertTrue(java.nio.file.Files.readString(stderrDump).contains("agent-crashed"));
+    }
 
     @Test
     void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
