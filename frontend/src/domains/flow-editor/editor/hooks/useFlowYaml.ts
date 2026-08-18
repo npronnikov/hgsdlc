@@ -10,6 +10,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { stringify as stringifyYaml } from 'yaml';
 
 import { message } from '@shared/index';
 
@@ -76,6 +77,18 @@ function computeGraphStructureSignature(nodes: FlowGraphNode[]): string {
   return `${nodeSignature}##${edgeSignature}`;
 }
 
+/**
+ * Экранирует скалярное значение для инлайн-подстановки в собираемый вручную YAML.
+ * stringify() сам решает, нужны ли кавычки (безопасные значения остаются plain).
+ * lineWidth: 0 отключает автоперенос длинных строк; значения с переводом строки
+ * stringify() отдаёт блочным скаляром (|-), непригодным для инлайна, — для них
+ * падаем в JSON.stringify (валидный YAML-скаляр в двойных кавычках).
+ */
+function yamlScalar(value: string | null | undefined): string {
+  const scalar = stringifyYaml(value ?? '', { lineWidth: 0 }).replace(/\n$/, '');
+  return scalar.includes('\n') ? JSON.stringify(value ?? '') : scalar;
+}
+
 export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
   const {
     nodes, flowMeta, flowVersion, graphDirection,
@@ -90,20 +103,20 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     const version = flowVersion || '0.1';
     const canonicalName = `${flowMeta.flowId}@${version}`;
     const lines = [
-      `id: ${flowMeta.flowId}`,
+      `id: ${yamlScalar(flowMeta.flowId)}`,
       `version: "${version}"`,
-      `canonical_name: ${canonicalName}`,
-      `title: ${flowMeta.title}`,
+      `canonical_name: ${yamlScalar(canonicalName)}`,
+      `title: ${yamlScalar(flowMeta.title)}`,
     ];
     const desc = flowMeta.description || '';
     if (desc.includes('\n')) {
       lines.push('description: |');
       desc.split('\n').forEach((line) => lines.push(`  ${line}`));
     } else {
-      lines.push(`description: ${desc}`);
+      lines.push(`description: ${yamlScalar(desc)}`);
     }
-    lines.push(`start_node_id: ${flowMeta.startNodeId}`);
-    lines.push(`failure_node_id: ${flowMeta.failureNodeId}`);
+    lines.push(`start_node_id: ${yamlScalar(flowMeta.startNodeId)}`);
+    lines.push(`failure_node_id: ${yamlScalar(flowMeta.failureNodeId)}`);
     lines.push(`fail_on_missing_declared_output: ${!!flowMeta.failOnMissingDeclaredOutput}`);
     lines.push(`fail_on_missing_expected_mutation: ${!!flowMeta.failOnMissingExpectedMutation}`);
     lines.push(`multirepository: ${!!flowMeta.multirepository}`);
@@ -115,19 +128,19 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     lines.push('nodes:');
     nodes.forEach((node) => {
       const data = (node.data ?? {}) as FlowNodeData;
-      lines.push(`  - id: ${node.id}`);
+      lines.push(`  - id: ${yamlScalar(node.id)}`);
       if (data.title) {
-        lines.push(`    title: ${data.title}`);
+        lines.push(`    title: ${yamlScalar(data.title)}`);
       }
       if (data.description) {
         if (data.description.includes('\n')) {
           lines.push('    description: |');
           data.description.split('\n').forEach((line) => lines.push(`      ${line}`));
         } else {
-          lines.push(`    description: ${data.description}`);
+          lines.push(`    description: ${yamlScalar(data.description)}`);
         }
       }
-      lines.push(`    type: ${data.nodeKind || data.type || ''}`);
+      lines.push(`    type: ${yamlScalar(data.nodeKind || data.type || '')}`);
       const nodeKind = (data.nodeKind || data.type || '') as string;
       const aiRoutingType = nodeKind === 'ai'
         ? ((data.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
@@ -136,19 +149,19 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
         if (data.executionContext && data.executionContext.length > 0) {
           lines.push('    execution_context:');
           data.executionContext.forEach((entry) => {
-            lines.push(`      - type: ${entry.type}`);
+            lines.push(`      - type: ${yamlScalar(entry.type)}`);
             lines.push(`        required: ${!!entry.required}`);
             if (entry.scope) {
-              lines.push(`        scope: ${entry.scope}`);
+              lines.push(`        scope: ${yamlScalar(entry.scope)}`);
             }
             if (entry.transfer_mode) {
-              lines.push(`        transfer_mode: ${entry.transfer_mode}`);
+              lines.push(`        transfer_mode: ${yamlScalar(entry.transfer_mode)}`);
             }
             if (entry.node_id) {
-              lines.push(`        node_id: ${entry.node_id}`);
+              lines.push(`        node_id: ${yamlScalar(entry.node_id)}`);
             }
             if (entry.path) {
-              lines.push(`        path: ${entry.path}`);
+              lines.push(`        path: ${yamlScalar(entry.path)}`);
             }
             if (nodeKind === 'human_input' && entry.type === 'artifact_ref') {
               lines.push(`        modifiable: ${entry.modifiable === true}`);
@@ -163,14 +176,14 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
         data.instruction.split('\n').forEach((line) => lines.push(`      ${line}`));
       }
       if (nodeKind === 'ai' && data.model && String(data.model).trim()) {
-        lines.push(`    model: ${String(data.model).trim()}`);
+        lines.push(`    model: ${yamlScalar(String(data.model).trim())}`);
       }
       const normalizedAllowedRoles = (data.allowedRoles || [])
         .filter((role) => typeof role === 'string' && role.trim())
         .map((role) => role.trim());
       if (normalizedAllowedRoles.length > 0) {
         lines.push('    allowed_roles:');
-        normalizedAllowedRoles.forEach((role) => lines.push(`      - ${role}`));
+        normalizedAllowedRoles.forEach((role) => lines.push(`      - ${yamlScalar(role)}`));
       }
       const hasDynamicHandlers = nodeKind === 'ai'
         && Array.isArray(data.customHandlers)
@@ -191,21 +204,21 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
         if (Number.isInteger(attempts) && attempts >= 1 && onErrors.length > 0) {
           lines.push('    retry_policy:');
           lines.push('      on_errors:');
-          onErrors.forEach((item) => lines.push(`        - ${item}`));
+          onErrors.forEach((item) => lines.push(`        - ${yamlScalar(item)}`));
           lines.push(`      attempts: ${attempts}`);
         }
       }
       if (data.skillRefs && data.skillRefs.length > 0) {
         lines.push('    skill_refs:');
-        data.skillRefs.forEach((ref) => lines.push(`      - ${ref}`));
+        data.skillRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
       }
       if (data.subagentRefs && data.subagentRefs.length > 0) {
         lines.push('    subagent_refs:');
-        data.subagentRefs.forEach((ref) => lines.push(`      - ${ref}`));
+        data.subagentRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
       }
       if (data.mcpRefs && data.mcpRefs.length > 0) {
         lines.push('    mcp_refs:');
-        data.mcpRefs.forEach((ref) => lines.push(`      - ${ref}`));
+        data.mcpRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
       }
       if (nodeKind !== 'command' && data.responseSchema && data.responseSchema.trim()) {
         lines.push('    response_schema:');
@@ -217,9 +230,9 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
           lines.push('      -');
           const artifactScope = artifact.scope;
           if (artifactScope) {
-            lines.push(`        scope: ${artifactScope}`);
+            lines.push(`        scope: ${yamlScalar(artifactScope)}`);
           }
-          lines.push(`        path: ${artifact.path}`);
+          lines.push(`        path: ${yamlScalar(artifact.path)}`);
           lines.push(`        required: ${!!artifact.required}`);
         });
       } else {
@@ -230,11 +243,11 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
         data.expectedMutations.forEach((mutation) => {
           lines.push('      -');
           if (mutation.scope) {
-            lines.push(`        scope: ${mutation.scope}`);
+            lines.push(`        scope: ${yamlScalar(mutation.scope)}`);
           }
-          lines.push(`        path: ${mutation.path}`);
+          lines.push(`        path: ${yamlScalar(mutation.path)}`);
           if (mutation.node_id) {
-            lines.push(`        node_id: ${mutation.node_id}`);
+            lines.push(`        node_id: ${yamlScalar(mutation.node_id)}`);
           }
           lines.push(`        required: ${!!mutation.required}`);
         });
@@ -243,50 +256,50 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
       }
       if ((nodeKind === 'command' || (nodeKind === 'ai' && aiRoutingType === 'static')) && data.onSuccess) {
         lines.push('    on_success:');
-        lines.push(`      transition: ${data.onSuccess}`);
+        lines.push(`      transition: ${yamlScalar(data.onSuccess)}`);
         if ((data.onSuccessMaxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onSuccessMaxLoopCount}`);
         }
       }
       if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && data.onSuccess) {
         lines.push('    on_success:');
-        lines.push(`      transition: ${data.onSuccess}`);
+        lines.push(`      transition: ${yamlScalar(data.onSuccess)}`);
         if ((data.onSuccessMaxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onSuccessMaxLoopCount}`);
         }
       }
       if (data.onSubmit) {
         lines.push('    on_submit:');
-        lines.push(`      transition: ${data.onSubmit}`);
+        lines.push(`      transition: ${yamlScalar(data.onSubmit)}`);
       }
       if (data.onApprove) {
         lines.push('    on_approve:');
-        lines.push(`      transition: ${data.onApprove}`);
+        lines.push(`      transition: ${yamlScalar(data.onApprove)}`);
       }
       if (data.onRework?.transition
         && (nodeKind === 'human_approval' || nodeKind === 'human_input')) {
         lines.push('    on_rework:');
-        lines.push(`      transition: ${data.onRework.transition}`);
+        lines.push(`      transition: ${yamlScalar(data.onRework.transition)}`);
       }
       if (data.onRework?.transition && nodeKind === 'command') {
         lines.push('    on_rework:');
-        lines.push(`      transition: ${data.onRework.transition}`);
+        lines.push(`      transition: ${yamlScalar(data.onRework.transition)}`);
         if ((data.onRework.maxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
         }
         lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
-        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
+        lines.push(`      session_policy: ${yamlScalar(data.onRework.sessionPolicy || 'resume_previous_session')}`);
       }
       if (data.onRework?.transition
         && nodeKind === 'ai'
         && aiRoutingType === 'dynamic') {
         lines.push('    on_rework:');
-        lines.push(`      transition: ${data.onRework.transition}`);
+        lines.push(`      transition: ${yamlScalar(data.onRework.transition)}`);
         if ((data.onRework.maxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
         }
         lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
-        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
+        lines.push(`      session_policy: ${yamlScalar(data.onRework.sessionPolicy || 'resume_previous_session')}`);
       }
       if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && hasDynamicHandlers) {
         (data.customHandlers || [])
@@ -296,13 +309,13 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
           })
           .forEach((handler) => {
             const name = String(handler.name).trim();
-            lines.push(`    ${name}:`);
-            lines.push(`      transition: ${handler.transition || ''}`);
+            lines.push(`    ${yamlScalar(name)}:`);
+            lines.push(`      transition: ${yamlScalar(handler.transition || '')}`);
             if ((handler.maxLoopCount ?? 0) > 0) {
               lines.push(`      max_loop_count: ${handler.maxLoopCount}`);
             }
             if (handler.sessionPolicy) {
-              lines.push(`      session_policy: ${handler.sessionPolicy}`);
+              lines.push(`      session_policy: ${yamlScalar(handler.sessionPolicy)}`);
             }
             if (handler.keepChanges !== null && handler.keepChanges !== undefined) {
               lines.push(`      keep_changes: ${handler.keepChanges}`);
