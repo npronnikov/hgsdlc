@@ -76,6 +76,35 @@ describe('useRunLaunchActions', () => {
     act(() => confirmations[1]?.onCancel?.());
   });
 
+  it('uses the currently selected run model in replacement confirmation and create payload', async () => {
+    const confirmations: Array<{ onOk?: () => void }> = [];
+    vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      confirmations.push(config);
+      return { destroy: vi.fn(), update: vi.fn() } as never;
+    });
+    vi.mocked(createRun).mockResolvedValue({ run_id: 'run-1' });
+    const { result } = renderActions(preflightWithReplacement(), 'model-b');
+
+    let launch!: Promise<void>;
+    act(() => {
+      launch = result.current.handleLaunch();
+    });
+    await waitFor(() => expect(Modal.confirm).toHaveBeenCalled());
+
+    expect(Modal.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      content: 'draft: legacy → model-b',
+    }));
+    act(() => confirmations[0]?.onOk?.());
+    await launch;
+    expect(createRun).toHaveBeenCalledWith(expect.objectContaining({
+      confirmedModelReplacements: [{
+        node_id: 'draft',
+        configured_model: 'legacy',
+        effective_model: 'model-b',
+      }],
+    }));
+  });
+
   it.each(['RUN_MODEL_UNAVAILABLE', 'RUN_MODEL_CONFIRMATION_STALE'])(
     'refreshes preflight after %s',
     async (code) => {
@@ -95,12 +124,12 @@ describe('useRunLaunchActions', () => {
   );
 });
 
-function renderActions(data: RunModelPreflightResponse) {
+function renderActions(data: RunModelPreflightResponse, runModel = 'model-a') {
   const form = {
     validateFields: vi.fn().mockResolvedValue({
       project_id: 'project-1',
       feature_request: 'Do work',
-      run_model: 'model-a',
+      run_model: runModel,
     }),
   };
   return renderHook(() => useRunLaunchActions({

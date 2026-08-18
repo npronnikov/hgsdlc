@@ -295,14 +295,15 @@ public class RunLifecycleService {
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
         String modelResolutionJson = null;
         if (runModelResolutionService != null) {
+            boolean interactiveRunConsoleLaunch = launchSource == RunLaunchSource.RUN_CONSOLE && user != null;
             RunModelResolution modelResolution = runModelResolutionService.resolve(
                     flowModel,
                     flowVersion.getCodingAgent(),
                     command.runModel(),
-                    launchSource != RunLaunchSource.RUN_CONSOLE
-                            && Boolean.TRUE.equals(command.confirmModelReplacements())
+                    user == null || (!interactiveRunConsoleLaunch
+                            && Boolean.TRUE.equals(command.confirmModelReplacements()))
             );
-            if (launchSource == RunLaunchSource.RUN_CONSOLE) {
+            if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(
                         modelResolution,
                         command.confirmedModelReplacements()
