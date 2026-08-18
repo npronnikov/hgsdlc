@@ -33,6 +33,7 @@ import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -247,13 +248,14 @@ class BenchmarkServiceTest {
         service.startRun(caseId, null, null, null, null, null, "tester");
 
         ArgumentCaptor<String> flowSnapshotCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<RunLaunchSource> launchSourceCaptor = ArgumentCaptor.forClass(RunLaunchSource.class);
         Mockito.verify(runStateTxService, Mockito.atLeastOnce()).createRun(
                 Mockito.any(UUID.class),
                 Mockito.eq(projectId),
                 Mockito.anyString(),
                 Mockito.anyString(),
                 flowSnapshotCaptor.capture(),
-                Mockito.any(),
+                launchSourceCaptor.capture(),
                 Mockito.any(),
                 Mockito.nullable(String.class),
                 Mockito.any(),
@@ -272,6 +274,7 @@ class BenchmarkServiceTest {
                 Mockito.eq(false),
                 Mockito.eq(false)
         );
+        Assertions.assertEquals("benchmark", launchSourceCaptor.getValue().apiValue());
 
         String flowSnapshotJson = flowSnapshotCaptor.getValue();
         FlowModel flowModel = objectMapper.readValue(flowSnapshotJson, FlowModel.class);

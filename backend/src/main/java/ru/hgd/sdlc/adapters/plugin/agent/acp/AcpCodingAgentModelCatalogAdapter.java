@@ -79,6 +79,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                     ? List.of()
                     : session.models().availableModels();
             return models.stream()
+                    .filter(java.util.Objects::nonNull)
                     .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description()))
                     .toList();
         } catch (Exception ex) {

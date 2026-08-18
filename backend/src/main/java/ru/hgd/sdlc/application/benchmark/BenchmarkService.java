@@ -430,7 +430,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         if (modelResolutionJson == null) {
             runStateTxService.createRun(
                     runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson,
-                    RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
+                    RunLaunchSource.BENCHMARK, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                     RunPublishMode.LOCAL, workBranch, null, RunPublishStatus.SKIPPED,
                     RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED, "ai_node", instruction,
                     "[]", workspaceRoot, createdBy, createdAt, RunGateMode.REQUIRE_ALL_GATES,
@@ -440,7 +440,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         }
         runStateTxService.createRun(
                 runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, modelResolutionJson,
-                RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
+                RunLaunchSource.BENCHMARK, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                 RunPublishMode.LOCAL, workBranch, null, RunPublishStatus.SKIPPED,
                 RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED, "ai_node", instruction,
                 "[]", workspaceRoot, createdBy, createdAt, RunGateMode.REQUIRE_ALL_GATES,

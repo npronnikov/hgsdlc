@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -21,6 +23,10 @@ import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 
 import java.time.Instant;
@@ -33,13 +39,14 @@ class RunScheduleServiceTest {
     private CreateRunValidator createRunValidator;
     private ProjectRepository projectRepository;
     private ScmProviderUsageService scmProviderUsageService;
+    private ExecutionStartUseCase executionStartUseCase;
     private RunScheduleService service;
 
     @BeforeEach
     void setUp() {
         scheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        ExecutionStartUseCase executionStartUseCase = Mockito.mock(ExecutionStartUseCase.class);
+        executionStartUseCase = Mockito.mock(ExecutionStartUseCase.class);
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         scmProviderUsageService = Mockito.mock(ScmProviderUsageService.class);
@@ -129,5 +136,34 @@ class RunScheduleServiceTest {
         service.create(command, null);
 
         Mockito.verify(scmProviderUsageService).validateProjectPublishMode(project, RunPublishMode.PR);
+    }
+
+    @Test
+    void triggerNowCreatesRunWithScheduleLaunchSource() {
+        UUID scheduleId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(scheduleId)
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("flow@test")
+                .featureRequest("Scheduled work")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL)
+                .gateMode(RunGateMode.REQUIRE_ALL_GATES)
+                .status(RunScheduleStatus.ACTIVE)
+                .build();
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .status(RunStatus.CREATED)
+                .build();
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull())).thenReturn(run);
+        Mockito.when(scheduleRepository.save(schedule)).thenReturn(schedule);
+
+        service.triggerNow(scheduleId);
+
+        ArgumentCaptor<CreateRunCommand> command = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(command.capture(), Mockito.isNull());
+        Assertions.assertEquals("schedule", command.getValue().launchSource());
     }
 }

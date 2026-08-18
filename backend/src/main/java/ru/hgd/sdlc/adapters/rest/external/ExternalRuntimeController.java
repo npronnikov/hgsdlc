@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -75,7 +76,7 @@ public class ExternalRuntimeController {
                 targetBranch,
                 request.flowCanonicalName(),
                 request.featureRequest(),
-                "run_console",
+                RunLaunchSource.EXTERNAL_API.apiValue(),
                 aiSessionMode,
                 publishMode,
                 request.gateMode(),

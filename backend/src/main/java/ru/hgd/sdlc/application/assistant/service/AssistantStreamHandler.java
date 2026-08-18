@@ -62,6 +62,7 @@ public class AssistantStreamHandler {
             Map.entry("ACP_WRITE_DENIED", "Assistant call failed. Please retry."),
             Map.entry("ACP_PROCESS_TERMINATED", "Assistant process ended unexpectedly. Please retry."),
             Map.entry("ACP_REQUEST_FAILED", "Assistant call failed. Please retry."),
+            Map.entry("RUN_MODEL_UNAVAILABLE", "Selected coding agent model is no longer available."),
             Map.entry("ACP_PROCESS_LIMIT_REACHED", "Server is at capacity. Please retry shortly."),
             Map.entry("ACP_CAPACITY_UNAVAILABLE", "Server is at capacity. Please retry shortly.")
     );

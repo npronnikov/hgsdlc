@@ -269,6 +269,9 @@ public class RunLifecycleService {
                 : switch (launchSource) {
                     case PRODUCT_UI -> authorizationService.requireLaunchFromProductUi(command.projectId(), user);
                     case RUN_CONSOLE -> authorizationService.requireLaunchFromRunConsole(command.projectId(), user);
+                    case SCHEDULE, EXTERNAL_API, BENCHMARK -> throw new ValidationException(
+                            "Automated launch source requires a system context: " + launchSource.apiValue()
+                    );
                 };
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw new ValidationException("Project is archived and cannot be launched: " + command.projectId());
@@ -300,8 +303,7 @@ public class RunLifecycleService {
                     flowModel,
                     flowVersion.getCodingAgent(),
                     command.runModel(),
-                    user == null || (!interactiveRunConsoleLaunch
-                            && Boolean.TRUE.equals(command.confirmModelReplacements()))
+                    !interactiveRunConsoleLaunch && Boolean.TRUE.equals(command.confirmModelReplacements())
             );
             if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(

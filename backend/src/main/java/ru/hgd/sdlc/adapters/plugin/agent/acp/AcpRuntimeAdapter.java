@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 
@@ -55,7 +57,12 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId())
                 : connection.newSession(request.runWorkspaceRoot());
 
-        AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
+        AcpModelSelection modelSelection = selectModel(
+                connection,
+                session,
+                request.requestedModel(),
+                hasResolvedModels(request.run())
+        );
         String prompt = readPrompt(request);
         try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
                 AcpTurnPolicy.AI_NODE,
@@ -96,7 +103,12 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
         AcpClientSideConnection connection = process.connection();
         AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
-        AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
+        AcpModelSelection modelSelection = selectModel(
+                connection,
+                session,
+                request.requestedModel(),
+                hasResolvedModels(request.run())
+        );
         try (AcpFileLogTurnListener fileListener = new AcpFileLogTurnListener(
                 AcpTurnPolicy.ASK_AGENT,
                 request.stdoutPath(),
@@ -152,6 +164,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         List<AcpModelInfo> available = models.availableModels() == null
                 ? List.of()
                 : models.availableModels().stream()
+                .filter(java.util.Objects::nonNull)
                 .map(model -> new AcpModelInfo(
                         model.modelId(),
                         model.name(),
@@ -225,22 +238,43 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     private AcpModelSelection selectModel(
             AcpClientSideConnection connection,
             AcpClientSideConnection.SessionResult session,
-            String requestedModel
+            String requestedModel,
+            boolean strict
     ) {
         String requested = TextUtil.trimToNull(requestedModel);
         String current = session.models() == null ? null : TextUtil.trimToNull(session.models().currentModelId());
         if (requested == null) {
             return new AcpModelSelection(null, current, current == null ? "agent_default" : "current_model");
         }
-        boolean supported = session.models() == null
-                || session.models().availableModels() == null
-                || session.models().availableModels().isEmpty()
-                || session.models().availableModels().stream().anyMatch(model -> requested.equals(model.modelId()));
+        List<String> availableModelIds = session.models() == null || session.models().availableModels() == null
+                ? List.of()
+                : session.models().availableModels().stream()
+                .filter(java.util.Objects::nonNull)
+                .map(AcpClientSideConnection.ModelInfo::modelId)
+                .map(TextUtil::trimToNull)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        boolean supported = availableModelIds.isEmpty() || availableModelIds.contains(requested);
         if (supported) {
             connection.setModel(session.sessionId(), requested);
             return new AcpModelSelection(requested, requested, "requested");
         }
+        if (strict) {
+            throw new AcpRuntimeException(
+                    "RUN_MODEL_UNAVAILABLE",
+                    "Requested run model is no longer available: " + requested,
+                    Map.of(
+                            "requested_model", requested,
+                            "available_models", availableModelIds
+                    )
+            );
+        }
         return new AcpModelSelection(requested, current, "fallback_current_model");
+    }
+
+    private boolean hasResolvedModels(RunEntity run) {
+        return run != null && TextUtil.trimToNull(run.getModelResolutionJson()) != null;
     }
 
     private String readPrompt(NodeTurnRequest request) {

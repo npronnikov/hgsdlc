@@ -366,7 +366,7 @@ class RunLifecycleServiceTest {
     }
 
     @Test
-    void createRunAutoConfirmsModelReplacementsForNonInteractiveRunConsoleLaunch() {
+    void createRunUsesImplicitModelConfirmationForNonInteractiveRunConsoleLaunch() {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(
                 projectId,
@@ -418,7 +418,7 @@ class RunLifecycleServiceTest {
                 .startNodeId("draft")
                 .nodes(List.of(NodeModel.builder().id("draft").nodeKind("ai").model("legacy").build()))
                 .build();
-        RuntimeException reachedAutoConfirmation = new RuntimeException("auto-confirmed");
+        RuntimeException reachedImplicitConfirmation = new RuntimeException("implicit-confirmation");
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
         ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
@@ -428,16 +428,16 @@ class RunLifecycleServiceTest {
         Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
         Mockito.when(createRunValidator.resolveLaunchSource("run_console"))
                 .thenReturn(RunLaunchSource.RUN_CONSOLE);
-        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", true))
-                .thenThrow(reachedAutoConfirmation);
+        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", false))
+                .thenThrow(reachedImplicitConfirmation);
 
         RuntimeException exception = Assertions.assertThrows(
                 RuntimeException.class,
                 () -> service.createRun(command, null)
         );
 
-        Assertions.assertSame(reachedAutoConfirmation, exception);
-        Mockito.verify(modelService).resolve(flowModel, "codex", "model-a", true);
+        Assertions.assertSame(reachedImplicitConfirmation, exception);
+        Mockito.verify(modelService).resolve(flowModel, "codex", "model-a", false);
     }
 
     @Test
