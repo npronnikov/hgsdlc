@@ -53,6 +53,36 @@ nodes:
     expected_mutations: []
 `;
 
+const ESCAPING_FLOW_YAML = `
+id: escaping-flow
+version: "1.0"
+canonical_name: escaping-flow@1.0
+title: "Завершено без импорта (см. run.status: COMPLETED/FAILED)"
+description: Demo flow
+start_node_id: ai-1
+failure_node_id: end-1
+nodes:
+  - id: ai-1
+    title: "Шаг: подготовка"
+    type: ai
+    execution_context: []
+    skill_refs:
+      - "*glob-skill"
+      - "null"
+    produced_artifacts:
+      -
+        path: "**/test-cases/*/test-cases.md"
+        required: true
+    expected_mutations: []
+    on_success:
+      transition: end-1
+  - id: end-1
+    title: End
+    type: terminal
+    produced_artifacts: []
+    expected_mutations: []
+`;
+
 function wrapper({ children }: { children: ReactNode }): ReactNode {
   return <MemoryRouter>{children}</MemoryRouter>;
 }
@@ -356,5 +386,78 @@ nodes:
     const aiNode = result.current.nodes.find((node) => node.id === 'ai-1');
     expect(aiNode?.data.mcpRefs).toEqual(['github', 'docs']);
     expect(result.current.buildFlowYaml()).toContain('    mcp_refs:\n      - github\n      - docs');
+  });
+  it('escapes YAML special characters so buildFlowYaml() output round-trips', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') {
+        return [];
+      }
+      if (path === '/flows/escaping-flow') {
+        return {
+          flow_id: 'escaping-flow',
+          title: 'Завершено без импорта (см. run.status: COMPLETED/FAILED)',
+          description: 'Demo flow',
+          status: 'published',
+          version: '1.0',
+          resource_version: 1,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'escaping-flow@1.0',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'organization',
+          forked_from: '',
+          lifecycle_status: 'active',
+          publication_status: 'published',
+          flow_yaml: ESCAPING_FLOW_YAML,
+        };
+      }
+      if (path === '/flows/escaping-flow/versions') {
+        return [
+          {
+            flow_id: 'escaping-flow',
+            version: '1.0',
+            status: 'published',
+            scope: 'organization',
+            resource_version: 1,
+          },
+        ];
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'escaping-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.latestPublishedVersion).toBe('1.0'));
+
+    // Пересобранный YAML обязан оставаться валидным (это тот же путь, что использует Publish).
+    const rebuilt = result.current.buildFlowYaml();
+    const reparsed = parseYaml(rebuilt) as {
+      title: string;
+      nodes: Array<{
+        id: string;
+        title: string;
+        skill_refs?: string[];
+        produced_artifacts?: Array<{ path: string }>;
+      }>;
+    };
+
+    expect(reparsed.title).toBe('Завершено без импорта (см. run.status: COMPLETED/FAILED)');
+    const aiNode = reparsed.nodes.find((node) => node.id === 'ai-1');
+    expect(aiNode?.title).toBe('Шаг: подготовка');
+    expect(aiNode?.produced_artifacts?.[0]?.path).toBe('**/test-cases/*/test-cases.md');
+    // "null" должен остаться строкой, а не превратиться в null при повторном парсинге.
+    expect(aiNode?.skill_refs).toEqual(['*glob-skill', 'null']);
+
+    // Пересборка идемпотентна.
+    expect(result.current.buildFlowYaml()).toBe(rebuilt);
   });
 });
