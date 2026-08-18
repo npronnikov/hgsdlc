@@ -12,5 +12,6 @@ export {
   fetchArtifactContent,
   fetchAuditEvents,
   type NodeExecutionLogResponse,
+  type NodeLogSource,
   type AuditQueryParams,
 } from './runDetailApi';

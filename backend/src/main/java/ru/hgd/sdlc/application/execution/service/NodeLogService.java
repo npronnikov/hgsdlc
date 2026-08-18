@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.log.QwenAgentLogParser;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -68,6 +69,11 @@ public class NodeLogService {
 
     @Transactional(readOnly = true)
     public NodeLogResult readNodeLog(UUID runId, UUID nodeExecutionId, long offset) {
+        return readNodeLog(runId, nodeExecutionId, offset, NodeLogSource.STDOUT);
+    }
+
+    @Transactional(readOnly = true)
+    public NodeLogResult readNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
         RunEntity run = getRunEntity(runId);
         NodeExecutionEntity execution = nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecutionId));
@@ -75,14 +81,17 @@ public class NodeLogService {
                 .resolve("nodes")
                 .resolve(execution.getNodeId())
                 .resolve("attempt-" + execution.getAttemptNo());
-        String logFileName = NodeKind.AI.equals(execution.getNodeKind()) ? "agent.stdout.log" : "command.stdout.log";
+        boolean ai = NodeKind.AI.equals(execution.getNodeKind());
+        String logFileName = source == NodeLogSource.STDERR
+                ? (ai ? "agent.stderr.log" : "command.stderr.log")
+                : (ai ? "agent.stdout.log" : "command.stdout.log");
         Path logPath = nodeDir.resolve(logFileName);
         boolean running = execution.getStatus() == NodeExecutionStatus.RUNNING
                 || execution.getStatus() == NodeExecutionStatus.CREATED;
         if (!workspacePort.exists(logPath)) {
             return new NodeLogResult("", offset, running);
         }
-        if (NodeKind.AI.equals(execution.getNodeKind())) {
+        if (ai && source == NodeLogSource.STDOUT) {
             return readAiNodeLog(run, logPath, offset, running);
         }
         return readRawNodeLog(logPath, offset, running);

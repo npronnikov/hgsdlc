@@ -160,6 +160,66 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void takeStderrTailReturnsCapturedLinesAndClears() throws Exception {
+        FakeAcpProcess process = new FakeAcpProcess(
+                objectMapper,
+                List.of(),
+                "{\"stopReason\":\"end_turn\"}",
+                List.of("warn: low disk", "fatal: agent crashed")
+        );
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.prompt(
+                    "session-1",
+                    "hello",
+                    AcpTurnPolicy.AI_NODE,
+                    new AcpTurnListener() {
+                        @Override
+                        public AcpTurnPolicy turnPolicy() {
+                            return AcpTurnPolicy.AI_NODE;
+                        }
+                    },
+                    Duration.ofSeconds(2)
+            );
+
+            // the fake thread must finish first: takeStderrTail joins the drain only for a dead process
+            process.waitFor();
+            String tail = connection.takeStderrTail();
+
+            assertEquals("warn: low disk\nfatal: agent crashed", tail);
+            assertEquals("", connection.takeStderrTail());
+        }
+    }
+
+    @Test
+    void takeStderrTailKeepsOnlyTheLastLinesBeyondTheCap() throws Exception {
+        String dropped = "x".repeat(60_000);
+        String kept = "y".repeat(10_000);
+        FakeAcpProcess process = new FakeAcpProcess(
+                objectMapper,
+                List.of(),
+                "{\"stopReason\":\"end_turn\"}",
+                List.of(dropped, kept)
+        );
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.prompt(
+                    "session-1",
+                    "hello",
+                    AcpTurnPolicy.AI_NODE,
+                    new AcpTurnListener() {
+                        @Override
+                        public AcpTurnPolicy turnPolicy() {
+                            return AcpTurnPolicy.AI_NODE;
+                        }
+                    },
+                    Duration.ofSeconds(2)
+            );
+
+            process.waitFor();
+            assertEquals(kept, connection.takeStderrTail());
+        }
+    }
+
+    @Test
     void newSessionUnwrapsAcpRequestFailure() throws Exception {
         ErrorAcpProcess process = new ErrorAcpProcess(objectMapper);
         try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
@@ -302,10 +362,11 @@ class AcpClientSideConnectionTest {
         private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
         private final PipedOutputStream clientToAgent = new PipedOutputStream();
         private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
-        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private final PipedInputStream stderr = new PipedInputStream();
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private final Thread agentThread;
         private final String promptResult;
+        private final List<String> stderrLines;
         private volatile boolean alive = true;
 
         FakeAcpProcess(ObjectMapper objectMapper) throws IOException {
@@ -326,16 +387,23 @@ class AcpClientSideConnectionTest {
         }
 
         FakeAcpProcess(ObjectMapper objectMapper, List<String> updates, String promptResult) throws IOException {
+            this(objectMapper, updates, promptResult, List.of());
+        }
+
+        FakeAcpProcess(ObjectMapper objectMapper, List<String> updates, String promptResult, List<String> stderrLines)
+                throws IOException {
             this.objectMapper = objectMapper;
             this.updates = updates;
             this.promptResult = promptResult;
+            this.stderrLines = stderrLines;
             this.agentThread = new Thread(this::servePrompt, "fake-acp-agent");
             this.agentThread.setDaemon(true);
             this.agentThread.start();
         }
 
         private void servePrompt() {
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
+            try (PipedOutputStream stderrSink = new PipedOutputStream(stderr);
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
                  BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
                 String line = reader.readLine();
                 JsonNode request = objectMapper.readTree(line);
@@ -343,6 +411,10 @@ class AcpClientSideConnectionTest {
                 for (String update : updates) {
                     writeLine(writer, update);
                 }
+                for (String errLine : stderrLines) {
+                    stderrSink.write((errLine + "\n").getBytes(StandardCharsets.UTF_8));
+                }
+                stderrSink.flush();
                 writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + promptResult.trim() + "}");
             } catch (Throwable ex) {
                 failure.set(ex);

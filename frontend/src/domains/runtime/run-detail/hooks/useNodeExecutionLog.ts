@@ -6,11 +6,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchNodeExecutionLog } from '../api';
+import { fetchNodeExecutionLog, type NodeLogSource } from '../api';
 
 export interface UseNodeExecutionLogArgs {
   runId: string | null | undefined;
   nodeExecutionId: string | null | undefined;
+  source?: NodeLogSource;
 }
 
 export interface UseNodeExecutionLogResult {
@@ -21,6 +22,7 @@ export interface UseNodeExecutionLogResult {
 export function useNodeExecutionLog({
   runId,
   nodeExecutionId,
+  source = 'stdout',
 }: UseNodeExecutionLogArgs): UseNodeExecutionLogResult {
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
@@ -32,7 +34,7 @@ export function useNodeExecutionLog({
       return;
     }
     try {
-      const data = await fetchNodeExecutionLog(runId, nodeExecutionId, offsetRef.current);
+      const data = await fetchNodeExecutionLog(runId, nodeExecutionId, offsetRef.current, source);
       if (data.content) {
         setContent((prev) => prev + data.content);
       }
@@ -44,7 +46,7 @@ export function useNodeExecutionLog({
     } catch {
       setRunning(false);
     }
-  }, [runId, nodeExecutionId]);
+  }, [runId, nodeExecutionId, source]);
 
   useEffect(() => {
     setContent('');

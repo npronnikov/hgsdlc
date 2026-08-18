@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 
@@ -48,42 +49,49 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 request.codingAgent(),
                 request.additionalCliArgs(),
                 request.environment(),
-                request.mcpConfigFingerprint()
+                request.mcpConfigFingerprint(),
+                request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();
-        AcpClientSideConnection.SessionResult session = request.sessionOperation() == AcpSessionOperation.LOAD_SESSION
-                ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId())
-                : connection.newSession(request.runWorkspaceRoot());
+        try {
+            AcpClientSideConnection.SessionResult session = request.sessionOperation() == AcpSessionOperation.LOAD_SESSION
+                    ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId())
+                    : connection.newSession(request.runWorkspaceRoot());
 
-        AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
-        String prompt = readPrompt(request);
-        try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
-                AcpTurnPolicy.AI_NODE,
-                request.stdoutPath(),
-                objectMapper
-        )) {
-            processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
-            AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
-                    session.sessionId(),
-                    prompt,
+            AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
+            String prompt = readPrompt(request);
+            try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
                     AcpTurnPolicy.AI_NODE,
-                    listener,
-                    Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
-            );
-            listener.done(promptResult.stopReason());
-            return new AcpTurnResult(
-                    session.sessionId(),
-                    modelSelection,
-                    promptResult.stopReason(),
-                    promptResult.text()
-            );
-        } catch (RuntimeException ex) {
-            if (isTimeout(ex)) {
-                processManager.stop(request.run().getId(), "ACP prompt timeout");
+                    request.stdoutPath(),
+                    objectMapper
+            )) {
+                processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+                AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
+                        session.sessionId(),
+                        prompt,
+                        AcpTurnPolicy.AI_NODE,
+                        listener,
+                        Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
+                );
+                listener.done(promptResult.stopReason());
+                return new AcpTurnResult(
+                        session.sessionId(),
+                        modelSelection,
+                        promptResult.stopReason(),
+                        promptResult.text()
+                );
+            } catch (RuntimeException ex) {
+                if (isTimeout(ex)) {
+                    processManager.stop(request.run().getId(), "ACP prompt timeout");
+                }
+                throw ex;
+            } finally {
+                processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
             }
-            throw ex;
         } finally {
-            processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
+            // covers spawn-of-session/model/prompt failures alike; take-and-clear gives
+            // each node attempt its own stderr window in agent.stderr.log
+            AcpStderrLogWriter.write(request.stderrPath(), connection.takeStderrTail());
         }
     }
 
@@ -93,38 +101,51 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         if (sessionId == null) {
             throw new AcpRuntimeException("ACP_ASK_SESSION_MISSING", "Gate ask requires an upstream ACP session");
         }
-        AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
+        AcpRunProcess process = processManager.ensureRunProcess(
+                request.run(),
+                request.codingAgent(),
+                List.of(),
+                Map.of(),
+                "",
+                request.stderrPath()
+        );
         AcpClientSideConnection connection = process.connection();
-        AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
-        AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
-        try (AcpFileLogTurnListener fileListener = new AcpFileLogTurnListener(
-                AcpTurnPolicy.ASK_AGENT,
-                request.stdoutPath(),
-                objectMapper
-        )) {
-            AcpTurnListener turnListener = fanOut(fileListener, listener);
-            processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
-            AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
-                    session.sessionId(),
-                    request.prompt(),
+        try {
+            AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
+            AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
+            try (AcpFileLogTurnListener fileListener = new AcpFileLogTurnListener(
                     AcpTurnPolicy.ASK_AGENT,
-                    turnListener,
-                    Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
-            );
-            fileListener.done(promptResult.stopReason());
-            return new AcpTurnResult(
-                    session.sessionId(),
-                    modelSelection,
-                    promptResult.stopReason(),
-                    promptResult.text()
-            );
-        } catch (RuntimeException ex) {
-            if (isTimeout(ex)) {
-                processManager.stop(request.run().getId(), "ACP ask timeout");
+                    request.stdoutPath(),
+                    objectMapper
+            )) {
+                AcpTurnListener turnListener = fanOut(fileListener, listener);
+                processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+                AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
+                        session.sessionId(),
+                        request.prompt(),
+                        AcpTurnPolicy.ASK_AGENT,
+                        turnListener,
+                        Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
+                );
+                fileListener.done(promptResult.stopReason());
+                return new AcpTurnResult(
+                        session.sessionId(),
+                        modelSelection,
+                        promptResult.stopReason(),
+                        promptResult.text()
+                );
+            } catch (RuntimeException ex) {
+                if (isTimeout(ex)) {
+                    processManager.stop(request.run().getId(), "ACP ask timeout");
+                }
+                throw ex;
+            } finally {
+                processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
             }
-            throw ex;
         } finally {
-            processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
+            // same take-and-clear window semantics as node turns, so ask stderr
+            // never leaks into the next node's agent.stderr.log
+            AcpStderrLogWriter.write(request.stderrPath(), connection.takeStderrTail());
         }
     }
 
@@ -144,7 +165,10 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             throw new AcpRuntimeException("ACP_SESSION_MISSING", "ACP session id is required to load models");
         }
         AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
-        AcpClientSideConnection.SessionResult session = process.connection().loadSession(request.runWorkspaceRoot(), sessionId);
+        AcpClientSideConnection connection = process.connection();
+        AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
+        // drain-and-discard: idle-window stderr must not leak into the next node turn's agent.stderr.log
+        connection.takeStderrTail();
         AcpClientSideConnection.SessionModelState models = session.models();
         if (models == null) {
             return new AcpSessionModels(List.of(), null);

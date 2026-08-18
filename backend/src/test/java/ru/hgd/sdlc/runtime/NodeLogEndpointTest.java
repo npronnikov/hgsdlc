@@ -175,6 +175,49 @@ class NodeLogEndpointTest {
                 .andExpect(jsonPath("$.data.running").value(false));
     }
 
+    @Test
+    void aiNodeStderrSourceReturnsRawStderrLog() throws Exception {
+        RunEntity run = createRun();
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.FAILED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), "agent finished\n", StandardCharsets.UTF_8);
+        // a JSON-looking line pins the RAW routing: the AI stdout parser would render it as plain text
+        String stderrContent = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\","
+                + "\"delta\":{\"type\":\"text_delta\",\"text\":\"masked\"}}}\nfatal: agent crashed\n";
+        Files.writeString(nodeDir.resolve("agent.stderr.log"), stderrContent, StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value(stderrContent))
+                .andExpect(jsonPath("$.data.offset").value(stderrContent.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.data.running").value(false));
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("agent finished\n"))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void commandNodeStderrSourceReturnsCommandStderrLog() throws Exception {
+        RunEntity run = createRun();
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "cmd", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("cmd").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        Files.writeString(nodeDir.resolve("command.stderr.log"), "rm: nonexistent\n", StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("rm: nonexistent\n"))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
     private RunEntity createRun() {
         return createRun("{}");
     }

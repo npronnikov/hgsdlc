@@ -79,15 +79,19 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
-        return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "");
+        return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
     }
 
+    // stderrDumpPath: when a fresh spawn fails, the process's stderr tail is written
+    // there before rethrowing — the connection dies with the failure, so the caller
+    // can no longer reach the buffer.
     public synchronized AcpRunProcess ensureRunProcess(
             RunEntity run,
             String codingAgent,
             List<String> additionalCliArgs,
             Map<String, String> environment,
-            String mcpConfigFingerprint
+            String mcpConfigFingerprint,
+            Path stderrDumpPath
     ) {
         String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
         AcpRunProcess existing = processes.get(run.getId());
@@ -121,6 +125,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+        Process process = null;
+        AcpClientSideConnection connection = null;
         try {
             Files.createDirectories(workspaceRoot);
             ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
@@ -130,8 +136,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 builder.environment().putAll(environment);
             }
             ProcessShells.configureBashEnvironment(builder);
-            Process process = builder.start();
-            AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
+            process = builder.start();
+            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
             connection.initialize();
             Instant now = Instant.now();
             AcpRunProcess runProcess = new AcpRunProcess(
@@ -150,12 +156,24 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, process.pid());
             return runProcess;
         } catch (IOException ex) {
+            cleanupFailedSpawn(process, connection, stderrDumpPath);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
         } catch (RuntimeException ex) {
+            cleanupFailedSpawn(process, connection, stderrDumpPath);
             throw ex instanceof AcpRuntimeException
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
         }
+    }
+
+    // The failed spawn never enters `processes`, so nothing else would reap it:
+    // dump the tail, then kill the whole tree so the agent can't outlive the failure.
+    private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
+        if (connection != null) {
+            AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
+            connection.close();
+        }
+        destroyProcessTree(process);
     }
 
     void configureProcessEnvironment(ProcessBuilder builder, RunEntity run, String codingAgent, Path workspaceRoot) {

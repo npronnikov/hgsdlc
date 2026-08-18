@@ -425,10 +425,12 @@ public class RuntimeController {
             @PathVariable UUID runId,
             @PathVariable UUID nodeExecutionId,
             @AuthenticationPrincipal User user,
-            @RequestParam(defaultValue = "0") long offset
+            @RequestParam(defaultValue = "0") long offset,
+            @RequestParam(name = "source", defaultValue = "stdout") String source
     ) {
         authorizationService.requireRunView(runId, user);
-        NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset);
+        NodeLogSource logSource = "stderr".equalsIgnoreCase(source) ? NodeLogSource.STDERR : NodeLogSource.STDOUT;
+        NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset, logSource);
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
 

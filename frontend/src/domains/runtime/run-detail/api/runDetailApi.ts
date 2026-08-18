@@ -31,13 +31,16 @@ export interface NodeExecutionLogResponse {
   running: boolean;
 }
 
+export type NodeLogSource = 'stdout' | 'stderr';
+
 export function fetchNodeExecutionLog(
   runId: string,
   nodeExecutionId: string,
   offset: number,
+  source: NodeLogSource = 'stdout',
 ): Promise<NodeExecutionLogResponse> {
   return apiRequest<NodeExecutionLogResponse>(
-    `/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offset}`,
+    `/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offset}&source=${source}`,
   );
 }
 

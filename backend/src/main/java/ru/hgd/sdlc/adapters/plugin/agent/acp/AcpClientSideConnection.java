@@ -189,6 +189,10 @@ public class AcpClientSideConnection implements AutoCloseable {
         return client.isAlive();
     }
 
+    public String takeStderrTail() {
+        return client.takeStderrTail();
+    }
+
     public Process process() {
         return process;
     }

@@ -15,9 +15,11 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class AcpJsonRpcClient implements AutoCloseable {
@@ -30,6 +32,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
     }
 
     private static final Logger log = LoggerFactory.getLogger(AcpJsonRpcClient.class);
+    private static final int STDERR_TAIL_MAX_CHARS = 64 * 1024;
 
     private final Process process;
     private final ObjectMapper objectMapper;
@@ -37,6 +40,9 @@ public class AcpJsonRpcClient implements AutoCloseable {
     private final Object writeLock = new Object();
     private final AtomicLong idSequence = new AtomicLong(1);
     private final ConcurrentHashMap<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
+    private final ArrayDeque<String> stderrTailLines = new ArrayDeque<>();
+    private int stderrTailChars = 0;
+    private final AtomicBoolean streamsAtEof = new AtomicBoolean(false);
     private final Map<String, RequestHandler> requestHandlers;
     private final Map<String, NotificationHandler> notificationHandlers;
     private final Thread stdoutThread;
@@ -126,6 +132,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
         } catch (IOException ex) {
             log.warn("ACP stdout closed: {}", ex.getMessage());
         } finally {
+            streamsAtEof.set(true);
             AcpRuntimeException closed = new AcpRuntimeException(
                     "ACP_PROCESS_TERMINATED",
                     "ACP process terminated before responding"
@@ -159,8 +166,50 @@ public class AcpJsonRpcClient implements AutoCloseable {
             String line;
             while ((line = reader.readLine()) != null) {
                 log.debug("[acp stderr] {}", line);
+                recordStderrLine(line);
             }
         } catch (IOException ignored) {
+        } finally {
+            streamsAtEof.set(true);
+        }
+    }
+
+    // Tail-kept ring buffer: the last stderr lines are the usual post-mortem for a failed agent.
+    private void recordStderrLine(String line) {
+        String kept = line.length() > STDERR_TAIL_MAX_CHARS
+                ? line.substring(line.length() - STDERR_TAIL_MAX_CHARS)
+                : line;
+        synchronized (stderrTailLines) {
+            stderrTailLines.addLast(kept);
+            stderrTailChars += kept.length() + 1;
+            while (stderrTailChars > STDERR_TAIL_MAX_CHARS && stderrTailLines.size() > 1) {
+                stderrTailChars -= stderrTailLines.pollFirst().length() + 1;
+            }
+        }
+    }
+
+    /**
+     * Drains and returns the buffered stderr tail (empty string when nothing was
+     * captured), clearing the buffer — each caller's dump covers its own turn
+     * window. A dead process's final stderr lines may still be unread when the
+     * caller unblocks, so wait briefly for the drain thread; EOF is guaranteed
+     * once the process has exited. The EOF latch closes the reap-lag window:
+     * Process.isAlive() flips only when the JVM reaper runs, which can trail the
+     * stdout EOF that actually unblocked the caller.
+     */
+    public String takeStderrTail() {
+        if (streamsAtEof.get() || !process.isAlive()) {
+            try {
+                stderrThread.join(500);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        synchronized (stderrTailLines) {
+            String tail = String.join("\n", stderrTailLines);
+            stderrTailLines.clear();
+            stderrTailChars = 0;
+            return tail;
         }
     }
 

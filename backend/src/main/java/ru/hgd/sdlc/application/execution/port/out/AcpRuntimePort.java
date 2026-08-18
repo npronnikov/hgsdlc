@@ -56,6 +56,7 @@ public interface AcpRuntimePort {
             Path runWorkspaceRoot,
             String prompt,
             Path stdoutPath,
+            Path stderrPath,
             String requestedModel,
             String sessionId
     ) {

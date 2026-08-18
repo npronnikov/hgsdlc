@@ -55,8 +55,7 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener) {
-        // AskTurnRequest не несёт stderrPath — пишем только stdout.
-        writeTurnLogs(request.stdoutPath(), null, "ask turn completed\n");
+        writeTurnLogs(request.stdoutPath(), request.stderrPath(), "ask turn completed\n");
         return new AcpTurnResult(null, null, STUB_STOP_REASON, STUB_ASK_TURN_TEXT);
     }
 
