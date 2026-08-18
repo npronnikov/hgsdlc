@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -149,6 +150,33 @@ class AcpCodingAgentModelCatalogAdapterTest {
         );
 
         Assertions.assertEquals(List.of(), adapter.loadModels("codex"));
+    }
+
+    @Test
+    void ignoresNullEntriesInAvailableModels() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session-1",
+                        new AcpClientSideConnection.SessionModelState(
+                                Arrays.asList(
+                                        null,
+                                        new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)
+                                ),
+                                "model-a"
+                        )
+                ));
+        AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                Mockito.mock(AcpProcessManager.class),
+                tempDir,
+                Duration.ofSeconds(30)
+        );
+
+        List<AcpModelInfo> models = adapter.loadModels("codex");
+
+        Assertions.assertEquals(List.of("model-a"), models.stream().map(AcpModelInfo::modelId).toList());
     }
 
     @Test

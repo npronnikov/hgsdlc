@@ -1,4 +1,5 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { Modal } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRun } from '../api';
@@ -76,8 +77,35 @@ describe('useRunLaunchActions', () => {
     act(() => confirmations[1]?.onCancel?.());
   });
 
+  it('renders every model replacement as a separate modal element', async () => {
+    const confirmations: Array<{ content?: ReactNode; onCancel?: () => void }> = [];
+    vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      confirmations.push(config);
+      return { destroy: vi.fn(), update: vi.fn() } as never;
+    });
+    const preflight = preflightWithReplacement();
+    preflight.unavailable_model_nodes.push({
+      node_id: 'review',
+      configured_model: 'legacy-review',
+      effective_model: 'model-a',
+    });
+    const { result } = renderActions(preflight);
+
+    let launch!: Promise<void>;
+    act(() => {
+      launch = result.current.handleLaunch();
+    });
+    await waitFor(() => expect(confirmations).toHaveLength(1));
+    render(<>{confirmations[0]?.content}</>);
+
+    expect(screen.getByText('draft: legacy → model-a')).toBeInTheDocument();
+    expect(screen.getByText('review: legacy-review → model-a')).toBeInTheDocument();
+    act(() => confirmations[0]?.onCancel?.());
+    await launch;
+  });
+
   it('uses the currently selected run model in replacement confirmation and create payload', async () => {
-    const confirmations: Array<{ onOk?: () => void }> = [];
+    const confirmations: Array<{ content?: ReactNode; onOk?: () => void }> = [];
     vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
       confirmations.push(config);
       return { destroy: vi.fn(), update: vi.fn() } as never;
@@ -91,9 +119,8 @@ describe('useRunLaunchActions', () => {
     });
     await waitFor(() => expect(Modal.confirm).toHaveBeenCalled());
 
-    expect(Modal.confirm).toHaveBeenCalledWith(expect.objectContaining({
-      content: 'draft: legacy → model-b',
-    }));
+    render(<>{confirmations[0]?.content}</>);
+    expect(screen.getByText('draft: legacy → model-b')).toBeInTheDocument();
     act(() => confirmations[0]?.onOk?.());
     await launch;
     expect(createRun).toHaveBeenCalledWith(expect.objectContaining({

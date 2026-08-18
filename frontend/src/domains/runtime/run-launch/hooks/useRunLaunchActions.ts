@@ -8,7 +8,7 @@
  * которая внутри себя использует idempotencyHeader() из @shared/api/idempotency.
  */
 
-import { useRef, useState } from 'react';
+import { createElement, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal, type FormInstance } from 'antd';
@@ -129,9 +129,15 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         confirmed = await new Promise<boolean>((resolve) => {
           Modal.confirm({
             title: 'Replace unavailable AI node models?',
-            content: replacements
-              .map((item) => `${item.node_id}: ${item.configured_model} → ${item.effective_model}`)
-              .join('\n'),
+            content: createElement(
+              'div',
+              null,
+              replacements.map((item) => createElement(
+                'div',
+                { key: item.node_id },
+                `${item.node_id}: ${item.configured_model} → ${item.effective_model}`,
+              )),
+            ),
             okText: 'Replace and launch',
             cancelText: 'Cancel',
             onOk: () => resolve(true),
