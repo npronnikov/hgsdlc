@@ -172,6 +172,13 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
+    public RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository(
+            RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository
+    ) {
+        return new RunWorkspaceCleanupLogRepositoryImpl(runWorkspaceCleanupLogRepository);
+    }
+
+    @Bean
     public AssistantConversationRepository assistantConversationRepository(
             AssistantConversationJpaRepository assistantConversationRepository,
             GateConversationLinkJpaRepository gateConversationLinkRepository

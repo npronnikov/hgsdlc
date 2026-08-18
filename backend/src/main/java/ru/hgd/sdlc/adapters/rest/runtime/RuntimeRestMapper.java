@@ -363,6 +363,45 @@ public class RuntimeRestMapper {
         );
     }
 
+    public RuntimeController.WorkspaceCleanupStatusResponse toWorkspaceCleanupStatusResponse(
+            List<RunWorkspaceCleanupLogEntity> logEntries,
+            DiskSpaceInfo diskSpace
+    ) {
+        return new RuntimeController.WorkspaceCleanupStatusResponse(
+                logEntries.stream().map(this::toWorkspaceCleanupLogEntryResponse).toList(),
+                toDiskSpaceResponse(diskSpace)
+        );
+    }
+
+    public RuntimeController.WorkspaceCleanupRunResponse toWorkspaceCleanupRunResponse(
+            CleanupWorkspaceResult result,
+            DiskSpaceInfo diskSpace
+    ) {
+        return new RuntimeController.WorkspaceCleanupRunResponse(
+                result.deletedRunCount(),
+                result.bytesFreed(),
+                result.skipped(),
+                toDiskSpaceResponse(diskSpace)
+        );
+    }
+
+    private RuntimeController.WorkspaceCleanupLogEntryResponse toWorkspaceCleanupLogEntryResponse(
+            RunWorkspaceCleanupLogEntity entry
+    ) {
+        return new RuntimeController.WorkspaceCleanupLogEntryResponse(
+                entry.getRunId(),
+                entry.getRunStatus().name().toLowerCase(),
+                entry.getSizeBytes(),
+                entry.getReason().name().toLowerCase(),
+                entry.getCleanedAt(),
+                entry.getTriggeredBy()
+        );
+    }
+
+    private RuntimeController.DiskSpaceResponse toDiskSpaceResponse(DiskSpaceInfo diskSpace) {
+        return new RuntimeController.DiskSpaceResponse(diskSpace.freeBytes(), diskSpace.totalBytes());
+    }
+
     private Object parseJson(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             return null;

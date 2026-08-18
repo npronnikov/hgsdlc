@@ -31,6 +31,10 @@ public interface ExecutionAuditEventRepository {
 
     void deleteByRunIdIn(Collection<UUID> runIds);
 
+    List<RunLastActivity> findMaxEventTimeGroupedByRunId();
+
+    record RunLastActivity(UUID runId, Instant maxEventTime) {}
+
     List<AuditEventEntity> queryFiltered(
             UUID runId,
             UUID nodeExecutionId,

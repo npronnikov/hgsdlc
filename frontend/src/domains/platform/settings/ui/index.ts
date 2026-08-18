@@ -4,7 +4,7 @@ export { RepairCatalogModal } from './RepairCatalogModal';
 export { GenerateKeyModal } from './GenerateKeyModal';
 export { NewKeyRevealModal } from './NewKeyRevealModal';
 export { ApiKeysSection } from './ApiKeysSection';
-export { SystemCleanupSection } from './SystemCleanupSection';
+export { WorkspaceCleanupSection } from './WorkspaceCleanupSection';
 export { WebhooksSettingsSection } from './WebhooksSettingsSection';
 export { RuntimeSettingsSection } from './RuntimeSettingsSection';
 export { CatalogSettingsSection } from './CatalogSettingsSection';

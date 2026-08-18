@@ -374,7 +374,7 @@ class AssistantPageContextServiceTest {
     void settingsExcludesSecrets() {
         User user = user();
         SettingsService.RuntimeSettings settings = new SettingsService.RuntimeSettings(
-                "/ws", "claude", 0, 0, 0, 0, 2, 3, 130000, 180, false, null, null, null, null, false, false,
+                "/ws", "claude", 0, 0, 0, 0, 2, 3, 130000, 180, 10, 3, 10, "0 0 * * * *", false, null, null, null, null, false, false,
                 null, null, false, null,
                 "SECRET-SSH-KEY-XYZ", null, null, null, null, null, null, null, null, null);
         when(settingsQueryUseCase.getRuntimeSettings(any(GetRuntimeSettingsQuery.class))).thenReturn(settings);

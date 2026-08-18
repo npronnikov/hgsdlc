@@ -14,7 +14,6 @@ export {
   listApiKeys,
   createApiKey,
   revokeApiKey,
-  purgeRuns,
   getWebhookSettings,
   updateWebhookSettings,
   listOutboundWebhooks,
@@ -29,4 +28,7 @@ export {
   updateMcpServer,
   setMcpServerEnabled,
   deleteMcpServer,
+  getWorkspaceCleanupStatus,
+  runWorkspaceCleanup,
+  updateWorkspaceCleanupSettings,
 } from './settingsApi';

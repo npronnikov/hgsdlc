@@ -162,6 +162,30 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY);
     }
 
+    public int getDiskMinFreeGb() {
+        return normalizer.resolveDiskMinFreeGb(
+                repository.findById(SettingsService.DISK_MIN_FREE_GB_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
+    public int getWorkspaceRetentionDaysTerminal() {
+        return normalizer.resolveWorkspaceRetentionDaysTerminal(
+                repository.findById(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
+    public int getWorkspaceRetentionDaysActive() {
+        return normalizer.resolveWorkspaceRetentionDaysActive(
+                repository.findById(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
     public int getAssistantMaxSessions() {
         return repository.findById(SettingsService.ASSISTANT_MAX_SESSIONS_KEY)
                 .map(SystemSetting::getSettingValue)
@@ -340,6 +364,34 @@ public class SystemSettingStore {
         return upsert(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, String.valueOf(normalized), actorId);
     }
 
+    public SystemSetting updateDiskMinFreeGb(int diskMinFreeGb, String actorId) {
+        int normalized = normalizer.normalizeDiskMinFreeGb(diskMinFreeGb);
+        return upsert(SettingsService.DISK_MIN_FREE_GB_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateWorkspaceRetentionDaysTerminal(int retentionDays, String actorId) {
+        int normalized = normalizer.normalizeWorkspaceRetentionDaysTerminal(retentionDays);
+        return upsert(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateWorkspaceRetentionDaysActive(int retentionDays, String actorId) {
+        int normalized = normalizer.normalizeWorkspaceRetentionDaysActive(retentionDays);
+        return upsert(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public String getWorkspaceCleanupCron() {
+        return normalizer.resolveWorkspaceCleanupCron(
+                repository.findById(SettingsService.WORKSPACE_CLEANUP_CRON_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
+    public SystemSetting updateWorkspaceCleanupCron(String cron, String actorId) {
+        String normalized = normalizer.normalizeWorkspaceCleanupCron(cron);
+        return upsert(SettingsService.WORKSPACE_CLEANUP_CRON_KEY, normalized, actorId);
+    }
+
     public SystemSetting updateAssistantMaxSessions(int maxSessions, String actorId) {
         int normalized = normalizer.normalizeAssistantMaxSessions(maxSessions);
         return upsert(SettingsService.ASSISTANT_MAX_SESSIONS_KEY, String.valueOf(normalized), actorId);
@@ -390,9 +442,17 @@ public class SystemSettingStore {
     }
 
     public SystemSetting upsert(String key, String value, String actorId) {
-        SystemSetting setting = repository.findById(key)
-                .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
-        setting.setSettingValue(value == null ? "" : value);
+        String normalizedValue = value == null ? "" : value;
+        SystemSetting setting = repository.findById(key).orElse(null);
+        // частичный PUT с null=keep резолвит и перезаписывает все ключи разом —
+        // не трогаем updated_at/by настроек, чьё значение не изменилось
+        if (setting != null && normalizedValue.equals(setting.getSettingValue())) {
+            return setting;
+        }
+        if (setting == null) {
+            setting = SystemSetting.builder().settingKey(key).build();
+        }
+        setting.setSettingValue(normalizedValue);
         setting.setUpdatedAt(Instant.now());
         setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
         return repository.save(setting);

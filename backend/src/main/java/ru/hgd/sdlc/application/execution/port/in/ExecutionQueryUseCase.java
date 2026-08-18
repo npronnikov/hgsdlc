@@ -4,7 +4,9 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
+import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 
 import java.util.List;
 import java.util.UUID;
@@ -15,4 +17,8 @@ public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionLi
     List<String> retryableNodeErrorCodes();
 
     AcpRuntimeStatusSnapshot getAcpProcessesStatus();
+
+    List<RunWorkspaceCleanupLogEntity> findWorkspaceCleanupLog();
+
+    DiskSpaceInfo getWorkspaceDiskSpace();
 }

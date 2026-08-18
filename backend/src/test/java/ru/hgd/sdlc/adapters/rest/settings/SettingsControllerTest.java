@@ -89,6 +89,38 @@ class SettingsControllerTest {
     }
 
     @Test
+    void partialRuntimeSettingsPutKeepsUnspecifiedFields() throws Exception {
+        String token = loginAsAdmin();
+        String fullPayload = objectMapper.writeValueAsString(Map.of(
+                "workspace_root", "/tmp/partial-put-check",
+                "coding_agent", "qwen",
+                "ai_timeout_seconds", 900
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fullPayload))
+                .andExpect(status().isOk());
+
+        String partialPayload = objectMapper.writeValueAsString(Map.of(
+                "workspace_cleanup_cron", "0 0 13 * * *"
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(partialPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_root").value("/tmp/partial-put-check"))
+                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 13 * * *"));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_root").value("/tmp/partial-put-check"))
+                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 13 * * *"));
+    }
+
+    @Test
     void mcpServerCreateRequiresAdminRole() throws Exception {
         String token = loginAsTeamMember();
         String payload = objectMapper.writeValueAsString(Map.of(

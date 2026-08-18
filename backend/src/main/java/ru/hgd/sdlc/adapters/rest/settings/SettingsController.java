@@ -116,17 +116,11 @@ public class SettingsController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireSettingsEdit(user);
-        if (request == null || request.workspaceRoot() == null || request.workspaceRoot().isBlank()) {
-            throw new ValidationException("workspace_root is required");
-        }
-        if (request.codingAgent() == null || request.codingAgent().isBlank()) {
-            throw new ValidationException("coding_agent is required");
-        }
-        if (request.aiTimeoutSeconds() == null) {
-            throw new ValidationException("ai_timeout_seconds is required");
+        if (request == null) {
+            throw new ValidationException("Request body is required");
         }
         String resolvedAgentLaunchCommand = (request.agentLaunchCommand() == null || request.agentLaunchCommand().isBlank())
-                ? settingsQueryUseCase.getRuntimeAgentCommand(new GetRuntimeAgentCommandQuery(request.codingAgent())).agentLaunchCommand()
+                ? null
                 : request.agentLaunchCommand();
         SettingsService.RuntimeSettings updated = settingsCommandUseCase.updateRuntimeSettings(
                 mapper.toUpdateRuntimeSettingsCommand(
@@ -382,6 +376,10 @@ public class SettingsController {
             @JsonProperty("assistant_chars_per_token") Integer assistantCharsPerToken,
             @JsonProperty("assistant_staleness_margin_tokens") Integer assistantStalenessMarginTokens,
             @JsonProperty("assistant_turn_timeout_seconds") Integer assistantTurnTimeoutSeconds,
+            @JsonProperty("disk_min_free_gb") Integer diskMinFreeGb,
+            @JsonProperty("workspace_retention_days_terminal") Integer workspaceRetentionDaysTerminal,
+            @JsonProperty("workspace_retention_days_active") Integer workspaceRetentionDaysActive,
+            @JsonProperty("workspace_cleanup_cron") String workspaceCleanupCron,
             @JsonProperty("allow_parallel_runs") Boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
@@ -401,6 +399,10 @@ public class SettingsController {
             @JsonProperty("assistant_chars_per_token") int assistantCharsPerToken,
             @JsonProperty("assistant_staleness_margin_tokens") int assistantStalenessMarginTokens,
             @JsonProperty("assistant_turn_timeout_seconds") int assistantTurnTimeoutSeconds,
+            @JsonProperty("disk_min_free_gb") int diskMinFreeGb,
+            @JsonProperty("workspace_retention_days_terminal") int workspaceRetentionDaysTerminal,
+            @JsonProperty("workspace_retention_days_active") int workspaceRetentionDaysActive,
+            @JsonProperty("workspace_cleanup_cron") String workspaceCleanupCron,
             @JsonProperty("allow_parallel_runs") boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,

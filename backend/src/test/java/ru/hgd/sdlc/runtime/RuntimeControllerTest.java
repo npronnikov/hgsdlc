@@ -30,6 +30,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
@@ -48,6 +49,8 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -62,6 +65,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private BenchmarkRunJpaRepository benchmarkRunJpaRepository;
+
+    @Autowired
+    private RunWorkspaceCleanupLogJpaRepository cleanupLogJpaRepository;
 
     private String token;
     private Project project;
@@ -1028,6 +1034,110 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void workspaceCleanupStatusReturnsLogAndDiskForOperator() throws Exception {
+        RunEntity cleanedRun = persistRun("ctrl-cleanup-status", Instant.now().minus(Duration.ofDays(4)));
+        Files.createDirectories(tempDir.resolve("workspace"));
+        cleanupLogJpaRepository.save(RunWorkspaceCleanupLogEntity.builder()
+                .id(UUID.randomUUID())
+                .cleanedAt(Instant.now().minusSeconds(60))
+                .runId(cleanedRun.getId())
+                .runStatus(RunStatus.COMPLETED)
+                .sizeBytes(256L)
+                .reason(WorkspaceCleanupReason.AGE)
+                .triggeredBy("test")
+                .build());
+
+        mockMvc.perform(get("/api/runtime/workspace-cleanup")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.log.length()").value(1))
+                .andExpect(jsonPath("$.data.log[0].run_id").value(cleanedRun.getId().toString()))
+                .andExpect(jsonPath("$.data.log[0].run_status").value("completed"))
+                .andExpect(jsonPath("$.data.log[0].size_bytes").value(256))
+                .andExpect(jsonPath("$.data.log[0].reason").value("age"))
+                .andExpect(jsonPath("$.data.log[0].cleaned_at").isString())
+                .andExpect(jsonPath("$.data.log[0].triggered_by").value("test"))
+                .andExpect(jsonPath("$.data.disk.free_bytes").isNumber())
+                .andExpect(jsonPath("$.data.disk.total_bytes").isNumber());
+    }
+
+    @Test
+    void workspaceCleanupReturns403ForTeamUser() throws Exception {
+        var team = createTeam("cleanup-team");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+
+        mockMvc.perform(get("/api/runtime/workspace-cleanup")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/runtime/workspace-cleanup/run")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unauthenticatedWorkspaceCleanupReturns401() throws Exception {
+        mockMvc.perform(get("/api/runtime/workspace-cleanup"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/runtime/workspace-cleanup/run"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void runWorkspaceCleanupDeletesAgedTerminalRunWorkspace() throws Exception {
+        RunEntity oldRun = persistRun("ctrl-cleanup-run", Instant.now().minus(Duration.ofDays(4)));
+        Path runRoot = Path.of(oldRun.getWorkspaceRoot());
+        Files.createDirectories(runRoot.resolve("main"));
+        String workspaceContent = "old workspace";
+        Files.writeString(runRoot.resolve("main").resolve("README.md"), workspaceContent);
+        Files.createDirectories(runRoot.resolve(".hgsdlc").resolve("logs"));
+        Files.writeString(runRoot.resolve(".hgsdlc").resolve("logs").resolve("agent.log"), "platform-log");
+
+        mockMvc.perform(post("/api/runtime/workspace-cleanup/run")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deleted_run_count").value(1))
+                .andExpect(jsonPath("$.data.bytes_freed").value(workspaceContent.length()))
+                .andExpect(jsonPath("$.data.disk.free_bytes").isNumber())
+                .andExpect(jsonPath("$.data.disk.total_bytes").isNumber());
+
+        assertFalse(Files.exists(runRoot.resolve("main")));
+        assertTrue(Files.exists(runRoot.resolve(".hgsdlc").resolve("logs").resolve("agent.log")));
+
+        mockMvc.perform(get("/api/runtime/workspace-cleanup")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.log.length()").value(1))
+                .andExpect(jsonPath("$.data.log[0].run_id").value(oldRun.getId().toString()))
+                .andExpect(jsonPath("$.data.log[0].reason").value("age"))
+                .andExpect(jsonPath("$.data.log[0].triggered_by").value("test"));
+    }
+
+    @Test
+    void workspaceCleanupSettingsUpdateWithInvalidValuesReturns400() throws Exception {
+        String invalidRetention = objectMapper.writeValueAsString(Map.of(
+                "workspace_retention_days_terminal", 0
+        ));
+
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidRetention))
+                .andExpect(status().isBadRequest());
+
+        String invalidMinFreeGb = objectMapper.writeValueAsString(Map.of(
+                "disk_min_free_gb", -1
+        ));
+
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invalidMinFreeGb))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

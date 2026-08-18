@@ -11,7 +11,6 @@ import type {
   ApiKey,
   ApiKeyCreateResponse,
   CatalogRepairResult,
-  PurgePreview,
   WebhookSettings,
   OutboundWebhook,
   InboundWebhook,
@@ -25,6 +24,9 @@ import type {
   McpServerPayload,
   McpServerPreview,
   McpServerPreviewPayload,
+  WorkspaceCleanupSettings,
+  WorkspaceCleanupStatus,
+  WorkspaceCleanupRunResult,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -170,14 +172,6 @@ export function revokeApiKey(id: string): Promise<void> {
   return apiRequest<void>(`/settings/api-keys/${id}/revoke`, { method: 'POST' });
 }
 
-/** POST /runs/purge (preview или actual — флаг dry_run). */
-export function purgeRuns(deleteBeforeIso: string, dryRun: boolean): Promise<PurgePreview> {
-  return apiRequest<PurgePreview>('/runs/purge', {
-    method: 'POST',
-    body: JSON.stringify({ delete_before: deleteBeforeIso, dry_run: dryRun }),
-  });
-}
-
 /** GET /webhooks/settings. */
 export function getWebhookSettings(): Promise<WebhookSettings> {
   return apiRequest<WebhookSettings>('/webhooks/settings');
@@ -293,5 +287,34 @@ export function setMcpServerEnabled(
 export function deleteMcpServer(id: string, resourceVersion: number): Promise<void> {
   return apiRequest<void>(`/settings/mcp-servers/${id}?resource_version=${resourceVersion}`, {
     method: 'DELETE',
+  });
+}
+
+// === Workspace cleanup ===
+
+/** GET /runtime/workspace-cleanup. */
+export function getWorkspaceCleanupStatus(): Promise<WorkspaceCleanupStatus> {
+  return apiRequest<WorkspaceCleanupStatus>('/runtime/workspace-cleanup');
+}
+
+/** POST /runtime/workspace-cleanup/run. */
+export function runWorkspaceCleanup(): Promise<WorkspaceCleanupRunResult> {
+  return apiRequest<WorkspaceCleanupRunResult>('/runtime/workspace-cleanup/run', {
+    method: 'POST',
+  });
+}
+
+/** PUT /settings/runtime — только 3 поля очистки воркспейсов, остальные не меняются. */
+export function updateWorkspaceCleanupSettings(
+  payload: WorkspaceCleanupSettings,
+): Promise<RuntimeSettingsData> {
+  return apiRequest<RuntimeSettingsData>('/settings/runtime', {
+    method: 'PUT',
+    body: JSON.stringify({
+      disk_min_free_gb: payload.disk_min_free_gb,
+      workspace_retention_days_terminal: payload.workspace_retention_days_terminal,
+      workspace_retention_days_active: payload.workspace_retention_days_active,
+      workspace_cleanup_cron: payload.workspace_cleanup_cron,
+    }),
   });
 }

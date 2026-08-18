@@ -7,7 +7,6 @@ export type {
   ApiKey,
   ApiKeyCreateResponse,
   CatalogRepairResult,
-  PurgePreview,
   WebhookSettings,
   OutboundWebhook,
   InboundWebhook,
@@ -27,4 +26,10 @@ export type {
   McpNamedValueFormEntry,
   McpCustomFieldFormEntry,
   McpServerFormValues,
+  WorkspaceCleanupReason,
+  WorkspaceCleanupLogEntry,
+  DiskSpaceInfo,
+  WorkspaceCleanupStatus,
+  WorkspaceCleanupRunResult,
+  WorkspaceCleanupSettings,
 } from './types';

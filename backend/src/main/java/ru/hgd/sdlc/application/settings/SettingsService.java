@@ -33,6 +33,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String ASSISTANT_TURN_TIMEOUT_SECONDS_KEY = "runtime.assistant_turn_timeout_seconds";
     public static final String ASSISTANT_CHARS_PER_TOKEN_KEY = "runtime.assistant_chars_per_token";
     public static final String ASSISTANT_STALENESS_MARGIN_TOKENS_KEY = "runtime.assistant_staleness_margin_tokens";
+    public static final String DISK_MIN_FREE_GB_KEY = "runtime.disk_min_free_gb";
+    public static final String WORKSPACE_RETENTION_DAYS_TERMINAL_KEY = "runtime.workspace_retention_days_terminal";
+    public static final String WORKSPACE_RETENTION_DAYS_ACTIVE_KEY = "runtime.workspace_retention_days_active";
+    public static final String WORKSPACE_CLEANUP_CRON_KEY = "runtime.workspace_cleanup_cron";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
@@ -100,6 +104,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.assistantCharsPerToken(),
                 command.assistantStalenessMarginTokens(),
                 command.assistantTurnTimeoutSeconds(),
+                command.diskMinFreeGb(),
+                command.workspaceRetentionDaysTerminal(),
+                command.workspaceRetentionDaysActive(),
+                command.workspaceCleanupCron(),
                 command.allowParallelRuns(),
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
@@ -486,6 +494,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             int assistantCharsPerToken,
             int assistantStalenessMarginTokens,
             int assistantTurnTimeoutSeconds,
+            int diskMinFreeGb,
+            int workspaceRetentionDaysTerminal,
+            int workspaceRetentionDaysActive,
+            String workspaceCleanupCron,
             boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,

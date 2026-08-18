@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -18,7 +19,15 @@ public class SettingsNormalizer {
     private static final int DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS = 180;
     private static final int MIN_ACP_IDLE_TIMEOUT_SECONDS = 30;
     private static final int MAX_ACP_IDLE_TIMEOUT_SECONDS = 86400;
+    private static final int DEFAULT_DISK_MIN_FREE_GB = 10;
+    private static final int MIN_DISK_MIN_FREE_GB = 0;
+    private static final int MAX_DISK_MIN_FREE_GB = 1024;
+    private static final int DEFAULT_WORKSPACE_RETENTION_DAYS_TERMINAL = 3;
+    private static final int DEFAULT_WORKSPACE_RETENTION_DAYS_ACTIVE = 10;
+    private static final int MIN_WORKSPACE_RETENTION_DAYS = 1;
+    private static final int MAX_WORKSPACE_RETENTION_DAYS = 3650;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
+    public static final String DEFAULT_WORKSPACE_CLEANUP_CRON = "0 0 * * * *";
 
     public String normalizeBranch(String branch) {
         if (branch == null || branch.isBlank()) {
@@ -149,6 +158,72 @@ public class SettingsNormalizer {
         return idleTimeoutSeconds;
     }
 
+    public int normalizeDiskMinFreeGb(int diskMinFreeGb) {
+        if (diskMinFreeGb < MIN_DISK_MIN_FREE_GB) {
+            throw new ValidationException("disk_min_free_gb must be at least " + MIN_DISK_MIN_FREE_GB);
+        }
+        if (diskMinFreeGb > MAX_DISK_MIN_FREE_GB) {
+            throw new ValidationException("disk_min_free_gb must not exceed " + MAX_DISK_MIN_FREE_GB);
+        }
+        return diskMinFreeGb;
+    }
+
+    public int resolveDiskMinFreeGb(String diskMinFreeGb) {
+        if (diskMinFreeGb == null || diskMinFreeGb.isBlank()) {
+            return DEFAULT_DISK_MIN_FREE_GB;
+        }
+        try {
+            return normalizeDiskMinFreeGb(Integer.parseInt(diskMinFreeGb.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException("disk_min_free_gb must be an integer");
+        }
+    }
+
+    public int normalizeWorkspaceRetentionDaysTerminal(int retentionDays) {
+        return normalizeWorkspaceRetentionDays("workspace_retention_days_terminal", retentionDays);
+    }
+
+    public int normalizeWorkspaceRetentionDaysActive(int retentionDays) {
+        return normalizeWorkspaceRetentionDays("workspace_retention_days_active", retentionDays);
+    }
+
+    public int resolveWorkspaceRetentionDaysTerminal(String retentionDays) {
+        return resolveWorkspaceRetentionDays(
+                "workspace_retention_days_terminal",
+                retentionDays,
+                DEFAULT_WORKSPACE_RETENTION_DAYS_TERMINAL
+        );
+    }
+
+    public int resolveWorkspaceRetentionDaysActive(String retentionDays) {
+        return resolveWorkspaceRetentionDays(
+                "workspace_retention_days_active",
+                retentionDays,
+                DEFAULT_WORKSPACE_RETENTION_DAYS_ACTIVE
+        );
+    }
+
+    private int resolveWorkspaceRetentionDays(String fieldName, String retentionDays, int defaultValue) {
+        if (retentionDays == null || retentionDays.isBlank()) {
+            return defaultValue;
+        }
+        try {
+            return normalizeWorkspaceRetentionDays(fieldName, Integer.parseInt(retentionDays.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException(fieldName + " must be an integer");
+        }
+    }
+
+    private int normalizeWorkspaceRetentionDays(String fieldName, int retentionDays) {
+        if (retentionDays < MIN_WORKSPACE_RETENTION_DAYS) {
+            throw new ValidationException(fieldName + " must be at least " + MIN_WORKSPACE_RETENTION_DAYS);
+        }
+        if (retentionDays > MAX_WORKSPACE_RETENTION_DAYS) {
+            throw new ValidationException(fieldName + " must not exceed " + MAX_WORKSPACE_RETENTION_DAYS);
+        }
+        return retentionDays;
+    }
+
     public int normalizeAcpMaxLiveProcesses(int maxLiveProcesses) {
         if (maxLiveProcesses < 1) {
             throw new ValidationException("acp_max_live_processes must be at least 1");
@@ -197,6 +272,26 @@ public class SettingsNormalizer {
             throw new ValidationException("assistant_turn_timeout_seconds must not exceed 3600");
         }
         return turnTimeoutSeconds;
+    }
+
+    public String normalizeWorkspaceCleanupCron(String cron) {
+        if (cron == null || cron.isBlank()) {
+            throw new ValidationException("workspace_cleanup_cron is required");
+        }
+        String trimmed = cron.trim();
+        try {
+            CronExpression.parse(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException("Invalid workspace_cleanup_cron: " + trimmed);
+        }
+        return trimmed;
+    }
+
+    public String resolveWorkspaceCleanupCron(String cron) {
+        if (cron == null || cron.isBlank()) {
+            return DEFAULT_WORKSPACE_CLEANUP_CRON;
+        }
+        return normalizeWorkspaceCleanupCron(cron);
     }
 
     public String normalizeCodingAgent(String codingAgent) {

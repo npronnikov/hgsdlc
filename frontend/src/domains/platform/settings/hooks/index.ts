@@ -1,6 +1,6 @@
 export { useSettings, type UseSettingsResult } from './useSettings';
 export { useApiKeys, type UseApiKeysResult } from './useApiKeys';
-export { useSystemCleanup, type UseSystemCleanupResult } from './useSystemCleanup';
+export { useWorkspaceCleanup, type UseWorkspaceCleanupResult } from './useWorkspaceCleanup';
 export { useWebhooks, type UseWebhooksResult } from './useWebhooks';
 export { useMcpServers, type UseMcpServersResult } from './useMcpServers';
 

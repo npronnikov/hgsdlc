@@ -4,6 +4,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -15,7 +16,16 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
-    List<RunEntity> findAllByOrderByCreatedAtDesc();
+    @Query("""
+            select new ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate(
+                r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot)
+            from RunEntity r
+            order by r.createdAt desc
+            """)
+    List<RunCleanupCandidate> findAllCleanupCandidates();
+
+    @Query("select r.status from RunEntity r where r.id = :id")
+    Optional<RunStatus> findStatusById(@Param("id") UUID id);
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
 

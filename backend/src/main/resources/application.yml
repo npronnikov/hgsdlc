@@ -18,6 +18,12 @@ spring:
       enabled: false
     script:
       enabled: false
+  # default pool size is 1 — workspace cleanup (file deletion) would block
+  # run dispatch and other @Scheduled jobs on the same thread
+  task:
+    scheduling:
+      pool:
+        size: 4
   datasource:
     url: ${DB_URL:jdbc:h2:mem:hgsdlc;DB_CLOSE_DELAY=-1;MODE=PostgreSQL}
     username: ${DB_USERNAME:sa}

@@ -28,11 +28,15 @@ public class RunWorkspacePaths {
     }
 
     public Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = TextUtil.trimToNull(run.getWorkspaceRoot());
+        return resolveRunRoot(run.getWorkspaceRoot(), run.getId());
+    }
+
+    public Path resolveRunRoot(String storedWorkspaceRoot, UUID runId) {
+        String storedRoot = TextUtil.trimToNull(storedWorkspaceRoot);
         if (storedRoot != null) {
             return Path.of(storedRoot).toAbsolutePath().normalize();
         }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), run.getId());
+        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
     }
 
     public Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
