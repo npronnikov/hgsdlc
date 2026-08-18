@@ -177,3 +177,5 @@ databaseChangeLog:
       file: db/changelog/092-assistant.sql
   - include:
       file: db/changelog/093-assistant-hardening.sql
+  - include:
+      file: db/changelog/094-workspace-cleanup-log.sql

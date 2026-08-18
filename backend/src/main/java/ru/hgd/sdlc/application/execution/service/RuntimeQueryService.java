@@ -4,7 +4,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
@@ -12,6 +11,10 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
+import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
@@ -49,6 +52,9 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
     private final RuntimeRetryProperties runtimeRetryProperties;
+    private final RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository;
+    private final SystemSettingStore settingStore;
+    private final DiskSpacePort diskSpacePort;
 
     public RuntimeQueryService(
             ExecutionRunRepository runRepository,
@@ -63,7 +69,10 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             RunCodeViewService runCodeViewService,
             AuthorizationService authorizationService,
             AcpRuntimeStatusPort acpRuntimeStatusPort,
-            RuntimeRetryProperties runtimeRetryProperties
+            RuntimeRetryProperties runtimeRetryProperties,
+            RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository,
+            SystemSettingStore settingStore,
+            DiskSpacePort diskSpacePort
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -78,12 +87,28 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         this.authorizationService = authorizationService;
         this.acpRuntimeStatusPort = acpRuntimeStatusPort;
         this.runtimeRetryProperties = runtimeRetryProperties;
+        this.runWorkspaceCleanupLogRepository = runWorkspaceCleanupLogRepository;
+        this.settingStore = settingStore;
+        this.diskSpacePort = diskSpacePort;
     }
 
     @Override
     @Transactional(readOnly = true)
     public AcpRuntimeStatusSnapshot getAcpProcessesStatus() {
         return acpRuntimeStatusPort.snapshot();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RunWorkspaceCleanupLogEntity> findWorkspaceCleanupLog() {
+        return runWorkspaceCleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DiskSpaceInfo getWorkspaceDiskSpace() {
+        DiskSpacePort.DiskSpace space = diskSpacePort.of(Path.of(settingStore.getWorkspaceRoot()));
+        return new DiskSpaceInfo(space.usableBytes(), space.totalBytes());
     }
 
     @Override

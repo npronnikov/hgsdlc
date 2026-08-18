@@ -20,7 +20,9 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> saveAll(List<RunEntity> runs);
 
-    List<RunEntity> findAllByOrderByCreatedAtDesc();
+    List<RunCleanupCandidate> findAllCleanupCandidates();
+
+    Optional<RunStatus> findStatusById(UUID id);
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
 

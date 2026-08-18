@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -11,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
@@ -117,6 +117,26 @@ public class RuntimeController {
                 "ACP runtime status is available only to platform operators"
         );
         return mapper.toAcpRuntimeStatusResponse(executionQueryUseCase.getAcpProcessesStatus());
+    }
+
+    @GetMapping("/runtime/workspace-cleanup")
+    public WorkspaceCleanupStatusResponse getWorkspaceCleanupStatus(@AuthenticationPrincipal User user) {
+        authorizationService.requirePlatformOperator(user, "Workspace cleanup is available only to platform operators");
+        return mapper.toWorkspaceCleanupStatusResponse(
+                executionQueryUseCase.findWorkspaceCleanupLog(),
+                executionQueryUseCase.getWorkspaceDiskSpace()
+        );
+    }
+
+    @PostMapping("/runtime/workspace-cleanup/run")
+    public WorkspaceCleanupRunResponse runWorkspaceCleanup(@AuthenticationPrincipal User user) {
+        authorizationService.requirePlatformOperator(user, "Workspace cleanup is available only to platform operators");
+        return mapper.toWorkspaceCleanupRunResponse(
+                executionCommandUseCase.cleanupWorkspaces(new CleanupWorkspacesCommand(
+                        user == null ? "system" : user.getUsername()
+                )),
+                executionQueryUseCase.getWorkspaceDiskSpace()
+        );
     }
 
     @GetMapping("/runs/debug")
@@ -691,6 +711,32 @@ public class RuntimeController {
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("command") String command,
             @JsonProperty("status") String status
+    ) {}
+
+    public record WorkspaceCleanupStatusResponse(
+            @JsonProperty("log") List<WorkspaceCleanupLogEntryResponse> log,
+            @JsonProperty("disk") DiskSpaceResponse disk
+    ) {}
+
+    public record WorkspaceCleanupLogEntryResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("run_status") String runStatus,
+            @JsonProperty("size_bytes") long sizeBytes,
+            @JsonProperty("reason") String reason,
+            @JsonProperty("cleaned_at") Instant cleanedAt,
+            @JsonProperty("triggered_by") String triggeredBy
+    ) {}
+
+    public record WorkspaceCleanupRunResponse(
+            @JsonProperty("deleted_run_count") int deletedRunCount,
+            @JsonProperty("bytes_freed") long bytesFreed,
+            @JsonProperty("skipped") boolean skipped,
+            @JsonProperty("disk") DiskSpaceResponse disk
+    ) {}
+
+    public record DiskSpaceResponse(
+            @JsonProperty("free_bytes") long freeBytes,
+            @JsonProperty("total_bytes") long totalBytes
     ) {}
 
     public record RunResponse(

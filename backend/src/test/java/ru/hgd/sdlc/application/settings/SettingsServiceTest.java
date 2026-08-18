@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
+import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 class SettingsServiceTest {
@@ -175,6 +176,155 @@ class SettingsServiceTest {
         Assertions.assertEquals(120, service.getRuntimeSettings().acpIdleTimeoutSeconds());
         Assertions.assertEquals(60, service.getRuntimeSettings().acpGateIdleTimeoutSeconds());
         Assertions.assertEquals(2, service.getRuntimeSettings().acpMaxLiveProcesses());
+    }
+
+    @Test
+    void workspaceCleanupSettingsDefaultAndPersistThroughRuntimeSettings() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertEquals(10, service.getRuntimeSettings().diskMinFreeGb());
+        Assertions.assertEquals(3, service.getRuntimeSettings().workspaceRetentionDaysTerminal());
+        Assertions.assertEquals(10, service.getRuntimeSettings().workspaceRetentionDaysActive());
+
+        service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                25, 7, 14, "0 0 5 * * *",
+                false, "en", "qwen --acp", "", false, null, "tester"
+        ));
+
+        Assertions.assertEquals("25", storage.get(SettingsService.DISK_MIN_FREE_GB_KEY).getSettingValue());
+        Assertions.assertEquals("0 0 5 * * *", storage.get(SettingsService.WORKSPACE_CLEANUP_CRON_KEY).getSettingValue());
+        Assertions.assertEquals("7", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY).getSettingValue());
+        Assertions.assertEquals("14", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY).getSettingValue());
+        Assertions.assertEquals(25, service.getRuntimeSettings().diskMinFreeGb());
+        Assertions.assertEquals(7, service.getRuntimeSettings().workspaceRetentionDaysTerminal());
+        Assertions.assertEquals(14, service.getRuntimeSettings().workspaceRetentionDaysActive());
+    }
+
+    @Test
+    void partialUpdateKeepsRequiredStringFields() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+        service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                "/tmp/workspace", "claude", 900, null, null, null, null, null, null, null,
+                null, null, null, "0 0/30 * * * *",
+                null, null, null, null, null, null, "tester"
+        ));
+
+        Assertions.assertEquals("/tmp/workspace", service.getRuntimeSettings().workspaceRoot());
+        Assertions.assertEquals("claude", service.getRuntimeSettings().codingAgent());
+        Assertions.assertEquals(900, service.getRuntimeSettings().aiTimeoutSeconds());
+        Assertions.assertEquals("0 0/30 * * * *", service.getRuntimeSettings().workspaceCleanupCron());
+    }
+
+    @Test
+    void workspaceCleanupSettingsNullFieldsKeepCurrentValues() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+        service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                25, 7, 14, "0 0 5 * * *",
+                false, "en", "qwen --acp", "", false, null, "tester"
+        ));
+
+        service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                null, null, null, null,
+                false, "en", "qwen --acp", "", false, null, "tester"
+        ));
+
+        Assertions.assertEquals("25", storage.get(SettingsService.DISK_MIN_FREE_GB_KEY).getSettingValue());
+        Assertions.assertEquals("7", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY).getSettingValue());
+        Assertions.assertEquals("14", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY).getSettingValue());
+        Assertions.assertEquals("0 0 5 * * *", storage.get(SettingsService.WORKSPACE_CLEANUP_CRON_KEY).getSettingValue());
+    }
+
+    @Test
+    void workspaceCleanupSettingsRejectOutOfBoundsValues() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        -1, null, null, null,
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        null, 0, null, null,
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        null, null, 3651, null,
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        null, null, null, "not-a-cron",
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
     }
 
     @Test

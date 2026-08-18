@@ -50,6 +50,7 @@ class SettingsRestMapperTest {
         SettingsController.RuntimeSettingsResponse response = mapper.toRuntimeSettingsResponse(runtimeSettings());
 
         Assertions.assertEquals(List.of("ACP_TIMEOUT", "COMMAND_EXECUTION_FAILED"), response.retryableNodeErrorCodes());
+        Assertions.assertEquals("0 0 * * * *", response.workspaceCleanupCron());
     }
 
     private SettingsService.RuntimeSettings runtimeSettings() {
@@ -64,6 +65,10 @@ class SettingsRestMapperTest {
                 3,
                 130000,
                 180,
+                10,
+                3,
+                10,
+                "0 0 * * * *",
                 false,
                 "ru",
                 "qwen --acp",

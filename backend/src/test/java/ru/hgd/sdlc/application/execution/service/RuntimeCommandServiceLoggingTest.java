@@ -28,6 +28,7 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunPublishService.class),
                 mock(GateAskService.class),
                 mock(RunCleanupService.class),
+                mock(RunWorkspaceCleanupService.class),
                 new SyncTaskExecutor(),
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
                 mock(RunCodeEditService.class)
@@ -55,6 +56,7 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunPublishService.class),
                 mock(GateAskService.class),
                 mock(RunCleanupService.class),
+                mock(RunWorkspaceCleanupService.class),
                 new SyncTaskExecutor(),
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
                 mock(RunCodeEditService.class)

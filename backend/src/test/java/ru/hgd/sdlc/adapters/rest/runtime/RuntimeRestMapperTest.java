@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
+import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -12,6 +14,8 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 
 import java.time.Instant;
 import java.util.List;
@@ -138,6 +142,56 @@ class RuntimeRestMapperTest {
 
 
         Assertions.assertEquals(List.of("ACP_TIMEOUT", "AGENT_EXECUTION_FAILED"), response.retryableNodeErrorCodes());
+    }
+
+    @Test
+    void mapsCleanupLogEntryAndDiskSpaceIntoStatusResponse() {
+        UUID runId = UUID.randomUUID();
+        RunWorkspaceCleanupLogEntity entry = RunWorkspaceCleanupLogEntity.builder()
+                .id(UUID.randomUUID())
+                .cleanedAt(Instant.parse("2026-08-16T00:00:00Z"))
+                .runId(runId)
+                .runStatus(RunStatus.COMPLETED)
+                .sizeBytes(256L)
+                .reason(WorkspaceCleanupReason.LOW_SPACE)
+                .triggeredBy("admin")
+                .build();
+
+        RuntimeController.WorkspaceCleanupStatusResponse response = mapper.toWorkspaceCleanupStatusResponse(
+                List.of(entry),
+                new DiskSpaceInfo(512L, 1024L)
+        );
+
+        RuntimeController.WorkspaceCleanupLogEntryResponse mapped = response.log().get(0);
+        Assertions.assertEquals(runId, mapped.runId());
+        Assertions.assertEquals("completed", mapped.runStatus());
+        Assertions.assertEquals(256L, mapped.sizeBytes());
+        Assertions.assertEquals("low_space", mapped.reason());
+        Assertions.assertEquals(Instant.parse("2026-08-16T00:00:00Z"), mapped.cleanedAt());
+        Assertions.assertEquals("admin", mapped.triggeredBy());
+        Assertions.assertEquals(512L, response.disk().freeBytes());
+        Assertions.assertEquals(1024L, response.disk().totalBytes());
+    }
+
+    @Test
+    void mapsCleanupRunResultIntoRunResponse() {
+        RuntimeController.WorkspaceCleanupRunResponse response = mapper.toWorkspaceCleanupRunResponse(
+                new CleanupWorkspaceResult(2, 4096L),
+                new DiskSpaceInfo(512L, 1024L)
+        );
+
+        Assertions.assertEquals(2, response.deletedRunCount());
+        Assertions.assertEquals(4096L, response.bytesFreed());
+        Assertions.assertFalse(response.skipped());
+        Assertions.assertEquals(512L, response.disk().freeBytes());
+        Assertions.assertEquals(1024L, response.disk().totalBytes());
+
+        RuntimeController.WorkspaceCleanupRunResponse skipped = mapper.toWorkspaceCleanupRunResponse(
+                new CleanupWorkspaceResult(0, 0L, true),
+                new DiskSpaceInfo(512L, 1024L)
+        );
+
+        Assertions.assertTrue(skipped.skipped());
     }
 
     private RunEntity runWithAcpProcessMetadata() {

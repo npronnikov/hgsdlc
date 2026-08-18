@@ -4,6 +4,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -37,8 +38,12 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.saveAll(runs);
     }
     @Override
-    public List<RunEntity> findAllByOrderByCreatedAtDesc() {
-        return repository.findAllByOrderByCreatedAtDesc();
+    public List<RunCleanupCandidate> findAllCleanupCandidates() {
+        return repository.findAllCleanupCandidates();
+    }
+    @Override
+    public Optional<RunStatus> findStatusById(UUID id) {
+        return repository.findStatusById(id);
     }
     @Override
     public List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable) {

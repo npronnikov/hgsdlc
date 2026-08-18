@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,18 +17,21 @@ public class RuntimeSettingsAssembler {
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
     private final ScmProviderConfigService scmProviderConfigService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Autowired
     public RuntimeSettingsAssembler(
             SystemSettingStore systemSettingStore,
             SettingsNormalizer normalizer,
             AgentTemplateLoader agentTemplateLoader,
-            ScmProviderConfigService scmProviderConfigService
+            ScmProviderConfigService scmProviderConfigService,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.systemSettingStore = systemSettingStore;
         this.normalizer = normalizer;
         this.agentTemplateLoader = agentTemplateLoader;
         this.scmProviderConfigService = scmProviderConfigService;
+        this.eventPublisher = eventPublisher;
     }
 
     public RuntimeSettingsAssembler(
@@ -35,7 +39,7 @@ public class RuntimeSettingsAssembler {
             SettingsNormalizer normalizer,
             AgentTemplateLoader agentTemplateLoader
     ) {
-        this(systemSettingStore, normalizer, agentTemplateLoader, null);
+        this(systemSettingStore, normalizer, agentTemplateLoader, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -68,7 +72,11 @@ public class RuntimeSettingsAssembler {
                 intOr(all, SettingsService.ASSISTANT_MAX_SESSIONS_KEY, 2),
                 intOr(all, SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY, 3),
                 intOr(all, SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY, 130000),
-                intOr(all, SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY, 180),
+                intOr(all, SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY, 600),
+                normalizer.resolveDiskMinFreeGb(str(all, SettingsService.DISK_MIN_FREE_GB_KEY, null)),
+                normalizer.resolveWorkspaceRetentionDaysTerminal(str(all, SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY, null)),
+                normalizer.resolveWorkspaceRetentionDaysActive(str(all, SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY, null)),
+                normalizer.resolveWorkspaceCleanupCron(str(all, SettingsService.WORKSPACE_CLEANUP_CRON_KEY, null)),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
                 promptLanguage(all),
                 launchCommand,
@@ -138,6 +146,10 @@ public class RuntimeSettingsAssembler {
                 assistantCharsPerToken,
                 assistantStalenessMarginTokens,
                 null,
+                null,
+                null,
+                null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -152,7 +164,7 @@ public class RuntimeSettingsAssembler {
     public SettingsService.RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
-            int aiTimeoutSeconds,
+            Integer aiTimeoutSeconds,
             Integer acpIdleTimeoutSeconds,
             Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
@@ -160,6 +172,10 @@ public class RuntimeSettingsAssembler {
             Integer assistantCharsPerToken,
             Integer assistantStalenessMarginTokens,
             Integer assistantTurnTimeoutSeconds,
+            Integer diskMinFreeGb,
+            Integer workspaceRetentionDaysTerminal,
+            Integer workspaceRetentionDaysActive,
+            String workspaceCleanupCron,
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
@@ -168,9 +184,18 @@ public class RuntimeSettingsAssembler {
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
-        SystemSetting workspaceSetting = systemSettingStore.updateWorkspaceRoot(workspaceRoot, actorId);
-        SystemSetting codingAgentSetting = systemSettingStore.updateRuntimeCodingAgent(codingAgent, actorId);
-        SystemSetting aiTimeoutSetting = systemSettingStore.updateAiTimeoutSeconds(aiTimeoutSeconds, actorId);
+        String resolvedWorkspaceRoot = workspaceRoot != null
+                ? workspaceRoot
+                : systemSettingStore.getWorkspaceRoot();
+        SystemSetting workspaceSetting = systemSettingStore.updateWorkspaceRoot(resolvedWorkspaceRoot, actorId);
+        String resolvedCodingAgent = codingAgent != null
+                ? codingAgent
+                : systemSettingStore.getRuntimeCodingAgent();
+        SystemSetting codingAgentSetting = systemSettingStore.updateRuntimeCodingAgent(resolvedCodingAgent, actorId);
+        int resolvedAiTimeoutSeconds = aiTimeoutSeconds != null
+                ? aiTimeoutSeconds
+                : systemSettingStore.getAiTimeoutSeconds();
+        SystemSetting aiTimeoutSetting = systemSettingStore.updateAiTimeoutSeconds(resolvedAiTimeoutSeconds, actorId);
         int normalizedAcpIdleTimeoutSeconds = acpIdleTimeoutSeconds != null
                 ? acpIdleTimeoutSeconds
                 : systemSettingStore.getAcpIdleTimeoutSeconds();
@@ -206,15 +231,41 @@ public class RuntimeSettingsAssembler {
                 : systemSettingStore.getAssistantTurnTimeoutSeconds();
         SystemSetting assistantTurnTimeoutSetting = systemSettingStore.updateAssistantTurnTimeoutSeconds(
                 normalizedAssistantTurnTimeoutSeconds, actorId);
+        int normalizedDiskMinFreeGb = diskMinFreeGb != null
+                ? diskMinFreeGb
+                : systemSettingStore.getDiskMinFreeGb();
+        SystemSetting diskMinFreeGbSetting = systemSettingStore.updateDiskMinFreeGb(
+                normalizedDiskMinFreeGb, actorId);
+        int normalizedWorkspaceRetentionDaysTerminal = workspaceRetentionDaysTerminal != null
+                ? workspaceRetentionDaysTerminal
+                : systemSettingStore.getWorkspaceRetentionDaysTerminal();
+        SystemSetting workspaceRetentionDaysTerminalSetting = systemSettingStore.updateWorkspaceRetentionDaysTerminal(
+                normalizedWorkspaceRetentionDaysTerminal, actorId);
+        int normalizedWorkspaceRetentionDaysActive = workspaceRetentionDaysActive != null
+                ? workspaceRetentionDaysActive
+                : systemSettingStore.getWorkspaceRetentionDaysActive();
+        SystemSetting workspaceRetentionDaysActiveSetting = systemSettingStore.updateWorkspaceRetentionDaysActive(
+                normalizedWorkspaceRetentionDaysActive, actorId);
+        String resolvedWorkspaceCleanupCron = workspaceCleanupCron != null
+                ? workspaceCleanupCron
+                : systemSettingStore.getWorkspaceCleanupCron();
+        SystemSetting workspaceCleanupCronSetting = systemSettingStore.updateWorkspaceCleanupCron(
+                resolvedWorkspaceCleanupCron, actorId);
         boolean normalizedAllowParallelRuns = allowParallelRuns != null
                 ? allowParallelRuns
                 : systemSettingStore.isAllowParallelRuns();
         SystemSetting allowParallelRunsSetting = systemSettingStore.updateAllowParallelRuns(normalizedAllowParallelRuns, actorId);
-        SystemSetting promptLanguageSetting = systemSettingStore.updatePromptLanguage(promptLanguage, actorId);
+        String resolvedPromptLanguage = promptLanguage != null
+                ? promptLanguage
+                : currentSettingValue(SettingsService.PROMPT_LANGUAGE_KEY);
+        SystemSetting promptLanguageSetting = systemSettingStore.updatePromptLanguage(resolvedPromptLanguage, actorId);
 
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgentSetting.getSettingValue());
+        String resolvedAgentLaunchCommand = agentLaunchCommand != null
+                ? agentLaunchCommand
+                : systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent);
         SystemSetting launchCommandSetting = systemSettingStore.updateRuntimeAgentLaunchCommand(
-                normalizedAgent, agentLaunchCommand, actorId);
+                normalizedAgent, resolvedAgentLaunchCommand, actorId);
 
         String normalizedAgentSettingsJson = agentSettingsJson != null
                 ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
@@ -238,11 +289,16 @@ public class RuntimeSettingsAssembler {
                 acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
                 assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
                 assistantTurnTimeoutSetting,
+                diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,
+                workspaceCleanupCronSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
                 settingsJsonSetting, settingsJsonEnabledSetting,
                 loginShellEnabledSetting
         );
 
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent());
+        }
         return getRuntimeSettings();
     }
 

@@ -4,6 +4,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository.RunLastActivity;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 
@@ -44,6 +45,15 @@ public interface AuditEventJpaRepository extends JpaRepository<AuditEventEntity,
     boolean existsByRunIdAndEventType(UUID runId, String eventType);
 
     void deleteByRunIdIn(Collection<UUID> runIds);
+
+    @Query("""
+            select new ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository$RunLastActivity(
+                e.runId, max(e.eventTime)
+            )
+            from AuditEventEntity e
+            group by e.runId
+            """)
+    List<RunLastActivity> findMaxEventTimeGroupedByRunId();
 
     @Query("SELECT e FROM AuditEventEntity e WHERE e.runId = :runId"
             + " AND (:nodeExecutionId IS NULL OR e.nodeExecutionId = :nodeExecutionId)"

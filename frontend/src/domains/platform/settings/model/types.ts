@@ -44,6 +44,10 @@ export interface RuntimeSettingsData {
   agent_settings_json_enabled?: boolean | null;
   agent_settings_json_template?: string;
   agent_login_shell_enabled?: boolean;
+  disk_min_free_gb?: number;
+  workspace_retention_days_terminal?: number;
+  workspace_retention_days_active?: number;
+  workspace_cleanup_cron?: string;
   catalog_repo_url?: string;
   catalog_default_branch?: string;
   catalog_verify_checksum?: boolean;
@@ -114,13 +118,6 @@ export interface CatalogRepairResult {
   skipped?: number;
   errors?: { path?: string; message?: string }[];
   message?: string;
-  [key: string]: unknown;
-}
-
-export interface PurgePreview {
-  candidate_run_count: number;
-  benchmark_reference_count: number;
-  workspace_directory_count: number;
   [key: string]: unknown;
 }
 
@@ -248,4 +245,41 @@ export interface McpServerFormValues {
   environment: McpNamedValueFormEntry[];
   headers: McpNamedValueFormEntry[];
   custom_fields: McpCustomFieldFormEntry[];
+}
+
+export type WorkspaceCleanupReason = 'age' | 'low_space';
+
+/** Строка лога очистки воркспейса рана (GET /runtime/workspace-cleanup). */
+export interface WorkspaceCleanupLogEntry {
+  run_id: string;
+  run_status: string;
+  size_bytes: number;
+  reason: WorkspaceCleanupReason;
+  cleaned_at: string;
+  triggered_by: string;
+}
+
+export interface DiskSpaceInfo {
+  free_bytes: number;
+  total_bytes: number;
+}
+
+export interface WorkspaceCleanupStatus {
+  log: WorkspaceCleanupLogEntry[];
+  disk: DiskSpaceInfo;
+}
+
+export interface WorkspaceCleanupRunResult {
+  deleted_run_count: number;
+  bytes_freed: number;
+  skipped: boolean;
+  disk: DiskSpaceInfo;
+}
+
+/** Текущие значения настроек очистки (PUT /settings/runtime отправляет только их). */
+export interface WorkspaceCleanupSettings {
+  disk_min_free_gb: number;
+  workspace_retention_days_terminal: number;
+  workspace_retention_days_active: number;
+  workspace_cleanup_cron: string;
 }

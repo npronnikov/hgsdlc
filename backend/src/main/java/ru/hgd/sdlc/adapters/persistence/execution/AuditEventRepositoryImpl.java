@@ -60,6 +60,10 @@ public class AuditEventRepositoryImpl implements ExecutionAuditEventRepository {
         repository.deleteByRunIdIn(runIds);
     }
     @Override
+    public List<ExecutionAuditEventRepository.RunLastActivity> findMaxEventTimeGroupedByRunId() {
+        return repository.findMaxEventTimeGroupedByRunId();
+    }
+    @Override
     public List<AuditEventEntity> queryFiltered(
             UUID runId,
             UUID nodeExecutionId,

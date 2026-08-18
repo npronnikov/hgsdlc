@@ -3,7 +3,7 @@
  * Дословный порт render-части из pages/Settings.jsx (function Settings → return (...)).
  *
  * Состояние — в useSettings. UI-секции state-less: RuntimeSettingsSection,
- * CatalogSettingsSection, GitSettingsSection, ApiKeysSection, SystemCleanupSection,
+ * CatalogSettingsSection, GitSettingsSection, ApiKeysSection,
  * WebhooksSection.
  */
 
@@ -27,8 +27,8 @@ import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
 import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
-import { SystemCleanupSection } from './SystemCleanupSection';
 import { WebhooksSettingsSection } from './WebhooksSettingsSection';
+import { WorkspaceCleanupSection } from './WorkspaceCleanupSection';
 
 const { Text } = Typography;
 
@@ -255,7 +255,7 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {!isFormSection && !loading && activeSection === 'System Cleanup' && (
-            <SystemCleanupSection readOnly={isReadOnlySettings} />
+            <WorkspaceCleanupSection readOnly={isReadOnlySettings} />
           )}
 
           {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (
