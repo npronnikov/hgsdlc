@@ -16,7 +16,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -25,7 +24,6 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -49,8 +47,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final ExecutionRunRepository runRepository;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final AcpProcessLauncher processLauncher;
     private final ConcurrentHashMap<UUID, AcpRunProcess> processes = new ConcurrentHashMap<>();
     private final AtomicInteger assistantLiveProcessCount = new AtomicInteger();
+    private final AtomicInteger transientLiveProcessCount = new AtomicInteger();
     private volatile boolean shuttingDown;
 
     @Autowired
@@ -59,13 +59,32 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             RunWorkspacePaths runWorkspacePaths,
             ExecutionRunRepository runRepository,
             ObjectMapper objectMapper,
-            ApplicationEventPublisher eventPublisher
+            ApplicationEventPublisher eventPublisher,
+            AcpProcessLauncher processLauncher
     ) {
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.runRepository = runRepository;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
+        this.processLauncher = processLauncher;
+    }
+
+    AcpProcessManager(
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ExecutionRunRepository runRepository,
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher
+    ) {
+        this(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                objectMapper,
+                eventPublisher,
+                new AcpProcessLauncher(settingsService, objectMapper)
+        );
     }
 
     AcpProcessManager(
@@ -119,27 +138,23 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             );
         }
 
-        String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+        AcpProcessLauncher.StartedAcpProcess started = null;
         try {
-            Files.createDirectories(workspaceRoot);
-            ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
-            builder.directory(workspaceRoot.toFile());
-            configureProcessEnvironment(builder, run, codingAgent, workspaceRoot);
-            if (environment != null) {
-                builder.environment().putAll(environment);
-            }
-            ProcessShells.configureBashEnvironment(builder);
-            Process process = builder.start();
-            AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
-            connection.initialize();
+            started = processLauncher.start(
+                    codingAgent,
+                    workspaceRoot,
+                    run.getId(),
+                    additionalCliArgs,
+                    environment
+            );
             Instant now = Instant.now();
             AcpRunProcess runProcess = new AcpRunProcess(
                     run.getId(),
                     TextUtil.normalize(codingAgent),
-                    command,
-                    process,
-                    connection,
+                    started.command(),
+                    started.process(),
+                    started.connection(),
                     workspaceRoot,
                     now,
                     normalizedFingerprint,
@@ -147,10 +162,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             );
             processes.put(run.getId(), runProcess);
             writeProcessMarker(runProcess);
-            persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, process.pid());
+            persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, started.process().pid());
             return runProcess;
         } catch (IOException ex) {
-            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
+            processLauncher.stop(started);
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to persist ACP process state: " + ex.getMessage());
         } catch (RuntimeException ex) {
             throw ex instanceof AcpRuntimeException
                     ? ex
@@ -159,51 +175,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     void configureProcessEnvironment(ProcessBuilder builder, RunEntity run, String codingAgent, Path workspaceRoot) {
-        builder.environment().put("HGSDLC_ACP_RUN_ID", run.getId().toString());
-        builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
-        if ("codex".equals(TextUtil.normalize(codingAgent))) {
-            Path codexHome = workspaceRoot.resolve(".codex-home");
-            inheritCodexAuth(builder.environment(), codexHome);
-            builder.environment().put("CODEX_HOME", codexHome.toString());
-        }
-    }
-
-    private String appendCliArgs(String command, List<String> additionalCliArgs) {
-        if (additionalCliArgs == null || additionalCliArgs.isEmpty()) {
-            return command;
-        }
-        StringBuilder result = new StringBuilder(command == null ? "" : command);
-        for (String arg : additionalCliArgs) {
-            result.append(' ').append(shellQuote(arg));
-        }
-        return result.toString();
-    }
-
-    private String shellQuote(String value) {
-        return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
-    }
-
-    private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {
-        Path sourceCodexHome = sourceCodexHome(environment);
-        Path sourceAuth = sourceCodexHome.resolve("auth.json");
-        Path targetAuth = targetCodexHome.resolve("auth.json");
-        if (!Files.exists(sourceAuth) || sourceAuth.normalize().equals(targetAuth.normalize()) || Files.exists(targetAuth)) {
-            return;
-        }
-        try {
-            Files.createDirectories(targetCodexHome);
-            Files.copy(sourceAuth, targetAuth, StandardCopyOption.COPY_ATTRIBUTES);
-        } catch (IOException ex) {
-            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to prepare Codex auth: " + ex.getMessage());
-        }
-    }
-
-    private Path sourceCodexHome(Map<String, String> environment) {
-        String configuredHome = TextUtil.trimToNull(environment.get("CODEX_HOME"));
-        if (configuredHome != null) {
-            return Path.of(configuredHome);
-        }
-        return Path.of(System.getProperty("user.home")).resolve(".codex");
+        processLauncher.configureProcessEnvironment(builder, run.getId(), codingAgent, workspaceRoot);
     }
 
     @Override
@@ -338,7 +310,31 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     public synchronized int liveCount() {
         return (int) processes.values().stream()
                 .filter(process -> process.process().isAlive())
-                .count() + assistantLiveProcessCount.get();
+                .count() + assistantLiveProcessCount.get() + transientLiveProcessCount.get();
+    }
+
+    public synchronized void acquireTransientSlot() {
+        int maxLive = settingsService.getAcpMaxLiveProcesses();
+        tryEvictLeastRecentlySeenIdleGateProcess(maxLive);
+        int live = liveCount();
+        if (live >= maxLive) {
+            throw new AcpProcessLimitReachedException(
+                    "ACP process limit reached",
+                    Map.of(
+                            "max_live_processes", maxLive,
+                            "live_processes", live,
+                            "process_kind", "model_probe"
+                    )
+            );
+        }
+        transientLiveProcessCount.incrementAndGet();
+    }
+
+    public synchronized void releaseTransientSlot() {
+        if (transientLiveProcessCount.get() > 0) {
+            transientLiveProcessCount.decrementAndGet();
+            publishSlotFreed();
+        }
     }
 
     /**
@@ -367,10 +363,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
      * SIGTERM to the spawned agent, leaving orphan agent processes.
      */
     public void destroyProcessTree(Process process) {
-        if (process == null) {
-            return;
-        }
-        terminateProcessTree(process.toHandle());
+        processLauncher.stopProcessTree(process);
     }
 
     private void tryEvictLeastRecentlySeenIdleGateProcess(int maxLive) {
@@ -467,10 +460,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private void destroy(AcpRunProcess process) {
-        ProcessHandle handle = process.process().toHandle();
-        List<ProcessHandle> processTree = captureProcessTree(handle);
-        process.connection().close();
-        terminateCapturedProcessTree(processTree);
+        processLauncher.stop(new AcpProcessLauncher.StartedAcpProcess(
+                process.command(),
+                process.process(),
+                process.connection()
+        ));
     }
 
     private void terminateProcessTree(ProcessHandle handle) {

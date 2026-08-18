@@ -9,4 +9,7 @@ export type {
   FlowOption,
   PipelineProjectLite,
   PipelineFlowLite,
+  CodingAgentModel,
+  UnavailableModelNode,
+  RunModelPreflightResponse,
 } from './types';

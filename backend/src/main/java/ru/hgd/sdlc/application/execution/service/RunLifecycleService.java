@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -79,8 +80,8 @@ public class RunLifecycleService {
     private final ScmProviderUsageService scmProviderUsageService;
     private final McpRunSnapshotService mcpRunSnapshotService;
     private final RuntimeRetryProperties runtimeRetryProperties;
+    private final RunModelResolutionService runModelResolutionService;
 
-    @Autowired
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
@@ -113,6 +114,52 @@ public class RunLifecycleService {
             McpRunSnapshotService mcpRunSnapshotService,
             RuntimeRetryProperties runtimeRetryProperties
     ) {
+        this(
+                runRepository, nodeExecutionRepository, flowVersionRepository, runStateTxService,
+                auditTxService, runStepService, flowYamlParser, settingsService, catalogContentResolver,
+                clockPort, identityPort, runPublishService, jsonPayloads, runWorkspacePaths, workspaceFs,
+                flowSnapshotPathNormalizer, createRunValidator, runWorkspaceBootstrap, revisitWorkspaceService,
+                projectRepository, aiInstructionEnvVarScanner, hookDispatchService, authorizationService,
+                runRepositorySelectionService, multirepoFlowPathService, runRepositoryRepository,
+                acpProcessLifecyclePort, scmProviderUsageService, mcpRunSnapshotService,
+                runtimeRetryProperties, null
+        );
+    }
+
+    @Autowired
+    public RunLifecycleService(
+            ExecutionRunRepository runRepository,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            WorkflowRepository flowVersionRepository,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
+            RunStepService runStepService,
+            FlowYamlParser flowYamlParser,
+            SettingsService settingsService,
+            CatalogContentResolver catalogContentResolver,
+            ClockPort clockPort,
+            IdentityPort identityPort,
+            RunPublishService runPublishService,
+            JsonPayloads jsonPayloads,
+            RunWorkspacePaths runWorkspacePaths,
+            WorkspaceFs workspaceFs,
+            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
+            CreateRunValidator createRunValidator,
+            RunWorkspaceBootstrap runWorkspaceBootstrap,
+            RevisitWorkspaceService revisitWorkspaceService,
+            ProjectRepository projectRepository,
+            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
+            HookDispatchService hookDispatchService,
+            AuthorizationService authorizationService,
+            RunRepositorySelectionService runRepositorySelectionService,
+            MultirepoFlowPathService multirepoFlowPathService,
+            RunRepositoryRepository runRepositoryRepository,
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
+            ScmProviderUsageService scmProviderUsageService,
+            McpRunSnapshotService mcpRunSnapshotService,
+            RuntimeRetryProperties runtimeRetryProperties,
+            RunModelResolutionService runModelResolutionService
+    ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.flowVersionRepository = flowVersionRepository;
@@ -143,6 +190,7 @@ public class RunLifecycleService {
         this.scmProviderUsageService = scmProviderUsageService;
         this.mcpRunSnapshotService = mcpRunSnapshotService;
         this.runtimeRetryProperties = runtimeRetryProperties;
+        this.runModelResolutionService = runModelResolutionService;
     }
 
     public RunLifecycleService(
@@ -206,7 +254,8 @@ public class RunLifecycleService {
                 acpProcessLifecyclePort,
                 scmProviderUsageService,
                 null,
-                runtimeRetryProperties
+                runtimeRetryProperties,
+                null
         );
     }
 
@@ -244,6 +293,24 @@ public class RunLifecycleService {
             throw new ValidationException("Flow start_node_id is required");
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
+        String modelResolutionJson = null;
+        if (runModelResolutionService != null) {
+            RunModelResolution modelResolution = runModelResolutionService.resolve(
+                    flowModel,
+                    flowVersion.getCodingAgent(),
+                    command.runModel(),
+                    Boolean.TRUE.equals(command.confirmModelReplacements())
+            );
+            flowModel = modelResolution.resolvedFlow();
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("version", 1);
+            metadata.put("selected_model", modelResolution.selectedModel());
+            metadata.put("available_models", modelResolution.availableModelIds());
+            metadata.put("defaulted_node_ids", modelResolution.defaultedNodeIds());
+            metadata.put("replacements", modelResolution.replacements());
+            metadata.put("confirmation", modelResolution.confirmation().name().toLowerCase(Locale.ROOT));
+            modelResolutionJson = jsonPayloads.toJson(metadata);
+        }
         Set<String> requiredEnvVars = aiInstructionEnvVarScanner.collectRequiredEnvVars(flowModel);
         Set<String> providedEnvVars = collectProvidedEnvVars(command.env());
         Set<String> missingEnvVars = new TreeSet<>(requiredEnvVars);
@@ -320,12 +387,15 @@ public class RunLifecycleService {
                         stringifyEnv(command.env())
                 );
         Instant createdAt = clockPort.now();
-        RunEntity run = runStateTxService.createRun(
+        String flowSnapshotJson = jsonPayloads.toJson(flowModel);
+        String manifestJson = jsonPayloads.toJson(manifestEntries);
+        String createdBy = identityPort.resolveActorId(user);
+        RunEntity run = modelResolutionJson == null ? runStateTxService.createRun(
                 runId,
                 project.getId(),
                 normalizedBranch,
                 flowVersion.getCanonicalName(),
-                jsonPayloads.toJson(flowModel),
+                flowSnapshotJson,
                 launchSource,
                 aiSessionMode,
                 runSessionId,
@@ -338,9 +408,37 @@ public class RunLifecycleService {
                 flowModel.getStartNodeId(),
                 command.featureRequest().trim(),
                 environmentJson,
-                jsonPayloads.toJson(manifestEntries),
+                manifestJson,
                 runWorkspaceRoot.toString(),
-                identityPort.resolveActorId(user),
+                createdBy,
+                createdAt,
+                gateMode,
+                gateMode == RunGateMode.SKIP_ALL_GATES,
+                debugMode,
+                command.scheduleId(),
+                command.scheduledFor()
+        ) : runStateTxService.createRun(
+                runId,
+                project.getId(),
+                normalizedBranch,
+                flowVersion.getCanonicalName(),
+                flowSnapshotJson,
+                modelResolutionJson,
+                launchSource,
+                aiSessionMode,
+                runSessionId,
+                publishMode,
+                workBranch,
+                prCommitStrategy,
+                initialPublishStatus,
+                initialPushStatus,
+                initialPrStatus,
+                flowModel.getStartNodeId(),
+                command.featureRequest().trim(),
+                environmentJson,
+                manifestJson,
+                runWorkspaceRoot.toString(),
+                createdBy,
                 createdAt,
                 gateMode,
                 gateMode == RunGateMode.SKIP_ALL_GATES,

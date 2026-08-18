@@ -55,7 +55,16 @@
     "finished_at" : null,
     "flow_canonical_name" : "baseline-flow@1.0",
     "flow_snapshot" : null,
+    "launch_source" : "run_console",
     "mcp_warnings" : [ ],
+    "model_resolution" : {
+      "available_models" : [ "e2e-default" ],
+      "confirmation" : "not_required",
+      "defaulted_node_ids" : [ ],
+      "replacements" : [ ],
+      "selected_model" : "e2e-default",
+      "version" : 1
+    },
     "pr_commit_strategy" : null,
     "project_id" : "<uuid>",
     "publish_error_step" : null,

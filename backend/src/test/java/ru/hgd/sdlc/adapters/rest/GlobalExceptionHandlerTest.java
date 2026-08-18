@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
 
 import java.util.Map;
 
@@ -20,6 +21,30 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GlobalExceptionHandlerTest {
+
+    @Test
+    void handleRunModelCatalogUnavailableReturnsServiceUnavailable() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleRunModel(RunModelException.catalogUnavailable());
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("CODING_AGENT_MODEL_CATALOG_UNAVAILABLE", response.getBody().error().code());
+        assertEquals("Coding agent model catalog is unavailable", response.getBody().error().message());
+    }
+
+    @Test
+    void handleUnavailableRunModelReturnsBadRequest() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleRunModel(RunModelException.modelUnavailable("model-b"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("RUN_MODEL_UNAVAILABLE", response.getBody().error().code());
+        assertEquals("Requested run model is unavailable: model-b", response.getBody().error().message());
+    }
 
     @Test
     void handleUnhandledLogsErrorWithStackTrace() {

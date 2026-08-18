@@ -32,6 +32,32 @@ class AcpProcessManagerTest {
     Path tempDir;
 
     @Test
+    void transientModelProbeUsesSharedCapacityAndPublishesRelease() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+
+        manager.acquireTransientSlot();
+
+        Assertions.assertEquals(1, manager.liveCount());
+        Assertions.assertThrows(AcpProcessLimitReachedException.class, manager::acquireTransientSlot);
+
+        manager.releaseTransientSlot();
+
+        Assertions.assertEquals(0, manager.liveCount());
+        Mockito.verify(eventPublisher).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
     void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);

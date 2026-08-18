@@ -43,7 +43,9 @@ public class RuntimeRestMapper {
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
                 request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides()
+                request.repositoryBranchOverrides(),
+                request.runModel(),
+                request.confirmModelReplacements()
         );
     }
 
@@ -63,7 +65,8 @@ public class RuntimeRestMapper {
                 run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                 run.getRunSessionId(),
                 run.getResourceVersion(),
-                mcpWarnings(run.getMcpSnapshotJson())
+                mcpWarnings(run.getMcpSnapshotJson()),
+                parseJson(run.getModelResolutionJson())
         );
     }
 
@@ -80,6 +83,7 @@ public class RuntimeRestMapper {
                 run,
                 toGateSummaryResponse(currentGate),
                 null,
+                parseJson(run.getModelResolutionJson()),
                 parseJson(run.getTokenUsageJson()),
                 teamId,
                 teamName,
@@ -103,6 +107,7 @@ public class RuntimeRestMapper {
                 run,
                 toGateSummaryResponse(currentGate),
                 parseJson(run.getFlowSnapshotJson()),
+                parseJson(run.getModelResolutionJson()),
                 parseJson(run.getTokenUsageJson()),
                 teamId,
                 teamName,

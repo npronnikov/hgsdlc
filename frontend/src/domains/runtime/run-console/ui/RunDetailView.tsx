@@ -49,6 +49,7 @@ import {
   useRunProjects,
   useRunDetailActions,
 } from '../hooks';
+import { RunModelResolutionNotice } from './RunModelResolutionNotice';
 
 const { Text } = Typography;
 
@@ -588,6 +589,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 />
               </div>
               <div className="run-console-debug-run-body">
+                <RunModelResolutionNotice
+                  resolution={run.model_resolution || null}
+                  launchSource={run.launch_source || null}
+                />
                 {runSummaryItems.map((item) => {
                   if ('section' in item && item.section) {
                     return (

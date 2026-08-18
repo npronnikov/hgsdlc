@@ -4434,6 +4434,27 @@ body {
   min-height: 0;
 }
 
+.run-model-resolution-notice {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.run-model-resolution-notice .ant-alert {
+  padding: 8px;
+}
+
+.run-launch-model-section {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.run-launch-model-section .ant-form-item {
+  margin-bottom: 0;
+}
+
 .run-launch-left-column {
   display: flex;
   flex-direction: column;

@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
+import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
@@ -22,9 +23,11 @@ import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -51,6 +54,7 @@ public class RuntimeCommandService implements
     private final TaskExecutor taskExecutor;
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
+    private RunModelPreflightUseCase runModelPreflightUseCase;
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
@@ -72,6 +76,16 @@ public class RuntimeCommandService implements
         this.taskExecutor = taskExecutor;
         this.authorizationService = authorizationService;
         this.runCodeEditService = runCodeEditService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRunModelPreflightUseCase(RunModelPreflightUseCase runModelPreflightUseCase) {
+        this.runModelPreflightUseCase = runModelPreflightUseCase;
+    }
+
+    @Override
+    public RunModelPreflightResult preflight(RunModelPreflightCommand command, User user) {
+        return runModelPreflightUseCase.preflight(command, user);
     }
 
     public GateAskResult askGate(UUID gateId, String question, String selectedDiff) {

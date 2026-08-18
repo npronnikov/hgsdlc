@@ -1,0 +1,118 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+
+import java.util.List;
+
+class RunModelResolutionServiceTest {
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+    private final CodingAgentModelCatalogPort catalogPort = Mockito.mock(CodingAgentModelCatalogPort.class);
+    private final RunModelResolutionService service = new RunModelResolutionService(catalogPort, objectMapper);
+
+    @Test
+    void resolvesBlankAndUnavailableModelsAndPreservesAvailableModel() {
+        Mockito.when(catalogPort.loadModels("codex")).thenReturn(List.of(
+                new AcpModelInfo("gpt-5.3-codex", "GPT-5.3 Codex", "default"),
+                new AcpModelInfo("gpt-5.2-codex", "GPT-5.2 Codex", "stable")
+        ));
+        FlowModel flow = FlowModel.builder().nodes(List.of(
+                NodeModel.builder().id("blank").nodeKind("ai").build(),
+                NodeModel.builder().id("available").nodeKind("ai").model("gpt-5.2-codex").build(),
+                NodeModel.builder().id("missing").nodeKind("ai").model("old-model").build(),
+                NodeModel.builder().id("gate").nodeKind("human_approval").model("do-not-touch").build()
+        )).build();
+
+        RunModelResolution result = service.resolve(flow, "codex", null, false);
+
+        Assertions.assertEquals("gpt-5.3-codex", result.selectedModel());
+        Assertions.assertEquals("gpt-5.3-codex", result.resolvedFlow().getNodes().get(0).getModel());
+        Assertions.assertEquals("gpt-5.2-codex", result.resolvedFlow().getNodes().get(1).getModel());
+        Assertions.assertEquals("gpt-5.3-codex", result.resolvedFlow().getNodes().get(2).getModel());
+        Assertions.assertEquals("do-not-touch", result.resolvedFlow().getNodes().get(3).getModel());
+        Assertions.assertEquals(List.of("blank"), result.defaultedNodeIds());
+        Assertions.assertEquals("old-model", result.replacements().getFirst().configuredModel());
+        Assertions.assertEquals(RunModelResolution.Confirmation.IMPLICIT, result.confirmation());
+        Assertions.assertNull(flow.getNodes().getFirst().getModel(), "source flow must not be mutated");
+    }
+
+    @Test
+    void recognizesLegacyAiTypeAndRecordsExplicitConfirmation() {
+        List<AcpModelInfo> models = List.of(new AcpModelInfo("model-a", "Model A", null));
+        FlowModel flow = FlowModel.builder().nodes(List.of(
+                NodeModel.builder().id("missing").type("AI").model("model-b").build()
+        )).build();
+
+        RunModelResolution result = service.resolve(flow, models, "model-a", true);
+
+        Assertions.assertEquals("model-a", result.resolvedFlow().getNodes().getFirst().getModel());
+        Assertions.assertEquals(RunModelResolution.Confirmation.EXPLICIT, result.confirmation());
+    }
+
+    @Test
+    void recordsNotRequiredWhenOnlyBlankModelsUseRunDefault() {
+        FlowModel flow = FlowModel.builder().nodes(List.of(
+                NodeModel.builder().id("blank").nodeKind("ai").build()
+        )).build();
+
+        RunModelResolution result = service.resolve(
+                flow,
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                null,
+                true
+        );
+
+        Assertions.assertEquals(List.of("blank"), result.defaultedNodeIds());
+        Assertions.assertTrue(result.replacements().isEmpty());
+        Assertions.assertEquals(RunModelResolution.Confirmation.NOT_REQUIRED, result.confirmation());
+    }
+
+    @Test
+    void rejectsEmptyCatalog() {
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.resolve(FlowModel.builder().nodes(List.of()).build(), List.of(), null, false)
+        );
+
+        Assertions.assertEquals("CODING_AGENT_MODEL_CATALOG_EMPTY", exception.getErrorCode());
+    }
+
+    @Test
+    void rejectsUnavailableRequestedModel() {
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.resolve(
+                        FlowModel.builder().nodes(List.of()).build(),
+                        List.of(new AcpModelInfo("model-a", "Model A", null)),
+                        "model-b",
+                        false
+                )
+        );
+
+        Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
+    }
+
+    @Test
+    void filtersBlankModelIdsBeforeSelectingDefault() {
+        RunModelResolution result = service.resolve(
+                FlowModel.builder().nodes(List.of()).build(),
+                List.of(
+                        new AcpModelInfo(" ", "Invalid", null),
+                        new AcpModelInfo("model-a", "Model A", null)
+                ),
+                null,
+                false
+        );
+
+        Assertions.assertEquals("model-a", result.selectedModel());
+        Assertions.assertEquals(List.of("model-a"), result.availableModelIds());
+    }
+}

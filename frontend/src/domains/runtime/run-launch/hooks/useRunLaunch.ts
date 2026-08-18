@@ -36,6 +36,7 @@ import {
   type RepositoryOption,
 } from './useRunLaunchForm';
 import { useRunLaunchActions } from './useRunLaunchActions';
+import { useRunModelPreflight, type UseRunModelPreflightResult } from './useRunModelPreflight';
 
 // re-export public surface expected by consumers (hooks/index.ts → ../index.ts)
 export type { RepositoryOption };
@@ -51,6 +52,7 @@ export interface UseRunLaunchResult {
   requiredEnvVars: string[];
   selectedProjectId: string | null;
   selectedFlowId: string | null;
+  selectedFlowCanonical: string | null;
   selectedProject: PipelineProject | null;
   publishModeSelectOptions: ReturnType<typeof toPublishModeSelectOptions>;
   repositoryAliasMapping: RepositoryAliasMapping;
@@ -74,6 +76,7 @@ export interface UseRunLaunchResult {
   showProjectArtifactsRepositorySelect: boolean;
   showRepositoryAliasSummary: boolean;
   canLaunch: boolean;
+  modelPreflight: UseRunModelPreflightResult;
   prModeEnabled: boolean;
   projectIdValue: string | null | undefined;
   featureRequestValue: string | null | undefined;
@@ -113,6 +116,12 @@ export function useRunLaunch(): UseRunLaunchResult {
     setSelectedFlowCanonical,
   });
 
+  const modelPreflight = useRunModelPreflight({
+    form: form.form,
+    projectId: selectedProjectId,
+    flowCanonicalName: selectedFlowCanonical,
+  });
+
   const actions = useRunLaunchActions({
     form: form.form,
     launchConfig: form.launchConfig,
@@ -120,7 +129,8 @@ export function useRunLaunch(): UseRunLaunchResult {
     selectedFlowCanonical,
     repositoryAliasMapping: form.repositoryAliasMapping,
     setRepositoryMappingOpen: form.setRepositoryMappingOpen,
-    canLaunch: form.canLaunch,
+    canLaunch: form.canLaunch && modelPreflight.ready,
+    modelPreflight,
   });
 
   return {
@@ -134,6 +144,7 @@ export function useRunLaunch(): UseRunLaunchResult {
     requiredEnvVars: form.requiredEnvVars,
     selectedProjectId,
     selectedFlowId,
+    selectedFlowCanonical,
     selectedProject: form.selectedProject,
     publishModeSelectOptions: form.publishModeSelectOptions,
     repositoryAliasMapping: form.repositoryAliasMapping,
@@ -156,7 +167,8 @@ export function useRunLaunch(): UseRunLaunchResult {
     flowAliasOptionsForMapping: form.flowAliasOptionsForMapping,
     showProjectArtifactsRepositorySelect: form.showProjectArtifactsRepositorySelect,
     showRepositoryAliasSummary: form.showRepositoryAliasSummary,
-    canLaunch: form.canLaunch,
+    canLaunch: form.canLaunch && modelPreflight.ready,
+    modelPreflight,
     prModeEnabled: form.prModeEnabled,
     projectIdValue: form.projectIdValue,
     featureRequestValue: form.featureRequestValue,
