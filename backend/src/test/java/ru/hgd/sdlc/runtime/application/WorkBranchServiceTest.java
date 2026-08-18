@@ -1,0 +1,141 @@
+package ru.hgd.sdlc.runtime.application;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.NodeFailureException;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkBranchService;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+
+class WorkBranchServiceTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void checkoutFailsWhenWorkBranchExistsOnRemote() throws Exception {
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.any(), Mockito.anyList(), Mockito.any(), Mockito.anyInt(),
+                        Mockito.any(), Mockito.any()))
+                .thenAnswer(invocation -> new CommandResult(
+                        0, "0123456789abcdef\trefs/heads/feature-x\n", "", "stdout.log", "stderr.log"));
+
+        WorkBranchService service = service(gitCommandRunner);
+        RunEntity run = run("feature-x");
+        RunRepositoryWorkspace repository = repository(run, "main", "feature-x");
+
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
+                () -> service.runGitCheckout(run, repository)
+        );
+        Assertions.assertEquals("CHECKOUT_FAILED", ex.getErrorCode());
+        Assertions.assertTrue(ex.getMessage().contains("already exists on remote"));
+    }
+
+    @Test
+    void checkoutFailsWhenWorkBranchEqualsRepositoryTargetBranch() throws Exception {
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        WorkBranchService service = service(gitCommandRunner);
+        RunEntity run = run("main");
+        RunRepositoryWorkspace repository = repository(run, "main", "main");
+
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
+                () -> service.runGitCheckout(run, repository)
+        );
+        Assertions.assertEquals("CHECKOUT_FAILED", ex.getErrorCode());
+        Assertions.assertTrue(ex.getMessage().contains("must differ from target_branch"));
+        Mockito.verifyNoInteractions(gitCommandRunner);
+    }
+
+    @Test
+    void checkoutProceedsWhenRemoteWorkBranchMissing() throws Exception {
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.any(), Mockito.anyList(), Mockito.any(), Mockito.anyInt(),
+                        Mockito.any(), Mockito.any()))
+                .thenAnswer(invocation -> {
+                    List<String> command = invocation.getArgument(1);
+                    if (command.contains("ls-remote")) {
+                        return new CommandResult(0, "", "", "stdout.log", "stderr.log");
+                    }
+                    if (command.contains("show-ref")) {
+                        return new CommandResult(1, "", "", "stdout.log", "stderr.log");
+                    }
+                    return new CommandResult(0, "ok", "", "stdout.log", "stderr.log");
+                });
+
+        WorkBranchService service = service(gitCommandRunner);
+        RunEntity run = run("feature-x");
+        RunRepositoryWorkspace repository = repository(run, "main", "feature-x");
+
+        CommandResult result = service.runGitCheckout(run, repository);
+        Assertions.assertEquals(0, result.exitCode());
+    }
+
+    private WorkBranchService service(RunGitCommandRunner gitCommandRunner) throws IOException {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn(tempDir.toString());
+
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        Path runRoot = tempDir.resolve("run-root");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.any(RunEntity.class))).thenReturn(runRoot);
+        Mockito.when(runWorkspacePaths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
+        Mockito.when(runWorkspacePaths.resolveRuntimeLogsRoot(Mockito.any(RunEntity.class)))
+                .thenReturn(runRoot.resolve(".hgsdlc/logs"));
+
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        return new WorkBranchService(
+                gitCommandRunner,
+                runWorkspacePaths,
+                settingsService,
+                workspacePort,
+                new WorkspaceFs(workspacePort),
+                Mockito.mock(AuditTxService.class),
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ScmProviderConfigService.class),
+                new ScmGitAuthService()
+        );
+    }
+
+    private RunEntity run(String workBranch) {
+        return RunEntity.builder()
+                .id(UUID.randomUUID())
+                .targetBranch("main")
+                .workBranch(workBranch)
+                .build();
+    }
+
+    private RunRepositoryWorkspace repository(RunEntity run, String targetBranch, String workBranch) {
+        return new RunRepositoryWorkspace(
+                run.getId(),
+                "main",
+                tempDir.resolve("run-root").resolve("main"),
+                "https://example.com/repo.git",
+                targetBranch,
+                workBranch,
+                "base-sha"
+        );
+    }
+}

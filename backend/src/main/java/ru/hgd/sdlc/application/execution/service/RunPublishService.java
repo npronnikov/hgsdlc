@@ -350,8 +350,22 @@ public class RunPublishService {
                 runBranchSyncService.pushWorkBranch(run, repository, "origin");
             }
         } catch (RunBranchSyncService.BranchSyncException ex) {
-            throw new PublishException("push", ex.errorCode(), ex.getMessage());
+            throw mapWorkBranchPushError(ex);
         }
+    }
+
+    private PublishException mapWorkBranchPushError(RunBranchSyncService.BranchSyncException ex) {
+        String message = ex.getMessage() == null ? "" : ex.getMessage();
+        String normalized = message.toLowerCase(Locale.ROOT);
+        if ("GIT_COMMAND_FAILED".equals(ex.errorCode())
+                && (normalized.contains("non-fast-forward") || normalized.contains("fetch first"))) {
+            return new PublishException(
+                    "push",
+                    "WORK_BRANCH_REJECTED",
+                    "Push rejected: work branch diverged on remote"
+            );
+        }
+        return new PublishException("push", ex.errorCode(), ex.getMessage());
     }
 
     private void markRepositoryPushSucceeded(

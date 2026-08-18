@@ -150,6 +150,104 @@ class RunPublishServiceTest {
     }
 
     @Test
+    void prPushMapsNonFastForwardToWorkBranchRejected() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException(
+                "push_work_branch", "GIT_COMMAND_FAILED", "! [rejected] (non-fast-forward)"))
+                .when(runBranchSyncService).pushWorkBranch(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"));
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                Runnable::run,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                defaultTemplateService(),
+                defaultStepContextResolver(),
+                runBranchSyncService,
+                defaultRepositoryWorkspaceService(runWorkspacePaths)
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("push"),
+                Mockito.eq("WORK_BRANCH_REJECTED"),
+                Mockito.contains("work branch diverged")
+        );
+    }
+
+    @Test
+    void prPushKeepsGitCommandFailedForOtherErrors() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException(
+                "push_work_branch", "GIT_COMMAND_FAILED", "fatal: Authentication failed"))
+                .when(runBranchSyncService).pushWorkBranch(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"));
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                Runnable::run,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                defaultTemplateService(),
+                defaultStepContextResolver(),
+                runBranchSyncService,
+                defaultRepositoryWorkspaceService(runWorkspacePaths)
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("push"),
+                Mockito.eq("GIT_COMMAND_FAILED"),
+                Mockito.contains("Authentication failed")
+        );
+    }
+
+    @Test
     void directPushHappyPathCompletes() throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);

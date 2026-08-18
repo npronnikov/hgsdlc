@@ -97,6 +97,7 @@ public class WorkBranchService {
                     )
             );
         }
+        ensureRemoteWorkBranchFree(run, repoUrl, targetBranch, workBranch, workspaceParent);
         if (workspacePort.exists(projectRoot)) {
             deleteDirectoryContents(projectRoot);
             try {
@@ -160,6 +161,68 @@ public class WorkBranchService {
                             "project_root", projectRoot.toString(),
                             "stdout_path", checkoutStdout.toString(),
                             "stderr_path", checkoutStderr.toString()
+                    )
+            );
+        }
+    }
+
+    private void ensureRemoteWorkBranchFree(RunEntity run, String repoUrl, String targetBranch, String workBranch,
+                                            Path workspaceParent) {
+        if (workBranch.equals(targetBranch)) {
+            throw new NodeFailureException(
+                    "CHECKOUT_FAILED",
+                    "work_branch must differ from target_branch",
+                    jsonPayloads.mapOf(
+                            "repo_url", redactRepoUrl(repoUrl),
+                            "target_branch", targetBranch,
+                            "work_branch", workBranch
+                    )
+            );
+        }
+        Path runtimeLogsRoot = runWorkspacePaths.resolveRuntimeLogsRoot(run);
+        workspaceFs.createDirectories(runtimeLogsRoot);
+        Path stdoutPath = runtimeLogsRoot.resolve("work-branch-remote-check.stdout.log");
+        Path stderrPath = runtimeLogsRoot.resolve("work-branch-remote-check.stderr.log");
+        List<String> lsRemoteCommand = List.of("git", "ls-remote", "--heads", repoUrl, workBranch);
+        ScmProviderConfig provider = resolveRunScmProvider(run);
+        if (provider != null) {
+            lsRemoteCommand = scmGitAuthService.applyHttpAuth(lsRemoteCommand, repoUrl, provider);
+        }
+        CommandResult result;
+        try {
+            result = executeGitCommand(
+                    run.getId(),
+                    lsRemoteCommand,
+                    workspaceParent,
+                    Math.max(10, settingsService.getAiTimeoutSeconds()),
+                    stdoutPath,
+                    stderrPath
+            );
+        } catch (IOException ex) {
+            throw new NodeFailureException(
+                    "CHECKOUT_FAILED",
+                    "Failed to check remote work_branch: " + ex.getMessage(),
+                    jsonPayloads.mapOf(
+                            "repo_url", redactRepoUrl(repoUrl),
+                            "work_branch", workBranch,
+                            "stdout_path", stdoutPath.toString(),
+                            "stderr_path", stderrPath.toString()
+                    )
+            );
+        }
+        String stdout = TextUtil.trimToNull(result.stdout());
+        if (result.exitCode() == 0 && stdout != null
+                && stdout.lines().anyMatch(line -> line.endsWith("\trefs/heads/" + workBranch))) {
+            throw new NodeFailureException(
+                    "CHECKOUT_FAILED",
+                    "work_branch '" + workBranch + "' already exists on remote of " + redactRepoUrl(repoUrl)
+                            + "; choose another work_branch or remove/rename the remote branch",
+                    jsonPayloads.mapOf(
+                            "repo_url", redactRepoUrl(repoUrl),
+                            "target_branch", targetBranch,
+                            "work_branch", workBranch,
+                            "stdout_path", stdoutPath.toString(),
+                            "stderr_path", stderrPath.toString()
                     )
             );
         }
