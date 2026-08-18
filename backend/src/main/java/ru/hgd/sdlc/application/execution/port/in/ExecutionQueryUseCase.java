@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
+import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 
@@ -21,4 +22,6 @@ public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionLi
     List<RunWorkspaceCleanupLogEntity> findWorkspaceCleanupLog();
 
     DiskSpaceInfo getWorkspaceDiskSpace();
+
+    RunLaunchParams findRunLaunchParams(UUID runId);
 }

@@ -52,6 +52,7 @@ import {
   mergeRepositoryAliasMappingForSelection,
   defaultRepositoryAliasesForFlow,
 } from './runLaunchHelpers';
+import { useRunLaunchPrefill } from './useRunLaunchPrefill';
 import type {
   UseRunLaunchFormArgs,
   UseRunLaunchFormResult,
@@ -435,6 +436,20 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
       return next;
     });
   };
+
+  // Префилл из ?retryRunId= — последним хуком: его эффекты обязаны выполняться
+  // после сбрасывающих эффектов формы выше (порядок вызова = порядок эффектов).
+  useRunLaunchPrefill({
+    form,
+    projects,
+    flows,
+    outboundHooks,
+    launchConfig,
+    selectedFlowId,
+    handleProjectChange,
+    handleFlowChange,
+    handleRepositoryAliasesChange,
+  });
 
   return {
     form,

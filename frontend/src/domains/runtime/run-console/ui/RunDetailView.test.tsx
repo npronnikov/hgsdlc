@@ -3,6 +3,7 @@ import {
 } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { JSX } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { RunDetailView } from './RunDetailView';
 import { apiRequest } from '@shared/api/request';
 
@@ -93,6 +94,21 @@ function buildGateRunResponse(): Record<string, unknown> {
   };
 }
 
+function LocationProbe({ captured }: { captured: { current: string | null } }): null {
+  const location = useLocation();
+  captured.current = `${location.pathname}${location.search}`;
+  return null;
+}
+
+function renderView(navigatedTo?: { current: string | null }): void {
+  render(
+    <MemoryRouter>
+      <RunDetailView runId="run-1" />
+      {navigatedTo ? <LocationProbe captured={navigatedTo} /> : null}
+    </MemoryRouter>,
+  );
+}
+
 function mockGateRunApi(): void {
   vi.mocked(apiRequest).mockImplementation(async (path) => {
     if (path === '/runs/run-1') return buildGateRunResponse();
@@ -115,7 +131,7 @@ describe('RunDetailView takeover navigation', () => {
 
   it('opens the existing Code tab after local takeover starts', async () => {
     mockGateRunApi();
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Start local takeover' }));
 
@@ -124,7 +140,7 @@ describe('RunDetailView takeover navigation', () => {
 
   it('keeps the Gate tab open after IDE takeover starts', async () => {
     mockGateRunApi();
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Start IDE takeover' }));
 
@@ -160,7 +176,7 @@ describe('RunDetailView run summary', () => {
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
 
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(await screen.findByText('Platform Team')).toBeInTheDocument();
@@ -184,7 +200,7 @@ describe('RunDetailView run summary', () => {
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
 
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
@@ -221,7 +237,7 @@ describe('RunDetailView run summary', () => {
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
 
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(screen.queryByText('Retry node')).not.toBeInTheDocument();
@@ -244,7 +260,7 @@ describe('RunDetailView run summary', () => {
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
 
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     expect(await screen.findByTestId('live-graph')).toHaveAttribute('data-initial-direction', 'TB');
   });
@@ -292,7 +308,7 @@ describe('RunDetailView active node auto-select', () => {
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
 
-    render(<RunDetailView runId="run-1" />);
+    renderView();
 
     expect(await screen.findByText('Node detail panel: nodeA')).toBeInTheDocument();
 
@@ -312,3 +328,50 @@ async function load2sPoll(): Promise<void> {
     });
   });
 }
+
+describe('RunDetailView repeat run', () => {
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  function mockRunApi(run: Record<string, unknown>): void {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return run;
+      if (path === '/runs/run-1/nodes') return [];
+      if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+      if (path === '/runs/run-1/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+  }
+
+  it('navigates to run launch prefill for a terminal run', async () => {
+    mockRunApi(buildRunResponse());
+    const navigatedTo: { current: string | null } = { current: null };
+    renderView(navigatedTo);
+
+    fireEvent.click(await screen.findByRole('button', { name: /repeat run/i }));
+
+    expect(navigatedTo.current).toBe('/run-launch?retryRunId=run-1');
+  });
+
+  it('hides repeat run action for an active run', async () => {
+    mockRunApi(buildGateRunResponse());
+    renderView();
+
+    expect(await screen.findByText('Team')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /repeat run/i })).not.toBeInTheDocument();
+  });
+
+  it('hides repeat run action for publish_failed run', async () => {
+    mockRunApi({ ...buildRunResponse(), status: 'publish_failed' });
+    renderView();
+
+    expect(await screen.findByText('Team')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /repeat run/i })).not.toBeInTheDocument();
+  });
+});

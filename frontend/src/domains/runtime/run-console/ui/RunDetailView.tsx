@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavigateFunction } from 'react-router-dom';
+import { NavigateFunction, useNavigate } from 'react-router-dom';
 import {
   Badge, Button, Card, Dropdown, Space, Switch, Tag, Typography, type MenuProps,
 } from 'antd';
@@ -16,7 +16,7 @@ import {
   TESTIDS,
 } from '@shared/index';
 import type { TFunction } from 'i18next';
-import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { ACTIVE_RUN_STATUSES, isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   buildRetryableErrorCodeSet,
   normalizeRetryableErrorCode,
@@ -97,6 +97,7 @@ export interface RunDetailViewProps {
 
 export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { run, nodes, runtimeSettings, auditEventsCount, loading, reload } = useRunDetail({ runId });
   const { projects } = useRunProjects();
   const {
@@ -555,6 +556,16 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             {canRetryNode && (
               <Button type="primary" onClick={retryNodeAction} icon={<ReloadOutlined />}>
                 {t('runConsole.retryNode')}
+              </Button>
+            )}
+            {isRunTerminal(run.status) && (
+              <Button
+                type="default"
+                icon={<ReloadOutlined />}
+                data-testid="repeat-run"
+                onClick={() => navigate(`/run-launch?retryRunId=${runId}`)}
+              >
+                {t('runConsole.repeatRun')}
               </Button>
             )}
             {canStopRun && (

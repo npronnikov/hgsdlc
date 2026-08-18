@@ -18,4 +18,13 @@ export function isRunActive(status: string | null | undefined): boolean {
   return status != null && (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
 }
 
+// Терминальные статусы Run — зеркало RunStatus.isTerminal() на бэкенде.
+export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'] as const;
+
+export type TerminalRunStatus = (typeof TERMINAL_RUN_STATUSES)[number];
+
+export function isRunTerminal(status: string | null | undefined): boolean {
+  return status != null && (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);
+}
+
 export const ACTIVE_NODE_EXEC_STATUSES = ['running', 'waiting_gate'] as const;

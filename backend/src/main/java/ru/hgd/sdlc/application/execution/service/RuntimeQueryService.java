@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +31,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
 public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
     private static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
             GateStatus.AWAITING_INPUT,
@@ -55,41 +57,12 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository;
     private final SystemSettingStore settingStore;
     private final DiskSpacePort diskSpacePort;
+    private final RunLaunchParamsService runLaunchParamsService;
 
-    public RuntimeQueryService(
-            ExecutionRunRepository runRepository,
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            ExecutionGateInstanceRepository gateInstanceRepository,
-            ExecutionArtifactVersionRepository artifactVersionRepository,
-            ExecutionAuditEventRepository auditEventRepository,
-            RunRepositoryRepository runRepositoryRepository,
-            GitReviewService gitReviewService,
-            NodeLogService nodeLogService,
-            WorkspacePort workspacePort,
-            RunCodeViewService runCodeViewService,
-            AuthorizationService authorizationService,
-            AcpRuntimeStatusPort acpRuntimeStatusPort,
-            RuntimeRetryProperties runtimeRetryProperties,
-            RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository,
-            SystemSettingStore settingStore,
-            DiskSpacePort diskSpacePort
-    ) {
-        this.runRepository = runRepository;
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.gateInstanceRepository = gateInstanceRepository;
-        this.artifactVersionRepository = artifactVersionRepository;
-        this.auditEventRepository = auditEventRepository;
-        this.runRepositoryRepository = runRepositoryRepository;
-        this.gitReviewService = gitReviewService;
-        this.nodeLogService = nodeLogService;
-        this.workspacePort = workspacePort;
-        this.runCodeViewService = runCodeViewService;
-        this.authorizationService = authorizationService;
-        this.acpRuntimeStatusPort = acpRuntimeStatusPort;
-        this.runtimeRetryProperties = runtimeRetryProperties;
-        this.runWorkspaceCleanupLogRepository = runWorkspaceCleanupLogRepository;
-        this.settingStore = settingStore;
-        this.diskSpacePort = diskSpacePort;
+    @Override
+    @Transactional(readOnly = true)
+    public RunLaunchParams findRunLaunchParams(UUID runId) {
+        return runLaunchParamsService.buildLaunchParams(runId);
     }
 
     @Override

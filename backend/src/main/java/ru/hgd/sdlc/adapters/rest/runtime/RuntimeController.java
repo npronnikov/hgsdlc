@@ -88,6 +88,12 @@ public class RuntimeController {
         );
     }
 
+    @GetMapping("/runs/{runId}/launch-params")
+    public RunLaunchParamsResponse getRunLaunchParams(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
+        return mapper.toRunLaunchParamsResponse(executionQueryUseCase.findRunLaunchParams(runId));
+    }
+
     @GetMapping("/runs")
     public List<RunResponse> listRuns(
             @RequestParam(name = "limit", defaultValue = "20") int limit,
@@ -690,6 +696,24 @@ public class RuntimeController {
             @JsonProperty("run_session_id") String runSessionId,
             @JsonProperty("resource_version") long resourceVersion,
             @JsonProperty("warnings") Object warnings
+    ) {}
+
+    public record RunLaunchParamsResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("flow_id") String flowId,
+            @JsonProperty("feature_request") String featureRequest,
+            @JsonProperty("ai_session_mode") String aiSessionMode,
+            @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
+            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("debug_mode") boolean debugMode,
+            @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") List<UUID> outboundHooks,
+            @JsonProperty("repository_aliases") List<String> repositoryAliases,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {}
 
     public record RunPurgeResponse(

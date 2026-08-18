@@ -105,3 +105,22 @@ export interface RunLaunchFormValues {
   outbound_hooks?: string[];
   env?: RunLaunchEnvMap;
 }
+
+/** Ответ GET /runs/{runId}/launch-params — сохранённые параметры запуска прогона. */
+export interface RunLaunchParams {
+  run_id: string;
+  project_id: string;
+  flow_canonical_name: string;
+  flow_id: string;
+  feature_request: string;
+  ai_session_mode: string | null;
+  publish_mode: string | null;
+  gate_mode: string | null;
+  pr_commit_strategy: string | null;
+  debug_mode: boolean;
+  env: Record<string, string>;
+  outbound_hooks: string[];
+  repository_aliases: string[];
+  flow_repository_alias: string | null;
+  repository_branch_overrides: RepositoryBranchOverrides;
+}
