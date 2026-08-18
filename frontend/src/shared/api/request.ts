@@ -22,6 +22,18 @@ export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: BodyInit | Record<string, unknown> | null;
 }
 
+export class ApiError extends Error {
+  readonly code?: string;
+  readonly status: number;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 function toBody(body: ApiRequestOptions['body']): BodyInit | null {
   if (body == null) return null;
   if (typeof body === 'string') return body;
@@ -62,7 +74,7 @@ export async function apiRequest<T = unknown>(
       if (payload?.status === 'error') {
         const code = payload.error?.code;
         const message = payload.error?.message || response.statusText;
-        throw new Error(code ? `${code}: ${message}` : message);
+        throw new ApiError(code ? `${code}: ${message}` : message, response.status, code);
       }
     }
 

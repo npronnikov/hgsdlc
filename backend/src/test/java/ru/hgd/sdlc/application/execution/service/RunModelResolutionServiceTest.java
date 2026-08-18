@@ -7,6 +7,7 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
@@ -114,5 +115,46 @@ class RunModelResolutionServiceTest {
 
         Assertions.assertEquals("model-a", result.selectedModel());
         Assertions.assertEquals(List.of("model-a"), result.availableModelIds());
+    }
+
+    @Test
+    void acceptsExactConfirmedReplacementSetRegardlessOfOrder() {
+        RunModelResolution resolution = resolutionWithReplacements();
+        List<RunModelReplacementEntry> confirmed = List.of(
+                new RunModelReplacementEntry("review", "legacy-b", "model-a"),
+                new RunModelReplacementEntry("draft", "legacy-a", "model-a")
+        );
+
+        RunModelResolution result = service.confirmReplacements(resolution, confirmed);
+
+        Assertions.assertEquals(RunModelResolution.Confirmation.EXPLICIT, result.confirmation());
+    }
+
+    @Test
+    void rejectsStaleConfirmedReplacementSet() {
+        RunModelResolution resolution = resolutionWithReplacements();
+        List<RunModelReplacementEntry> stale = List.of(
+                new RunModelReplacementEntry("draft", "legacy-a", "model-a")
+        );
+
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.confirmReplacements(resolution, stale)
+        );
+
+        Assertions.assertEquals("RUN_MODEL_CONFIRMATION_STALE", exception.getErrorCode());
+    }
+
+    private RunModelResolution resolutionWithReplacements() {
+        FlowModel flow = FlowModel.builder().nodes(List.of(
+                NodeModel.builder().id("draft").nodeKind("ai").model("legacy-a").build(),
+                NodeModel.builder().id("review").nodeKind("ai").model("legacy-b").build()
+        )).build();
+        return service.resolve(
+                flow,
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                "model-a",
+                false
+        );
     }
 }

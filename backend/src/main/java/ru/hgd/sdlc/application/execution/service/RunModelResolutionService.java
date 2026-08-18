@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
@@ -96,6 +97,38 @@ public class RunModelResolutionService {
                 replacements,
                 confirmation
         );
+    }
+
+    public RunModelResolution confirmReplacements(
+            RunModelResolution resolution,
+            List<RunModelReplacementEntry> confirmedReplacements
+    ) {
+        Set<ReplacementKey> actual = resolution.replacements().stream()
+                .filter(java.util.Objects::nonNull)
+                .map(item -> new ReplacementKey(item.nodeId(), item.configuredModel(), item.effectiveModel()))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<ReplacementKey> confirmed = confirmedReplacementSet(confirmedReplacements);
+        if (!actual.equals(confirmed)) {
+            throw RunModelException.confirmationStale();
+        }
+        return actual.isEmpty()
+                ? resolution.withConfirmation(RunModelResolution.Confirmation.NOT_REQUIRED)
+                : resolution.withConfirmation(RunModelResolution.Confirmation.EXPLICIT);
+    }
+
+    private Set<ReplacementKey> confirmedReplacementSet(
+            List<RunModelReplacementEntry> replacements
+    ) {
+        if (replacements == null || replacements.isEmpty()) {
+            return Set.of();
+        }
+        return replacements.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(item -> new ReplacementKey(item.nodeId(), item.configuredModel(), item.effectiveModel()))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private record ReplacementKey(String nodeId, String configuredModel, String effectiveModel) {
     }
 
     private List<AcpModelInfo> validModels(List<AcpModelInfo> availableModels) {

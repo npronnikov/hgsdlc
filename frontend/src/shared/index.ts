@@ -94,6 +94,7 @@ export {
 
 export {
   UNAUTHORIZED_EVENT,
+  ApiError,
   type ApiRequestOptions,
   apiRequest,
   apiRequestBlob,

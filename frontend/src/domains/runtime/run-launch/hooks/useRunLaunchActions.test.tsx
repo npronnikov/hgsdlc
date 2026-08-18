@@ -1,0 +1,129 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { Modal } from 'antd';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRun } from '../api';
+import type { RunModelPreflightResponse } from '../model';
+import { useRunLaunchActions } from './useRunLaunchActions';
+
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  retry: vi.fn(),
+  errorFrom: vi.fn(),
+}));
+
+vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
+vi.mock('../api', () => ({ createRun: vi.fn() }));
+vi.mock('@shared/index', () => ({
+  message: {
+    error: vi.fn(),
+    errorFrom: mocks.errorFrom,
+    success: vi.fn(),
+  },
+  isFormValidationError: () => false,
+  writeLastRunId: vi.fn(),
+}));
+
+describe('useRunLaunchActions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('allows only one launch while replacement confirmation is open', async () => {
+    const confirmations: Array<{ onOk?: () => void; onCancel?: () => void }> = [];
+    vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      confirmations.push(config);
+      return { destroy: vi.fn(), update: vi.fn() } as never;
+    });
+    vi.mocked(createRun).mockResolvedValue({ run_id: 'run-1' });
+    const { result } = renderActions(preflightWithReplacement());
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.handleLaunch();
+      second = result.current.handleLaunch();
+    });
+    await waitFor(() => expect(Modal.confirm).toHaveBeenCalled());
+
+    expect(Modal.confirm).toHaveBeenCalledTimes(1);
+    act(() => confirmations[0]?.onOk?.());
+    await Promise.all([first, second]);
+    expect(createRun).toHaveBeenCalledTimes(1);
+    expect(createRun).toHaveBeenCalledWith(expect.objectContaining({
+      confirmedModelReplacements: preflightWithReplacement().unavailable_model_nodes,
+    }));
+  });
+
+  it('releases the launch lock when confirmation is cancelled', async () => {
+    const confirmations: Array<{ onCancel?: () => void }> = [];
+    vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      confirmations.push(config);
+      return { destroy: vi.fn(), update: vi.fn() } as never;
+    });
+    const { result } = renderActions(preflightWithReplacement());
+
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.handleLaunch();
+    });
+    await waitFor(() => expect(confirmations).toHaveLength(1));
+    act(() => confirmations[0]?.onCancel?.());
+    await first;
+    act(() => {
+      void result.current.handleLaunch();
+    });
+    await waitFor(() => expect(confirmations).toHaveLength(2));
+    act(() => confirmations[1]?.onCancel?.());
+  });
+
+  it.each(['RUN_MODEL_UNAVAILABLE', 'RUN_MODEL_CONFIRMATION_STALE'])(
+    'refreshes preflight after %s',
+    async (code) => {
+      vi.mocked(createRun).mockRejectedValue(Object.assign(new Error('catalog changed'), { code }));
+      const { result } = renderActions({
+        available_models: [{ model_id: 'model-a', name: 'Model A' }],
+        selected_model: 'model-a',
+        defaulted_node_ids: [],
+        unavailable_model_nodes: [],
+      });
+
+      await act(async () => result.current.handleLaunch());
+
+      expect(mocks.retry).toHaveBeenCalledTimes(1);
+      expect(mocks.errorFrom).toHaveBeenCalled();
+    },
+  );
+});
+
+function renderActions(data: RunModelPreflightResponse) {
+  const form = {
+    validateFields: vi.fn().mockResolvedValue({
+      project_id: 'project-1',
+      feature_request: 'Do work',
+      run_model: 'model-a',
+    }),
+  };
+  return renderHook(() => useRunLaunchActions({
+    form: form as never,
+    launchConfig: { multirepository: false, flow: null } as never,
+    projects: [],
+    selectedFlowCanonical: 'flow@1.0',
+    repositoryAliasMapping: {},
+    setRepositoryMappingOpen: vi.fn(),
+    canLaunch: true,
+    modelPreflight: { data, ready: true, retry: mocks.retry },
+  }));
+}
+
+function preflightWithReplacement(): RunModelPreflightResponse {
+  return {
+    available_models: [{ model_id: 'model-a', name: 'Model A' }],
+    selected_model: 'model-a',
+    defaulted_node_ids: [],
+    unavailable_model_nodes: [{
+      node_id: 'draft',
+      configured_model: 'legacy',
+      effective_model: 'model-a',
+    }],
+  };
+}

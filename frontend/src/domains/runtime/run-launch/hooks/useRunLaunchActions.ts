@@ -8,7 +8,7 @@
  * которая внутри себя использует idempotencyHeader() из @shared/api/idempotency.
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal, type FormInstance } from 'antd';
 import { message, isFormValidationError, writeLastRunId } from '@shared/index';
@@ -32,7 +32,11 @@ export interface UseRunLaunchActionsArgs {
   repositoryAliasMapping: RepositoryAliasMapping;
   setRepositoryMappingOpen: (updater: (value: boolean) => boolean) => void;
   canLaunch: boolean;
-  modelPreflight: { data: RunModelPreflightResponse | null; ready: boolean };
+  modelPreflight: {
+    data: RunModelPreflightResponse | null;
+    ready: boolean;
+    retry: () => void;
+  };
 }
 
 export interface UseRunLaunchActionsResult {
@@ -62,6 +66,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
 
   const navigate = useNavigate();
   const [launching, setLaunching] = useState(false);
+  const launchInFlight = useRef(false);
 
   const prepareRepositoryMapping = (
     repositoryAliasesValue: string[] | undefined,
@@ -82,6 +87,9 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
   };
 
   const handleLaunch = async (): Promise<void> => {
+    if (launchInFlight.current) return;
+    launchInFlight.current = true;
+    setLaunching(true);
     try {
       // validateFields возвращает значения формы; типизируем как Record<string, unknown>.
       const values = (await form.validateFields()) as {
@@ -116,7 +124,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
           Modal.confirm({
             title: 'Replace unavailable AI node models?',
             content: replacements
-              .map((item) => `${item.node_id}: ${item.configured_model} → ${values.run_model}`)
+              .map((item) => `${item.node_id}: ${item.configured_model} → ${item.effective_model}`)
               .join('\n'),
             okText: 'Replace and launch',
             cancelText: 'Cancel',
@@ -126,7 +134,6 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         });
       }
       if (!confirmed) return;
-      setLaunching(true);
       const response = await createRun({
         values,
         selectedFlowCanonical,
@@ -134,14 +141,20 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         project: projects.find((item) => item.id === values.project_id),
         aliasMapping,
         confirmModelReplacements: replacements.length > 0,
+        confirmedModelReplacements: replacements,
       });
       writeLastRunId(response.run_id);
       message.success(`Flow started: ${response.run_id}`);
       navigate(`/run-console?runId=${response.run_id}`);
     } catch (err) {
       if (isFormValidationError(err)) return;
+      const code = errorCode(err);
+      if (code === 'RUN_MODEL_UNAVAILABLE' || code === 'RUN_MODEL_CONFIRMATION_STALE') {
+        modelPreflight.retry();
+      }
       message.errorFrom(err, 'Failed to start run');
     } finally {
+      launchInFlight.current = false;
       setLaunching(false);
     }
   };
@@ -165,4 +178,10 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
     handleLaunch,
     handleLaunchShortcut,
   };
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
 }

@@ -585,8 +585,34 @@ public class RuntimeController {
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("run_model") String runModel,
-            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements
+            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
+            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements
     ) {
+        public RunCreateRequest(
+                UUID projectId,
+                String flowCanonicalName,
+                String featureRequest,
+                String aiSessionMode,
+                String publishMode,
+                String gateMode,
+                String workBranch,
+                String prCommitStrategy,
+                Map<String, Object> env,
+                List<RunOutboundHookRequest> outboundHooks,
+                Boolean debugMode,
+                List<String> repositoryAliases,
+                Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias,
+                Map<String, String> repositoryBranchOverrides,
+                String runModel,
+                Boolean confirmModelReplacements
+        ) {
+            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
+                    workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
+                    confirmModelReplacements, List.of());
+        }
+
         public RunCreateRequest(
                 UUID projectId,
                 String flowCanonicalName,
@@ -606,7 +632,7 @@ public class RuntimeController {
         ) {
             this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
                     workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false);
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of());
         }
     }
 
@@ -626,8 +652,33 @@ public class RuntimeController {
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("run_model") String runModel,
-            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements
+            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
+            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements
     ) {
+        public ProjectRunCreateRequest(
+                String flowCanonicalName,
+                String featureRequest,
+                String aiSessionMode,
+                String publishMode,
+                String gateMode,
+                String workBranch,
+                String prCommitStrategy,
+                Map<String, Object> env,
+                List<RunOutboundHookRequest> outboundHooks,
+                Boolean debugMode,
+                List<String> repositoryAliases,
+                Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias,
+                Map<String, String> repositoryBranchOverrides,
+                String runModel,
+                Boolean confirmModelReplacements
+        ) {
+            this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
+                    prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
+                    confirmModelReplacements, List.of());
+        }
+
         public ProjectRunCreateRequest(
                 String flowCanonicalName,
                 String featureRequest,
@@ -646,7 +697,7 @@ public class RuntimeController {
         ) {
             this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
                     prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false);
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of());
         }
     }
 
@@ -723,12 +774,19 @@ public class RuntimeController {
                 request.flowRepositoryAlias(),
                 request.repositoryBranchOverrides(),
                 request.runModel(),
-                request.confirmModelReplacements()
+                request.confirmModelReplacements(),
+                request.confirmedModelReplacements()
         );
     }
 
     public record RunOutboundHookRequest(
             @JsonProperty("hook_id") UUID hookId
+    ) {}
+
+    public record ConfirmedModelReplacementRequest(
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("configured_model") String configuredModel,
+            @JsonProperty("effective_model") String effectiveModel
     ) {}
 
     public record RunModelPreflightRequest(

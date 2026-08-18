@@ -29,6 +29,13 @@ public class RunModelException extends RuntimeException {
         );
     }
 
+    public static RunModelException confirmationStale() {
+        return new RunModelException(
+                "RUN_MODEL_CONFIRMATION_STALE",
+                "Confirmed model replacements no longer match the current coding agent catalog"
+        );
+    }
+
     public String getErrorCode() {
         return errorCode;
     }

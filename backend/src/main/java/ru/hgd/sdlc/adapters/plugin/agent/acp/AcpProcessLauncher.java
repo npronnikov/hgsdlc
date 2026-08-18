@@ -38,6 +38,17 @@ public class AcpProcessLauncher {
             List<String> additionalCliArgs,
             Map<String, String> environment
     ) {
+        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null);
+    }
+
+    public StartedAcpProcess start(
+            String codingAgent,
+            Path workspaceRoot,
+            UUID contextId,
+            List<String> additionalCliArgs,
+            Map<String, String> environment,
+            Duration initializationTimeout
+    ) {
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;
@@ -52,7 +63,11 @@ public class AcpProcessLauncher {
             ProcessShells.configureBashEnvironment(builder);
             process = builder.start();
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
-            connection.initialize();
+            if (initializationTimeout == null) {
+                connection.initialize();
+            } else {
+                connection.initialize(initializationTimeout);
+            }
             return new StartedAcpProcess(command, process, connection);
         } catch (IOException ex) {
             stopPartial(process, connection);
@@ -79,11 +94,7 @@ public class AcpProcessLauncher {
         if (started == null) {
             return;
         }
-        try {
-            started.connection().close();
-        } finally {
-            stopProcessTree(started.process());
-        }
+        closeAndStop(started.process(), started.connection());
     }
 
     public void stopProcessTree(Process process) {
@@ -94,12 +105,19 @@ public class AcpProcessLauncher {
     }
 
     private void stopPartial(Process process, AcpClientSideConnection connection) {
+        closeAndStop(process, connection);
+    }
+
+    private void closeAndStop(Process process, AcpClientSideConnection connection) {
+        List<ProcessHandle> processTree = process == null
+                ? List.of()
+                : captureProcessTree(process.toHandle());
         try {
             if (connection != null) {
                 connection.close();
             }
         } finally {
-            stopProcessTree(process);
+            terminateCapturedProcessTree(processTree);
         }
     }
 

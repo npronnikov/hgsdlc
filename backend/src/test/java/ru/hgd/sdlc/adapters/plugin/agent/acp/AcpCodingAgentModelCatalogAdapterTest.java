@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.exception.RunModelException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,7 +23,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
     @Test
     void loadsOrderedModelsAndAlwaysStopsProbe() throws Exception {
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
-        Mockito.when(connection.newSession(Mockito.any())).thenReturn(new AcpClientSideConnection.SessionResult(
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class))).thenReturn(new AcpClientSideConnection.SessionResult(
                 "session-1",
                 new AcpClientSideConnection.SessionModelState(
                         List.of(
@@ -44,7 +45,8 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.any(),
                 Mockito.any(UUID.class),
                 Mockito.eq(List.of()),
-                Mockito.eq(Map.of())
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
         )).thenReturn(started);
         AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
                 launcher,
@@ -66,7 +68,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
     @Test
     void wrapsProtocolFailureAndStillReleasesResources() throws Exception {
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
-        Mockito.when(connection.newSession(Mockito.any())).thenThrow(
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class))).thenThrow(
                 new AcpRuntimeException("ACP_REQUEST_FAILED", "secret /tmp/workspace command")
         );
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
@@ -81,7 +83,8 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.any(),
                 Mockito.any(UUID.class),
                 Mockito.eq(List.of()),
-                Mockito.eq(Map.of())
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
         )).thenReturn(started);
         AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
                 launcher,
@@ -102,5 +105,108 @@ class AcpCodingAgentModelCatalogAdapterTest {
         try (Stream<Path> remaining = Files.list(tempDir)) {
             Assertions.assertEquals(0, remaining.count());
         }
+    }
+
+    @Test
+    void treatsMissingSessionModelStateAsEmptyCatalog() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
+        AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir,
+                Duration.ofSeconds(30)
+        );
+
+        Assertions.assertEquals(List.of(), adapter.loadModels("codex"));
+    }
+
+    @Test
+    void treatsMissingAvailableModelsAsEmptyCatalog() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session-1",
+                        new AcpClientSideConnection.SessionModelState(null, null)
+                ));
+        AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir,
+                Duration.ofSeconds(30)
+        );
+
+        Assertions.assertEquals(List.of(), adapter.loadModels("codex"));
+    }
+
+    @Test
+    void sharesOneDeadlineAcrossInitializationAndSessionCreation() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session-1",
+                        new AcpClientSideConnection.SessionModelState(List.of(), null)
+                ));
+        AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
+                "codex-acp",
+                Mockito.mock(Process.class),
+                connection
+        );
+        Mockito.when(launcher.start(
+                Mockito.eq("codex"),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        )).thenAnswer(invocation -> {
+            Thread.sleep(20);
+            return started;
+        });
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir,
+                Duration.ofMillis(200)
+        );
+
+        adapter.loadModels("codex");
+
+        org.mockito.ArgumentCaptor<Duration> initializeTimeout = org.mockito.ArgumentCaptor.forClass(Duration.class);
+        org.mockito.ArgumentCaptor<Duration> sessionTimeout = org.mockito.ArgumentCaptor.forClass(Duration.class);
+        Mockito.verify(launcher).start(
+                Mockito.eq("codex"),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                initializeTimeout.capture()
+        );
+        Mockito.verify(connection).newSession(Mockito.any(), sessionTimeout.capture());
+        Assertions.assertTrue(sessionTimeout.getValue().compareTo(initializeTimeout.getValue()) < 0);
+    }
+
+    private AcpProcessLauncher launcherReturning(AcpClientSideConnection connection) {
+        AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
+        Mockito.when(launcher.start(
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        )).thenReturn(new AcpProcessLauncher.StartedAcpProcess(
+                "codex-acp",
+                Mockito.mock(Process.class),
+                connection
+        ));
+        return launcher;
     }
 }

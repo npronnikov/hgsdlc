@@ -299,8 +299,15 @@ public class RunLifecycleService {
                     flowModel,
                     flowVersion.getCodingAgent(),
                     command.runModel(),
-                    Boolean.TRUE.equals(command.confirmModelReplacements())
+                    launchSource != RunLaunchSource.RUN_CONSOLE
+                            && Boolean.TRUE.equals(command.confirmModelReplacements())
             );
+            if (launchSource == RunLaunchSource.RUN_CONSOLE) {
+                modelResolution = runModelResolutionService.confirmReplacements(
+                        modelResolution,
+                        command.confirmedModelReplacements()
+                );
+            }
             flowModel = modelResolution.resolvedFlow();
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("version", 1);

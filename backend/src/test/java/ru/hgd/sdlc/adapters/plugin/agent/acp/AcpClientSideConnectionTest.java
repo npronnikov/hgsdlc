@@ -174,6 +174,38 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void initializeTimesOutWhenAgentDoesNotReply() throws Exception {
+        HangingAcpProcess process = new HangingAcpProcess();
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpRuntimeException ex = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                    Duration.ofSeconds(1),
+                    () -> org.junit.jupiter.api.Assertions.assertThrows(
+                            AcpRuntimeException.class,
+                            () -> connection.initialize(Duration.ofMillis(50))
+                    )
+            );
+
+            assertEquals("ACP_TIMEOUT", ex.getErrorCode());
+        }
+    }
+
+    @Test
+    void newSessionTimesOutWhenAgentDoesNotReply() throws Exception {
+        HangingAcpProcess process = new HangingAcpProcess();
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpRuntimeException ex = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                    Duration.ofSeconds(1),
+                    () -> org.junit.jupiter.api.Assertions.assertThrows(
+                            AcpRuntimeException.class,
+                            () -> connection.newSession(workspaceRoot, Duration.ofMillis(50))
+                    )
+            );
+
+            assertEquals("ACP_TIMEOUT", ex.getErrorCode());
+        }
+    }
+
+    @Test
     void promptPoliciesAreIsolatedAcrossTurnsOnSameSession() throws Exception {
         Path target = workspaceRoot.resolve("policy.txt");
         TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, target);
@@ -236,6 +268,87 @@ class AcpClientSideConnectionTest {
             current = current.getCause();
         }
         return false;
+    }
+
+    private static final class HangingAcpProcess extends Process {
+        private final PipedOutputStream agentToClient = new PipedOutputStream();
+        private final PipedInputStream clientInput;
+        private final PipedOutputStream clientToAgent = new PipedOutputStream();
+        private final PipedInputStream agentInput;
+        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private volatile boolean alive = true;
+
+        HangingAcpProcess() throws IOException {
+            clientInput = new PipedInputStream(agentToClient);
+            agentInput = new PipedInputStream(clientToAgent);
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return clientToAgent;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return clientInput;
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return stderr;
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            while (alive) {
+                Thread.sleep(10);
+            }
+            return 0;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            long deadline = System.nanoTime() + unit.toNanos(timeout);
+            while (alive && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            return !alive;
+        }
+
+        @Override
+        public int exitValue() {
+            if (alive) {
+                throw new IllegalThreadStateException("fake ACP process still alive");
+            }
+            return 0;
+        }
+
+        @Override
+        public void destroy() {
+            alive = false;
+            try {
+                clientToAgent.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                agentToClient.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                agentInput.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive;
+        }
+
+        @Override
+        public long pid() {
+            return 4343L;
+        }
     }
 
     private static final class FakeAcpProcess extends Process {
