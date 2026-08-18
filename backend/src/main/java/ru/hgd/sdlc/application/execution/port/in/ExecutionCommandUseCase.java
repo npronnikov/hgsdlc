@@ -23,7 +23,8 @@ public interface ExecutionCommandUseCase extends
         ExecutionCancelUseCase,
         ExecutionInputUseCase,
         ExecutionApproveUseCase,
-        ExecutionReworkUseCase {
+        ExecutionReworkUseCase,
+        RunModelPreflightUseCase {
     void recoverActiveRuns();
 
     GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user);

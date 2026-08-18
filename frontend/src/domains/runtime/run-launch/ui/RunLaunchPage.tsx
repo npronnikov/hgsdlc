@@ -29,6 +29,7 @@ import { RepoSection } from './RepoSection';
 import { FlowSection } from './FlowSection';
 import { ParamsSection } from './ParamsSection';
 import { ReviewSection } from './ReviewSection';
+import { RunModelSection } from './RunModelSection';
 
 export function RunLaunchPage(): JSX.Element {
   const { t } = useTranslation();
@@ -59,6 +60,7 @@ export function RunLaunchPage(): JSX.Element {
                   <div className="run-launch-section-title">{t('runLaunch.launchParameters')}</div>
                   <RepoSection vm={vm} />
                   <FlowSection vm={vm} />
+                  <RunModelSection vm={vm} />
                   <ParamsSection vm={vm} />
                 </div>
                 <div className="run-launch-section run-launch-section-params">

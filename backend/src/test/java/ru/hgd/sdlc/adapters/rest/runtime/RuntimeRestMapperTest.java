@@ -194,6 +194,34 @@ class RuntimeRestMapperTest {
         Assertions.assertTrue(skipped.skipped());
     }
 
+    @Test
+    void runResponsesIncludeParsedModelResolutionAndLaunchSource() {
+        RunEntity run = baseRun();
+        run.setLaunchSource(RunLaunchSource.PRODUCT_UI);
+        run.setModelResolutionJson("""
+                {"version":1,"selected_model":"model-a","available_models":["model-a"],
+                 "defaulted_node_ids":["draft"],"replacements":[],"confirmation":"not_required"}
+                """);
+
+        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
+        RuntimeController.RunResponse detail = mapper.toRunResponse(
+                run, null, null, null, List.of(), List.of(), false
+        );
+
+        Assertions.assertEquals("model-a", ((Map<?, ?>) created.modelResolution()).get("selected_model"));
+        Assertions.assertEquals("model-a", ((Map<?, ?>) detail.modelResolution()).get("selected_model"));
+        Assertions.assertEquals("product_ui", detail.launchSource());
+    }
+
+    @Test
+    void legacyRunReturnsNullModelResolution() {
+        RuntimeController.RunResponse detail = mapper.toRunResponse(
+                baseRun(), null, null, null, List.of(), List.of(), false
+        );
+
+        Assertions.assertNull(detail.modelResolution());
+    }
+
     private RunEntity runWithAcpProcessMetadata() {
         return RunEntity.builder()
                 .id(UUID.randomUUID())

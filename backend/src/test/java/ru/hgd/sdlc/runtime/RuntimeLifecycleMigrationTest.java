@@ -98,6 +98,16 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void modelResolutionMigrationCreatesNullableRunColumn() {
+        String nullable = jdbcTemplate.queryForObject(
+                "select is_nullable from information_schema.columns where lower(table_name) = 'runs' and lower(column_name) = 'model_resolution_json'",
+                String.class
+        );
+
+        assertEquals("YES", nullable);
+    }
+
+    @Test
     void resumeRunStartsCreatedRunToCompletion() {
         RunEntity created = runtimeCommandService.createRun(
                 new CreateRunCommand(

@@ -24,8 +24,40 @@ public record CreateRunCommand(
         List<String> repositoryAliases,
         Map<String, String> repositoryAliasMapping,
         String flowRepositoryAlias,
-        Map<String, String> repositoryBranchOverrides
+        Map<String, String> repositoryBranchOverrides,
+        String runModel,
+        Boolean confirmModelReplacements
 ) {
+    public CreateRunCommand(
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String featureRequest,
+            String launchSource,
+            String aiSessionMode,
+            String publishMode,
+            String gateMode,
+            String workBranch,
+            String prCommitStrategy,
+            Map<String, Object> env,
+            List<RunOutboundHookEntry> outboundHooks,
+            Boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor,
+            List<String> repositoryAliases,
+            Map<String, String> repositoryAliasMapping,
+            String flowRepositoryAlias,
+            Map<String, String> repositoryBranchOverrides
+    ) {
+        this(
+                projectId, targetBranch, flowCanonicalName, featureRequest, launchSource,
+                aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
+                outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
+                repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
+                null, false
+        );
+    }
+
     public CreateRunCommand(
             UUID projectId,
             String targetBranch,
@@ -62,7 +94,9 @@ public record CreateRunCommand(
                 List.of(),
                 Map.of(),
                 null,
-                Map.of()
+                Map.of(),
+                null,
+                false
         );
     }
 
@@ -101,7 +135,9 @@ public record CreateRunCommand(
                 List.of(),
                 Map.of(),
                 null,
-                Map.of()
+                Map.of(),
+                null,
+                false
         );
     }
 
@@ -138,7 +174,9 @@ public record CreateRunCommand(
                 List.of(),
                 Map.of(),
                 null,
-                Map.of()
+                Map.of(),
+                null,
+                false
         );
     }
 
@@ -174,7 +212,9 @@ public record CreateRunCommand(
                 List.of(),
                 Map.of(),
                 null,
-                Map.of()
+                Map.of(),
+                null,
+                false
         );
     }
 
@@ -209,7 +249,9 @@ public record CreateRunCommand(
                 List.of(),
                 Map.of(),
                 null,
-                Map.of()
+                Map.of(),
+                null,
+                false
         );
     }
 
@@ -252,7 +294,9 @@ public record CreateRunCommand(
                 repositoryAliases,
                 repositoryAliasMapping,
                 null,
-                repositoryBranchOverrides
+                repositoryBranchOverrides,
+                null,
+                false
         );
     }
 
@@ -262,5 +306,6 @@ public record CreateRunCommand(
         repositoryAliasMapping = repositoryAliasMapping == null ? Map.of() : Map.copyOf(repositoryAliasMapping);
         flowRepositoryAlias = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(flowRepositoryAlias);
         repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
+        runModel = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(runModel);
     }
 }

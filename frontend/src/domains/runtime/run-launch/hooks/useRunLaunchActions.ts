@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { type FormInstance } from 'antd';
+import { Modal, type FormInstance } from 'antd';
 import { message, isFormValidationError, writeLastRunId } from '@shared/index';
 import type { PipelineProject } from '@domains/project/pipeline';
 import {
@@ -22,6 +22,7 @@ import { createRun } from '../api';
 import type {
   LaunchConfig,
   RepositoryAliasMapping,
+  RunModelPreflightResponse,
 } from '../model';
 
 export interface UseRunLaunchActionsArgs {
@@ -32,6 +33,7 @@ export interface UseRunLaunchActionsArgs {
   repositoryAliasMapping: RepositoryAliasMapping;
   setRepositoryMappingOpen: (updater: (value: boolean) => boolean) => void;
   canLaunch: boolean;
+  modelPreflight: { data: RunModelPreflightResponse | null; ready: boolean };
 }
 
 export interface UseRunLaunchActionsResult {
@@ -56,6 +58,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
     repositoryAliasMapping,
     setRepositoryMappingOpen,
     canLaunch,
+    modelPreflight,
   } = args;
 
   const navigate = useNavigate();
@@ -96,6 +99,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         pr_commit_strategy?: string;
         outbound_hooks?: string[];
         env?: Record<string, string>;
+        run_model?: string;
       };
       if (!selectedFlowCanonical) {
         message.error(t('runLaunch.errorSelectFlow'));
@@ -103,6 +107,27 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       }
       const aliasMapping = prepareRepositoryMapping(values.repository_aliases);
       if (aliasMapping === null) return;
+      if (!modelPreflight.ready || !modelPreflight.data) {
+        message.error('Wait until coding agent models are loaded');
+        return;
+      }
+      const replacements = modelPreflight.data.unavailable_model_nodes || [];
+      let confirmed = replacements.length === 0;
+      if (replacements.length > 0) {
+        confirmed = await new Promise<boolean>((resolve) => {
+          Modal.confirm({
+            title: 'Replace unavailable AI node models?',
+            content: replacements
+              .map((item) => `${item.node_id}: ${item.configured_model} → ${values.run_model}`)
+              .join('\n'),
+            okText: 'Replace and launch',
+            cancelText: 'Cancel',
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          });
+        });
+      }
+      if (!confirmed) return;
       setLaunching(true);
       const response = await createRun({
         values,
@@ -110,6 +135,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         launchFlow: launchConfig?.flow || null,
         project: projects.find((item) => item.id === values.project_id),
         aliasMapping,
+        confirmModelReplacements: replacements.length > 0,
       });
       writeLastRunId(response.run_id);
       message.success(t('runLaunch.flowStarted', { runId: response.run_id }));

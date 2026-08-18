@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.domain.shared.*;
 
 import java.util.HashMap;
@@ -25,6 +26,14 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(RunModelException.class)
+    public ResponseEntity<ApiError> handleRunModel(RunModelException ex) {
+        HttpStatus status = "CODING_AGENT_MODEL_CATALOG_UNAVAILABLE".equals(ex.getErrorCode())
+                ? HttpStatus.SERVICE_UNAVAILABLE
+                : HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status).body(ApiError.of(ex.getErrorCode(), ex.getMessage()));
+    }
 
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<ApiError> handleValidation(ValidationException ex) {

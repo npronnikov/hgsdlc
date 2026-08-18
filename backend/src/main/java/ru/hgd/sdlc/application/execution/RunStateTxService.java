@@ -87,6 +87,81 @@ public class RunStateTxService {
             String targetBranch,
             String flowCanonicalName,
             String flowSnapshotJson,
+            String modelResolutionJson,
+            RunLaunchSource launchSource,
+            AiSessionMode aiSessionMode,
+            String runSessionId,
+            RunPublishMode publishMode,
+            String workBranch,
+            PrCommitStrategy prCommitStrategy,
+            RunPublishStatus publishStatus,
+            RunPublishStatus pushStatus,
+            RunPublishStatus prStatus,
+            String currentNodeId,
+            String featureRequest,
+            String contextFileManifestJson,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt,
+            RunGateMode gateMode,
+            boolean skipGates,
+            boolean debugMode
+    ) {
+        return createRun(
+                runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, modelResolutionJson,
+                launchSource, aiSessionMode, runSessionId, publishMode, workBranch, prCommitStrategy,
+                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, null,
+                contextFileManifestJson, workspaceRoot, createdBy, createdAt, gateMode, skipGates,
+                debugMode, null, null
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity createRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            RunLaunchSource launchSource,
+            AiSessionMode aiSessionMode,
+            String runSessionId,
+            RunPublishMode publishMode,
+            String workBranch,
+            PrCommitStrategy prCommitStrategy,
+            RunPublishStatus publishStatus,
+            RunPublishStatus pushStatus,
+            RunPublishStatus prStatus,
+            String currentNodeId,
+            String featureRequest,
+            String environmentJson,
+            String contextFileManifestJson,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt,
+            RunGateMode gateMode,
+            boolean skipGates,
+            boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor
+    ) {
+        return createRun(
+                runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, null,
+                launchSource, aiSessionMode, runSessionId, publishMode, workBranch, prCommitStrategy,
+                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, environmentJson,
+                contextFileManifestJson, workspaceRoot, createdBy, createdAt, gateMode, skipGates,
+                debugMode, scheduleId, scheduledFor
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity createRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            String modelResolutionJson,
             RunLaunchSource launchSource,
             AiSessionMode aiSessionMode,
             String runSessionId,
@@ -116,6 +191,7 @@ public class RunStateTxService {
                 .targetBranch(targetBranch)
                 .flowCanonicalName(flowCanonicalName)
                 .flowSnapshotJson(flowSnapshotJson)
+                .modelResolutionJson(modelResolutionJson)
                 .launchSource(launchSource)
                 .aiSessionMode(aiSessionMode)
                 .runSessionId(runSessionId)

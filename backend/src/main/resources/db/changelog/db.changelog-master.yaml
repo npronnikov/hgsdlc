@@ -181,3 +181,5 @@ databaseChangeLog:
       file: db/changelog/094-workspace-cleanup-log.sql
   - include:
       file: db/changelog/095-runs-launch-params.sql
+  - include:
+      file: db/changelog/096-run-model-resolution.sql

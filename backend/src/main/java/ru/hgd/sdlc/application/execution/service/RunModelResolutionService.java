@@ -1,0 +1,128 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@Service
+public class RunModelResolutionService {
+    private final CodingAgentModelCatalogPort catalogPort;
+    private final ObjectMapper objectMapper;
+
+    public RunModelResolutionService(CodingAgentModelCatalogPort catalogPort, ObjectMapper objectMapper) {
+        this.catalogPort = catalogPort;
+        this.objectMapper = objectMapper;
+    }
+
+    public List<AcpModelInfo> loadModels(String codingAgent) {
+        List<AcpModelInfo> models = catalogPort.loadModels(codingAgent);
+        return models == null ? List.of() : List.copyOf(models);
+    }
+
+    public RunModelResolution resolve(
+            FlowModel flow,
+            String codingAgent,
+            String requestedModel,
+            boolean explicitConfirmation
+    ) {
+        return resolve(flow, loadModels(codingAgent), requestedModel, explicitConfirmation);
+    }
+
+    public RunModelResolution resolve(
+            FlowModel flow,
+            List<AcpModelInfo> availableModels,
+            String requestedModel,
+            boolean explicitConfirmation
+    ) {
+        List<AcpModelInfo> validModels = validModels(availableModels);
+        if (validModels.isEmpty()) {
+            throw RunModelException.catalogEmpty();
+        }
+        String selectedModel = TextUtil.trimToNull(requestedModel);
+        if (selectedModel == null) {
+            selectedModel = validModels.getFirst().modelId();
+        }
+        Set<String> availableModelIds = validModels.stream()
+                .map(AcpModelInfo::modelId)
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        if (!availableModelIds.contains(selectedModel)) {
+            throw RunModelException.modelUnavailable(selectedModel);
+        }
+
+        FlowModel resolvedFlow = objectMapper.convertValue(flow, FlowModel.class);
+        List<String> defaultedNodeIds = new ArrayList<>();
+        List<RunModelResolution.ModelReplacement> replacements = new ArrayList<>();
+        List<NodeModel> nodes = resolvedFlow.getNodes() == null ? List.of() : resolvedFlow.getNodes();
+        for (NodeModel node : nodes) {
+            if (!isAiNode(node)) {
+                continue;
+            }
+            String configuredModel = TextUtil.trimToNull(node.getModel());
+            if (configuredModel == null) {
+                node.setModel(selectedModel);
+                defaultedNodeIds.add(node.getId());
+            } else if (!availableModelIds.contains(configuredModel)) {
+                node.setModel(selectedModel);
+                replacements.add(new RunModelResolution.ModelReplacement(
+                        node.getId(),
+                        configuredModel,
+                        selectedModel
+                ));
+            }
+        }
+        RunModelResolution.Confirmation confirmation = replacements.isEmpty()
+                ? RunModelResolution.Confirmation.NOT_REQUIRED
+                : explicitConfirmation
+                ? RunModelResolution.Confirmation.EXPLICIT
+                : RunModelResolution.Confirmation.IMPLICIT;
+        return new RunModelResolution(
+                resolvedFlow,
+                validModels,
+                selectedModel,
+                defaultedNodeIds,
+                replacements,
+                confirmation
+        );
+    }
+
+    private List<AcpModelInfo> validModels(List<AcpModelInfo> availableModels) {
+        Map<String, AcpModelInfo> byId = new LinkedHashMap<>();
+        if (availableModels == null) {
+            return List.of();
+        }
+        for (AcpModelInfo model : availableModels) {
+            if (model == null) {
+                continue;
+            }
+            String modelId = TextUtil.trimToNull(model.modelId());
+            if (modelId != null) {
+                byId.putIfAbsent(modelId, new AcpModelInfo(modelId, model.name(), model.description()));
+            }
+        }
+        return List.copyOf(byId.values());
+    }
+
+    private boolean isAiNode(NodeModel node) {
+        if (node == null) {
+            return false;
+        }
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        return "ai".equalsIgnoreCase(kind);
+    }
+}

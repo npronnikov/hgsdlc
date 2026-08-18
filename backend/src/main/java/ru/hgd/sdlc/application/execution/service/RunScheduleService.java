@@ -340,7 +340,9 @@ public class RunScheduleService {
                 parseStringListJson(schedule.getRepositoryAliasesJson()),
                 parseStringMapJson(schedule.getRepositoryAliasMappingJson()),
                 schedule.getFlowRepositoryAlias(),
-                parseStringMapJson(schedule.getRepositoryBranchOverridesJson())
+                parseStringMapJson(schedule.getRepositoryBranchOverridesJson()),
+                null,
+                false
         );
     }
 
