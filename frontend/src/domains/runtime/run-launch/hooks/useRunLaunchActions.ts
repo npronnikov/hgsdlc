@@ -117,7 +117,11 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         message.error('Wait until coding agent models are loaded');
         return;
       }
-      const replacements = modelPreflight.data.unavailable_model_nodes || [];
+      const selectedModel = values.run_model || modelPreflight.data.selected_model;
+      const replacements = (modelPreflight.data.unavailable_model_nodes || []).map((replacement) => ({
+        ...replacement,
+        effective_model: selectedModel,
+      }));
       let confirmed = replacements.length === 0;
       if (replacements.length > 0) {
         confirmed = await new Promise<boolean>((resolve) => {

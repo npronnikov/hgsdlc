@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
@@ -19,6 +21,7 @@ import java.util.UUID;
 @Component
 @Profile("!e2e & !test")
 public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalogPort {
+    private static final Logger log = LoggerFactory.getLogger(AcpCodingAgentModelCatalogAdapter.class);
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(30);
 
     private final AcpProcessLauncher launcher;
@@ -88,15 +91,34 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                 if (started != null) {
                     launcher.stop(started);
                 }
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException ex) {
+                log.warn(
+                        "ACP model probe process cleanup failed coding_agent={} workspace={}",
+                        codingAgent,
+                        workspace,
+                        ex
+                );
             } finally {
                 if (slotAcquired) {
                     processManager.releaseTransientSlot();
                 }
                 if (workspace != null) {
                     try {
-                        FileSystemUtils.deleteRecursively(workspace);
-                    } catch (IOException ignored) {
+                        boolean deleted = FileSystemUtils.deleteRecursively(workspace);
+                        if (!deleted && Files.exists(workspace)) {
+                            log.warn(
+                                    "ACP model probe workspace cleanup failed coding_agent={} workspace={}",
+                                    codingAgent,
+                                    workspace
+                            );
+                        }
+                    } catch (IOException | RuntimeException ex) {
+                        log.warn(
+                                "ACP model probe workspace cleanup failed coding_agent={} workspace={}",
+                                codingAgent,
+                                workspace,
+                                ex
+                        );
                     }
                 }
             }
