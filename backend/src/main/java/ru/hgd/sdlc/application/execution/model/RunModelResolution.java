@@ -24,6 +24,17 @@ public record RunModelResolution(
         return availableModels.stream().map(AcpModelInfo::modelId).toList();
     }
 
+    public RunModelResolution withConfirmation(Confirmation value) {
+        return new RunModelResolution(
+                resolvedFlow,
+                availableModels,
+                selectedModel,
+                defaultedNodeIds,
+                replacements,
+                value
+        );
+    }
+
     public enum Confirmation {
         EXPLICIT,
         IMPLICIT,

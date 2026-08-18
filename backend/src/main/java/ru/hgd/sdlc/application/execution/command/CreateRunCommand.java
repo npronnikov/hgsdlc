@@ -26,8 +26,41 @@ public record CreateRunCommand(
         String flowRepositoryAlias,
         Map<String, String> repositoryBranchOverrides,
         String runModel,
-        Boolean confirmModelReplacements
+        Boolean confirmModelReplacements,
+        List<RunModelReplacementEntry> confirmedModelReplacements
 ) {
+    public CreateRunCommand(
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String featureRequest,
+            String launchSource,
+            String aiSessionMode,
+            String publishMode,
+            String gateMode,
+            String workBranch,
+            String prCommitStrategy,
+            Map<String, Object> env,
+            List<RunOutboundHookEntry> outboundHooks,
+            Boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor,
+            List<String> repositoryAliases,
+            Map<String, String> repositoryAliasMapping,
+            String flowRepositoryAlias,
+            Map<String, String> repositoryBranchOverrides,
+            String runModel,
+            Boolean confirmModelReplacements
+    ) {
+        this(
+                projectId, targetBranch, flowCanonicalName, featureRequest, launchSource,
+                aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
+                outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
+                repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
+                runModel, confirmModelReplacements, List.of()
+        );
+    }
+
     public CreateRunCommand(
             UUID projectId,
             String targetBranch,
@@ -54,7 +87,7 @@ public record CreateRunCommand(
                 aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
-                null, false
+                null, false, List.of()
         );
     }
 
@@ -96,7 +129,8 @@ public record CreateRunCommand(
                 null,
                 Map.of(),
                 null,
-                false
+                false,
+                List.of()
         );
     }
 

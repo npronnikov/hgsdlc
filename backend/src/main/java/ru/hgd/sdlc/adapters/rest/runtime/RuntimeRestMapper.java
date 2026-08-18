@@ -45,8 +45,25 @@ public class RuntimeRestMapper {
                 request.flowRepositoryAlias(),
                 request.repositoryBranchOverrides(),
                 request.runModel(),
-                request.confirmModelReplacements()
+                request.confirmModelReplacements(),
+                modelReplacements(request.confirmedModelReplacements())
         );
+    }
+
+    private List<RunModelReplacementEntry> modelReplacements(
+            List<RuntimeController.ConfirmedModelReplacementRequest> replacements
+    ) {
+        if (replacements == null) {
+            return List.of();
+        }
+        return replacements.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(item -> new RunModelReplacementEntry(
+                        item.nodeId(),
+                        item.configuredModel(),
+                        item.effectiveModel()
+                ))
+                .toList();
     }
 
     public PurgeRunsBeforeCommand toPurgeRunsBeforeCommand(RuntimeController.RunPurgeRequest request, String requestedBy) {

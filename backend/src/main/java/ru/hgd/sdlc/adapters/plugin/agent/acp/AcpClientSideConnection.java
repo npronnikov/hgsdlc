@@ -65,6 +65,14 @@ public class AcpClientSideConnection implements AutoCloseable {
         ), InitializeResult.class), timeout));
     }
 
+    public void initialize(Duration timeout) {
+        await(client.call("initialize", new InitializeParams(
+                PROTOCOL_VERSION,
+                new ClientCapabilities(new FsCapability(true, true), false),
+                new ClientInfo("hgsdlc-backend", "0.1.0")
+        ), InitializeResult.class).orTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS));
+    }
+
     public SessionResult newSession(Path cwd) {
         return newSession(cwd, null);
     }
@@ -76,6 +84,15 @@ public class AcpClientSideConnection implements AutoCloseable {
                 NewSessionResult.class
         ), timeout));
         return new SessionResult(result.sessionId(), modelsOf(result.models(), result.configOptions()));
+    }
+
+    public SessionResult newSession(Path cwd, Duration timeout) {
+        NewSessionResult result = await(client.call(
+                "session/new",
+                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
+                NewSessionResult.class
+        ).orTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS));
+        return new SessionResult(result.sessionId(), result.models());
     }
 
     public SessionResult loadSession(Path cwd, String sessionId) {

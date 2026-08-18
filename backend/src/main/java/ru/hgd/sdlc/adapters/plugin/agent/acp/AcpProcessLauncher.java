@@ -39,6 +39,17 @@ public class AcpProcessLauncher {
             Map<String, String> environment,
             Path stderrDumpPath
     ) {
+        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null);
+    }
+
+    public StartedAcpProcess start(
+            String codingAgent,
+            Path workspaceRoot,
+            UUID contextId,
+            List<String> additionalCliArgs,
+            Map<String, String> environment,
+            Duration initializationTimeout
+    ) {
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;
@@ -53,7 +64,11 @@ public class AcpProcessLauncher {
             ProcessShells.configureBashEnvironment(builder);
             process = builder.start();
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
-            connection.initialize();
+            if (initializationTimeout == null) {
+                connection.initialize();
+            } else {
+                connection.initialize(initializationTimeout);
+            }
             return new StartedAcpProcess(command, process, connection);
         } catch (IOException ex) {
             cleanupFailedSpawn(process, connection, stderrDumpPath);
@@ -80,11 +95,7 @@ public class AcpProcessLauncher {
         if (started == null) {
             return;
         }
-        try {
-            started.connection().close();
-        } finally {
-            stopProcessTree(started.process());
-        }
+        closeAndStop(started.process(), started.connection());
     }
 
     public void stopProcessTree(Process process) {
@@ -97,11 +108,30 @@ public class AcpProcessLauncher {
     // The failed spawn never enters the manager's `processes`, so nothing else would reap it:
     // dump the tail, then kill the whole tree so the agent can't outlive the failure.
     private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
-        if (connection != null) {
-            AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
-            connection.close();
+        List<ProcessHandle> processTree = process == null
+                ? List.of()
+                : captureProcessTree(process.toHandle());
+        try {
+            if (connection != null) {
+                AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
+                connection.close();
+            }
+        } finally {
+            terminateCapturedProcessTree(processTree);
         }
-        stopProcessTree(process);
+    }
+
+    private void closeAndStop(Process process, AcpClientSideConnection connection) {
+        List<ProcessHandle> processTree = process == null
+                ? List.of()
+                : captureProcessTree(process.toHandle());
+        try {
+            if (connection != null) {
+                connection.close();
+            }
+        } finally {
+            terminateCapturedProcessTree(processTree);
+        }
     }
 
     private String appendCliArgs(String command, List<String> additionalCliArgs) {

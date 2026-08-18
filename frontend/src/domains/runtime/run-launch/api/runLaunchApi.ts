@@ -23,6 +23,7 @@ import type {
   RunLaunchParams,
   RepositoryAliasMapping,
   RunModelPreflightResponse,
+  UnavailableModelNode,
 } from '../model/types';
 
 // ───────── GET (делегируют к @shared/api/lookups) ─────────
@@ -80,6 +81,7 @@ export interface CreateRunArgs {
   project: PipelineProject | null | undefined;
   aliasMapping: RepositoryAliasMapping;
   confirmModelReplacements?: boolean;
+  confirmedModelReplacements?: UnavailableModelNode[];
 }
 
 /**
@@ -87,7 +89,15 @@ export interface CreateRunArgs {
  * Возвращает { run_id }.
  */
 export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }> {
-  const { values, selectedFlowCanonical, launchFlow, project, aliasMapping, confirmModelReplacements } = args;
+  const {
+    values,
+    selectedFlowCanonical,
+    launchFlow,
+    project,
+    aliasMapping,
+    confirmModelReplacements,
+    confirmedModelReplacements,
+  } = args;
   const response = await apiRequest<{ run_id: string }>('/runs', {
     method: 'POST',
     headers: withIdempotencyKey(),
@@ -106,6 +116,7 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
       outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
       run_model: values.run_model,
       confirm_model_replacements: Boolean(confirmModelReplacements),
+      confirmed_model_replacements: confirmedModelReplacements || [],
       ...buildRepositoryLaunchPayload({
         flow: launchFlow,
         project: project ?? null,

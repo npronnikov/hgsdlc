@@ -29,9 +29,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(RunModelException.class)
     public ResponseEntity<ApiError> handleRunModel(RunModelException ex) {
-        HttpStatus status = "CODING_AGENT_MODEL_CATALOG_UNAVAILABLE".equals(ex.getErrorCode())
-                ? HttpStatus.SERVICE_UNAVAILABLE
-                : HttpStatus.BAD_REQUEST;
+        HttpStatus status = switch (ex.getErrorCode()) {
+            case "CODING_AGENT_MODEL_CATALOG_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
+            case "RUN_MODEL_CONFIRMATION_STALE" -> HttpStatus.CONFLICT;
+            default -> HttpStatus.BAD_REQUEST;
+        };
         return ResponseEntity.status(status).body(ApiError.of(ex.getErrorCode(), ex.getMessage()));
     }
 

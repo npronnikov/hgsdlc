@@ -10,6 +10,10 @@ import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.mcp.McpSettingsResolver;
@@ -19,6 +23,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
@@ -76,6 +81,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+
+import org.springframework.test.util.ReflectionTestUtils;
 
 class RunLifecycleServiceTest {
 
@@ -268,6 +275,92 @@ class RunLifecycleServiceTest {
         Assertions.assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
         Assertions.assertTrue(ex.getMessage().contains("blocking run " + blockingRunId));
         Assertions.assertTrue(ex.getMessage().contains("status running"));
+    }
+
+    @Test
+    void createRunRejectsStaleInteractiveModelConfirmationBeforePersistence() {
+        UUID projectId = UUID.randomUUID();
+        List<RunModelReplacementEntry> confirmed = List.of(
+                new RunModelReplacementEntry("draft", "legacy", "model-a")
+        );
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                confirmed
+        );
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(NodeModel.builder().id("draft").nodeKind("ai").model("legacy").build()))
+                .build();
+        RunModelResolution resolution = new RunModelResolution(
+                flowModel,
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                "model-a",
+                List.of(),
+                List.of(new RunModelResolution.ModelReplacement("draft", "legacy", "model-a")),
+                RunModelResolution.Confirmation.IMPLICIT
+        );
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", false)).thenReturn(resolution);
+        Mockito.when(modelService.confirmReplacements(resolution, confirmed))
+                .thenThrow(RunModelException.confirmationStale());
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console"))
+                .thenReturn(RunLaunchSource.RUN_CONSOLE);
+
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.createRun(command, null)
+        );
+
+        Assertions.assertEquals("RUN_MODEL_CONFIRMATION_STALE", exception.getErrorCode());
+        Mockito.verify(runRepository, Mockito.never()).save(Mockito.any());
     }
 
     @Test

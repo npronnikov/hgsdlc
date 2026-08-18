@@ -50,6 +50,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void handleStaleRunModelConfirmationReturnsConflict() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleRunModel(RunModelException.confirmationStale());
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("RUN_MODEL_CONFIRMATION_STALE", response.getBody().error().code());
+    }
+
+    @Test
     void handleUnhandledLogsErrorWithStackTrace() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
         ListAppender<ILoggingEvent> appender = attachAppender(GlobalExceptionHandler.class);

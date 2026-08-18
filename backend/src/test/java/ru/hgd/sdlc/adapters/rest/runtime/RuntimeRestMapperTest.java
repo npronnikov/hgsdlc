@@ -16,6 +16,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +53,41 @@ class RuntimeRestMapperTest {
         Assertions.assertEquals(Map.of("backend", "api"), command.repositoryAliasMapping());
         Assertions.assertEquals("api", command.flowRepositoryAlias());
         Assertions.assertEquals(Map.of("api", "release/api"), command.repositoryBranchOverrides());
+    }
+
+    @Test
+    void mapsConfirmedModelReplacementsIntoCreateRunCommand() {
+        UUID projectId = UUID.randomUUID();
+        List<RuntimeController.ConfirmedModelReplacementRequest> requestConfirmed = List.of(
+                new RuntimeController.ConfirmedModelReplacementRequest("draft", "legacy", "model-a")
+        );
+        List<RunModelReplacementEntry> confirmed = List.of(
+                new RunModelReplacementEntry("draft", "legacy", "model-a")
+        );
+        RuntimeController.RunCreateRequest request = new RuntimeController.RunCreateRequest(
+                projectId,
+                "flow@1.0",
+                "Do work",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                requestConfirmed
+        );
+
+        var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
+
+        Assertions.assertEquals(confirmed, command.confirmedModelReplacements());
     }
 
     @Test

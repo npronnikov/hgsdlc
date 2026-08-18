@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,9 +19,12 @@ import java.util.UUID;
 @Component
 @Profile("!e2e & !test")
 public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalogPort {
+    private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(30);
+
     private final AcpProcessLauncher launcher;
     private final AcpProcessManager processManager;
     private final Path temporaryRoot;
+    private final Duration probeTimeout;
 
     @Autowired
     public AcpCodingAgentModelCatalogAdapter(AcpProcessLauncher launcher, AcpProcessManager processManager) {
@@ -32,9 +36,19 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             AcpProcessManager processManager,
             Path temporaryRoot
     ) {
+        this(launcher, processManager, temporaryRoot, PROBE_TIMEOUT);
+    }
+
+    AcpCodingAgentModelCatalogAdapter(
+            AcpProcessLauncher launcher,
+            AcpProcessManager processManager,
+            Path temporaryRoot,
+            Duration probeTimeout
+    ) {
         this.launcher = launcher;
         this.processManager = processManager;
         this.temporaryRoot = temporaryRoot;
+        this.probeTimeout = probeTimeout;
     }
 
     @Override
@@ -42,12 +56,26 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         Path workspace = null;
         AcpProcessLauncher.StartedAcpProcess started = null;
         boolean slotAcquired = false;
+        long deadline = System.nanoTime() + probeTimeout.toNanos();
         try {
             workspace = Files.createTempDirectory(temporaryRoot, "hgsdlc-model-probe-");
             processManager.acquireTransientSlot();
             slotAcquired = true;
-            started = launcher.start(codingAgent, workspace, UUID.randomUUID(), List.of(), Map.of());
-            return started.connection().newSession(workspace).models().availableModels().stream()
+            started = launcher.start(
+                    codingAgent,
+                    workspace,
+                    UUID.randomUUID(),
+                    List.of(),
+                    Map.of(),
+                    remaining(deadline)
+            );
+            AcpClientSideConnection.SessionResult session = started.connection()
+                    .newSession(workspace, remaining(deadline));
+            List<AcpClientSideConnection.ModelInfo> models = session.models() == null
+                    || session.models().availableModels() == null
+                    ? List.of()
+                    : session.models().availableModels();
+            return models.stream()
                     .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description()))
                     .toList();
         } catch (Exception ex) {
@@ -73,5 +101,9 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                 }
             }
         }
+    }
+
+    private Duration remaining(long deadline) {
+        return Duration.ofNanos(Math.max(1L, deadline - System.nanoTime()));
     }
 }

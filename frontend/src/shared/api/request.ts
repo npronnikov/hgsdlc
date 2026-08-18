@@ -44,24 +44,26 @@ interface ApiErrorEnvelope {
  */
 export class ApiRequestError extends Error {
   readonly code?: string;
+  readonly status: number;
   readonly errors: string[];
 
-  constructor(message: string, code: string | undefined, errors: string[]) {
+  constructor(message: string, code: string | undefined, errors: string[], status: number) {
     super(message);
     this.name = 'ApiRequestError';
     this.code = code;
     this.errors = errors;
+    this.status = status;
   }
 }
 
-function envelopeError(payload: ApiErrorEnvelope, statusText: string): ApiRequestError {
+function envelopeError(payload: ApiErrorEnvelope, statusText: string, status: number): ApiRequestError {
   const code = payload?.error?.code;
   const message = payload?.error?.message || statusText;
   const rawErrors = payload?.error?.details?.errors;
   const errors = Array.isArray(rawErrors)
     ? rawErrors.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
     : [];
-  return new ApiRequestError(code ? `${code}: ${message}` : message, code, errors);
+  return new ApiRequestError(code ? `${code}: ${message}` : message, code, errors, status);
 }
 
 function toBody(body: ApiRequestOptions['body']): BodyInit | null {
@@ -99,7 +101,7 @@ export async function apiRequest<T = unknown>(
     if (contentType.includes('application/json')) {
       const payload = (await response.json()) as ApiErrorEnvelope;
       if (payload?.status === 'error') {
-        throw envelopeError(payload, response.statusText);
+        throw envelopeError(payload, response.statusText, response.status);
       }
     }
 
