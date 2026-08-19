@@ -3,7 +3,8 @@
  * (роут /run-launch?retryRunId={runId}, кнопка «Повторить запуск»).
  *
  * Машина фаз: idle → pending (параметры загружены, ждём projects/flows) →
- * flow-selected (выбран project/flow, ждём launchConfig) → applied.
+ * flow-selected (выбран project/flow, ждём launchConfig) | pending-project
+ * (flow недоступен, ждём переключения project) → applied.
  *
  * Хук вызывается ПОСЛЕДНИМ в теле useRunLaunchForm: эффекты сиблинг-хуков
  * выполняются в порядке вызова, поэтому применение префилла всегда происходит
@@ -15,12 +16,23 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { FormInstance } from 'antd';
-import { message } from '@shared/index';
+import { message, type PublishModeOption } from '@shared/index';
 import { repositoryAliases, type PipelineFlow, type PipelineProject } from '@domains/project/pipeline';
 import { fetchRunLaunchParams } from '../api';
-import type { LaunchConfig, OutboundHook, RunLaunchParams } from '../model';
+import type {
+  LaunchConfig,
+  OutboundHook,
+  RepositoryAliasMapping,
+  RunLaunchParams,
+} from '../model';
 
-type PrefillPhase = 'idle' | 'pending' | 'flow-selected' | 'applied' | 'failed';
+type PrefillPhase =
+  | 'idle'
+  | 'pending'
+  | 'flow-selected'
+  | 'pending-project'
+  | 'applied'
+  | 'failed';
 
 export interface UseRunLaunchPrefillArgs {
   form: FormInstance;
@@ -29,9 +41,13 @@ export interface UseRunLaunchPrefillArgs {
   outboundHooks: OutboundHook[];
   launchConfig: LaunchConfig;
   selectedFlowId: string | null;
+  projectIdValue: string | null | undefined;
+  publishModeOptions: PublishModeOption[];
   handleProjectChange: (value: string) => void;
   handleFlowChange: (value: string) => void;
   handleRepositoryAliasesChange: (aliases: string[]) => void;
+  setBranchOverridesOpen: (updater: (value: boolean) => boolean) => void;
+  setRepositoryAliasMapping: (mapping: RepositoryAliasMapping) => void;
 }
 
 export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
@@ -42,9 +58,13 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     outboundHooks,
     launchConfig,
     selectedFlowId,
+    projectIdValue,
+    publishModeOptions,
     handleProjectChange,
     handleFlowChange,
     handleRepositoryAliasesChange,
+    setBranchOverridesOpen,
+    setRepositoryAliasMapping,
   } = args;
 
   const [searchParams] = useSearchParams();
@@ -53,6 +73,7 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
   const [phase, setPhase] = useState<PrefillPhase>('idle');
   const [params, setParams] = useState<RunLaunchParams | null>(null);
   const appliedRunIdRef = useRef<string | null>(null);
+  const prefillFlowIdRef = useRef<string | null>(null);
 
   const applyFormValues = (prefill: RunLaunchParams, flowSelected: boolean): void => {
     form.setFieldsValue({
@@ -61,6 +82,12 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
       ...(prefill.publish_mode ? { publish_mode: prefill.publish_mode } : {}),
       ...(prefill.gate_mode ? { gate_mode: prefill.gate_mode } : {}),
     });
+    if (prefill.publish_mode && (publishModeOptions || []).length > 0) {
+      const option = publishModeOptions.find((item) => item.value === prefill.publish_mode);
+      if (!option || option.enabled === false) {
+        message.warning(t('runLaunch.prefillPublishModeUnavailable', { mode: prefill.publish_mode }));
+      }
+    }
     if (prefill.pr_commit_strategy) {
       form.setFieldValue('pr_commit_strategy', prefill.pr_commit_strategy);
     }
@@ -76,6 +103,7 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
       const selectedAliases = (prefill.repository_aliases || []).filter((alias) => currentAliases.has(alias));
       if (selectedAliases.length > 0) {
         handleRepositoryAliasesChange(selectedAliases);
+        form.setFieldValue('repository_aliases', selectedAliases);
         if (prefill.flow_repository_alias && selectedAliases.includes(prefill.flow_repository_alias)) {
           form.setFieldValue('flow_repository_alias', prefill.flow_repository_alias);
         }
@@ -84,14 +112,31 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
             .filter(([alias]) => selectedAliases.includes(alias)),
         );
         form.setFieldValue('repository_branch_overrides', overrides);
+        if (Object.keys(overrides).length > 0) {
+          // Form.Item-ы оверрайдов монтируются только при открытой панели — иначе
+          // validateFields() молча выкидывает поле из payload
+          setBranchOverridesOpen(() => true);
+        }
+        if (prefill.repository_alias_mapping && Object.keys(prefill.repository_alias_mapping).length > 0) {
+          setRepositoryAliasMapping(prefill.repository_alias_mapping);
+        }
+      }
+      if (
+        launchConfig.multirepository === false &&
+        !prefill.flow_repository_alias &&
+        selectedAliases.length > 1
+      ) {
+        message.warning(t('runLaunch.prefillFlowRepoUnresolved'));
       }
     }
 
     const knownHookIds = new Set((outboundHooks || []).map((hook) => hook.id));
-    form.setFieldValue(
-      'outbound_hooks',
-      (prefill.outbound_hooks || []).filter((hookId) => knownHookIds.has(hookId)),
-    );
+    const savedHookIds = prefill.outbound_hooks || [];
+    const keptHookIds = savedHookIds.filter((hookId) => knownHookIds.has(hookId));
+    if (keptHookIds.length < savedHookIds.length) {
+      message.warning(t('runLaunch.prefillHooksUnavailable'));
+    }
+    form.setFieldValue('outbound_hooks', keptHookIds);
     message.info(t('runLaunch.prefillApplied', { runId: prefill.run_id }));
   };
 
@@ -121,28 +166,51 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retryRunId]);
 
-  // ───────── pending → flow-selected: выбор project/flow после загрузки списков ─────────
+  // ───────── pending → flow-selected | pending-project: выбор project/flow ─────────
   useEffect(() => {
     if (phase !== 'pending' || !params || projects.length === 0) {
       return;
     }
-    if (projects.some((item) => item.id === params.project_id)) {
-      handleProjectChange(params.project_id);
-    } else {
+    if (!projects.some((item) => item.id === params.project_id)) {
+      // Проект исходника недоступен: flow/env исходника нельзя прививать к дефолтному
+      // проекту — только flow-независимые поля, без выбора flow
       message.warning(t('runLaunch.prefillProjectUnavailable'));
+      applyFormValues(params, false);
+      setPhase('applied');
+      return;
     }
+    handleProjectChange(params.project_id);
     const flow = flows.find((item) => item.canonical_name === params.flow_canonical_name)
       || flows.find((item) => item.flow_id === params.flow_id);
     if (flow) {
+      prefillFlowIdRef.current = flow.flow_id;
       handleFlowChange(flow.flow_id);
       setPhase('flow-selected');
     } else {
       message.warning(t('runLaunch.prefillFlowUnavailable', { flow: params.flow_canonical_name }));
-      applyFormValues(params, false);
-      setPhase('applied');
+      // Применяем после переключения project: иначе flow-эффект формы следующим
+      // коммитом затрёт env={}
+      setPhase('pending-project');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, params, projects, flows]);
+
+  // ───────── pending-project → applied: env «прилипает» после смены project ─────────
+  useEffect(() => {
+    if (phase !== 'pending-project' || !params) {
+      return;
+    }
+    if (projectIdValue !== params.project_id) {
+      return;
+    }
+    if (appliedRunIdRef.current === params.run_id) {
+      return;
+    }
+    appliedRunIdRef.current = params.run_id;
+    applyFormValues(params, false);
+    setPhase('applied');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, params, projectIdValue]);
 
   // ───────── flow-selected → applied: значения после готовности launchConfig ─────────
   // (к этому моменту flow-эффект формы уже сбросил env/aliases — применение идёт поверх)
@@ -150,15 +218,30 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     if (phase !== 'flow-selected' || !params) {
       return;
     }
-    if (!launchConfig.flow || launchConfig.flow.flow_id !== selectedFlowId) {
+    const prefillFlowId = prefillFlowIdRef.current;
+    if (selectedFlowId && selectedFlowId !== prefillFlowId) {
+      // Пользователь успел сменить flow — гасим префилл молча (null = выбор
+      // префилла ещё не доехал до пропа, ждём)
+      setPhase('applied');
       return;
     }
     if (appliedRunIdRef.current === params.run_id) {
+      return;
+    }
+    if (launchConfig.error) {
+      // fetchFlowDetails упал (generic-ошибка уже показана формой) — применяем
+      // flow-независимые поля
+      appliedRunIdRef.current = params.run_id;
+      applyFormValues(params, false);
+      setPhase('applied');
+      return;
+    }
+    if (!launchConfig.flow || launchConfig.flow.flow_id !== prefillFlowId) {
       return;
     }
     appliedRunIdRef.current = params.run_id;
     applyFormValues(params, true);
     setPhase('applied');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, params, launchConfig.flow, selectedFlowId]);
+  }, [phase, params, launchConfig, selectedFlowId]);
 }

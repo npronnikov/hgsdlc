@@ -62,7 +62,8 @@ export interface ParsedFlowYaml {
   rawNodes: Record<string, unknown>[];
 }
 
-/** Состояние launch-конфига после выбора flow. */
+/** Состояние launch-конфига после выбора flow. error=true — fetchFlowDetails упал
+ *  (flow=null), префилл применяет flow-независимые поля по этому флагу. */
 export interface LaunchConfig {
   loading: boolean;
   flow: PipelineFlowLite | null;
@@ -70,6 +71,7 @@ export interface LaunchConfig {
   skills: string[];
   subagents: string[];
   flowSnapshot: FlowSnapshotLite | null;
+  error?: boolean;
 }
 
 /** Запись webhook для селекта "Outbound hooks". */
@@ -123,4 +125,5 @@ export interface RunLaunchParams {
   repository_aliases: string[];
   flow_repository_alias: string | null;
   repository_branch_overrides: RepositoryBranchOverrides;
+  repository_alias_mapping: RepositoryAliasMapping | null;
 }

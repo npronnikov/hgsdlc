@@ -176,7 +176,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
       form.setFieldValue('flow_repository_alias', aliases[0]);
       form.setFieldValue('repository_branch_overrides', {});
     }
-  }, [selectedProjectId, projects, form, launchConfig?.flow]);
+  }, [selectedProjectId, projects, form]);
 
   // ───────── publish_mode по умолчанию ─────────
   useEffect(() => {
@@ -202,7 +202,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     }
     const loadLaunchConfig = async () => {
       try {
-        setLaunchConfig((prev) => ({ ...prev, loading: true }));
+        setLaunchConfig((prev) => ({ ...prev, loading: true, error: false }));
         const flowDetails = await fetchFlowDetails(selectedFlowId);
         const { snapshot, rawNodes } = parseFlowSnapshot(flowDetails.flow_yaml);
         const keys = collectRequiredEnvVarsFromNodes(rawNodes);
@@ -236,7 +236,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         message.errorFrom(err, t('runLaunch.errorLoadConfig'));
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
-        setLaunchConfig(EMPTY_LAUNCH_CONFIG);
+        setLaunchConfig({ ...EMPTY_LAUNCH_CONFIG, error: true });
       }
     };
     void loadLaunchConfig();
@@ -446,9 +446,13 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     outboundHooks,
     launchConfig,
     selectedFlowId,
+    projectIdValue,
+    publishModeOptions,
     handleProjectChange,
     handleFlowChange,
     handleRepositoryAliasesChange,
+    setBranchOverridesOpen,
+    setRepositoryAliasMapping,
   });
 
   return {

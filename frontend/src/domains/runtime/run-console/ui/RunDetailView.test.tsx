@@ -374,4 +374,12 @@ describe('RunDetailView repeat run', () => {
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /repeat run/i })).not.toBeInTheDocument();
   });
+
+  it('hides repeat run action for a debug run', async () => {
+    mockRunApi({ ...buildRunResponse(), debug_mode: true });
+    renderView();
+
+    expect(await screen.findByText('Team')).toBeInTheDocument();
+    expect(screen.queryByTestId('repeat-run')).not.toBeInTheDocument();
+  });
 });

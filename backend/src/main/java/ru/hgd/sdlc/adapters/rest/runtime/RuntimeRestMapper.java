@@ -83,7 +83,8 @@ public class RuntimeRestMapper {
                 params.outboundHookIds(),
                 params.repositoryAliases(),
                 params.flowRepositoryAlias(),
-                params.repositoryBranchOverrides()
+                params.repositoryBranchOverrides(),
+                params.repositoryAliasMapping()
         );
     }
 

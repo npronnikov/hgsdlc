@@ -558,7 +558,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 {t('runConsole.retryNode')}
               </Button>
             )}
-            {isRunTerminal(run.status) && (
+            {/* У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode. */}
+            {isRunTerminal(run.status) && !run.debug_mode && (
               <Button
                 type="default"
                 icon={<ReloadOutlined />}

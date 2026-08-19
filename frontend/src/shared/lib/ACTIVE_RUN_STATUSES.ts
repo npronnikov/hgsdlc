@@ -6,6 +6,7 @@
 export const ACTIVE_RUN_STATUSES = [
   'created',
   'running',
+  'queued',
   'waiting_gate',
   'human_takeover',
   'waiting_publish',
@@ -19,9 +20,7 @@ export function isRunActive(status: string | null | undefined): boolean {
 }
 
 // Терминальные статусы Run — зеркало RunStatus.isTerminal() на бэкенде.
-export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'] as const;
-
-export type TerminalRunStatus = (typeof TERMINAL_RUN_STATUSES)[number];
+const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'] as const;
 
 export function isRunTerminal(status: string | null | undefined): boolean {
   return status != null && (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);

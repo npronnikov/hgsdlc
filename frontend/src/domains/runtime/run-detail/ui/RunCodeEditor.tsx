@@ -14,10 +14,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { CodeChangesWorkbench, createRunCodeDataSource } from '@domains/runtime/code';
+import { isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import { TESTIDS } from '@shared/index';
 import type { RunCodeEditorProps } from '../model';
 
-const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'];
 const POLL_INTERVAL_MS = 4000;
 
 export function RunCodeEditor({
@@ -35,7 +35,7 @@ export function RunCodeEditor({
     // Порт RunCodeEditor.jsx:19-25 — поллим, пока runStatus не терминальный.
     // В отличие от прошлой версии v2, НЕ гасим поллинг при null/undefined статусе
     // (run ещё грузится) — тогда live-refresh code-tab остаётся активным.
-    if (runStatus != null && TERMINAL_STATUSES.includes(runStatus)) {
+    if (isRunTerminal(runStatus)) {
       return undefined;
     }
     const timer = setInterval(() => setRefreshKey((key) => key + 1), POLL_INTERVAL_MS);

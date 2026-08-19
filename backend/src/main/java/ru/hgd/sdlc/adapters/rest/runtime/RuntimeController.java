@@ -713,7 +713,8 @@ public class RuntimeController {
             @JsonProperty("outbound_hooks") List<UUID> outboundHooks,
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping
     ) {}
 
     public record RunPurgeResponse(

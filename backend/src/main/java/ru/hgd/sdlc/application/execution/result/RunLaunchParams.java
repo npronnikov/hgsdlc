@@ -19,5 +19,6 @@ public record RunLaunchParams(
         List<UUID> outboundHookIds,
         List<String> repositoryAliases,
         String flowRepositoryAlias,
-        Map<String, String> repositoryBranchOverrides
+        Map<String, String> repositoryBranchOverrides,
+        Map<String, String> repositoryAliasMapping
 ) {}
