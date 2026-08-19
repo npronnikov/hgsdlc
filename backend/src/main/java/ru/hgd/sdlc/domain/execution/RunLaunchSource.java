@@ -4,7 +4,11 @@ import java.util.Locale;
 
 public enum RunLaunchSource {
     PRODUCT_UI("product_ui"),
-    RUN_CONSOLE("run_console");
+    RUN_CONSOLE("run_console"),
+    FLOW_DEBUGGER("flow_debugger"),
+    SCHEDULE("schedule"),
+    EXTERNAL_API("external_api"),
+    BENCHMARK("benchmark");
 
     private final String apiValue;
 

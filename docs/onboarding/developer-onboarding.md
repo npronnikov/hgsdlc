@@ -195,11 +195,15 @@ Flow — это не просто «список шагов». Это спосо
 ```
 
 Как это работает технически:
+- при создании run backend открывает отдельную краткоживущую ACP-сессию и получает от coding agent упорядоченный список доступных моделей;
+- первая доступная модель становится моделью run по умолчанию, если клиент не передал `run_model`;
+- эта модель записывается во все AI-ноды без `model`; недоступные явно заданные `node.model` также заменяются ею в неизменяемом `flow_snapshot_json` конкретного run;
+- Run Launch показывает список моделей и явно просит подтвердить найденные замены; scheduled, API, product и benchmark launches считают замену подтверждённой неинтерактивно;
+- выбранная модель, список defaulted nodes и замены сохраняются в `runs.model_resolution_json` и показываются в Run Console;
 - runtime создаёт или восстанавливает ACP session через `newSession` / `loadSession`;
 - если `node.model` задан, `AcpRuntimeAdapter` вызывает `setModel(sessionId, model)`;
 - в `NodeExecutionEntity` сохраняются `requested_model` и `effective_model`; причина выбора/отката модели записывается в audit payload;
-- если `node.model` пустой, используется current/default model, сообщённая ACP server;
-- если requested model отсутствует в списке доступных моделей, runtime продолжает с current model и сохраняет причину `fallback_current_model`.
+- executor получает уже разрешённую доступную модель из snapshot; legacy-run без `model_resolution_json` продолжает поддерживаться.
 
 Launch-команда в `Settings -> Runtime` запускает **ACP server**, например `qwen --acp`, `opencode acp` или `npx -y @agentclientprotocol/codex-acp`. Model выбирается внутри ACP session, а не через placeholder launch-команды.
 

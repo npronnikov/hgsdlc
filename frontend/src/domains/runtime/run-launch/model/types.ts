@@ -106,6 +106,26 @@ export interface RunLaunchFormValues {
   pr_commit_strategy?: string;
   outbound_hooks?: string[];
   env?: RunLaunchEnvMap;
+  run_model?: string;
+}
+
+export interface CodingAgentModel {
+  model_id: string;
+  name?: string | null;
+  description?: string | null;
+}
+
+export interface UnavailableModelNode {
+  node_id: string;
+  configured_model: string;
+  effective_model: string;
+}
+
+export interface RunModelPreflightResponse {
+  available_models: CodingAgentModel[];
+  selected_model: string;
+  defaulted_node_ids: string[];
+  unavailable_model_nodes: UnavailableModelNode[];
 }
 
 /** Ответ GET /runs/{runId}/launch-params — сохранённые параметры запуска прогона. */
@@ -119,6 +139,7 @@ export interface RunLaunchParams {
   publish_mode: string | null;
   gate_mode: string | null;
   pr_commit_strategy: string | null;
+  run_model: string | null;
   debug_mode: boolean;
   env: Record<string, string>;
   outbound_hooks: string[];

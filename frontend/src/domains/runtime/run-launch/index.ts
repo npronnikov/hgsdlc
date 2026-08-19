@@ -12,6 +12,7 @@ export {
   fetchFlowDetails,
   fetchRuntimeSettings,
   fetchOutboundHooks,
+  preflightRunModels,
   createRun,
   type CreateRunArgs,
 } from './api';
@@ -26,4 +27,7 @@ export type {
   FlowOption,
   PipelineProjectLite,
   PipelineFlowLite,
+  CodingAgentModel,
+  UnavailableModelNode,
+  RunModelPreflightResponse,
 } from './model';

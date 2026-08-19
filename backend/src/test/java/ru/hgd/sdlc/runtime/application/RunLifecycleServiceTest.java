@@ -10,6 +10,10 @@ import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.mcp.McpSettingsResolver;
@@ -19,6 +23,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
@@ -76,6 +81,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+
+import org.springframework.test.util.ReflectionTestUtils;
 
 class RunLifecycleServiceTest {
 
@@ -271,6 +278,451 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void createRunRejectsStaleInteractiveModelConfirmationBeforePersistence() {
+        UUID projectId = UUID.randomUUID();
+        List<RunModelReplacementEntry> confirmed = List.of(
+                new RunModelReplacementEntry("draft", "legacy", "model-a")
+        );
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                confirmed
+        );
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(NodeModel.builder().id("draft").nodeKind("ai").model("legacy").build()))
+                .build();
+        RunModelResolution resolution = new RunModelResolution(
+                flowModel,
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                "model-a",
+                List.of(),
+                List.of(new RunModelResolution.ModelReplacement("draft", "legacy", "model-a")),
+                RunModelResolution.Confirmation.IMPLICIT
+        );
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", false)).thenReturn(resolution);
+        Mockito.when(modelService.confirmReplacements(resolution, confirmed))
+                .thenThrow(RunModelException.confirmationStale());
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console"))
+                .thenReturn(RunLaunchSource.RUN_CONSOLE);
+        User user = Mockito.mock(User.class);
+        Mockito.when(authorizationService.requireLaunchFromRunConsole(projectId, user)).thenReturn(project);
+
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.createRun(command, user)
+        );
+
+        Assertions.assertEquals("RUN_MODEL_CONFIRMATION_STALE", exception.getErrorCode());
+        Mockito.verify(runRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void createRunUsesImplicitModelConfirmationForNonInteractiveRunConsoleLaunch() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                false,
+                List.of()
+        );
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(NodeModel.builder().id("draft").nodeKind("ai").model("legacy").build()))
+                .build();
+        RuntimeException reachedImplicitConfirmation = new RuntimeException("implicit-confirmation");
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console"))
+                .thenReturn(RunLaunchSource.RUN_CONSOLE);
+        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", false))
+                .thenThrow(reachedImplicitConfirmation);
+
+        RuntimeException exception = Assertions.assertThrows(
+                RuntimeException.class,
+                () -> service.createRun(command, null)
+        );
+
+        Assertions.assertSame(reachedImplicitConfirmation, exception);
+        Mockito.verify(modelService).resolve(flowModel, "codex", "model-a", false);
+    }
+
+    @Test
+    void createProductUiRunIgnoresExplicitConfirmationFlag() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "product_ui",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                List.of()
+        );
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(NodeModel.builder().id("draft").nodeKind("ai").model("legacy").build()))
+                .build();
+        RuntimeException reachedImplicitConfirmation = new RuntimeException("implicit-confirmation");
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        Mockito.when(authorizationService.requireLaunchFromProductUi(Mockito.eq(projectId), Mockito.any(User.class)))
+                .thenReturn(project);
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(createRunValidator.resolveLaunchSource("product_ui"))
+                .thenReturn(RunLaunchSource.PRODUCT_UI);
+        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", false))
+                .thenThrow(reachedImplicitConfirmation);
+
+        RuntimeException exception = Assertions.assertThrows(
+                RuntimeException.class,
+                () -> service.createRun(command, Mockito.mock(User.class))
+        );
+
+        Assertions.assertSame(reachedImplicitConfirmation, exception);
+        Mockito.verify(modelService).resolve(flowModel, "codex", "model-a", false);
+    }
+
+    @Test
+    void createRunPersistsConfirmedModelResolutionAndResolvedFlowSnapshot() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        List<RunModelReplacementEntry> confirmed = List.of(
+                new RunModelReplacementEntry("draft", "legacy", "model-a")
+        );
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                false,
+                confirmed
+        );
+        User user = Mockito.mock(User.class);
+        FlowModel flowModel = flowWithAiNodeModel("legacy");
+        FlowModel resolvedFlow = flowWithAiNodeModel("model-a");
+        RunModelResolution resolution = new RunModelResolution(
+                resolvedFlow,
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                "model-a",
+                List.of(),
+                List.of(new RunModelResolution.ModelReplacement("draft", "legacy", "model-a")),
+                RunModelResolution.Confirmation.IMPLICIT
+        );
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
+        arrangeSuccessfulModelResolutionLaunch(projectId, user, flowModel);
+        Mockito.when(modelService.resolve(flowModel, "claude", "model-a", false)).thenReturn(resolution);
+        Mockito.when(modelService.confirmReplacements(resolution, confirmed))
+                .thenReturn(resolution.withConfirmation(RunModelResolution.Confirmation.EXPLICIT));
+
+        service.createRun(command, user);
+
+        Object[] args = capturedArgs.get();
+        com.fasterxml.jackson.databind.JsonNode flowSnapshot = objectMapper.readTree((String) args[4]);
+        Assertions.assertEquals("model-a", flowSnapshot.path("nodes").get(0).path("model").asText());
+        com.fasterxml.jackson.databind.JsonNode modelResolution = objectMapper.readTree((String) args[5]);
+        Assertions.assertEquals(1, modelResolution.path("version").asInt());
+        Assertions.assertEquals("model-a", modelResolution.path("selected_model").asText());
+        com.fasterxml.jackson.databind.JsonNode replacement = modelResolution.path("replacements").get(0);
+        Assertions.assertEquals("draft", replacement.path("node_id").asText());
+        Assertions.assertEquals("legacy", replacement.path("configured_model").asText());
+        Assertions.assertEquals("model-a", replacement.path("effective_model").asText());
+        Assertions.assertEquals("explicit", modelResolution.path("confirmation").asText());
+        com.fasterxml.jackson.databind.JsonNode launchParams = objectMapper.readTree((String) args[18]);
+        Assertions.assertEquals("model-a", launchParams.path("runModel").asText());
+    }
+
+    @Test
+    void createRunConfirmsAllPendingReplacementsWhenBooleanFlagSet() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                List.of()
+        );
+        User user = Mockito.mock(User.class);
+        FlowModel flowModel = flowWithAiNodeModel("legacy");
+        FlowModel resolvedFlow = flowWithAiNodeModel("model-a");
+        RunModelResolution resolution = new RunModelResolution(
+                resolvedFlow,
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                "model-a",
+                List.of(),
+                List.of(new RunModelResolution.ModelReplacement("draft", "legacy", "model-a")),
+                RunModelResolution.Confirmation.IMPLICIT
+        );
+        List<RunModelReplacementEntry> allReplacements = List.of(
+                new RunModelReplacementEntry("draft", "legacy", "model-a")
+        );
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
+        arrangeSuccessfulModelResolutionLaunch(projectId, user, flowModel);
+        Mockito.when(modelService.resolve(flowModel, "claude", "model-a", false)).thenReturn(resolution);
+        Mockito.when(modelService.confirmReplacements(resolution, allReplacements))
+                .thenReturn(resolution.withConfirmation(RunModelResolution.Confirmation.EXPLICIT));
+
+        service.createRun(command, user);
+
+        Mockito.verify(modelService).confirmReplacements(resolution, allReplacements);
+        com.fasterxml.jackson.databind.JsonNode modelResolution = objectMapper.readTree((String) capturedArgs.get()[5]);
+        Assertions.assertEquals("explicit", modelResolution.path("confirmation").asText());
+    }
+
+    @Test
+    void createRunSkipsModelResolutionWhenFlowHasNoAiNodes() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                false,
+                List.of()
+        );
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("check")
+                .nodes(List.of(
+                        NodeModel.builder().id("check").nodeKind("command").instruction("make check").build(),
+                        NodeModel.builder().id("done").nodeKind("terminal").build()
+                ))
+                .build();
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude")
+                .title("My Flow")
+                .startNodeId("check")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console")).thenReturn(RunLaunchSource.RUN_CONSOLE);
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(true);
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/workspace");
+        Mockito.when(createRunValidator.resolveAiSessionMode("isolated_attempt_sessions"))
+                .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
+        Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
+        Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+                .thenReturn("run/work");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
+                .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
+        Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
+
+        service.createRun(command, null);
+
+        Mockito.verifyNoInteractions(modelService);
+        Assertions.assertNull(capturedArgs.get()[5]);
+    }
+
+    @Test
     void createRunFailsWhenRequiredEnvMissing() {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(
@@ -440,6 +892,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
@@ -459,6 +912,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("main"),
                 Mockito.eq("my-flow@1.0"),
                 flowSnapshotCaptor.capture(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -534,6 +988,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("trunk"),
                 Mockito.eq("my-flow@1.0"),
                 Mockito.any(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -672,6 +1127,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("develop"),
                 Mockito.eq("my-flow@1.0"),
                 flowSnapshotCaptor.capture(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -867,6 +1323,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("release/main"),
                 Mockito.eq("my-flow@1.0"),
                 Mockito.any(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -1015,14 +1472,15 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
-                .aiSessionMode(invocation.getArgument(6))
-                .runSessionId(invocation.getArgument(7))
+                .aiSessionMode(invocation.getArgument(7))
+                .runSessionId(invocation.getArgument(8))
                 .status(RunStatus.CREATED)
                 .build());
 
@@ -1034,6 +1492,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("main"),
                 Mockito.eq("codex-flow@1.0"),
                 Mockito.any(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.SHARED_RUN_SESSION),
                 Mockito.isNull(),
@@ -1057,6 +1516,77 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.isNull()
         );
+    }
+
+    private FlowModel flowWithAiNodeModel(String aiModel) {
+        return FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(
+                        NodeModel.builder().id("draft").nodeKind("ai").model(aiModel).instruction("Implement").build(),
+                        NodeModel.builder().id("done").nodeKind("terminal").build()
+                ))
+                .build();
+    }
+
+    private java.util.concurrent.atomic.AtomicReference<Object[]> stubCreateRunCapturingArgs() {
+        java.util.concurrent.atomic.AtomicReference<Object[]> captured = new java.util.concurrent.atomic.AtomicReference<>();
+        Mockito.when(runStateTxService.createRun(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any()
+        )).thenAnswer(invocation -> {
+            captured.set(invocation.getArguments());
+            return RunEntity.builder()
+                    .id(invocation.getArgument(0))
+                    .status(RunStatus.CREATED)
+                    .build();
+        });
+        return captured;
+    }
+
+    private void arrangeSuccessfulModelResolutionLaunch(UUID projectId, User user, FlowModel flowModel) {
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console")).thenReturn(RunLaunchSource.RUN_CONSOLE);
+        Mockito.when(authorizationService.requireLaunchFromRunConsole(projectId, user)).thenReturn(project);
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(true);
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/workspace");
+        Mockito.when(createRunValidator.resolveAiSessionMode("isolated_attempt_sessions"))
+                .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
+        Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
+        Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+                .thenReturn("run/work");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
+                .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
     }
 
     private void arrangeSuccessfulCreateRun(UUID projectId, List<ProjectRepositoryEntity> selectedRepositories) {
@@ -1118,6 +1648,7 @@ class RunLifecycleServiceTest {
         Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
         Mockito.when(runStateTxService.createRun(
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),

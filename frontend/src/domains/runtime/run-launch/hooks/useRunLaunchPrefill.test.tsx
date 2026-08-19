@@ -63,6 +63,7 @@ function buildParams(overrides: Partial<RunLaunchParams> = {}): RunLaunchParams 
     publish_mode: 'local',
     gate_mode: 'require_po_gates_only',
     pr_commit_strategy: null,
+    run_model: null,
     debug_mode: false,
     env: { TEAM: 'core' },
     outbound_hooks: ['hook-1'],
@@ -237,6 +238,42 @@ describe('useRunLaunchPrefill', () => {
     expect(openPanel).toBeInstanceOf(Function);
     expect(openPanel(false)).toBe(true);
     expect(message.warning).not.toHaveBeenCalled();
+  });
+
+  it('applies the model explicitly chosen in the source run', async () => {
+    vi.mocked(fetchRunLaunchParams).mockResolvedValue(buildParams({ run_model: 'model-b' }));
+    const harness = buildHarness();
+    renderProbe(harness, {
+      projects: [PROJECT],
+      flows: buildFlows([{ flow_id: 'flow-1', canonical_name: 'flow-1@1.0' }]),
+      launchConfig: {
+        ...EMPTY_LAUNCH_CONFIG,
+        flow: { flow_id: 'flow-1' } as LaunchConfig['flow'],
+      },
+      selectedFlowId: 'flow-1',
+    });
+
+    await waitFor(() => expect(message.info).toHaveBeenCalled());
+    const values = harness.form?.getFieldsValue(true) as Record<string, unknown>;
+    expect(values.run_model).toBe('model-b');
+  });
+
+  it('leaves run_model to the preflight default when the source run has no chosen model', async () => {
+    vi.mocked(fetchRunLaunchParams).mockResolvedValue(buildParams({ run_model: null }));
+    const harness = buildHarness();
+    renderProbe(harness, {
+      projects: [PROJECT],
+      flows: buildFlows([{ flow_id: 'flow-1', canonical_name: 'flow-1@1.0' }]),
+      launchConfig: {
+        ...EMPTY_LAUNCH_CONFIG,
+        flow: { flow_id: 'flow-1' } as LaunchConfig['flow'],
+      },
+      selectedFlowId: 'flow-1',
+    });
+
+    await waitFor(() => expect(message.info).toHaveBeenCalled());
+    const values = harness.form?.getFieldsValue(true) as Record<string, unknown>;
+    expect(values.run_model).toBeUndefined();
   });
 
   it('falls back to flow_id match when the pinned canonical version is unavailable', async () => {

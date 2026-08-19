@@ -22,6 +22,8 @@ import type {
   RunLaunchFormValues,
   RunLaunchParams,
   RepositoryAliasMapping,
+  RunModelPreflightResponse,
+  UnavailableModelNode,
 } from '../model/types';
 
 // ───────── GET (делегируют к @shared/api/lookups) ─────────
@@ -55,6 +57,23 @@ export function fetchRunLaunchParams(runId: string): Promise<RunLaunchParams> {
   return apiRequest<RunLaunchParams>(`/runs/${runId}/launch-params`);
 }
 
+export function preflightRunModels(
+  projectId: string,
+  flowCanonicalName: string,
+  selectedModel: string | undefined,
+  signal: AbortSignal,
+): Promise<RunModelPreflightResponse> {
+  return apiRequest<RunModelPreflightResponse>('/runs/model-preflight', {
+    method: 'POST',
+    body: JSON.stringify({
+      project_id: projectId,
+      flow_canonical_name: flowCanonicalName,
+      selected_model: selectedModel,
+    }),
+    signal,
+  });
+}
+
 // ───────── POST ─────────
 
 export interface CreateRunArgs {
@@ -63,6 +82,8 @@ export interface CreateRunArgs {
   launchFlow: PipelineFlow | null;
   project: PipelineProject | null | undefined;
   aliasMapping: RepositoryAliasMapping;
+  confirmModelReplacements?: boolean;
+  confirmedModelReplacements?: UnavailableModelNode[];
 }
 
 /**
@@ -70,7 +91,15 @@ export interface CreateRunArgs {
  * Возвращает { run_id }.
  */
 export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }> {
-  const { values, selectedFlowCanonical, launchFlow, project, aliasMapping } = args;
+  const {
+    values,
+    selectedFlowCanonical,
+    launchFlow,
+    project,
+    aliasMapping,
+    confirmModelReplacements,
+    confirmedModelReplacements,
+  } = args;
   const response = await apiRequest<{ run_id: string }>('/runs', {
     method: 'POST',
     headers: withIdempotencyKey(),
@@ -87,6 +116,9 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
         values.publish_mode === 'pr' ? values.pr_commit_strategy || 'squash' : undefined,
       env: buildEnvObject(values.env || {}),
       outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
+      run_model: values.run_model,
+      confirm_model_replacements: Boolean(confirmModelReplacements),
+      confirmed_model_replacements: confirmedModelReplacements || [],
       ...buildRepositoryLaunchPayload({
         flow: launchFlow,
         project: project ?? null,

@@ -146,7 +146,9 @@
       "title" : "Baseline Flow",
       "version" : "1.0"
     },
+    "launch_source" : "run_console",
     "mcp_warnings" : [ ],
+    "model_resolution" : null,
     "pr_commit_strategy" : null,
     "project_id" : "<uuid>",
     "publish_error_step" : null,

@@ -178,20 +178,28 @@ public class RunWorkspaceBootstrap {
 
     public void materializeAgentSettingsJson(RunEntity run, Path projectRoot) {
         String codingAgent = resolveRunCodingAgent(run);
-        if (!CodingAgents.isSupported(codingAgent)) {
+        Path settingsJsonPath = materializeAgentSettingsJson(codingAgent, projectRoot);
+        if (settingsJsonPath == null) {
             return;
         }
+        auditTxService.appendAudit(
+                run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())
+        );
+    }
+
+    public Path materializeAgentSettingsJson(String codingAgent, Path projectRoot) {
+        if (!CodingAgents.isSupported(codingAgent)) {
+            return null;
+        }
         if (!settingsService.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
-            return;
+            return null;
         }
         String settingsJson = settingsService.getRuntimeAgentSettingsJson(codingAgent);
         Path settingsJsonPath = CodingAgents.agentSettingsPath(projectRoot, codingAgent);
         workspaceFs.createDirectories(settingsJsonPath.getParent());
         workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
-        auditTxService.appendAudit(
-                run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
-                jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())
-        );
+        return settingsJsonPath;
     }
 
     private void materializeBootstrapRules(

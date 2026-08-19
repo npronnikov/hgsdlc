@@ -84,6 +84,7 @@ const LAUNCH_PARAMS: RunLaunchParams = {
   publish_mode: 'branch',
   gate_mode: 'require_all_gates',
   pr_commit_strategy: null,
+  run_model: null,
   debug_mode: false,
   env: { TEAM: 'core' },
   outbound_hooks: ['hook-1'],

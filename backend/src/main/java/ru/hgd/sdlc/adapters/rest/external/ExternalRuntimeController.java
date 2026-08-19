@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -75,7 +76,7 @@ public class ExternalRuntimeController {
                 targetBranch,
                 request.flowCanonicalName(),
                 request.featureRequest(),
-                "run_console",
+                RunLaunchSource.EXTERNAL_API.apiValue(),
                 aiSessionMode,
                 publishMode,
                 request.gateMode(),
@@ -91,7 +92,9 @@ public class ExternalRuntimeController {
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
                 request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides()
+                request.repositoryBranchOverrides(),
+                request.runModel(),
+                false
         );
 
         RunEntity run = executionCommandUseCase.createRun(command, null);
@@ -125,7 +128,8 @@ public class ExternalRuntimeController {
             @JsonProperty("repository_aliases") java.util.List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("run_model") String runModel
     ) {}
 
     record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}

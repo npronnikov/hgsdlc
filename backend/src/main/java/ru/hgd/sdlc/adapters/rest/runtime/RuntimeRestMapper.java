@@ -43,8 +43,27 @@ public class RuntimeRestMapper {
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
                 request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides()
+                request.repositoryBranchOverrides(),
+                request.runModel(),
+                request.confirmModelReplacements(),
+                modelReplacements(request.confirmedModelReplacements())
         );
+    }
+
+    private List<RunModelReplacementEntry> modelReplacements(
+            List<RuntimeController.ConfirmedModelReplacementRequest> replacements
+    ) {
+        if (replacements == null) {
+            return List.of();
+        }
+        return replacements.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(item -> new RunModelReplacementEntry(
+                        item.nodeId(),
+                        item.configuredModel(),
+                        item.effectiveModel()
+                ))
+                .toList();
     }
 
     public PurgeRunsBeforeCommand toPurgeRunsBeforeCommand(RuntimeController.RunPurgeRequest request, String requestedBy) {
@@ -63,7 +82,8 @@ public class RuntimeRestMapper {
                 run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                 run.getRunSessionId(),
                 run.getResourceVersion(),
-                mcpWarnings(run.getMcpSnapshotJson())
+                mcpWarnings(run.getMcpSnapshotJson()),
+                parseJson(run.getModelResolutionJson())
         );
     }
 
@@ -84,7 +104,8 @@ public class RuntimeRestMapper {
                 params.repositoryAliases(),
                 params.flowRepositoryAlias(),
                 params.repositoryBranchOverrides(),
-                params.repositoryAliasMapping()
+                params.repositoryAliasMapping(),
+                params.runModel()
         );
     }
 
@@ -101,6 +122,7 @@ public class RuntimeRestMapper {
                 run,
                 toGateSummaryResponse(currentGate),
                 null,
+                parseJson(run.getModelResolutionJson()),
                 parseJson(run.getTokenUsageJson()),
                 teamId,
                 teamName,
@@ -124,6 +146,7 @@ public class RuntimeRestMapper {
                 run,
                 toGateSummaryResponse(currentGate),
                 parseJson(run.getFlowSnapshotJson()),
+                parseJson(run.getModelResolutionJson()),
                 parseJson(run.getTokenUsageJson()),
                 teamId,
                 teamName,

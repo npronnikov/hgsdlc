@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.benchmark.command.*;
 import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkCommandUseCase;
@@ -21,6 +22,9 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -79,6 +83,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     private final ObjectMapper objectMapper;
     private final TaskExecutor taskExecutor;
     private final ClockPort clockPort;
+    private RunModelResolutionService runModelResolutionService;
 
     public BenchmarkService(
             BenchmarkRepository benchmarkRepository,
@@ -114,6 +119,11 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
         this.clockPort = clockPort;
+    }
+
+    @Autowired
+    void setRunModelResolutionService(RunModelResolutionService runModelResolutionService) {
+        this.runModelResolutionService = runModelResolutionService;
     }
 
     @Override
@@ -280,6 +290,18 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         FlowModel flowB = buildFlow(benchmarkRunId, "b", instruction, typeB,
                 resolvedB != null ? resolvedB.canonicalName() : null, effectiveCodingAgent);
 
+        String modelResolutionAJson = null;
+        String modelResolutionBJson = null;
+        if (runModelResolutionService != null) {
+            List<AcpModelInfo> availableModels = runModelResolutionService.loadModels(effectiveCodingAgent);
+            RunModelResolution resolutionA = runModelResolutionService.resolve(flowA, availableModels, null, false);
+            RunModelResolution resolutionB = runModelResolutionService.resolve(flowB, availableModels, null, false);
+            flowA = resolutionA.resolvedFlow();
+            flowB = resolutionB.resolvedFlow();
+            modelResolutionAJson = modelResolutionJson(resolutionA);
+            modelResolutionBJson = modelResolutionJson(resolutionB);
+        }
+
         String flowAJson = toJson(flowA);
         String flowBJson = toJson(flowB);
 
@@ -300,57 +322,33 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         ProjectRepositoryEntity primaryRepository = projectRepositories.getFirst();
         String targetBranch = primaryRepository.getDefaultBranch() != null ? primaryRepository.getDefaultBranch() : "main";
 
-        runStateTxService.createRun(
+        createBenchmarkRuntimeRun(
                 runAId,
                 project.getId(),
                 targetBranch,
                 "benchmark:" + benchmarkRunId + ":a",
                 flowAJson,
-                RunLaunchSource.RUN_CONSOLE,
-                AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
-                null,
-                RunPublishMode.LOCAL,
+                modelResolutionAJson,
                 "benchmark-" + benchmarkRunId + "-a",
-                null,
-                RunPublishStatus.SKIPPED,
-                RunPublishStatus.SKIPPED,
-                RunPublishStatus.SKIPPED,
-                "ai_node",
                 instruction,
-                "[]",
                 runARootPath.toString(),
                 createdBy,
-                now,
-                RunGateMode.REQUIRE_ALL_GATES,
-                false,
-                false
+                now
         );
         saveBenchmarkRunRepository(runAId, primaryRepository, targetBranch, "benchmark-" + benchmarkRunId + "-a", now);
 
-        runStateTxService.createRun(
+        createBenchmarkRuntimeRun(
                 runBId,
                 project.getId(),
                 targetBranch,
                 "benchmark:" + benchmarkRunId + ":b",
                 flowBJson,
-                RunLaunchSource.RUN_CONSOLE,
-                AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
-                null,
-                RunPublishMode.LOCAL,
+                modelResolutionBJson,
                 "benchmark-" + benchmarkRunId + "-b",
-                null,
-                RunPublishStatus.SKIPPED,
-                RunPublishStatus.SKIPPED,
-                RunPublishStatus.SKIPPED,
-                "ai_node",
                 instruction,
-                "[]",
                 runBRootPath.toString(),
                 createdBy,
-                now,
-                RunGateMode.REQUIRE_ALL_GATES,
-                false,
-                false
+                now
         );
         saveBenchmarkRunRepository(runBId, primaryRepository, targetBranch, "benchmark-" + benchmarkRunId + "-b", now);
 
@@ -414,6 +412,40 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 .createdAt(now)
                 .updatedAt(now)
                 .build()));
+    }
+
+    private void createBenchmarkRuntimeRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            String modelResolutionJson,
+            String workBranch,
+            String instruction,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt
+    ) {
+        if (modelResolutionJson == null) {
+            runStateTxService.createRun(
+                    runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson,
+                    RunLaunchSource.BENCHMARK, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
+                    RunPublishMode.LOCAL, workBranch, null, RunPublishStatus.SKIPPED,
+                    RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED, "ai_node", instruction,
+                    "[]", workspaceRoot, createdBy, createdAt, RunGateMode.REQUIRE_ALL_GATES,
+                    false, false
+            );
+            return;
+        }
+        runStateTxService.createRun(
+                runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, modelResolutionJson,
+                RunLaunchSource.BENCHMARK, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
+                RunPublishMode.LOCAL, workBranch, null, RunPublishStatus.SKIPPED,
+                RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED, "ai_node", instruction,
+                "[]", workspaceRoot, createdBy, createdAt, RunGateMode.REQUIRE_ALL_GATES,
+                false, false
+        );
     }
 
     @Override
@@ -835,5 +867,16 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         } catch (JsonProcessingException ex) {
             throw new RuntimeException("Failed to serialize to JSON", ex);
         }
+    }
+
+    private String modelResolutionJson(RunModelResolution resolution) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("version", 1);
+        metadata.put("selected_model", resolution.selectedModel());
+        metadata.put("available_models", resolution.availableModelIds());
+        metadata.put("defaulted_node_ids", resolution.defaultedNodeIds());
+        metadata.put("replacements", resolution.replacements());
+        metadata.put("confirmation", resolution.confirmation().name().toLowerCase(Locale.ROOT));
+        return toJson(metadata);
     }
 }

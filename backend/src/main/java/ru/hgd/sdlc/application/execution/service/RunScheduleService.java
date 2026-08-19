@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
@@ -326,7 +327,7 @@ public class RunScheduleService {
                 schedule.getTargetBranch(),
                 schedule.getFlowCanonicalName(),
                 schedule.getFeatureRequest(),
-                "run_console",
+                RunLaunchSource.SCHEDULE.apiValue(),
                 schedule.getAiSessionMode() == null ? null : schedule.getAiSessionMode().apiValue(),
                 schedule.getPublishMode() == null ? null : schedule.getPublishMode().name().toLowerCase(Locale.ROOT),
                 schedule.getGateMode() == null ? null : schedule.getGateMode().name().toLowerCase(Locale.ROOT),
@@ -340,7 +341,9 @@ public class RunScheduleService {
                 parseStringListJson(schedule.getRepositoryAliasesJson()),
                 parseStringMapJson(schedule.getRepositoryAliasMappingJson()),
                 schedule.getFlowRepositoryAlias(),
-                parseStringMapJson(schedule.getRepositoryBranchOverridesJson())
+                parseStringMapJson(schedule.getRepositoryBranchOverridesJson()),
+                null,
+                false
         );
     }
 
@@ -371,7 +374,7 @@ public class RunScheduleService {
                 command.targetBranch(),
                 command.flowCanonicalName(),
                 command.featureRequest(),
-                "run_console",
+                RunLaunchSource.SCHEDULE.apiValue(),
                 command.aiSessionMode(),
                 command.publishMode(),
                 command.gateMode(),

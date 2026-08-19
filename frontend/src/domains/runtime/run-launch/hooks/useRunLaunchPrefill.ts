@@ -81,6 +81,9 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
       ...(prefill.ai_session_mode ? { ai_session_mode: prefill.ai_session_mode } : {}),
       ...(prefill.publish_mode ? { publish_mode: prefill.publish_mode } : {}),
       ...(prefill.gate_mode ? { gate_mode: prefill.gate_mode } : {}),
+      // null = в исходном прогоне модель не выбирали — префил не затирает
+      // авто-дефолт из model-preflight
+      ...(prefill.run_model ? { run_model: prefill.run_model } : {}),
     });
     if (prefill.publish_mode && (publishModeOptions || []).length > 0) {
       const option = publishModeOptions.find((item) => item.value === prefill.publish_mode);

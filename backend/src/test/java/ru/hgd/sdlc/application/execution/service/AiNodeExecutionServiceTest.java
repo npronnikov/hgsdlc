@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
@@ -490,5 +491,80 @@ class AiNodeExecutionServiceTest {
         Mockito.verify(tokenUsageCaptureService, Mockito.never()).captureAfterAiInvocation(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
+    }
+
+    @Test
+    void executePreservesUnavailableModelErrorWhenLoadingExistingSession() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .modelResolutionJson("{\"version\":1,\"selected_model\":\"model-a\"}")
+                .aiSessionMode(AiSessionMode.SHARED_RUN_SESSION)
+                .runSessionId("run-session-1")
+                .status(RunStatus.RUNNING)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .model("model-a")
+                .handlers(Map.of())
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(2)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path runRoot = Path.of("/tmp/run-root");
+        AgentInvocationContext context = new AgentInvocationContext(
+                runRoot,
+                runRoot.resolve("prompt.md"),
+                runRoot.resolve("skills"),
+                runRoot.resolve("stdout.log"),
+                runRoot.resolve("stderr.log"),
+                new AgentPromptBuilder.AgentPromptPackage(new AgentPromptBuilder.AgentInput(
+                        true,
+                        "task",
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        false,
+                        false,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        "draft",
+                        2
+                ), "prompt", "checksum")
+        );
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(Mockito.any())).thenReturn(false);
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution))
+                .thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(runRoot.resolve("project"));
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(runRoot);
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(runRoot.resolve("node"));
+        Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any())).thenReturn(context);
+        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(
+                "RUN_MODEL_UNAVAILABLE",
+                "Requested run model is no longer available: model-a"
+        ));
+
+        RunStepService.NodeFailureException exception = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
     }
 }

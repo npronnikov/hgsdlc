@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
+import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -50,6 +51,32 @@ public class RuntimeController {
         this.objectMapper = objectMapper;
     }
 
+    @PostMapping("/runs/model-preflight")
+    public RunModelPreflightResponse preflightRunModels(
+            @RequestBody RunModelPreflightRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        RunModelPreflightResult result = executionCommandUseCase.preflight(
+                new RunModelPreflightCommand(request.projectId(), request.flowCanonicalName(), request.selectedModel()),
+                user
+        );
+        return new RunModelPreflightResponse(
+                result.availableModels().stream()
+                        .map(model -> new RunModelResponse(model.modelId(), model.name(), model.description()))
+                        .toList(),
+                result.selectedModel(),
+                result.defaultedNodeIds(),
+                result.unavailableModelNodes().stream()
+                        .map(node -> new UnavailableModelNodeResponse(
+                                node.nodeId(), node.configuredModel(), node.effectiveModel()
+                        ))
+                        .toList()
+        );
+    }
+
     @PostMapping("/runs")
     @Idempotent(scope = "runs.create")
     @ResponseStatus(HttpStatus.CREATED)
@@ -57,7 +84,10 @@ public class RuntimeController {
             @RequestBody RunCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return createRunInternal(request, request == null ? null : request.projectId(), RunLaunchSource.RUN_CONSOLE, user);
+        RunLaunchSource launchSource = request != null && Boolean.TRUE.equals(request.debugMode())
+                ? RunLaunchSource.FLOW_DEBUGGER
+                : RunLaunchSource.RUN_CONSOLE;
+        return createRunInternal(request, request == null ? null : request.projectId(), launchSource, user);
     }
 
     @PostMapping("/projects/{projectId}/runs")
@@ -584,8 +614,58 @@ public class RuntimeController {
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
-    ) {}
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("run_model") String runModel,
+            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
+            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements
+    ) {
+        public RunCreateRequest(
+                UUID projectId,
+                String flowCanonicalName,
+                String featureRequest,
+                String aiSessionMode,
+                String publishMode,
+                String gateMode,
+                String workBranch,
+                String prCommitStrategy,
+                Map<String, Object> env,
+                List<RunOutboundHookRequest> outboundHooks,
+                Boolean debugMode,
+                List<String> repositoryAliases,
+                Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias,
+                Map<String, String> repositoryBranchOverrides,
+                String runModel,
+                Boolean confirmModelReplacements
+        ) {
+            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
+                    workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
+                    confirmModelReplacements, List.of());
+        }
+
+        public RunCreateRequest(
+                UUID projectId,
+                String flowCanonicalName,
+                String featureRequest,
+                String aiSessionMode,
+                String publishMode,
+                String gateMode,
+                String workBranch,
+                String prCommitStrategy,
+                Map<String, Object> env,
+                List<RunOutboundHookRequest> outboundHooks,
+                Boolean debugMode,
+                List<String> repositoryAliases,
+                Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias,
+                Map<String, String> repositoryBranchOverrides
+        ) {
+            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
+                    workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of());
+        }
+    }
 
     public record ProjectRunCreateRequest(
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
@@ -601,8 +681,56 @@ public class RuntimeController {
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
-    ) {}
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("run_model") String runModel,
+            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
+            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements
+    ) {
+        public ProjectRunCreateRequest(
+                String flowCanonicalName,
+                String featureRequest,
+                String aiSessionMode,
+                String publishMode,
+                String gateMode,
+                String workBranch,
+                String prCommitStrategy,
+                Map<String, Object> env,
+                List<RunOutboundHookRequest> outboundHooks,
+                Boolean debugMode,
+                List<String> repositoryAliases,
+                Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias,
+                Map<String, String> repositoryBranchOverrides,
+                String runModel,
+                Boolean confirmModelReplacements
+        ) {
+            this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
+                    prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
+                    confirmModelReplacements, List.of());
+        }
+
+        public ProjectRunCreateRequest(
+                String flowCanonicalName,
+                String featureRequest,
+                String aiSessionMode,
+                String publishMode,
+                String gateMode,
+                String workBranch,
+                String prCommitStrategy,
+                Map<String, Object> env,
+                List<RunOutboundHookRequest> outboundHooks,
+                Boolean debugMode,
+                List<String> repositoryAliases,
+                Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias,
+                Map<String, String> repositoryBranchOverrides
+        ) {
+            this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
+                    prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of());
+        }
+    }
 
     private RunCreateResponse createRunInternal(
             RunCreateRequest request,
@@ -675,12 +803,46 @@ public class RuntimeController {
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
                 request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides()
+                request.repositoryBranchOverrides(),
+                request.runModel(),
+                request.confirmModelReplacements(),
+                request.confirmedModelReplacements()
         );
     }
 
     public record RunOutboundHookRequest(
             @JsonProperty("hook_id") UUID hookId
+    ) {}
+
+    public record ConfirmedModelReplacementRequest(
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("configured_model") String configuredModel,
+            @JsonProperty("effective_model") String effectiveModel
+    ) {}
+
+    public record RunModelPreflightRequest(
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("selected_model") String selectedModel
+    ) {}
+
+    public record RunModelPreflightResponse(
+            @JsonProperty("available_models") List<RunModelResponse> availableModels,
+            @JsonProperty("selected_model") String selectedModel,
+            @JsonProperty("defaulted_node_ids") List<String> defaultedNodeIds,
+            @JsonProperty("unavailable_model_nodes") List<UnavailableModelNodeResponse> unavailableModelNodes
+    ) {}
+
+    public record RunModelResponse(
+            @JsonProperty("model_id") String modelId,
+            @JsonProperty("name") String name,
+            @JsonProperty("description") String description
+    ) {}
+
+    public record UnavailableModelNodeResponse(
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("configured_model") String configuredModel,
+            @JsonProperty("effective_model") String effectiveModel
     ) {}
 
     public record RunPurgeRequest(
@@ -695,7 +857,8 @@ public class RuntimeController {
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
             @JsonProperty("resource_version") long resourceVersion,
-            @JsonProperty("warnings") Object warnings
+            @JsonProperty("warnings") Object warnings,
+            @JsonProperty("model_resolution") Object modelResolution
     ) {}
 
     public record RunLaunchParamsResponse(
@@ -714,7 +877,8 @@ public class RuntimeController {
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
-            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("run_model") String runModel
     ) {}
 
     public record RunPurgeResponse(
@@ -776,6 +940,7 @@ public class RuntimeController {
             @JsonProperty("publish_status") String publishStatus,
             @JsonProperty("publish_error_step") String publishErrorStep,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("launch_source") String launchSource,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
             @JsonProperty("acp_process_status") String acpProcessStatus,
@@ -797,17 +962,18 @@ public class RuntimeController {
             @JsonProperty("current_gate") GateSummaryResponse currentGate,
             @JsonProperty("debug_mode") boolean debugMode,
             @JsonProperty("flow_snapshot") Object flowSnapshot,
+            @JsonProperty("model_resolution") Object modelResolution,
             @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("mcp_warnings") Object mcpWarnings,
             @JsonProperty("retryable_node_error_codes") List<String> retryableNodeErrorCodes,
             @JsonProperty("repositories") List<RunRepositoryResponse> repositories
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null, null, null, List.of(), List.of(), List.of(), false);
+            return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null, null, null, List.of(), List.of(), List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, null, null, null, List.of(), List.of(), List.of(), false);
         }
 
         static RunResponse from(
@@ -818,13 +984,14 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
-            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false);
         }
 
         static RunResponse from(
                 RunEntity run,
                 GateSummaryResponse currentGate,
                 Object flowSnapshot,
+                Object modelResolution,
                 Object tokenUsage,
                 UUID teamId,
                 String teamName,
@@ -845,6 +1012,7 @@ public class RuntimeController {
                     run.getPublishStatus() == null ? null : run.getPublishStatus().name().toLowerCase(),
                     run.getPublishErrorStep(),
                     run.getFlowCanonicalName(),
+                    run.getLaunchSource() == null ? null : run.getLaunchSource().apiValue(),
                     run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                     run.getRunSessionId(),
                     includeAcpProcessMetadata && run.getAcpProcessStatus() != null
@@ -868,6 +1036,7 @@ public class RuntimeController {
                     currentGate,
                     run.isDebugMode(),
                     flowSnapshot,
+                    modelResolution,
                     tokenUsage,
                     mcpWarnings == null ? List.of() : mcpWarnings,
                     retryableNodeErrorCodes == null ? List.of() : retryableNodeErrorCodes,

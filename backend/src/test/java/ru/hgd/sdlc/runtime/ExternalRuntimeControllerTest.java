@@ -68,6 +68,7 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(json.path("data").path("run_id").asText());
         var run = runRepository.findById(runId).orElseThrow();
         Assertions.assertTrue(run.getEnvironmentJson() != null && run.getEnvironmentJson().contains("ticket"));
+        Assertions.assertEquals("external_api", run.getLaunchSource().apiValue());
     }
 
     @Test

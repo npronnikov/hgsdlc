@@ -56,4 +56,20 @@ describe('apiRequest error envelope', () => {
 
     expect((thrown as ApiRequestError).errors).toEqual(['ok']);
   });
+
+  it('preserves the backend error code and HTTP status', async () => {
+    mockFetchOnce(409, {
+      status: 'error',
+      error: { code: 'RUN_MODEL_CONFIRMATION_STALE', message: 'catalog changed' },
+    });
+
+    const error = await apiRequest('/runs', { method: 'POST' }).catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(ApiRequestError);
+    expect(error).toMatchObject({
+      code: 'RUN_MODEL_CONFIRMATION_STALE',
+      status: 409,
+      message: 'RUN_MODEL_CONFIRMATION_STALE: catalog changed',
+    });
+  });
 });

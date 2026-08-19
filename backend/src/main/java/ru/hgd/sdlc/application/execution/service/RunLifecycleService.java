@@ -16,8 +16,10 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
+import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -29,6 +31,7 @@ import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
@@ -79,8 +82,8 @@ public class RunLifecycleService {
     private final ScmProviderUsageService scmProviderUsageService;
     private final McpRunSnapshotService mcpRunSnapshotService;
     private final RuntimeRetryProperties runtimeRetryProperties;
+    private final RunModelResolutionService runModelResolutionService;
 
-    @Autowired
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
@@ -113,6 +116,52 @@ public class RunLifecycleService {
             McpRunSnapshotService mcpRunSnapshotService,
             RuntimeRetryProperties runtimeRetryProperties
     ) {
+        this(
+                runRepository, nodeExecutionRepository, flowVersionRepository, runStateTxService,
+                auditTxService, runStepService, flowYamlParser, settingsService, catalogContentResolver,
+                clockPort, identityPort, runPublishService, jsonPayloads, runWorkspacePaths, workspaceFs,
+                flowSnapshotPathNormalizer, createRunValidator, runWorkspaceBootstrap, revisitWorkspaceService,
+                projectRepository, aiInstructionEnvVarScanner, hookDispatchService, authorizationService,
+                runRepositorySelectionService, multirepoFlowPathService, runRepositoryRepository,
+                acpProcessLifecyclePort, scmProviderUsageService, mcpRunSnapshotService,
+                runtimeRetryProperties, null
+        );
+    }
+
+    @Autowired
+    public RunLifecycleService(
+            ExecutionRunRepository runRepository,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            WorkflowRepository flowVersionRepository,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
+            RunStepService runStepService,
+            FlowYamlParser flowYamlParser,
+            SettingsService settingsService,
+            CatalogContentResolver catalogContentResolver,
+            ClockPort clockPort,
+            IdentityPort identityPort,
+            RunPublishService runPublishService,
+            JsonPayloads jsonPayloads,
+            RunWorkspacePaths runWorkspacePaths,
+            WorkspaceFs workspaceFs,
+            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
+            CreateRunValidator createRunValidator,
+            RunWorkspaceBootstrap runWorkspaceBootstrap,
+            RevisitWorkspaceService revisitWorkspaceService,
+            ProjectRepository projectRepository,
+            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
+            HookDispatchService hookDispatchService,
+            AuthorizationService authorizationService,
+            RunRepositorySelectionService runRepositorySelectionService,
+            MultirepoFlowPathService multirepoFlowPathService,
+            RunRepositoryRepository runRepositoryRepository,
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
+            ScmProviderUsageService scmProviderUsageService,
+            McpRunSnapshotService mcpRunSnapshotService,
+            RuntimeRetryProperties runtimeRetryProperties,
+            RunModelResolutionService runModelResolutionService
+    ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.flowVersionRepository = flowVersionRepository;
@@ -143,6 +192,7 @@ public class RunLifecycleService {
         this.scmProviderUsageService = scmProviderUsageService;
         this.mcpRunSnapshotService = mcpRunSnapshotService;
         this.runtimeRetryProperties = runtimeRetryProperties;
+        this.runModelResolutionService = runModelResolutionService;
     }
 
     public RunLifecycleService(
@@ -206,7 +256,8 @@ public class RunLifecycleService {
                 acpProcessLifecyclePort,
                 scmProviderUsageService,
                 null,
-                runtimeRetryProperties
+                runtimeRetryProperties,
+                null
         );
     }
 
@@ -219,7 +270,12 @@ public class RunLifecycleService {
                     .orElseThrow(() -> new NotFoundException("Project not found: " + command.projectId()))
                 : switch (launchSource) {
                     case PRODUCT_UI -> authorizationService.requireLaunchFromProductUi(command.projectId(), user);
-                    case RUN_CONSOLE -> authorizationService.requireLaunchFromRunConsole(command.projectId(), user);
+                    case RUN_CONSOLE, FLOW_DEBUGGER -> authorizationService.requireLaunchFromRunConsole(
+                            command.projectId(), user
+                    );
+                    case SCHEDULE, EXTERNAL_API, BENCHMARK -> throw new ValidationException(
+                            "Automated launch source requires a system context: " + launchSource.apiValue()
+                    );
                 };
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw new ValidationException("Project is archived and cannot be launched: " + command.projectId());
@@ -244,6 +300,33 @@ public class RunLifecycleService {
             throw new ValidationException("Flow start_node_id is required");
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
+        String modelResolutionJson = null;
+        if (runModelResolutionService != null && hasAiNodes(flowModel)) {
+            boolean interactiveRunConsoleLaunch = launchSource == RunLaunchSource.RUN_CONSOLE && user != null;
+            RunModelResolution modelResolution = runModelResolutionService.resolve(
+                    flowModel,
+                    flowVersion.getCodingAgent(),
+                    command.runModel(),
+                    false
+            );
+            if (interactiveRunConsoleLaunch) {
+                modelResolution = runModelResolutionService.confirmReplacements(
+                        modelResolution,
+                        Boolean.TRUE.equals(command.confirmModelReplacements())
+                                ? allReplacements(modelResolution)
+                                : command.confirmedModelReplacements()
+                );
+            }
+            flowModel = modelResolution.resolvedFlow();
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            metadata.put("version", 1);
+            metadata.put("selected_model", modelResolution.selectedModel());
+            metadata.put("available_models", modelResolution.availableModelIds());
+            metadata.put("defaulted_node_ids", modelResolution.defaultedNodeIds());
+            metadata.put("replacements", modelResolution.replacements());
+            metadata.put("confirmation", modelResolution.confirmation().name().toLowerCase(Locale.ROOT));
+            modelResolutionJson = jsonPayloads.toJson(metadata);
+        }
         Set<String> requiredEnvVars = aiInstructionEnvVarScanner.collectRequiredEnvVars(flowModel);
         Set<String> providedEnvVars = collectProvidedEnvVars(command.env());
         Set<String> missingEnvVars = new TreeSet<>(requiredEnvVars);
@@ -318,7 +401,8 @@ public class RunLifecycleService {
                 command.repositoryAliases(),
                 flowRepositoryAlias,
                 command.repositoryAliasMapping(),
-                command.repositoryBranchOverrides()
+                command.repositoryBranchOverrides(),
+                command.runModel()
         ));
         List<String> manifestEntries = List.of();
         if (flowModel.isMultirepositoryEnabled()) {
@@ -334,12 +418,16 @@ public class RunLifecycleService {
                         stringifyEnv(command.env())
                 );
         Instant createdAt = clockPort.now();
+        String flowSnapshotJson = jsonPayloads.toJson(flowModel);
+        String manifestJson = jsonPayloads.toJson(manifestEntries);
+        String createdBy = identityPort.resolveActorId(user);
         RunEntity run = runStateTxService.createRun(
                 runId,
                 project.getId(),
                 normalizedBranch,
                 flowVersion.getCanonicalName(),
-                jsonPayloads.toJson(flowModel),
+                flowSnapshotJson,
+                modelResolutionJson,
                 launchSource,
                 aiSessionMode,
                 runSessionId,
@@ -353,9 +441,9 @@ public class RunLifecycleService {
                 command.featureRequest().trim(),
                 environmentJson,
                 launchParamsJson,
-                jsonPayloads.toJson(manifestEntries),
+                manifestJson,
                 runWorkspaceRoot.toString(),
-                identityPort.resolveActorId(user),
+                createdBy,
                 createdAt,
                 gateMode,
                 gateMode == RunGateMode.SKIP_ALL_GATES,
@@ -390,6 +478,33 @@ public class RunLifecycleService {
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
         );
         return run;
+    }
+
+    private boolean hasAiNodes(FlowModel flowModel) {
+        List<NodeModel> nodes = flowModel.getNodes() == null ? List.of() : flowModel.getNodes();
+        return nodes.stream().anyMatch(this::isAiNode);
+    }
+
+    private boolean isAiNode(NodeModel node) {
+        if (node == null) {
+            return false;
+        }
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        return "ai".equalsIgnoreCase(kind);
+    }
+
+    private List<RunModelReplacementEntry> allReplacements(RunModelResolution resolution) {
+        return resolution.replacements().stream()
+                .filter(Objects::nonNull)
+                .map(replacement -> new RunModelReplacementEntry(
+                        replacement.nodeId(),
+                        replacement.configuredModel(),
+                        replacement.effectiveModel()
+                ))
+                .toList();
     }
 
     private Map<String, String> stringifyEnv(Map<String, Object> env) {

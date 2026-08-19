@@ -16,6 +16,8 @@ import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
+import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +54,89 @@ class RuntimeRestMapperTest {
         Assertions.assertEquals(Map.of("backend", "api"), command.repositoryAliasMapping());
         Assertions.assertEquals("api", command.flowRepositoryAlias());
         Assertions.assertEquals(Map.of("api", "release/api"), command.repositoryBranchOverrides());
+    }
+
+    @Test
+    void mapsConfirmedModelReplacementsIntoCreateRunCommand() {
+        UUID projectId = UUID.randomUUID();
+        List<RuntimeController.ConfirmedModelReplacementRequest> requestConfirmed = List.of(
+                new RuntimeController.ConfirmedModelReplacementRequest("draft", "legacy", "model-a")
+        );
+        List<RunModelReplacementEntry> confirmed = List.of(
+                new RunModelReplacementEntry("draft", "legacy", "model-a")
+        );
+        RuntimeController.RunCreateRequest request = new RuntimeController.RunCreateRequest(
+                projectId,
+                "flow@1.0",
+                "Do work",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                requestConfirmed
+        );
+
+        var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
+
+        Assertions.assertEquals(confirmed, command.confirmedModelReplacements());
+    }
+
+    @Test
+    void mapsRunModelIntoLaunchParamsResponse() {
+        var params = new RunLaunchParams(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "my-flow@1.0",
+                "my-flow",
+                "Implement feature",
+                "isolated_attempt_sessions",
+                "local",
+                "require_all_gates",
+                null,
+                false,
+                Map.of(),
+                List.of(),
+                List.of("main"),
+                "main",
+                Map.of(),
+                Map.of(),
+                "model-a"
+        );
+
+        RuntimeController.RunLaunchParamsResponse response = mapper.toRunLaunchParamsResponse(params);
+
+        Assertions.assertEquals("model-a", response.runModel());
+
+        var legacyParams = new RunLaunchParams(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "my-flow@1.0",
+                "my-flow",
+                "Implement feature",
+                "isolated_attempt_sessions",
+                "local",
+                "require_all_gates",
+                null,
+                false,
+                Map.of(),
+                List.of(),
+                List.of("main"),
+                "main",
+                Map.of(),
+                Map.of()
+        );
+
+        Assertions.assertNull(mapper.toRunLaunchParamsResponse(legacyParams).runModel());
     }
 
     @Test
@@ -192,6 +277,34 @@ class RuntimeRestMapperTest {
         );
 
         Assertions.assertTrue(skipped.skipped());
+    }
+
+    @Test
+    void runResponsesIncludeParsedModelResolutionAndLaunchSource() {
+        RunEntity run = baseRun();
+        run.setLaunchSource(RunLaunchSource.PRODUCT_UI);
+        run.setModelResolutionJson("""
+                {"version":1,"selected_model":"model-a","available_models":["model-a"],
+                 "defaulted_node_ids":["draft"],"replacements":[],"confirmation":"not_required"}
+                """);
+
+        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
+        RuntimeController.RunResponse detail = mapper.toRunResponse(
+                run, null, null, null, List.of(), List.of(), false
+        );
+
+        Assertions.assertEquals("model-a", ((Map<?, ?>) created.modelResolution()).get("selected_model"));
+        Assertions.assertEquals("model-a", ((Map<?, ?>) detail.modelResolution()).get("selected_model"));
+        Assertions.assertEquals("product_ui", detail.launchSource());
+    }
+
+    @Test
+    void legacyRunReturnsNullModelResolution() {
+        RuntimeController.RunResponse detail = mapper.toRunResponse(
+                baseRun(), null, null, null, List.of(), List.of(), false
+        );
+
+        Assertions.assertNull(detail.modelResolution());
     }
 
     private RunEntity runWithAcpProcessMetadata() {
