@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +29,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
@@ -173,6 +175,206 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.team_id").value(team.getId().toString()))
                 .andExpect(jsonPath("$.data.team_name").value(team.getName()));
+    }
+
+    @Test
+    void launchParamsReturnsFullLaunchTemplate() throws Exception {
+        var flow = createPublishedFlow("ctrl-launch-params-flow", terminalOnlyFlowYaml("ctrl-launch-params-flow"), "complete");
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'api', ?, 'develop', ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                project.getId(),
+                projectRepoUrl(project),
+                Instant.now(),
+                Instant.now()
+        );
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'zz-docs', ?, 'master', ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                project.getId(),
+                projectRepoUrl(project),
+                Instant.now(),
+                Instant.now()
+        );
+
+        mockMvc.perform(put("/api/webhooks/settings")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("inbound_enabled", true, "outbound_enabled", true))))
+                .andExpect(status().isOk());
+        MvcResult hookResult = mockMvc.perform(post("/api/webhooks/outbound")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "launch-params-hook",
+                                "display_name", "Launch params hook",
+                                "url", "https://ci.example.com/hook",
+                                "method", "POST",
+                                "event", "RUN_COMPLETED",
+                                "header_name", "X-API-Key",
+                                "token", "secret"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID hookId = UUID.fromString(objectMapper.readTree(hookResult.getResponse().getContentAsString())
+                .path("data")
+                .path("id")
+                .asText());
+
+        String body = objectMapper.writeValueAsString(Map.ofEntries(
+                Map.entry("project_id", project.getId()),
+                Map.entry("flow_canonical_name", flow.getCanonicalName()),
+                Map.entry("feature_request", "Launch params test"),
+                Map.entry("launch_source", "run_console"),
+                Map.entry("ai_session_mode", "isolated_attempt_sessions"),
+                Map.entry("publish_mode", "local"),
+                Map.entry("gate_mode", "require_po_gates_only"),
+                Map.entry("env", Map.of("ticket", "ABC-1")),
+                Map.entry("outbound_hooks", List.of(Map.of("hook_id", hookId))),
+                Map.entry("repository_aliases", List.of("api")),
+                Map.entry("flow_repository_alias", "api"),
+                Map.entry("repository_branch_overrides", Map.of("api", "release/api"))
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        assertLaunchParamsFullTemplate(runId, hookId, flow.getCanonicalName(), true);
+
+        // runs created before launch_params_json (and benchmark runs) reconstruct from run state
+        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
+        assertLaunchParamsFullTemplate(runId, hookId, flow.getCanonicalName(), false);
+    }
+
+    @Test
+    void launchParamsReturnsPrCommitStrategy() throws Exception {
+        var flow = createPublishedFlow("ctrl-launch-params-pr-flow", terminalOnlyFlowYaml("ctrl-launch-params-pr-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Launch params PR test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "pr",
+                "pr_commit_strategy", "squash"
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publish_mode").value("pr"))
+                .andExpect(jsonPath("$.data.pr_commit_strategy").value("squash"))
+                .andExpect(jsonPath("$.data.repository_alias_mapping").exists())
+                .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
+    }
+
+    @Test
+    void launchParamsReconstructsLegacyRunWithMultiRepoSelection() throws Exception {
+        var flow = createPublishedFlow("ctrl-launch-params-legacy-flow", terminalOnlyFlowYaml("ctrl-launch-params-legacy-flow"), "complete");
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'api', ?, 'develop', ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                project.getId(),
+                projectRepoUrl(project),
+                Instant.now(),
+                Instant.now()
+        );
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Legacy launch params test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "repository_aliases", List.of("api", "main"),
+                "flow_repository_alias", "api",
+                "repository_branch_overrides", Map.of("api", "release/api")
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
+
+        // flow_repository_alias is not stored on legacy runs: reconstruction matches it by effective branch
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.repository_aliases[0]").value("api"))
+                .andExpect(jsonPath("$.data.repository_aliases[1]").value("main"))
+                .andExpect(jsonPath("$.data.repository_aliases", hasSize(2)))
+                .andExpect(jsonPath("$.data.flow_repository_alias").value("api"))
+                .andExpect(jsonPath("$.data.repository_branch_overrides.api").value("release/api"));
+    }
+
+    @Test
+    void launchParamsRejectsProductOwner() throws Exception {
+        var team = createTeam("po-launch-params");
+        String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
+        RunEntity run = persistRun(ownProject, "po-launch-params@1.0", Instant.now().minusSeconds(120), RunStatus.COMPLETED, false);
+
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", run.getId())
+                        .header("Authorization", "Bearer " + productOwnerToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void launchParamsReturns404ForForeignTeamRun() throws Exception {
+        var team = createTeam("launch-params-foreign");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+        RunEntity foreignRun = persistRun(project, "launch-params-foreign@1.0", Instant.now().minusSeconds(120), RunStatus.COMPLETED, false);
+
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", foreignRun.getId())
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -1159,6 +1361,34 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         JsonNode runs = parseJson(readBody(result)).path("data");
         assertEquals(ownDebugRun.getId().toString(), runs.get(0).path("run_id").asText());
+    }
+
+    private void assertLaunchParamsFullTemplate(UUID runId, UUID hookId, String flowCanonicalName, boolean storedSnapshot) throws Exception {
+        ResultActions response = mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
+                .andExpect(jsonPath("$.data.project_id").value(project.getId().toString()))
+                .andExpect(jsonPath("$.data.flow_canonical_name").value(flowCanonicalName))
+                .andExpect(jsonPath("$.data.flow_id").value("ctrl-launch-params-flow"))
+                .andExpect(jsonPath("$.data.feature_request").value("Launch params test"))
+                .andExpect(jsonPath("$.data.ai_session_mode").value("isolated_attempt_sessions"))
+                .andExpect(jsonPath("$.data.publish_mode").value("local"))
+                .andExpect(jsonPath("$.data.gate_mode").value("require_po_gates_only"))
+                .andExpect(jsonPath("$.data.debug_mode").value(false))
+                .andExpect(jsonPath("$.data.env.ticket").value("ABC-1"))
+                .andExpect(jsonPath("$.data.outbound_hooks[0]").value(hookId.toString()))
+                .andExpect(jsonPath("$.data.outbound_hooks", hasSize(1)))
+                .andExpect(jsonPath("$.data.repository_aliases[0]").value("api"))
+                .andExpect(jsonPath("$.data.repository_aliases", hasSize(1)))
+                .andExpect(jsonPath("$.data.flow_repository_alias").value("api"))
+                .andExpect(jsonPath("$.data.repository_branch_overrides.api").value("release/api"));
+        if (storedSnapshot) {
+            response.andExpect(jsonPath("$.data.repository_alias_mapping").exists())
+                    .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
+        } else {
+            response.andExpect(jsonPath("$.data.repository_alias_mapping").doesNotExist());
+        }
     }
 
     private RunEntity persistRun(String flowName, Instant createdAt) {

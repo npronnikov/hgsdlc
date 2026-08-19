@@ -105,6 +105,9 @@ public class RunEntity {
     @Column(name = "environment_json", columnDefinition = "TEXT")
     private String environmentJson;
 
+    @Column(name = "launch_params_json", columnDefinition = "TEXT")
+    private String launchParamsJson;
+
     @Column(name = "context_file_manifest_json", columnDefinition = "TEXT")
     private String contextFileManifestJson;
 

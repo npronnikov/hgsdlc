@@ -20,6 +20,7 @@ import type { PipelineFlow, PipelineProject } from '@domains/project/pipeline';
 import type {
   OutboundHook,
   RunLaunchFormValues,
+  RunLaunchParams,
   RepositoryAliasMapping,
 } from '../model/types';
 
@@ -44,6 +45,14 @@ export function fetchRuntimeSettings<T = unknown>(): Promise<T | null> {
 
 export function fetchOutboundHooks(): Promise<OutboundHook[]> {
   return apiRequest<OutboundHook[]>('/webhooks/outbound').catch(() => []);
+}
+
+/**
+ * GET /runs/{runId}/launch-params — сохранённые параметры запуска прогона
+ * (для префилла формы «Повторить запуск»).
+ */
+export function fetchRunLaunchParams(runId: string): Promise<RunLaunchParams> {
+  return apiRequest<RunLaunchParams>(`/runs/${runId}/launch-params`);
 }
 
 // ───────── POST ─────────

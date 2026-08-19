@@ -99,6 +99,7 @@ public class RunStateTxService {
             String currentNodeId,
             String featureRequest,
             String environmentJson,
+            String launchParamsJson,
             String contextFileManifestJson,
             String workspaceRoot,
             String createdBy,
@@ -126,6 +127,7 @@ public class RunStateTxService {
                 .currentNodeId(currentNodeId)
                 .featureRequest(featureRequest)
                 .environmentJson(environmentJson)
+                .launchParamsJson(launchParamsJson)
                 .contextFileManifestJson(contextFileManifestJson)
                 .workspaceRoot(workspaceRoot)
                 .scheduleId(scheduleId)
@@ -204,6 +206,7 @@ public class RunStateTxService {
                 currentNodeId,
                 featureRequest,
                 null,
+                null,
                 contextFileManifestJson,
                 workspaceRoot,
                 createdBy,
@@ -258,6 +261,7 @@ public class RunStateTxService {
                 prStatus,
                 currentNodeId,
                 featureRequest,
+                null,
                 null,
                 contextFileManifestJson,
                 workspaceRoot,

@@ -306,6 +306,20 @@ public class RunLifecycleService {
         workspaceFs.createDirectories(runWorkspaceRoot);
 
         String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
+        String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
+                command.featureRequest().trim(),
+                aiSessionMode.apiValue(),
+                publishMode.apiValue(),
+                gateMode.name().toLowerCase(Locale.ROOT),
+                prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT),
+                debugMode,
+                command.env() == null ? Map.of() : command.env(),
+                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
+                command.repositoryAliases(),
+                flowRepositoryAlias,
+                command.repositoryAliasMapping(),
+                command.repositoryBranchOverrides()
+        ));
         List<String> manifestEntries = List.of();
         if (flowModel.isMultirepositoryEnabled()) {
             flowSnapshotPathNormalizer.normalize(flowModel);
@@ -338,6 +352,7 @@ public class RunLifecycleService {
                 flowModel.getStartNodeId(),
                 command.featureRequest().trim(),
                 environmentJson,
+                launchParamsJson,
                 jsonPayloads.toJson(manifestEntries),
                 runWorkspaceRoot.toString(),
                 identityPort.resolveActorId(user),

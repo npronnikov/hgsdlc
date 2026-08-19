@@ -67,6 +67,27 @@ public class RuntimeRestMapper {
         );
     }
 
+    public RuntimeController.RunLaunchParamsResponse toRunLaunchParamsResponse(RunLaunchParams params) {
+        return new RuntimeController.RunLaunchParamsResponse(
+                params.runId(),
+                params.projectId(),
+                params.flowCanonicalName(),
+                params.flowId(),
+                params.featureRequest(),
+                params.aiSessionMode(),
+                params.publishMode(),
+                params.gateMode(),
+                params.prCommitStrategy(),
+                params.debugMode(),
+                params.env(),
+                params.outboundHookIds(),
+                params.repositoryAliases(),
+                params.flowRepositoryAlias(),
+                params.repositoryBranchOverrides(),
+                params.repositoryAliasMapping()
+        );
+    }
+
     public RuntimeController.RunResponse toRunResponse(
             RunEntity run,
             GateInstanceEntity currentGate,

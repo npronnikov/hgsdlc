@@ -37,6 +37,14 @@ public class JsonPayloads {
         }
     }
 
+    public <T> T parse(String rawJson, Class<T> type) {
+        try {
+            return objectMapper.readValue(rawJson, type);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Failed to parse JSON payload");
+        }
+    }
+
     public Map<String, Object> mapOf(Object... keyValues) {
         if (keyValues == null || keyValues.length % 2 != 0) {
             throw new ValidationException("Invalid payload map");

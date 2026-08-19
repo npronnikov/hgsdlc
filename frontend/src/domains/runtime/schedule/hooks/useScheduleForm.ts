@@ -183,10 +183,18 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
       form.setFieldValue('repository_aliases', defaultAliases);
       form.setFieldValue('flow_repository_alias', defaultAliases[0]);
       form.setFieldValue('repository_branch_overrides', {});
+    }
+  }, [selectedProjectId, projectById, form, editingSchedule]);
+
+  // ───────── пересборка alias mapping при смене project или flow ─────────
+  useEffect(() => {
+    if (!selectedProjectId || editingSchedule) return;
+    const project = projectById.get(selectedProjectId);
+    if (project) {
       setRepositoryAliasMapping(
         buildRepositoryAliasMapping({
           flowAliases: extractFlowRepositoryAliases(flowDetails),
-          selectedAliases: defaultAliases,
+          selectedAliases: defaultRepositoryAliasesForFlow(project),
         }) || {},
       );
     }
