@@ -110,7 +110,7 @@ public class RunStateTxService {
         return createRun(
                 runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, modelResolutionJson,
                 launchSource, aiSessionMode, runSessionId, publishMode, workBranch, prCommitStrategy,
-                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, null,
+                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, null, null,
                 contextFileManifestJson, workspaceRoot, createdBy, createdAt, gateMode, skipGates,
                 debugMode, null, null
         );
@@ -148,7 +148,7 @@ public class RunStateTxService {
         return createRun(
                 runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, null,
                 launchSource, aiSessionMode, runSessionId, publishMode, workBranch, prCommitStrategy,
-                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, environmentJson,
+                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, environmentJson, null,
                 contextFileManifestJson, workspaceRoot, createdBy, createdAt, gateMode, skipGates,
                 debugMode, scheduleId, scheduledFor
         );
@@ -270,6 +270,7 @@ public class RunStateTxService {
                 targetBranch,
                 flowCanonicalName,
                 flowSnapshotJson,
+                null,
                 launchSource,
                 aiSessionMode,
                 runSessionId,
@@ -326,6 +327,7 @@ public class RunStateTxService {
                 targetBranch,
                 flowCanonicalName,
                 flowSnapshotJson,
+                null,
                 launchSource,
                 aiSessionMode,
                 runSessionId,

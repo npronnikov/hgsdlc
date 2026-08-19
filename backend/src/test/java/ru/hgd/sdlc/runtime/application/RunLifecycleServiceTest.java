@@ -686,6 +686,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
@@ -705,6 +706,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("main"),
                 Mockito.eq("my-flow@1.0"),
                 flowSnapshotCaptor.capture(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -780,6 +782,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("trunk"),
                 Mockito.eq("my-flow@1.0"),
                 Mockito.any(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -918,6 +921,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("develop"),
                 Mockito.eq("my-flow@1.0"),
                 flowSnapshotCaptor.capture(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -1113,6 +1117,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("release/main"),
                 Mockito.eq("my-flow@1.0"),
                 Mockito.any(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
                 Mockito.isNull(),
@@ -1261,14 +1266,15 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
-                .aiSessionMode(invocation.getArgument(6))
-                .runSessionId(invocation.getArgument(7))
+                .aiSessionMode(invocation.getArgument(7))
+                .runSessionId(invocation.getArgument(8))
                 .status(RunStatus.CREATED)
                 .build());
 
@@ -1280,6 +1286,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq("main"),
                 Mockito.eq("codex-flow@1.0"),
                 Mockito.any(),
+                Mockito.isNull(),
                 Mockito.eq(RunLaunchSource.RUN_CONSOLE),
                 Mockito.eq(AiSessionMode.SHARED_RUN_SESSION),
                 Mockito.isNull(),
@@ -1364,6 +1371,7 @@ class RunLifecycleServiceTest {
         Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
         Mockito.when(runStateTxService.createRun(
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),

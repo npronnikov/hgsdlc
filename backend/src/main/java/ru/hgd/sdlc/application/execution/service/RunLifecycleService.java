@@ -416,35 +416,7 @@ public class RunLifecycleService {
         String flowSnapshotJson = jsonPayloads.toJson(flowModel);
         String manifestJson = jsonPayloads.toJson(manifestEntries);
         String createdBy = identityPort.resolveActorId(user);
-        RunEntity run = modelResolutionJson == null ? runStateTxService.createRun(
-                runId,
-                project.getId(),
-                normalizedBranch,
-                flowVersion.getCanonicalName(),
-                flowSnapshotJson,
-                launchSource,
-                aiSessionMode,
-                runSessionId,
-                publishMode,
-                workBranch,
-                prCommitStrategy,
-                initialPublishStatus,
-                initialPushStatus,
-                initialPrStatus,
-                flowModel.getStartNodeId(),
-                command.featureRequest().trim(),
-                environmentJson,
-                launchParamsJson,
-                manifestJson,
-                runWorkspaceRoot.toString(),
-                createdBy,
-                createdAt,
-                gateMode,
-                gateMode == RunGateMode.SKIP_ALL_GATES,
-                debugMode,
-                command.scheduleId(),
-                command.scheduledFor()
-        ) : runStateTxService.createRun(
+        RunEntity run = runStateTxService.createRun(
                 runId,
                 project.getId(),
                 normalizedBranch,

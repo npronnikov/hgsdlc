@@ -39,7 +39,7 @@ public class AcpProcessLauncher {
             Map<String, String> environment,
             Path stderrDumpPath
     ) {
-        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null);
+        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath, null);
     }
 
     public StartedAcpProcess start(
@@ -48,6 +48,18 @@ public class AcpProcessLauncher {
             UUID contextId,
             List<String> additionalCliArgs,
             Map<String, String> environment,
+            Duration initializationTimeout
+    ) {
+        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null, initializationTimeout);
+    }
+
+    public StartedAcpProcess start(
+            String codingAgent,
+            Path workspaceRoot,
+            UUID contextId,
+            List<String> additionalCliArgs,
+            Map<String, String> environment,
+            Path stderrDumpPath,
             Duration initializationTimeout
     ) {
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
@@ -64,11 +76,7 @@ public class AcpProcessLauncher {
             ProcessShells.configureBashEnvironment(builder);
             process = builder.start();
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
-            if (initializationTimeout == null) {
-                connection.initialize();
-            } else {
-                connection.initialize(initializationTimeout);
-            }
+            connection.initialize(initializationTimeout);
             return new StartedAcpProcess(command, process, connection);
         } catch (IOException ex) {
             cleanupFailedSpawn(process, connection, stderrDumpPath);

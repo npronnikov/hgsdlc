@@ -210,7 +210,7 @@ export async function streamAssistantChat({
     if (contentType.includes('application/json')) {
       const payload = (await response.json()) as ApiErrorEnvelope;
       if (payload?.status === 'error') {
-        throw envelopeError(payload, response.statusText);
+        throw envelopeError(payload, response.statusText, response.status);
       }
     }
     const text = await response.text();

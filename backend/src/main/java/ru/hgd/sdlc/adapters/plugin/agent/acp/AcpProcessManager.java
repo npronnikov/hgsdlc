@@ -170,14 +170,23 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, started.process().pid());
             return runProcess;
         } catch (IOException ex) {
-            processLauncher.stop(started);
+            cleanupFailedSpawn(started, stderrDumpPath);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to persist ACP process state: " + ex.getMessage());
         } catch (RuntimeException ex) {
-            processLauncher.stop(started);
+            cleanupFailedSpawn(started, stderrDumpPath);
             throw ex instanceof AcpRuntimeException
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
         }
+    }
+
+    // The failed spawn never enters `processes`, so nothing else would reap it:
+    // dump the tail, then kill the whole tree so the agent can't outlive the failure.
+    private void cleanupFailedSpawn(AcpProcessLauncher.StartedAcpProcess started, Path stderrDumpPath) {
+        if (started != null) {
+            AcpStderrLogWriter.write(stderrDumpPath, started.connection().takeStderrTail());
+        }
+        processLauncher.stop(started);
     }
 
     void configureProcessEnvironment(ProcessBuilder builder, RunEntity run, String codingAgent, Path workspaceRoot) {
