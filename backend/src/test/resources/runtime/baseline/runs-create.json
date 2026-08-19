@@ -2,14 +2,7 @@
   "data" : {
     "ai_session_mode" : "isolated_attempt_sessions",
     "flow_canonical_name" : "baseline-flow@1.0",
-    "model_resolution" : {
-      "available_models" : [ "e2e-default" ],
-      "confirmation" : "not_required",
-      "defaulted_node_ids" : [ ],
-      "replacements" : [ ],
-      "selected_model" : "e2e-default",
-      "version" : 1
-    },
+    "model_resolution" : null,
     "resource_version" : 1,
     "run_id" : "<uuid>",
     "run_session_id" : null,

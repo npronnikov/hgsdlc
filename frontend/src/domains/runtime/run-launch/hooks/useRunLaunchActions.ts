@@ -116,7 +116,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       const aliasMapping = prepareRepositoryMapping(values.repository_aliases);
       if (aliasMapping === null) return;
       if (!modelPreflight.ready || !modelPreflight.data) {
-        message.error('Wait until coding agent models are loaded');
+        message.error(t('runLaunch.errorModelsNotReady'));
         return;
       }
       const selectedModel = values.run_model || modelPreflight.data.selected_model;
@@ -128,7 +128,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       if (replacements.length > 0) {
         confirmed = await new Promise<boolean>((resolve) => {
           Modal.confirm({
-            title: 'Replace unavailable AI node models?',
+            title: t('runLaunch.replaceModelsTitle'),
             content: createElement(
               'div',
               null,
@@ -138,8 +138,6 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
                 `${item.node_id}: ${item.configured_model} → ${item.effective_model}`,
               )),
             ),
-            okText: 'Replace and launch',
-            cancelText: 'Cancel',
             onOk: () => resolve(true),
             onCancel: () => resolve(false),
           });

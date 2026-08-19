@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -134,6 +135,9 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                     .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description()))
                     .toList();
         } catch (Exception ex) {
+            if (ex instanceof AcpProcessLimitReachedException limitReached) {
+                throw limitReached;
+            }
             if (ex instanceof RunModelException runModelException) {
                 throw runModelException;
             }

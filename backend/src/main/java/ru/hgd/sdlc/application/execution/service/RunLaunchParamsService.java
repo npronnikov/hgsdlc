@@ -76,7 +76,8 @@ public class RunLaunchParamsService {
                 snapshot.repositoryAliases() == null ? List.of() : snapshot.repositoryAliases(),
                 snapshot.flowRepositoryAlias(),
                 snapshot.repositoryBranchOverrides() == null ? Map.of() : snapshot.repositoryBranchOverrides(),
-                snapshot.repositoryAliasMapping()
+                snapshot.repositoryAliasMapping(),
+                snapshot.runModel()
         );
     }
 
@@ -123,6 +124,7 @@ public class RunLaunchParamsService {
                 repositoryAliases,
                 resolveFlowRepositoryAlias(run, runRepos),
                 branchOverrides,
+                null,
                 null
         );
     }

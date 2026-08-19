@@ -17,6 +17,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
+import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 
 import java.time.Instant;
 import java.util.List;
@@ -88,6 +89,54 @@ class RuntimeRestMapperTest {
         var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
 
         Assertions.assertEquals(confirmed, command.confirmedModelReplacements());
+    }
+
+    @Test
+    void mapsRunModelIntoLaunchParamsResponse() {
+        var params = new RunLaunchParams(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "my-flow@1.0",
+                "my-flow",
+                "Implement feature",
+                "isolated_attempt_sessions",
+                "local",
+                "require_all_gates",
+                null,
+                false,
+                Map.of(),
+                List.of(),
+                List.of("main"),
+                "main",
+                Map.of(),
+                Map.of(),
+                "model-a"
+        );
+
+        RuntimeController.RunLaunchParamsResponse response = mapper.toRunLaunchParamsResponse(params);
+
+        Assertions.assertEquals("model-a", response.runModel());
+
+        var legacyParams = new RunLaunchParams(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "my-flow@1.0",
+                "my-flow",
+                "Implement feature",
+                "isolated_attempt_sessions",
+                "local",
+                "require_all_gates",
+                null,
+                false,
+                Map.of(),
+                List.of(),
+                List.of("main"),
+                "main",
+                Map.of(),
+                Map.of()
+        );
+
+        Assertions.assertNull(mapper.toRunLaunchParamsResponse(legacyParams).runModel());
     }
 
     @Test

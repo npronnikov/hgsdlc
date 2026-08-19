@@ -104,7 +104,8 @@ public class RuntimeRestMapper {
                 params.repositoryAliases(),
                 params.flowRepositoryAlias(),
                 params.repositoryBranchOverrides(),
-                params.repositoryAliasMapping()
+                params.repositoryAliasMapping(),
+                params.runModel()
         );
     }
 

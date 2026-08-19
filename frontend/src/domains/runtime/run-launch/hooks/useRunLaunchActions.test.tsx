@@ -24,13 +24,20 @@ vi.mock('@shared/index', () => ({
   writeLastRunId: vi.fn(),
 }));
 
+import { message } from '@shared/index';
+
 describe('useRunLaunchActions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it('allows only one launch while replacement confirmation is open', async () => {
-    const confirmations: Array<{ onOk?: () => void; onCancel?: () => void }> = [];
+    const confirmations: Array<{
+      onOk?: () => void;
+      onCancel?: () => void;
+      okText?: ReactNode;
+      cancelText?: ReactNode;
+    }> = [];
     vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
       confirmations.push(config);
       return { destroy: vi.fn(), update: vi.fn() } as never;
@@ -47,6 +54,8 @@ describe('useRunLaunchActions', () => {
     await waitFor(() => expect(Modal.confirm).toHaveBeenCalled());
 
     expect(Modal.confirm).toHaveBeenCalledTimes(1);
+    expect(confirmations[0]?.okText).toBeUndefined();
+    expect(confirmations[0]?.cancelText).toBeUndefined();
     act(() => confirmations[0]?.onOk?.());
     await Promise.all([first, second]);
     expect(createRun).toHaveBeenCalledTimes(1);
@@ -149,9 +158,41 @@ describe('useRunLaunchActions', () => {
       expect(mocks.errorFrom).toHaveBeenCalled();
     },
   );
+
+  it('blocks launch while the model preflight is not ready', async () => {
+    const { result } = renderActions(
+      {
+        available_models: [],
+        selected_model: 'model-a',
+        defaulted_node_ids: [],
+        unavailable_model_nodes: [],
+      },
+      'model-a',
+      { ready: false },
+    );
+
+    await act(async () => result.current.handleLaunch());
+
+    expect(message.error).toHaveBeenCalledWith('Wait until coding agent models are loaded');
+    expect(Modal.confirm).not.toHaveBeenCalled();
+    expect(createRun).not.toHaveBeenCalled();
+  });
+
+  it('blocks launch when the model preflight failed without data', async () => {
+    const { result } = renderActions(null, 'model-a', { ready: false });
+
+    await act(async () => result.current.handleLaunch());
+
+    expect(message.error).toHaveBeenCalledWith('Wait until coding agent models are loaded');
+    expect(createRun).not.toHaveBeenCalled();
+  });
 });
 
-function renderActions(data: RunModelPreflightResponse, runModel = 'model-a') {
+function renderActions(
+  data: RunModelPreflightResponse | null,
+  runModel = 'model-a',
+  preflight: { ready?: boolean } = {},
+) {
   const form = {
     validateFields: vi.fn().mockResolvedValue({
       project_id: 'project-1',
@@ -167,7 +208,7 @@ function renderActions(data: RunModelPreflightResponse, runModel = 'model-a') {
     repositoryAliasMapping: {},
     setRepositoryMappingOpen: vi.fn(),
     canLaunch: true,
-    modelPreflight: { data, ready: true, retry: mocks.retry },
+    modelPreflight: { data, ready: preflight.ready ?? true, retry: mocks.retry },
   }));
 }
 

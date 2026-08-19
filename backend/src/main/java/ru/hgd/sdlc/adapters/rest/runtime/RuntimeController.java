@@ -877,7 +877,8 @@ public class RuntimeController {
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
-            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("run_model") String runModel
     ) {}
 
     public record RunPurgeResponse(

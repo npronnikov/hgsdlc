@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
@@ -30,6 +31,7 @@ import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
@@ -299,7 +301,7 @@ public class RunLifecycleService {
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
         String modelResolutionJson = null;
-        if (runModelResolutionService != null) {
+        if (runModelResolutionService != null && hasAiNodes(flowModel)) {
             boolean interactiveRunConsoleLaunch = launchSource == RunLaunchSource.RUN_CONSOLE && user != null;
             RunModelResolution modelResolution = runModelResolutionService.resolve(
                     flowModel,
@@ -310,7 +312,9 @@ public class RunLifecycleService {
             if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(
                         modelResolution,
-                        command.confirmedModelReplacements()
+                        Boolean.TRUE.equals(command.confirmModelReplacements())
+                                ? allReplacements(modelResolution)
+                                : command.confirmedModelReplacements()
                 );
             }
             flowModel = modelResolution.resolvedFlow();
@@ -397,7 +401,8 @@ public class RunLifecycleService {
                 command.repositoryAliases(),
                 flowRepositoryAlias,
                 command.repositoryAliasMapping(),
-                command.repositoryBranchOverrides()
+                command.repositoryBranchOverrides(),
+                command.runModel()
         ));
         List<String> manifestEntries = List.of();
         if (flowModel.isMultirepositoryEnabled()) {
@@ -473,6 +478,33 @@ public class RunLifecycleService {
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
         );
         return run;
+    }
+
+    private boolean hasAiNodes(FlowModel flowModel) {
+        List<NodeModel> nodes = flowModel.getNodes() == null ? List.of() : flowModel.getNodes();
+        return nodes.stream().anyMatch(this::isAiNode);
+    }
+
+    private boolean isAiNode(NodeModel node) {
+        if (node == null) {
+            return false;
+        }
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        return "ai".equalsIgnoreCase(kind);
+    }
+
+    private List<RunModelReplacementEntry> allReplacements(RunModelResolution resolution) {
+        return resolution.replacements().stream()
+                .filter(Objects::nonNull)
+                .map(replacement -> new RunModelReplacementEntry(
+                        replacement.nodeId(),
+                        replacement.configuredModel(),
+                        replacement.effectiveModel()
+                ))
+                .toList();
     }
 
     private Map<String, String> stringifyEnv(Map<String, Object> env) {

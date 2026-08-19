@@ -139,6 +139,7 @@ export interface RunLaunchParams {
   publish_mode: string | null;
   gate_mode: string | null;
   pr_commit_strategy: string | null;
+  run_model: string | null;
   debug_mode: boolean;
   env: Record<string, string>;
   outbound_hooks: string[];

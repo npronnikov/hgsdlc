@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class AcpProcessLauncher {
     private static final Duration PROCESS_TERMINATION_WAIT = Duration.ofSeconds(2);
+    // Run path: same handshake cap as the assistant path (AssistantAcpSessionStore) — a hung agent must not block a run forever.
+    private static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
 
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
@@ -39,7 +41,7 @@ public class AcpProcessLauncher {
             Map<String, String> environment,
             Path stderrDumpPath
     ) {
-        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath, null);
+        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath, DEFAULT_HANDSHAKE_TIMEOUT);
     }
 
     public StartedAcpProcess start(
@@ -115,6 +117,8 @@ public class AcpProcessLauncher {
 
     // The failed spawn never enters the manager's `processes`, so nothing else would reap it:
     // dump the tail, then kill the whole tree so the agent can't outlive the failure.
+    // The tree must be terminated before close(): close()'s Process.destroy() slams the
+    // pipes first and the agent would die of SIGPIPE before its TERM handler runs.
     private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
         List<ProcessHandle> processTree = process == null
                 ? List.of()
@@ -122,10 +126,12 @@ public class AcpProcessLauncher {
         try {
             if (connection != null) {
                 AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
-                connection.close();
             }
         } finally {
             terminateCapturedProcessTree(processTree);
+            if (connection != null) {
+                connection.close();
+            }
         }
     }
 

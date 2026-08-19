@@ -11,6 +11,7 @@ import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -243,6 +244,40 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertFalse(exception.getMessage().contains("/tmp/workspace"));
         Mockito.verify(launcher).stop(started);
         Mockito.verify(processManager).releaseTransientSlot();
+        try (Stream<Path> remaining = Files.list(tempDir)) {
+            Assertions.assertEquals(0, remaining.count());
+        }
+    }
+
+    @Test
+    void rethrowsProcessLimitReachedInsteadOfMaskingItAsCatalogUnavailable() throws Exception {
+        AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.doThrow(new AcpProcessLimitReachedException(
+                "ACP process limit reached",
+                Map.of("max_live_processes", 5, "live_processes", 5, "process_kind", "model_probe")
+        )).when(processManager).acquireTransientSlot();
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir
+        );
+
+        AcpProcessLimitReachedException exception = Assertions.assertThrows(
+                AcpProcessLimitReachedException.class,
+                () -> adapter.loadModels("codex")
+        );
+
+        Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", exception.getErrorCode());
+        Mockito.verify(launcher, Mockito.never()).start(
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(Duration.class)
+        );
+        Mockito.verify(processManager, Mockito.never()).releaseTransientSlot();
         try (Stream<Path> remaining = Files.list(tempDir)) {
             Assertions.assertEquals(0, remaining.count());
         }
