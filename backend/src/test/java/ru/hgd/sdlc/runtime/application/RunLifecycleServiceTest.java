@@ -441,6 +441,82 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void createProductUiRunIgnoresExplicitConfirmationFlag() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "product_ui",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                null,
+                Map.of(),
+                "model-a",
+                true,
+                List.of()
+        );
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(NodeModel.builder().id("draft").nodeKind("ai").model("legacy").build()))
+                .build();
+        RuntimeException reachedImplicitConfirmation = new RuntimeException("implicit-confirmation");
+        RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
+        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        Mockito.when(authorizationService.requireLaunchFromProductUi(Mockito.eq(projectId), Mockito.any(User.class)))
+                .thenReturn(project);
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(createRunValidator.resolveLaunchSource("product_ui"))
+                .thenReturn(RunLaunchSource.PRODUCT_UI);
+        Mockito.when(modelService.resolve(flowModel, "codex", "model-a", false))
+                .thenThrow(reachedImplicitConfirmation);
+
+        RuntimeException exception = Assertions.assertThrows(
+                RuntimeException.class,
+                () -> service.createRun(command, Mockito.mock(User.class))
+        );
+
+        Assertions.assertSame(reachedImplicitConfirmation, exception);
+        Mockito.verify(modelService).resolve(flowModel, "codex", "model-a", false);
+    }
+
+    @Test
     void createRunFailsWhenRequiredEnvMissing() {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(

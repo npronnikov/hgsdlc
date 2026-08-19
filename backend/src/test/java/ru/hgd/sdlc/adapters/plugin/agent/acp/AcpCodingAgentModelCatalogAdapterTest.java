@@ -13,6 +13,7 @@ import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -22,6 +23,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 class AcpCodingAgentModelCatalogAdapterTest {
@@ -71,6 +76,134 @@ class AcpCodingAgentModelCatalogAdapterTest {
         try (Stream<Path> remaining = Files.list(tempDir)) {
             Assertions.assertEquals(0, remaining.count());
         }
+    }
+
+    @Test
+    void materializesRuntimeAgentSettingsBeforeStartingProbe() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session-1",
+                        new AcpClientSideConnection.SessionModelState(List.of(), null)
+                ));
+        AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        RunWorkspaceBootstrap workspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir,
+                Duration.ofSeconds(30),
+                workspaceBootstrap
+        );
+
+        adapter.loadModels("codex");
+
+        var order = Mockito.inOrder(workspaceBootstrap, launcher);
+        order.verify(workspaceBootstrap).materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class));
+        order.verify(launcher).start(
+                Mockito.eq("codex"),
+                Mockito.any(Path.class),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        );
+    }
+
+    @Test
+    void sharesOneInFlightProbeForConcurrentRequestsToSameAgent() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session-1",
+                        new AcpClientSideConnection.SessionModelState(
+                                List.of(new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)),
+                                "model-a"
+                        )
+                ));
+        AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
+                "codex-acp",
+                Mockito.mock(Process.class),
+                connection
+        );
+        CountDownLatch concurrentStarts = new CountDownLatch(2);
+        Mockito.when(launcher.start(
+                Mockito.eq("codex"),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        )).thenAnswer(invocation -> {
+            concurrentStarts.countDown();
+            concurrentStarts.await(250, TimeUnit.MILLISECONDS);
+            return started;
+        });
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir
+        );
+
+        CompletableFuture<List<AcpModelInfo>> first = CompletableFuture.supplyAsync(() -> adapter.loadModels("codex"));
+        CompletableFuture<List<AcpModelInfo>> second = CompletableFuture.supplyAsync(() -> adapter.loadModels("codex"));
+
+        Assertions.assertEquals(List.of("model-a"), first.join().stream().map(AcpModelInfo::modelId).toList());
+        Assertions.assertEquals(List.of("model-a"), second.join().stream().map(AcpModelInfo::modelId).toList());
+        Mockito.verify(launcher, Mockito.times(1)).start(
+                Mockito.eq("codex"),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        );
+        Mockito.verify(processManager, Mockito.times(1)).acquireTransientSlot();
+        Mockito.verify(processManager, Mockito.times(1)).releaseTransientSlot();
+    }
+
+    @Test
+    void completesWaitingRequestsWhenSharedProbeFailsWithError() throws Exception {
+        AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        CountDownLatch probeEntered = new CountDownLatch(1);
+        CountDownLatch failProbe = new CountDownLatch(1);
+        Mockito.when(launcher.start(
+                Mockito.eq("codex"),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        )).thenAnswer(invocation -> {
+            probeEntered.countDown();
+            failProbe.await(1, TimeUnit.SECONDS);
+            throw new AssertionError("probe failed");
+        });
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                processManager,
+                tempDir
+        );
+
+        CompletableFuture<List<AcpModelInfo>> first = CompletableFuture.supplyAsync(() -> adapter.loadModels("codex"));
+        Assertions.assertTrue(probeEntered.await(1, TimeUnit.SECONDS));
+        CompletableFuture<List<AcpModelInfo>> second = CompletableFuture.supplyAsync(() -> adapter.loadModels("codex"));
+        failProbe.countDown();
+
+        ExecutionException firstFailure = Assertions.assertThrows(
+                ExecutionException.class,
+                () -> first.get(1, TimeUnit.SECONDS)
+        );
+        ExecutionException secondFailure = Assertions.assertThrows(
+                ExecutionException.class,
+                () -> second.get(1, TimeUnit.SECONDS)
+        );
+        Assertions.assertInstanceOf(AssertionError.class, firstFailure.getCause());
+        Assertions.assertInstanceOf(AssertionError.class, secondFailure.getCause());
     }
 
     @Test

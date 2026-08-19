@@ -27,18 +27,19 @@ export function useRunModelPreflight(args: {
 
   useEffect(() => {
     const sequence = ++requestSequence.current;
+    const abortController = new AbortController();
     if (!projectId || !flowCanonicalName) {
       setData(null);
       setError(null);
       setLoading(false);
       form.setFieldValue('run_model', undefined);
-      return;
+      return () => abortController.abort();
     }
     setLoading(true);
     setError(null);
-    void preflightRunModels(projectId, flowCanonicalName)
+    void preflightRunModels(projectId, flowCanonicalName, undefined, abortController.signal)
       .then((response) => {
-        if (sequence !== requestSequence.current) return;
+        if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         const availableIds = new Set(response.available_models.map((model) => model.model_id));
         const current = form.getFieldValue('run_model') as string | undefined;
         form.setFieldValue(
@@ -48,13 +49,14 @@ export function useRunModelPreflight(args: {
         setData(response);
       })
       .catch((reason: unknown) => {
-        if (sequence !== requestSequence.current) return;
+        if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         setData(null);
         setError(reason);
       })
       .finally(() => {
-        if (sequence === requestSequence.current) setLoading(false);
+        if (!abortController.signal.aborted && sequence === requestSequence.current) setLoading(false);
       });
+    return () => abortController.abort();
   }, [flowCanonicalName, form, projectId, reloadKey]);
 
   return { data, loading, error, ready: Boolean(data) && !loading && !error, retry };

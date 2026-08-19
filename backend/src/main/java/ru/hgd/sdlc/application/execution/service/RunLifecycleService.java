@@ -268,7 +268,9 @@ public class RunLifecycleService {
                     .orElseThrow(() -> new NotFoundException("Project not found: " + command.projectId()))
                 : switch (launchSource) {
                     case PRODUCT_UI -> authorizationService.requireLaunchFromProductUi(command.projectId(), user);
-                    case RUN_CONSOLE -> authorizationService.requireLaunchFromRunConsole(command.projectId(), user);
+                    case RUN_CONSOLE, FLOW_DEBUGGER -> authorizationService.requireLaunchFromRunConsole(
+                            command.projectId(), user
+                    );
                     case SCHEDULE, EXTERNAL_API, BENCHMARK -> throw new ValidationException(
                             "Automated launch source requires a system context: " + launchSource.apiValue()
                     );
@@ -303,7 +305,7 @@ public class RunLifecycleService {
                     flowModel,
                     flowVersion.getCodingAgent(),
                     command.runModel(),
-                    !interactiveRunConsoleLaunch && Boolean.TRUE.equals(command.confirmModelReplacements())
+                    false
             );
             if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(

@@ -84,7 +84,10 @@ public class RuntimeController {
             @RequestBody RunCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return createRunInternal(request, request == null ? null : request.projectId(), RunLaunchSource.RUN_CONSOLE, user);
+        RunLaunchSource launchSource = request != null && Boolean.TRUE.equals(request.debugMode())
+                ? RunLaunchSource.FLOW_DEBUGGER
+                : RunLaunchSource.RUN_CONSOLE;
+        return createRunInternal(request, request == null ? null : request.projectId(), launchSource, user);
     }
 
     @PostMapping("/projects/{projectId}/runs")

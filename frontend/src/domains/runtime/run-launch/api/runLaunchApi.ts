@@ -60,7 +60,8 @@ export function fetchRunLaunchParams(runId: string): Promise<RunLaunchParams> {
 export function preflightRunModels(
   projectId: string,
   flowCanonicalName: string,
-  selectedModel?: string,
+  selectedModel: string | undefined,
+  signal: AbortSignal,
 ): Promise<RunModelPreflightResponse> {
   return apiRequest<RunModelPreflightResponse>('/runs/model-preflight', {
     method: 'POST',
@@ -69,6 +70,7 @@ export function preflightRunModels(
       flow_canonical_name: flowCanonicalName,
       selected_model: selectedModel,
     }),
+    signal,
   });
 }
 
