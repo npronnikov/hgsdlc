@@ -294,6 +294,41 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void debugRunEndpointPersistsFlowDebuggerLaunchSource() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-flow-debugger-source",
+                terminalOnlyFlowYaml("ctrl-flow-debugger-source"),
+                "complete"
+        );
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Debug draft",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "debug_mode", true
+        ));
+
+        var result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+        Assertions.assertEquals(
+                "flow_debugger",
+                runRepository.findById(runId).orElseThrow().getLaunchSource().apiValue()
+        );
+    }
+
+    @Test
     void productOwnerCannotLaunchRunConsoleEndpointEvenWhenPayloadClaimsProductUi() throws Exception {
         var team = createTeam("po-run-console");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);

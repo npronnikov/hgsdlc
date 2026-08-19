@@ -9,6 +9,8 @@ import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,6 +19,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 @Profile("!e2e & !test")
@@ -28,10 +33,23 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private final AcpProcessManager processManager;
     private final Path temporaryRoot;
     private final Duration probeTimeout;
+    private final RunWorkspaceBootstrap workspaceBootstrap;
+    private final ConcurrentHashMap<String, CompletableFuture<List<AcpModelInfo>>> inFlightProbes =
+            new ConcurrentHashMap<>();
 
     @Autowired
-    public AcpCodingAgentModelCatalogAdapter(AcpProcessLauncher launcher, AcpProcessManager processManager) {
-        this(launcher, processManager, Path.of(System.getProperty("java.io.tmpdir")));
+    public AcpCodingAgentModelCatalogAdapter(
+            AcpProcessLauncher launcher,
+            AcpProcessManager processManager,
+            RunWorkspaceBootstrap workspaceBootstrap
+    ) {
+        this(
+                launcher,
+                processManager,
+                Path.of(System.getProperty("java.io.tmpdir")),
+                PROBE_TIMEOUT,
+                workspaceBootstrap
+        );
     }
 
     AcpCodingAgentModelCatalogAdapter(
@@ -39,7 +57,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             AcpProcessManager processManager,
             Path temporaryRoot
     ) {
-        this(launcher, processManager, temporaryRoot, PROBE_TIMEOUT);
+        this(launcher, processManager, temporaryRoot, PROBE_TIMEOUT, null);
     }
 
     AcpCodingAgentModelCatalogAdapter(
@@ -48,20 +66,53 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             Path temporaryRoot,
             Duration probeTimeout
     ) {
+        this(launcher, processManager, temporaryRoot, probeTimeout, null);
+    }
+
+    AcpCodingAgentModelCatalogAdapter(
+            AcpProcessLauncher launcher,
+            AcpProcessManager processManager,
+            Path temporaryRoot,
+            Duration probeTimeout,
+            RunWorkspaceBootstrap workspaceBootstrap
+    ) {
         this.launcher = launcher;
         this.processManager = processManager;
         this.temporaryRoot = temporaryRoot;
         this.probeTimeout = probeTimeout;
+        this.workspaceBootstrap = workspaceBootstrap;
     }
 
     @Override
     public List<AcpModelInfo> loadModels(String codingAgent) {
+        String probeKey = TextUtil.normalize(codingAgent);
+        CompletableFuture<List<AcpModelInfo>> ownedProbe = new CompletableFuture<>();
+        CompletableFuture<List<AcpModelInfo>> existingProbe = inFlightProbes.putIfAbsent(probeKey, ownedProbe);
+        if (existingProbe != null) {
+            return awaitProbe(existingProbe);
+        }
+        try {
+            List<AcpModelInfo> models = probeModels(codingAgent);
+            ownedProbe.complete(models);
+            return models;
+        } catch (RuntimeException | Error ex) {
+            ownedProbe.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            inFlightProbes.remove(probeKey, ownedProbe);
+        }
+    }
+
+    private List<AcpModelInfo> probeModels(String codingAgent) {
         Path workspace = null;
         AcpProcessLauncher.StartedAcpProcess started = null;
         boolean slotAcquired = false;
         long deadline = System.nanoTime() + probeTimeout.toNanos();
         try {
             workspace = Files.createTempDirectory(temporaryRoot, "hgsdlc-model-probe-");
+            if (workspaceBootstrap != null) {
+                workspaceBootstrap.materializeAgentSettingsJson(codingAgent, workspace);
+            }
             processManager.acquireTransientSlot();
             slotAcquired = true;
             started = launcher.start(
@@ -123,6 +174,17 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                     }
                 }
             }
+        }
+    }
+
+    private List<AcpModelInfo> awaitProbe(CompletableFuture<List<AcpModelInfo>> probe) {
+        try {
+            return probe.join();
+        } catch (CompletionException ex) {
+            if (ex.getCause() instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw ex;
         }
     }
 

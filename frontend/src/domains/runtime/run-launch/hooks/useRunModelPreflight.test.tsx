@@ -35,4 +35,42 @@ describe('useRunModelPreflight', () => {
     await waitFor(() => expect(result.current.preflight.ready).toBe(true));
     expect(result.current.form.getFieldValue('run_model')).toBe('model-a');
   });
+
+  it('aborts the previous preflight when the selected flow changes', async () => {
+    const signals: AbortSignal[] = [];
+    vi.mocked(preflightRunModels).mockImplementation((_projectId, flowCanonicalName, _selectedModel, signal) => {
+      signals.push(signal);
+      if (flowCanonicalName === 'flow-a@1.0') {
+        return new Promise(() => undefined);
+      }
+      return Promise.resolve({
+        available_models: [{ model_id: 'model-b', name: 'Model B' }],
+        selected_model: 'model-b',
+        defaulted_node_ids: [],
+        unavailable_model_nodes: [],
+      });
+    });
+
+    const { result, rerender } = renderHook(
+      ({ flowCanonicalName }) => {
+        const [form] = Form.useForm();
+        return {
+          preflight: useRunModelPreflight({
+            form,
+            projectId: 'project-1',
+            flowCanonicalName,
+          }),
+        };
+      },
+      { initialProps: { flowCanonicalName: 'flow-a@1.0' } },
+    );
+    await waitFor(() => expect(preflightRunModels).toHaveBeenCalledTimes(1));
+
+    rerender({ flowCanonicalName: 'flow-b@1.0' });
+
+    await waitFor(() => expect(result.current.preflight.ready).toBe(true));
+    expect(signals).toHaveLength(2);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]!.aborted).toBe(false);
+  });
 });
