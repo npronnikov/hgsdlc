@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Button, Input, Modal, Select, Space, theme } from 'antd';
-import { DownOutlined, EditOutlined, PlusOutlined, RobotOutlined, SafetyOutlined } from '@ant-design/icons';
+import type { DefaultOptionType } from 'antd/es/select';
+import { DownOutlined, EditOutlined, PlusOutlined, RobotOutlined, SafetyOutlined, SwapOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import type { ConversationKind, ConversationSummary } from '../model';
+import type { AssistantScope, GateRow } from '../hooks';
 
 interface Props {
   conversations: ConversationSummary[];
+  /** null, когда выбрана гейт-строка (rename/new действуют только на чаты). */
   activeId: string | null;
   loading: boolean;
   disabled: boolean;
@@ -19,6 +22,12 @@ interface Props {
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
+  /** Строки группы «Гейты рана» (run-страницы). */
+  gateRows?: GateRow[];
+  activeGateId?: string | null;
+  onSelectGate?: (gateId: string) => void;
+  scope: AssistantScope;
+  onScopeChange: (scope: AssistantScope) => void;
 }
 
 interface ConvoOption {
@@ -29,8 +38,12 @@ interface ConvoOption {
   [key: string]: unknown;
 }
 
-// Chat-mode switcher: Select of conversations + "New chat"; "Load more" footer fetches older pages (#18).
-// Each item is prefixed with a kind icon (ASSISTANT: robot, GATE: shield); ASSISTANT rows can be renamed.
+const GATE_ROW_PREFIX = 'gate:';
+
+// Chat-mode switcher: grouped Select («Чаты» + «Гейты рана» на run-страницах) +
+// "New chat"; footer carries "Load more" (#18) and the scope toggle. Each item
+// is prefixed with a kind icon (ASSISTANT: robot, GATE: shield); rename/new act
+// only on ASSISTANT rows — гейт-строки read-only.
 export function AssistantConversationBar({
   conversations,
   activeId,
@@ -42,6 +55,11 @@ export function AssistantConversationBar({
   hasMore = false,
   loadingMore = false,
   onLoadMore,
+  gateRows = [],
+  activeGateId = null,
+  onSelectGate,
+  scope,
+  onScopeChange,
 }: Props): JSX.Element {
   const { t } = useTranslation();
   const { token } = theme.useToken();
@@ -51,13 +69,26 @@ export function AssistantConversationBar({
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
 
-  const options: ConvoOption[] = conversations.map((c) => ({
+  const chatOptions: ConvoOption[] = conversations.map((c) => ({
     value: c.id,
     label: c.title?.trim() || t('assistant.untitled_chat'),
     kind: c.kind,
   }));
+  const gateOptions: ConvoOption[] = gateRows.map((g) => ({
+    value: `${GATE_ROW_PREFIX}${g.gateId}`,
+    label: g.label,
+    kind: 'GATE',
+  }));
+  // antd groups: leaves carry label/kind for search + render; a flat index backs labelRender.
+  const leaves = [...chatOptions, ...gateOptions];
+  const groupedOptions: DefaultOptionType[] = [
+    ...(chatOptions.length > 0 ? [{ label: t('assistant.chat_group'), options: chatOptions }] : []),
+    ...(gateOptions.length > 0 ? [{ label: t('assistant.run_gates'), options: gateOptions }] : []),
+  ];
 
+  const activeValue = activeGateId ? `${GATE_ROW_PREFIX}${activeGateId}` : activeId ?? undefined;
   const activeConv = conversations.find((c) => c.id === activeId) ?? null;
+  // Гейт-строки не переименовываются: activeId=null пока выбрана гейт-строка.
   const canRename = !!activeConv && activeConv.kind === 'ASSISTANT' && !!onRename;
 
   const renderKindIcon = (kind: ConversationKind) => {
@@ -102,15 +133,23 @@ export function AssistantConversationBar({
         <Select
           showSearch
           data-testid={TESTIDS.assistant.convoSelect}
-          value={activeId ?? undefined}
-          onChange={(value) => onSelect(String(value))}
+          value={activeValue}
+          onChange={(value) => {
+            const v = String(value);
+            if (v.startsWith(GATE_ROW_PREFIX)) onSelectGate?.(v.slice(GATE_ROW_PREFIX.length));
+            else onSelect(v);
+          }}
           placeholder={t('assistant.select_conversation')}
           disabled={disabled || loading}
           optionFilterProp="label"
           notFoundContent={
-            loading ? t('common.loading') : t('assistant.no_conversations')
+            loading
+              ? t('common.loading')
+              : scope === 'context'
+                ? t('assistant.no_context_conversations')
+                : t('assistant.no_conversations')
           }
-          options={options}
+          options={groupedOptions}
           optionRender={(opt) => (
             <Space size={6}>
               {renderKindIcon((opt.data?.kind as ConversationKind) ?? 'ASSISTANT')}
@@ -118,8 +157,8 @@ export function AssistantConversationBar({
             </Space>
           )}
           labelRender={(props) => {
-            // labelRender gets only {label,value}; resolve kind from the options list.
-            const matched = options.find((o) => o.value === String(props.value));
+            // labelRender gets only {label,value}; resolve kind from the flat leaf index.
+            const matched = leaves.find((o) => o.value === String(props.value));
             const kind = matched?.kind ?? 'ASSISTANT';
             return (
               <Space size={6}>
@@ -132,22 +171,32 @@ export function AssistantConversationBar({
           dropdownRender={(menu) => (
             <>
               {menu}
-              {showLoadMore && (
-                <div
-                  data-testid="assistant-load-more-conversations"
-                  style={{ padding: 4, borderTop: `1px solid ${token.colorBorderSecondary}` }}
+              <div
+                style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, padding: 4 }}
+              >
+                {showLoadMore && (
+                  <div data-testid="assistant-load-more-conversations">
+                    <Button
+                      type="link"
+                      block
+                      icon={<DownOutlined />}
+                      loading={loadingMore}
+                      onClick={() => onLoadMore?.()}
+                    >
+                      {t('assistant.load_more')}
+                    </Button>
+                  </div>
+                )}
+                <Button
+                  type="link"
+                  block
+                  data-testid={TESTIDS.assistant.scopeToggle}
+                  icon={<SwapOutlined />}
+                  onClick={() => onScopeChange(scope === 'context' ? 'all' : 'context')}
                 >
-                  <Button
-                    type="link"
-                    block
-                    icon={<DownOutlined />}
-                    loading={loadingMore}
-                    onClick={() => onLoadMore?.()}
-                  >
-                    {t('assistant.load_more')}
-                  </Button>
-                </div>
-              )}
+                  {t(scope === 'context' ? 'assistant.show_all_chats' : 'assistant.context_chats')}
+                </Button>
+              </div>
             </>
           )}
         />

@@ -15,9 +15,14 @@ import { parseAssistantProposal, type AssistantProposal } from '../model';
 
 export type { ConversationSummary, ConversationKind, AssistantProposal, AssistantProposalStatus } from '../model';
 
-/** Newly-created conversation row — server returns just the id. */
+/** POST /assistant/conversations reply — full row incl. the page binding. */
 export interface ConversationCreated {
   id: string;
+  title: string | null;
+  kind: ConversationKind;
+  context_key: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 interface ConversationMessageDto {
@@ -37,6 +42,8 @@ export interface PageOptions {
   cursor?: string;
   /** Page size hint; the backend may clamp it. */
   limit?: number;
+  /** Page-context binding (`run:{id}`, `gate:{id}`, …); listConversations filters by it. */
+  contextKey?: string;
   signal?: AbortSignal;
 }
 
@@ -49,10 +56,11 @@ interface PageEnvelope<T> {
 const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
 
 function appendPageParams(path: string, opts?: PageOptions): string {
-  if (!opts?.cursor && opts?.limit == null) return path;
+  if (!opts?.cursor && opts?.limit == null && !opts?.contextKey) return path;
   const params = new URLSearchParams();
   if (opts.cursor) params.set('cursor', opts.cursor);
   if (opts.limit != null) params.set('limit', String(opts.limit));
+  if (opts.contextKey) params.set('contextKey', opts.contextKey);
   return `${path}?${params.toString()}`;
 }
 
@@ -133,12 +141,17 @@ export async function listConversations(
   );
 }
 
-/** Create an empty conversation row; returns its id. Title is auto-derived
- *  server-side from the first user message. */
-export async function createConversation(signal?: AbortSignal): Promise<ConversationCreated> {
+/** Create an empty conversation row; title is auto-derived server-side from the
+ *  first user message. contextKey binds the chat to a page; without it the body
+ *  is omitted entirely (legacy callers POST bare). */
+export async function createConversation(
+  contextKey?: string,
+  signal?: AbortSignal,
+): Promise<ConversationCreated> {
   return apiRequest<ConversationCreated>('/assistant/conversations', {
     method: 'POST',
     headers: withIdempotencyKey(),
+    ...(contextKey ? { body: { context_key: contextKey } } : {}),
     signal,
   });
 }
@@ -338,6 +351,49 @@ export async function fetchCurrentGateId(
     );
     return gate?.gate_id ?? null;
   } catch {
+    return null;
+  }
+}
+
+/** Row of GET /runs/{runId}/gates; chat_* fields are null until the gate has
+ *  a live (non-deleted) conversation. */
+export interface RunGateSummary {
+  gate_id: string;
+  node_id: string;
+  gate_kind: string;
+  status: string;
+  chat_conversation_id: string | null;
+  chat_title: string | null;
+  run_id?: string;
+  node_execution_id?: string;
+  assignee_role?: string;
+  opened_at?: string;
+  closed_at?: string;
+}
+
+export async function fetchRunGates(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<RunGateSummary[]> {
+  const gates = await apiRequest<unknown>(`/runs/${runId}/gates`, { signal });
+  return Array.isArray(gates) ? (gates as RunGateSummary[]) : [];
+}
+
+/** Canonical flow name of a run (null on any failure) — feeds the benchmark
+ *  policy on run pages. Re-wrapped here to keep the domain self-contained. */
+export async function fetchRunFlowName(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  try {
+    const run = await apiRequest<{ flow_canonical_name?: string | null } | null>(
+      `/runs/${encodeURIComponent(runId)}`,
+      { signal },
+    );
+    return run?.flow_canonical_name ?? null;
+  } catch (e) {
+    // Abort принадлежит вызывающему эффекту; прочие сбои не ломают политику авто-выбора.
+    if ((e as Error)?.name === 'AbortError') throw e;
     return null;
   }
 }

@@ -98,6 +98,7 @@ export const TESTIDS = {
     clear: 'assistant-clear', // Clear/Delete Button in AssistantWindow header
     newChat: 'assistant-new-chat', // "New chat" Button in AssistantConversationBar
     convoSelect: 'assistant-conversation-select', // conversation Select in AssistantConversationBar
+    scopeToggle: 'assistant-scope-toggle', // "all chats / this screen" toggle in the selector footer
     bubble: (role: 'user' | 'assistant') => `assistant-bubble-${role}`, // message bubble by role
     typing: 'assistant-typing', // the typing-indicator bubble (Spin)
     modelSelect: 'assistant-model-select', // model Select (AssistantToolbar)

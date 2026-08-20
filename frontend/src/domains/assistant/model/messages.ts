@@ -23,5 +23,7 @@ export interface ConversationSummary {
   id: string;
   title: string | null;
   kind: ConversationKind;
+  // Привязка к странице; null/absent = общий чат (у GATE-разговоров всегда null).
+  context_key?: string | null;
   updated_at: string;
 }

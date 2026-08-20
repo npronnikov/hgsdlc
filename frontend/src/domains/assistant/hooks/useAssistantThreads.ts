@@ -18,12 +18,20 @@ import { AssistantScreen, buildFlowEditorChanges, prependOlderMessages } from '.
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 
+/** 'context' — чаты текущего contextKey (null-ключ = общие); 'all' — все чаты юзера. */
+export type AssistantScope = 'context' | 'all';
+
 // Chat-mode engine: conversation list, message hydration, streaming send, new/select/delete. Gate-mode effects no-op.
 export interface UseAssistantThreadsArgs {
   mode: AssistantMode;
   resolving: boolean;
   isTyping: boolean;
   pageCtx: DerivedPageContext;
+  /** Привязка списка к странице (scope 'context'); null = общий чат. */
+  contextKey: string | null;
+  scope: AssistantScope;
+  /** Селектор чатов виден (run-страницы держат список живым даже при выбранной гейт-строке). */
+  listEnabled: boolean;
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
   setDraft: (value: string) => void;
@@ -68,6 +76,9 @@ export function useAssistantThreads({
   resolving,
   isTyping,
   pageCtx,
+  contextKey,
+  scope,
+  listEnabled,
   activeConversationId,
   setActiveConversationId,
   setDraft,
@@ -154,40 +165,29 @@ export function useAssistantThreads({
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
 
-  // ───────── CHAT mode: load conversation list, pick/create the active one ─────────
+  // ───────── CHAT mode: load the conversation list (context-filtered in scope 'context') ─────────
   useEffect(() => {
-    if (mode !== 'chat') return;
+    if (!listEnabled) return;
     let active = true;
     const controller = new AbortController();
     setConversationsLoading(true);
     setError(null);
+    // Смена scope/contextKey рвёт стрим старого треда и сбрасывает курсорную позицию чисто.
+    abortRef.current?.abort();
+    setIsTyping(false);
+    loadingMoreConvRef.current = false;
+    setLoadingMoreConversations(false);
+    const filter = scope === 'context' && contextKey ? { contextKey } : {};
     void (async () => {
       try {
-        const page = await listConversations({ signal: controller.signal });
+        const page = await listConversations({ ...filter, signal: controller.signal });
         if (!active) return;
         const list = page.items;
         setConversations(list);
         conversationsCursorRef.current = page.nextCursor;
         setHasMoreConversations(page.nextCursor !== null);
-        if (list.length === 0) {
-          const created = await createConversation(controller.signal);
-          if (!active) return;
-          const fresh: ConversationSummary = {
-            id: created.id,
-            title: null,
-            kind: 'ASSISTANT',
-            updated_at: nowIso(),
-          };
-          setConversations([fresh]);
-          threadsRef.current.set(created.id, []);
-          messageCursorsRef.current.set(created.id, null);
-          setActiveConversationId(created.id);
-          setMessages([]);
-        } else {
-          // Newest first; message hydration handled by the dedicated effect.
-          const newest = list[0];
-          if (newest) setActiveConversationId(newest.id);
-        }
+        // Пустой список = пустая панель с живым input (чат создаётся лениво в send).
+        if (scope === 'context') setActiveConversationId(list[0]?.id ?? null);
       } catch (e) {
         if (active && !isAbort(e)) setError(t('assistant.failedToLoadConversations'));
       } finally {
@@ -198,14 +198,34 @@ export function useAssistantThreads({
       active = false;
       controller.abort();
     };
-  }, [mode, threadsRef, setMessages, setActiveConversationId, setError, t]);
+  }, [listEnabled, scope, contextKey, threadsRef, setActiveConversationId, abortRef, setIsTyping, setError, t]);
 
   // ───────── CHAT mode: hydrate the active conversation's messages ─────────
+  // hydratedKeyRef: сбросы (abort/error/typing) только при СМЕНЕ выбора; флаг
+  // isTyping не драйвит эффект — конец хода не сбрасывает ошибку завершившегося turn'а.
+  const hydratedKeyRef = useRef<string>('');
   useEffect(() => {
-    if (mode !== 'chat' || !activeConversationId) return;
-    abortRef.current?.abort();
-    setError(null);
-    setIsTyping(false);
+    const key = `chat:${activeConversationId ?? 'none'}`;
+    if (mode !== 'chat') {
+      hydratedKeyRef.current = '';
+      return;
+    }
+    const selectionChanged = hydratedKeyRef.current !== key;
+    hydratedKeyRef.current = key;
+    // Ленивое создание в send переключает выбор ПОД идущим стримом этого же
+    // треда — в этом переходе не рвём контроллер и не гасим typing.
+    const streamingHere = isTyping && activeThreadKeyRef.current === activeConversationId;
+    if (selectionChanged && !streamingHere) {
+      abortRef.current?.abort();
+      setError(null);
+      setIsTyping(false);
+    }
+    // Нулевой выбор (пустой контекст/удаление последнего чата) — пустая панель.
+    if (!activeConversationId) {
+      setMessages([]);
+      setHasMoreMessages(false);
+      return;
+    }
 
     const cached = threadsRef.current.get(activeConversationId);
     if (cached) {
@@ -237,7 +257,7 @@ export function useAssistantThreads({
       active = false;
       controller.abort();
     };
-  }, [mode, activeConversationId, abortRef, threadsRef, setMessages, setIsTyping, setError, t]);
+  }, [mode, activeConversationId, isTyping, abortRef, threadsRef, activeThreadKeyRef, setMessages, setIsTyping, setError, t]);
 
   // Apply a chunk to thread k's placeholder; a switched-away thread touches only its cache (#19).
   const appendChunk = useCallback(
@@ -290,13 +310,32 @@ export function useAssistantThreads({
       const activeConv = conversations.find((c) => c.id === activeConversationId);
       if (activeConv?.kind === 'GATE') return;
 
-      // ───────── CHAT mode: stream over the active conversation ─────────
-      if (!activeConversationId) {
-        setError(t('assistant.noActiveConversation'));
-        return;
+      // Ленивое создание: пустой контекст → чат создаётся первым сообщением.
+      let conversationId = activeConversationId;
+      if (!conversationId) {
+        const createController = new AbortController();
+        try {
+          const created = await createConversation(contextKey ?? undefined, createController.signal);
+          conversationId = created.id;
+        } catch (e) {
+          if (!isAbort(e)) setError(t('assistant.failedToCreateConversation'));
+          return;
+        }
+        const fresh: ConversationSummary = {
+          id: conversationId,
+          title: null,
+          kind: 'ASSISTANT',
+          context_key: contextKey,
+          updated_at: nowIso(),
+        };
+        setConversations((prev) => [fresh, ...prev]);
+        threadsRef.current.set(conversationId, []);
+        messageCursorsRef.current.set(conversationId, null);
+        setActiveConversationId(conversationId);
       }
+
+      // ───────── CHAT mode: stream over the active conversation ─────────
       setError(null);
-      const conversationId = activeConversationId;
       const k = conversationId;
       const userMsg: ChatMessage = { id: uuidv4(), role: 'user', text: trimmed };
       setMessages((prev) => {
@@ -369,23 +408,23 @@ export function useAssistantThreads({
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, activeConversationId, conversations, pageCtx, model, setDraft, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, appendChunk, dropEmptyPlaceholder, t],
+    [isTyping, resolving, mode, activeConversationId, contextKey, conversations, pageCtx, model, setDraft, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, setActiveConversationId, appendChunk, dropEmptyPlaceholder, t],
   );
 
   const selectConversation = useCallback(
     (id: string) => {
-      if (mode !== 'chat') return;
+      if (!listEnabled) return;
       abortRef.current?.abort();
       setIsTyping(false);
       setError(null);
       setActiveConversationId(id);
       // Message hydration (cache or fetch) is handled by the dedicated effect.
     },
-    [mode, abortRef, setIsTyping, setError, setActiveConversationId],
+    [listEnabled, abortRef, setIsTyping, setError, setActiveConversationId],
   );
 
   const newChat = useCallback(async () => {
-    if (mode !== 'chat') return;
+    if (!listEnabled) return;
     abortRef.current?.abort();
     setIsTyping(false);
     setError(null);
@@ -393,11 +432,12 @@ export function useAssistantThreads({
     // Register the create controller so a follow-up action can abort an in-flight create.
     abortRef.current = controller;
     try {
-      const created = await createConversation(controller.signal);
+      const created = await createConversation(contextKey ?? undefined, controller.signal);
       const fresh: ConversationSummary = {
         id: created.id,
         title: null,
         kind: 'ASSISTANT',
+        context_key: contextKey,
         updated_at: nowIso(),
       };
       setConversations((prev) => [fresh, ...prev]);
@@ -410,11 +450,12 @@ export function useAssistantThreads({
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [mode, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, t]);
+  }, [listEnabled, contextKey, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, t]);
 
   const clear = useCallback(async (): Promise<boolean> => {
     if (mode !== 'chat') return false;
-    // Delete the active conversation, evict from cache, then pick the next (or create a fresh one).
+    // Delete the active conversation, evict from cache, stay in the current scope:
+    // pick the first remaining, or an empty panel (the next send creates lazily).
     if (!activeConversationId) return false;
     abortRef.current?.abort();
     setIsTyping(false);
@@ -435,33 +476,10 @@ export function useAssistantThreads({
     messageCursorsRef.current.delete(targetId);
     const remaining = conversations.filter((c) => c.id !== targetId);
     setConversations(remaining);
-    if (remaining.length > 0) {
-      const next = remaining[0];
-      if (next) setActiveConversationId(next.id);
-    } else {
-      // Register the trailing create controller so a follow-up action can abort it.
-      abortRef.current = controller;
-      try {
-        const created = await createConversation(controller.signal);
-        const fresh: ConversationSummary = {
-          id: created.id,
-          title: null,
-          kind: 'ASSISTANT',
-          updated_at: nowIso(),
-        };
-        setConversations([fresh]);
-        threadsRef.current.set(created.id, []);
-        messageCursorsRef.current.set(created.id, null);
-        setActiveConversationId(created.id);
-        setMessages([]);
-      } catch (e) {
-        if (!isAbort(e)) setError(t('assistant.failedToCreateConversation'));
-      } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-      }
-    }
+    const next = remaining[0];
+    setActiveConversationId(next ? next.id : null);
     return true;
-  }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, t]);
+  }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setIsTyping, setError, t]);
 
   // Owner-checked rename; updates the local list in place. Returns true on success.
   const renameConversation = useCallback(
@@ -488,17 +506,19 @@ export function useAssistantThreads({
     [mode, setError, t],
   );
 
-  const ready = activeConversationId !== null && !conversationsLoading;
+  // Send is safe once the list has settled (lazy create covers a null selection).
+  const ready = !conversationsLoading;
 
   // ─── Load more conversations (#18): append the next (older) page ───
   const loadMoreConversations = useCallback(() => {
-    if (mode !== 'chat') return;
+    if (!listEnabled) return;
     const cursor = conversationsCursorRef.current;
     if (!cursor || loadingMoreConvRef.current) return;
     loadingMoreConvRef.current = true;
     setLoadingMoreConversations(true);
     const controller = new AbortController();
-    void listConversations({ cursor, signal: controller.signal })
+    const filter = scope === 'context' && contextKey ? { contextKey } : {};
+    void listConversations({ ...filter, cursor, signal: controller.signal })
       .then((page) => {
         if (!mountedRef.current) return;
         // Conversations are newest-first; pages go older → append at the end.
@@ -516,7 +536,7 @@ export function useAssistantThreads({
         loadingMoreConvRef.current = false;
         if (mountedRef.current) setLoadingMoreConversations(false);
       });
-  }, [mode, setConversations, setError, t]);
+  }, [listEnabled, scope, contextKey, setConversations, setError, t]);
 
   // ─── Load more messages (#18 + LC-3): prepend the next (older) page ───
   const loadMoreMessages = useCallback(() => {

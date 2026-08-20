@@ -45,15 +45,16 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     }
 
     @Override
-    public List<AssistantConversationEntity> findFirstPageByOwnerUserId(UUID ownerUserId, int limit) {
-        return repository.findFirstPageByOwnerUserId(ownerUserId, PageRequest.ofSize(bounded(limit)));
+    public List<AssistantConversationEntity> findFirstPageByOwnerUserId(
+            UUID ownerUserId, ConversationKind kind, String contextKey, int limit) {
+        return repository.findFirstPageByOwnerUserId(ownerUserId, kind, contextKey, PageRequest.ofSize(bounded(limit)));
     }
 
     @Override
     public List<AssistantConversationEntity> findPageByOwnerUserIdBefore(
-            UUID ownerUserId, Instant beforeUpdatedAt, UUID beforeId, int limit) {
+            UUID ownerUserId, ConversationKind kind, String contextKey, Instant beforeUpdatedAt, UUID beforeId, int limit) {
         return repository.findPageByOwnerUserIdBefore(
-                ownerUserId, beforeUpdatedAt, beforeId, PageRequest.ofSize(bounded(limit)));
+                ownerUserId, kind, contextKey, beforeUpdatedAt, beforeId, PageRequest.ofSize(bounded(limit)));
     }
 
     @Override

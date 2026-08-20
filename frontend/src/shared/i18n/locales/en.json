@@ -69,7 +69,12 @@
     "proposalAccept": "Accept",
     "proposalDecline": "Decline",
     "proposalDecideFailed": "Failed to submit the proposal decision",
-    "proposalLoadFailed": "Failed to load proposals"
+    "proposalLoadFailed": "Failed to load proposals",
+    "chat_group": "Chats",
+    "run_gates": "Run gates",
+    "show_all_chats": "Show all chats",
+    "context_chats": "Chats for this screen",
+    "no_context_conversations": "No chats for this screen"
   },
   "brand": {
     "name": "SDLC",

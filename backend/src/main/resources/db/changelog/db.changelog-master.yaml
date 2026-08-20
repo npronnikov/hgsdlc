@@ -183,3 +183,5 @@ databaseChangeLog:
       file: db/changelog/095-runs-launch-params.sql
   - include:
       file: db/changelog/096-run-model-resolution.sql
+  - include:
+      file: db/changelog/097-assistant-context-key.sql

@@ -3,6 +3,7 @@ import type { ConversationSummary } from '../api';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import type { AssistantMode } from './useAssistantMode';
+import type { AssistantScope } from './useAssistantThreads';
 import { readDraft, removeDraft, threadKey, writeDraft } from './assistantThreadStore';
 import { useGateChat } from './useGateChat';
 import { useAssistantThreads } from './useAssistantThreads';
@@ -14,6 +15,11 @@ export interface UseAssistantChatArgs {
   resolving: boolean;
   /** URL-derived page context, folded into the flat DTO on every chat send. */
   pageCtx: DerivedPageContext;
+  /** Привязка списка чатов к странице (scope 'context'). */
+  contextKey: string | null;
+  scope: AssistantScope;
+  /** Селектор чатов виден (run-страницы держат список живым в gate-режиме строки). */
+  listEnabled: boolean;
 }
 
 export interface UseAssistantChat {
@@ -64,6 +70,9 @@ export function useAssistantChat({
   runId,
   resolving,
   pageCtx,
+  contextKey,
+  scope,
+  listEnabled,
 }: UseAssistantChatArgs): UseAssistantChat {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = useState(false);
@@ -92,8 +101,13 @@ export function useAssistantChat({
 
   const setIsTypingSafe = useCallback((v: boolean) => setIsTyping(v), []);
   const setErrorSafe = useCallback((e: string | null) => setError(e), []);
+  // Ref синхронно: ленивое создание в send переключает выбор под ногами стрима —
+  // рендер-эффект успел бы только после прилёта первых чанков.
   const setActiveConversationIdSafe = useCallback(
-    (id: string | null) => setActiveConversationId(id),
+    (id: string | null) => {
+      activeThreadKeyRef.current = threadKey('chat', null, id);
+      setActiveConversationId(id);
+    },
     [],
   );
 
@@ -128,6 +142,9 @@ export function useAssistantChat({
     resolving,
     isTyping,
     pageCtx,
+    contextKey,
+    scope,
+    listEnabled,
     activeConversationId,
     setActiveConversationId: setActiveConversationIdSafe,
     setDraft,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { prependOlderMessages, type ChatMessage } from './messages';
+import { prependOlderMessages, type ChatMessage, type ConversationSummary } from './messages';
 
 const msg = (id: string): ChatMessage => ({ id, role: 'assistant', text: id });
 
@@ -20,5 +20,16 @@ describe('prependOlderMessages (LC-3 backward pagination)', () => {
     const cached = [msg('m1')];
     expect(prependOlderMessages(cached, [])).toEqual(cached);
     expect(prependOlderMessages([], [msg('m0')]).map((m) => m.id)).toEqual(['m0']);
+  });
+});
+
+describe('ConversationSummary.context_key', () => {
+  it('optional + nullable: absent = legacy row, null = general/GATE chat, string = page binding', () => {
+    const legacy: ConversationSummary = { id: 'c1', title: null, kind: 'ASSISTANT', updated_at: 't' };
+    const gate: ConversationSummary = { id: 'c2', title: null, kind: 'GATE', updated_at: 't', context_key: null };
+    const bound: ConversationSummary = { id: 'c3', title: null, kind: 'ASSISTANT', updated_at: 't', context_key: 'run:r-1' };
+    expect(legacy.context_key).toBeUndefined();
+    expect(gate.context_key).toBeNull();
+    expect(bound.context_key).toBe('run:r-1');
   });
 });

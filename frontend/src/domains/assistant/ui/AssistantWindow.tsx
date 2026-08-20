@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Rnd } from 'react-rnd';
 import { Button, theme } from 'antd';
 import { ClearOutlined, CloseOutlined, SafetyOutlined } from '@ant-design/icons';
@@ -8,7 +8,16 @@ import { AssistantMessageList } from './AssistantMessageList';
 import { AssistantInput } from './AssistantInput';
 import { AssistantToolbar } from './AssistantToolbar';
 import { AssistantConversationBar } from './AssistantConversationBar';
-import { useAssistantChat, useAssistantMode, useAssistantPageContext, useConversationProposals } from '../hooks';
+import {
+  useAssistantChat,
+  useAssistantMode,
+  useAssistantPageContext,
+  useConversationProposals,
+  useRunGateRows,
+  isGateOpenForChat,
+} from '../hooks';
+import type { AssistantMode, AssistantScope } from '../hooks';
+import { deriveContextKey } from '../model';
 
 const WIDTH = 380;
 const HEIGHT = 540;
@@ -19,20 +28,58 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
   const { token } = theme.useToken();
   const assistantMode = useAssistantMode();
   const pageCtx = useAssistantPageContext();
-  const chat = useAssistantChat({ ...assistantMode, pageCtx });
+  const contextKey = useMemo(() => deriveContextKey(pageCtx), [pageCtx]);
+  const [scope, setScope] = useState<AssistantScope>('context');
 
-  const isChat = assistantMode.mode === 'chat';
+  // Автономные gate-страницы (/human-gate…) форсят gate-режим без селектора; на
+  // run-страницах режим выбирается строкой селектора (гейт-строка → gate-движок).
+  const standaloneGate = assistantMode.mode === 'gate';
+  const gateRows = useRunGateRows({
+    enabled: assistantMode.gateTab,
+    runId: assistantMode.runId,
+    currentGateId: assistantMode.currentGateId,
+    benchmarkRun: assistantMode.benchmarkRun,
+  });
+  const gateRowSelected = !standaloneGate && !!gateRows.selectedGateId;
+  const mode: AssistantMode = standaloneGate ? 'gate' : gateRowSelected ? 'gate' : 'chat';
+  const gateId = standaloneGate ? assistantMode.gateId : gateRows.selectedGateId;
+
+  const chat = useAssistantChat({
+    mode,
+    gateId,
+    runId: assistantMode.runId,
+    resolving: assistantMode.resolving,
+    pageCtx,
+    contextKey,
+    scope,
+    listEnabled: !standaloneGate,
+  });
+
+  const isChat = mode === 'chat';
   // FEAT-1: proposal cards for the active conversation (chat mode only).
   const proposals = useConversationProposals(isChat ? chat.activeConversationId : null);
   // In chat mode the trash button deletes the active conversation; in gate
   // mode it stays "clear local view" (unchanged behavior).
   const clearLabel = isChat ? t('assistant.delete_conversation') : t('assistant.clear');
-  // GATE conversations are read-only from the assistant surface (backend rejects posts).
-  const activeConversation = isChat
-    ? chat.conversations.find((c) => c.id === chat.activeConversationId) ?? null
+  // Гейт-строка закрыта → вход запрещён, read_only-баннер.
+  const selectedGateRow = gateRowSelected
+    ? gateRows.rows.find((r) => r.gateId === gateRows.selectedGateId) ?? null
     : null;
-  const isActiveGate = !!activeConversation && activeConversation.kind === 'GATE';
-  const sendDisabled = chat.isTyping || assistantMode.resolving || !chat.ready || isActiveGate;
+  const gateReadOnly = !!selectedGateRow && !isGateOpenForChat(selectedGateRow.status);
+  const sendDisabled = chat.isTyping || assistantMode.resolving || !chat.ready || gateReadOnly;
+
+  // Выбор строки чата/нового чата снимает гейт-строку (панель возвращается в chat-режим).
+  const selectConversation = useCallback(
+    (id: string) => {
+      gateRows.selectGate(null);
+      chat.selectConversation(id);
+    },
+    [gateRows, chat],
+  );
+  const newChat = useCallback(() => {
+    gateRows.selectGate(null);
+    void chat.newChat();
+  }, [gateRows, chat]);
 
   // a11y (#23): return focus to the launcher button when the window closes, so
   // keyboard users aren't dropped onto the body after the input unmounts.
@@ -113,18 +160,23 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
               </span>
             </header>
 
-            {isChat && (
+            {!standaloneGate && (
               <AssistantConversationBar
                 conversations={chat.conversations}
-                activeId={chat.activeConversationId}
+                activeId={gateRowSelected ? null : chat.activeConversationId}
                 loading={chat.conversationsLoading}
                 disabled={chat.isTyping}
-                onSelect={chat.selectConversation}
-                onNew={chat.newChat}
+                onSelect={selectConversation}
+                onNew={newChat}
                 onRename={chat.renameConversation}
                 hasMore={chat.hasMoreConversations}
                 loadingMore={chat.loadingMoreConversations}
                 onLoadMore={chat.loadMoreConversations}
+                gateRows={gateRows.rows}
+                activeGateId={gateRows.selectedGateId}
+                onSelectGate={gateRows.selectGate}
+                scope={scope}
+                onScopeChange={setScope}
               />
             )}
 
@@ -144,7 +196,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
             />
 
             <AssistantToolbar
-              mode={assistantMode.mode}
+              mode={mode}
               model={chat.model}
               modelOptions={chat.modelOptions}
               onModelChange={chat.setModel}
@@ -156,7 +208,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
               disabled={sendDisabled}
             />
 
-            {isChat && isActiveGate && (
+            {gateReadOnly && (
               <div
                 data-testid={TESTIDS.assistant.readOnly}
                 style={{

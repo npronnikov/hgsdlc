@@ -1,58 +1,61 @@
 import { describe, it, expect } from 'vitest';
-import { detectGateContext } from './useAssistantMode';
+import { detectGateContext, isBenchmarkFlowName } from './useAssistantMode';
 
 describe('detectGateContext (pure)', () => {
-  it('dedicated gate page with gateId -> gate mode, no fetch', () => {
+  it('dedicated gate page with gateId -> forced gate mode, no run fetches', () => {
     expect(detectGateContext('/human-gate', '?runId=r&gateId=g')).toEqual({
-      mode: 'gate',
+      kind: 'gate-page',
       gateId: 'g',
       runId: 'r',
-      needsFetch: false,
     });
   });
 
   it('dedicated gate page without gateId -> chat', () => {
     expect(detectGateContext('/gate-approval', '?runId=r')).toEqual({
-      mode: 'chat',
+      kind: 'gate-page',
       gateId: null,
       runId: 'r',
-      needsFetch: false,
     });
   });
 
-  it('run-console tab with runId -> gate mode, gateId resolved via fetch', () => {
+  it('run-console with runId -> gate tab (selector + gate rows, no forced gate mode)', () => {
     expect(detectGateContext('/run-console', '?runId=r')).toEqual({
-      mode: 'gate',
+      kind: 'gate-tab',
       gateId: null,
       runId: 'r',
-      needsFetch: true,
     });
   });
 
-  it('flow-debug tab with runId -> gate mode, needs fetch', () => {
+  it('flow-debug with runId -> gate tab', () => {
     expect(detectGateContext('/flow-debug', '?runId=r')).toEqual({
-      mode: 'gate',
+      kind: 'gate-tab',
       gateId: null,
       runId: 'r',
-      needsFetch: true,
     });
   });
 
-  it('gate tab without runId -> chat', () => {
+  it('gate tab without runId -> plain chat', () => {
     expect(detectGateContext('/run-console', '')).toEqual({
-      mode: 'chat',
+      kind: 'chat',
       gateId: null,
       runId: null,
-      needsFetch: false,
     });
   });
 
   it('unrelated route -> chat', () => {
     expect(detectGateContext('/overview', '')).toEqual({
-      mode: 'chat',
+      kind: 'chat',
       gateId: null,
       runId: null,
-      needsFetch: false,
     });
+  });
+});
+
+describe('isBenchmarkFlowName (pure)', () => {
+  it('only benchmark:* canonical names suppress gate-row auto-select', () => {
+    expect(isBenchmarkFlowName('benchmark:case-1@1.0')).toBe(true);
+    expect(isBenchmarkFlowName('idea-to-dev@1.0')).toBe(false);
+    expect(isBenchmarkFlowName(null)).toBe(false);
+    expect(isBenchmarkFlowName('')).toBe(false);
   });
 });

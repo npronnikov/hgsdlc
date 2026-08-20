@@ -256,7 +256,7 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/gates")
     public List<GateSummaryResponse> listGates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findGatesByRunId(runId).stream()
+        return executionQueryUseCase.findGatesWithChatByRunId(runId).stream()
                 .map(mapper::toGateSummaryResponse).toList();
     }
 
@@ -1132,7 +1132,9 @@ public class RuntimeController {
             @JsonProperty("payload") Object payload,
             @JsonProperty("opened_at") Instant openedAt,
             @JsonProperty("closed_at") Instant closedAt,
-            @JsonProperty("resource_version") long resourceVersion
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("chat_conversation_id") UUID chatConversationId,
+            @JsonProperty("chat_title") String chatTitle
     ) {}
 
     public record ArtifactResponse(

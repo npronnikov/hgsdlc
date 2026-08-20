@@ -166,7 +166,26 @@ public class RuntimeRestMapper {
                 .toList();
     }
 
+    public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateWithChatResult gateWithChat) {
+        if (gateWithChat == null) {
+            return null;
+        }
+        return toGateSummaryResponse(
+                gateWithChat.gate(),
+                gateWithChat.chatConversationId(),
+                gateWithChat.chatTitle()
+        );
+    }
+
     public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateInstanceEntity gate) {
+        return toGateSummaryResponse(gate, null, null);
+    }
+
+    private RuntimeController.GateSummaryResponse toGateSummaryResponse(
+            GateInstanceEntity gate,
+            UUID chatConversationId,
+            String chatTitle
+    ) {
         if (gate == null) {
             return null;
         }
@@ -181,7 +200,9 @@ public class RuntimeRestMapper {
                 parseJson(gate.getPayloadJson()),
                 gate.getOpenedAt(),
                 gate.getClosedAt(),
-                gate.getResourceVersion()
+                gate.getResourceVersion(),
+                chatConversationId,
+                chatTitle
         );
     }
 

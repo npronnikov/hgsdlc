@@ -58,6 +58,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final SystemSettingStore settingStore;
     private final DiskSpacePort diskSpacePort;
     private final RunLaunchParamsService runLaunchParamsService;
+    private final GateChatStore gateChatStore;
 
     @Override
     @Transactional(readOnly = true)
@@ -166,9 +167,21 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return gitReviewService.buildGateDiff(gateId, path, reviewHeadSha, user);
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public List<GateInstanceEntity> findGatesByRunId(UUID runId) {
-        return gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId);
+    public List<GateWithChatResult> findGatesWithChatByRunId(UUID runId) {
+        List<GateInstanceEntity> gates = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId);
+        Map<UUID, GateChatInfoView> chatByGateId = gateChatStore.findChatInfoByGateIds(
+                gates.stream().map(GateInstanceEntity::getId).toList());
+        return gates.stream()
+                .map(gate -> {
+                    GateChatInfoView chat = chatByGateId.get(gate.getId());
+                    return new GateWithChatResult(
+                            gate,
+                            chat == null ? null : chat.conversationId(),
+                            chat == null ? null : chat.title());
+                })
+                .toList();
     }
 
     @Transactional(readOnly = true)

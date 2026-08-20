@@ -77,6 +77,11 @@ class GateAskServiceTest {
         Assertions.assertEquals("What changed?", contentCaptor.getAllValues().get(0));
         Assertions.assertEquals("agent", roleCaptor.getAllValues().get(1));
         Assertions.assertEquals("answer", contentCaptor.getAllValues().get(1));
+        Mockito.verify(fixture.gateChatStore).resolveOrCreateConversation(
+                Mockito.eq(gateId),
+                Mockito.any(UUID.class),
+                Mockito.contains("\"nodes\":[{\"id\":\"review\""),
+                Mockito.eq("review"));
     }
 
     @Test
@@ -479,7 +484,8 @@ class GateAskServiceTest {
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         // Gate conversation (lazy create via the execution-owned store): resolve returns
         // a fresh conversation id; history is empty on first ask.
-        Mockito.when(gateChatStore.resolveOrCreateConversation(Mockito.eq(gateId), Mockito.any(UUID.class)))
+        Mockito.when(gateChatStore.resolveOrCreateConversation(
+                        Mockito.eq(gateId), Mockito.any(UUID.class), Mockito.any(), Mockito.any()))
                 .thenReturn(UUID.randomUUID());
         Mockito.when(gateChatStore.findMessagesByGateId(gateId)).thenReturn(List.of());
         Mockito.when(userRepository.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(owner));

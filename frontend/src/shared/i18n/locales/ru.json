@@ -71,7 +71,12 @@
     "proposalAccept": "Принять",
     "proposalDecline": "Отклонить",
     "proposalDecideFailed": "Не удалось отправить решение по предложению",
-    "proposalLoadFailed": "Не удалось загрузить предложения"
+    "proposalLoadFailed": "Не удалось загрузить предложения",
+    "chat_group": "Чаты",
+    "run_gates": "Гейты запуска",
+    "show_all_chats": "Показать все чаты",
+    "context_chats": "Чаты этого экрана",
+    "no_context_conversations": "Нет чатов этого экрана"
   },
   "brand": {
     "name": "SDLC",

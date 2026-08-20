@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.in;
 
+import ru.hgd.sdlc.application.execution.result.GateWithChatResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -20,7 +21,7 @@ public interface ExecutionListUseCase {
 
     List<ArtifactVersionEntity> findArtifacts(UUID runId);
 
-    List<GateInstanceEntity> findGatesByRunId(UUID runId);
+    List<GateWithChatResult> findGatesWithChatByRunId(UUID runId);
 
     List<GateInstanceEntity> findGateInbox(User user);
 }

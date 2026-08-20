@@ -59,6 +59,8 @@ export interface UseFlowDebuggerArgs {
   /** draft-dirty state — владеет page-компонент, т.к. его выставляет DraftYamlEditor. */
   isDraftDirty: boolean;
   setIsDraftDirty: (dirty: boolean) => void;
+  /** URL-синхронизация явного выбора рана (?runId=, replace) — владеет page-компонент. */
+  syncRunIdToUrl?: (runId: string) => void;
 }
 
 export interface UseFlowDebuggerResult {
@@ -130,7 +132,7 @@ export interface UseFlowDebuggerResult {
 }
 
 export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResult {
-  const { route, setCenterTab, isDraftDirty, setIsDraftDirty } = args;
+  const { route, setCenterTab, isDraftDirty, setIsDraftDirty, syncRunIdToUrl } = args;
   const { baseFlowId, flowIdIsCanonical, flowParam, preferredRunId } = route;
   const { t } = useTranslation();
 
@@ -158,6 +160,19 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
 
   const [runDraftForm] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
 
+  // @version-часть flowId и preferredRunId приходят из URL, но их смена (в т.ч. наша
+  // собственной синхронизацией) не перезагружает данные — база (baseFlowId) та же.
+  const routeRef = useRef({ flowParam, flowIdIsCanonical });
+  routeRef.current = { flowParam, flowIdIsCanonical };
+  const preferredRunIdRef = useRef(preferredRunId);
+  preferredRunIdRef.current = preferredRunId;
+
+  // Явный выбор рана (панель/запуск) пишется в ?runId=; авто-выбор в loadFlowData URL не трогает.
+  const selectRun = useCallback((id: string | null) => {
+    setSelectedRunId(id);
+    if (id) syncRunIdToUrl?.(id);
+  }, [syncRunIdToUrl]);
+
   const loadFlowData = useCallback(async () => {
     if (!baseFlowId) {
       setLoading(false);
@@ -177,7 +192,9 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       const nextVersions = (versionsData || []) as RawVersionEntry[];
       const draftVersion = nextVersions.find(isDraftVersion);
       const resolvedCanonicalName = draftVersion?.canonical_name
-        || (flowIdIsCanonical ? flowParam : ((flowData as Record<string, unknown>)?.canonical_name as string | undefined) || null);
+        || (routeRef.current.flowIdIsCanonical
+          ? routeRef.current.flowParam
+          : ((flowData as Record<string, unknown>)?.canonical_name as string | undefined) || null);
       const runsData = resolvedCanonicalName
         ? await loadDebugRuns(resolvedCanonicalName)
         : [];
@@ -212,8 +229,9 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         if (!runsArray || runsArray.length === 0) {
           return null;
         }
-        if (preferredRunId && runsArray.some((item) => item.run_id === preferredRunId)) {
-          return preferredRunId;
+        const preferred = preferredRunIdRef.current;
+        if (preferred && runsArray.some((item) => item.run_id === preferred)) {
+          return preferred;
         }
         if (prev && runsArray.some((item) => item.run_id === prev)) {
           return prev;
@@ -225,11 +243,18 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     } finally {
       if (epoch === loadEpochRef.current) setLoading(false);
     }
-  }, [baseFlowId, flowIdIsCanonical, flowParam, preferredRunId]);
+  }, [baseFlowId]);
 
   useEffect(() => {
     loadFlowData();
   }, [loadFlowData]);
+
+  // ?runId= при маунте/внешней навигации: выбрать ран, как только он появляется в списке
+  useEffect(() => {
+    if (preferredRunId && debugRuns.some((item) => item.run_id === preferredRunId)) {
+      setSelectedRunId(preferredRunId);
+    }
+  }, [preferredRunId, debugRuns]);
 
   useEffect(() => {
     setSelectedNodeId(null);
@@ -344,7 +369,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       const newRunId = created.run_id;
       const runsData = await loadDebugRuns(debugCanonicalName);
       setDebugRuns(runsData || []);
-      setSelectedRunId(newRunId);
+      selectRun(newRunId);
       setCenterTab('graph');
       message.success(t('flowDebug.toastDebugRunStarted'));
       return true;
@@ -354,7 +379,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     } finally {
       setStarting(false);
     }
-  }, [debugCanonicalName, flow, projects, selectedProjectId, selectedProjectRepositoryAliases, setCenterTab, t]);
+  }, [debugCanonicalName, flow, projects, selectRun, selectedProjectId, selectedProjectRepositoryAliases, setCenterTab, t]);
 
   const openRunDraftDialog = useCallback(async () => {
     if (!flow || !selectedProjectId) {
@@ -566,7 +591,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     hasDraft,
     selectedProjectId,
     selectedRunId,
-    setSelectedRunId,
+    setSelectedRunId: selectRun,
     run,
     nodeExecutions,
     isActive,

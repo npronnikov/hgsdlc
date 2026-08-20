@@ -15,10 +15,13 @@ import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
  * сам спавнит реальный CLI агента (bash -lc), мимо StubAcpRuntimeAdapter. Этот
  * путь покрывают shelved real-agent specs (e2e/shelved/assistant-real-agent/).
  *
- * gate-ask (полный ход): ран с AI-нодой доходит до approval-гейта, оператор
- * спрашивает → canned-ответ стаба непустой и персистится в чате гейта.
- * GateAskService идёт через StubAcpRuntimeAdapter.executeAskTurn; ему достаточно
- * STUB_SESSION_ID на AI-ноде, чтобы resolveAskSessionContext нашёл upstream-сессию.
+ * gate-ask (полный ход): ран с AI-нодой доходит до approval-гейта. На run-странице
+ * панель больше не переключается целиком в gate-режим — селектор чатов виден
+ * всегда, а живой гейт это авто-выбранная строка группы «Run gates» (виртуальная,
+ * пока нет разговора: label = node_id гейта). Оператор спрашивает → canned-ответ
+ * стаба непустой и персистится в чате гейта. GateAskService идёт через
+ * StubAcpRuntimeAdapter.executeAskTurn; ему достаточно STUB_SESSION_ID на AI-ноде,
+ * чтобы resolveAskSessionContext нашёл upstream-сессию.
  */
 test('assistant: чат есть и работает — flow-editor UI + gate-ask ход', async ({ page, request }) => {
   const world = new World(request);
@@ -41,18 +44,25 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     await assistant.close();
   });
 
-  await test.step('И когда ран дошёл до approval-гейта, оператор спросил ассистента — ответ непустой', async () => {
+  await test.step('И когда ран дошёл до approval-гейта — селектор чатов виден, гейт-строка авто-выбрана, ход отвечает', async () => {
     await world.launchRun();
     await world.waitForGate('human_approval', 60000);
     gateId = await world.currentGateId();
     await new RunConsolePage(page).open(world.runId!);
     await assistant.open();
+    await expect(page.getByTestId(TESTIDS.assistant.convoSelect)).toBeVisible();
     await expect(page.getByTestId(TESTIDS.assistant.sessionSelect)).toBeVisible({ timeout: 15000 });
     const reply = await assistant.ask('Что было изменено в этом ране?');
     expect(reply.trim().length, 'ответ ассистента непустой').toBeGreaterThan(0);
   });
 
-  await test.step('Тогда ход персистирован в чате гейта: есть user-вопрос и agent-ответ', async () => {
+  await test.step('Тогда гейт-строка видна в группе Run gates селектора, ход персистирован в чате гейта', async () => {
+    await assistant.openConversations();
+    await expect(
+      page.locator('.ant-select-dropdown .ant-select-item-option', { hasText: 'approval-review' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+
     const res = await request.get(`/api/gates/${gateId}/chat`, { headers: world.authHeaders() });
     const body = (await res.json()) as { data?: { role: string; content: string }[] };
     const messages = body.data ?? [];
