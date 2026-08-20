@@ -17,29 +17,7 @@ import {
   formatRunConsoleUserRequest,
   StatusTag,
 } from '@shared/index';
-import { formatDateTime, type RunLike } from '../model';
-
-function formatElapsedLabel(startedAt: unknown, finishedAt: unknown, nowTimestamp: number): string {
-  if (!startedAt) {
-    return '—';
-  }
-  const startedTimestamp = new Date(startedAt as string).getTime();
-  if (!Number.isFinite(startedTimestamp)) {
-    return '—';
-  }
-  const finishedTimestamp = finishedAt ? new Date(finishedAt as string).getTime() : NaN;
-  const effectiveEnd = Number.isFinite(finishedTimestamp) ? finishedTimestamp : nowTimestamp;
-  const diffMs = Math.max(0, effectiveEnd - startedTimestamp);
-  const totalSeconds = diffMs / 1000;
-  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  }
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
+import { formatDateTime, formatRunElapsed, type RunLike } from '../model';
 
 // Изолированный тикер длительности run: ре-рендерится раз в секунду только сам,
 // чтобы не дёргать тяжёлые Monaco-Editor-ы в sibling-табах.
@@ -61,7 +39,7 @@ function RunElapsed({
     const id = window.setInterval(() => setNowTimestamp(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [enabled]);
-  return <span className="mono">{formatElapsedLabel(startedAt, finishedAt, nowTimestamp)}</span>;
+  return <span className="mono">{formatRunElapsed(startedAt, finishedAt, nowTimestamp)}</span>;
 }
 
 export interface RunInfoTabProps {

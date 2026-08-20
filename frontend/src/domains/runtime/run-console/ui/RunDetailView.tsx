@@ -2,10 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNod
 import { useTranslation } from 'react-i18next';
 import { NavigateFunction, useNavigate } from 'react-router-dom';
 import {
-  Badge, Button, Card, Dropdown, Space, Switch, Tag, Typography, type MenuProps,
+  Badge, Button, Card, Dropdown, Space, Switch, Tag, Typography,
 } from 'antd';
 import {
-  CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, MinusCircleOutlined, ReloadOutlined,
+  CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
 import {
@@ -16,7 +16,7 @@ import {
   TESTIDS,
 } from '@shared/index';
 import type { TFunction } from 'i18next';
-import { ACTIVE_RUN_STATUSES, isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { isRunActive, isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   buildRetryableErrorCodeSet,
   normalizeRetryableErrorCode,
@@ -27,7 +27,7 @@ import {
   NodeDetailPanel,
   NodeExecDuration,
 } from '@domains/runtime/run-detail';
-import { LiveGraph } from '@domains/flow-editor/graph';
+import { LiveGraph } from '@domains/runtime/flow-graph';
 import {
   formatTokenCount,
   resolveRunType,
@@ -39,13 +39,11 @@ import {
   markGateNotified,
 } from '@domains/runtime/lib';
 import {
-  INFO_PANEL_DEFAULT_HEIGHT_RATIO,
-  INFO_PANEL_MIN_HEIGHT_PX,
-  GRAPH_PANEL_MIN_HEIGHT_PX,
-  PANEL_RESIZER_HEIGHT_PX,
+  buildPanelsDropdownMenu,
+  CenterCardShell,
   readStoredInfoPanelHeight,
-  storeInfoPanelHeight,
-} from '@domains/flow-editor/lib';
+  useInfoPanelResize,
+} from '@domains/runtime/lib';
 import {
   useRunDetail,
   useRunProjects,
@@ -120,7 +118,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
     readStoredInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY),
   );
-  const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const notificationPermissionRequestedRef = useRef(false);
   const centerColumnRef = useRef<HTMLDivElement>(null);
   const graphPanelRef = useRef<HTMLDivElement>(null);
@@ -133,20 +130,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const projectNames = useMemo(() => new Map(
     projects.map((project) => [project.id, project.name]),
   ), [projects]);
-
-  const clampInfoPanelHeight = useCallback((height: number): number => {
-    const containerHeight = centerColumnRef.current?.clientHeight || 0;
-    if (!Number.isFinite(height)) {
-      return INFO_PANEL_MIN_HEIGHT_PX;
-    }
-    if (containerHeight <= 0) {
-      return Math.max(INFO_PANEL_MIN_HEIGHT_PX, Math.round(height));
-    }
-    const rawMax = containerHeight - GRAPH_PANEL_MIN_HEIGHT_PX - PANEL_RESIZER_HEIGHT_PX;
-    const minHeight = Math.min(INFO_PANEL_MIN_HEIGHT_PX, Math.max(120, rawMax));
-    const maxHeight = Math.max(minHeight, rawMax);
-    return Math.min(maxHeight, Math.max(minHeight, Math.round(height)));
-  }, []);
 
   // Стабильные колбэки тяжёлых детей (LiveGraph/NodeDetailPanel обёрнуты в memo):
   // без этого новая ссылка на каждый рендер сводила бы memo на нет.
@@ -332,101 +315,18 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
   const hasResizableCenterPanels = isGraphPanelVisible && isInfoPanelVisible;
 
-  useEffect(() => {
-    if (!hasResizableCenterPanels) {
-      return undefined;
-    }
-    const normalizeInfoHeight = (): void => {
-      setInfoPanelHeightPx((prev) => {
-        const fallback = (centerColumnRef.current?.clientHeight || 0) * INFO_PANEL_DEFAULT_HEIGHT_RATIO;
-        const nextValue = Number.isFinite(prev) && (prev ?? 0) > 0 ? prev : fallback;
-        return clampInfoPanelHeight(nextValue ?? fallback);
-      });
-    };
-    normalizeInfoHeight();
-    window.addEventListener('resize', normalizeInfoHeight);
-    return () => {
-      window.removeEventListener('resize', normalizeInfoHeight);
-    };
-  }, [clampInfoPanelHeight, hasResizableCenterPanels]);
-
-  useEffect(() => {
-    if (infoPanelHeightPx == null || !Number.isFinite(infoPanelHeightPx) || infoPanelHeightPx <= 0) {
-      return;
-    }
-    storeInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY, infoPanelHeightPx);
-  }, [infoPanelHeightPx]);
-
-  const startInfoPanelResize = useCallback((event: React.MouseEvent) => {
-    if (!hasResizableCenterPanels || infoPanelHeightPx == null || !Number.isFinite(infoPanelHeightPx)) {
-      return;
-    }
-    if (event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    const startY = event.clientY;
-    const startHeight = infoPanelHeightPx;
-    setIsInfoPanelResizing(true);
-    const previousCursor = document.body.style.cursor;
-    const previousUserSelect = document.body.style.userSelect;
-    document.body.style.cursor = 'row-resize';
-    document.body.style.userSelect = 'none';
-
-    const handleMouseMove = (moveEvent: MouseEvent): void => {
-      const delta = moveEvent.clientY - startY;
-      setInfoPanelHeightPx(clampInfoPanelHeight(startHeight - delta));
-    };
-
-    const stopResize = (): void => {
-      document.body.style.cursor = previousCursor;
-      document.body.style.userSelect = previousUserSelect;
-      setIsInfoPanelResizing(false);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', stopResize);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', stopResize);
-  }, [clampInfoPanelHeight, hasResizableCenterPanels, infoPanelHeightPx]);
-
-  const resetInfoPanelHeight = useCallback((): void => {
-    const containerHeight = centerColumnRef.current?.clientHeight || 0;
-    const defaultHeight = containerHeight > 0
-      ? containerHeight * INFO_PANEL_DEFAULT_HEIGHT_RATIO
-      : INFO_PANEL_MIN_HEIGHT_PX;
-    setInfoPanelHeightPx(clampInfoPanelHeight(defaultHeight));
-  }, [clampInfoPanelHeight]);
-
-  const handleInfoPanelResizerKeyDown = useCallback((event: React.KeyboardEvent) => {
-    if (!hasResizableCenterPanels || infoPanelHeightPx == null || !Number.isFinite(infoPanelHeightPx)) {
-      return;
-    }
-    if (event.key === 'Home') {
-      event.preventDefault();
-      setInfoPanelHeightPx(clampInfoPanelHeight(INFO_PANEL_MIN_HEIGHT_PX));
-      return;
-    }
-    if (event.key === 'End') {
-      event.preventDefault();
-      const containerHeight = centerColumnRef.current?.clientHeight || 0;
-      setInfoPanelHeightPx(clampInfoPanelHeight(containerHeight));
-      return;
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      resetInfoPanelHeight();
-      return;
-    }
-    const step = event.shiftKey ? 40 : 20;
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setInfoPanelHeightPx(clampInfoPanelHeight(infoPanelHeightPx + step));
-    } else if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setInfoPanelHeightPx(clampInfoPanelHeight(infoPanelHeightPx - step));
-    }
-  }, [clampInfoPanelHeight, hasResizableCenterPanels, infoPanelHeightPx, resetInfoPanelHeight]);
+  const {
+    isResizing: isInfoPanelResizing,
+    startResize: startInfoPanelResize,
+    resetHeight: resetInfoPanelHeight,
+    handleKeyDown: handleInfoPanelResizerKeyDown,
+  } = useInfoPanelResize({
+    centerColumnRef,
+    heightPx: infoPanelHeightPx,
+    setHeightPx: setInfoPanelHeightPx,
+    enabled: hasResizableCenterPanels,
+    storageKey: INFO_PANEL_HEIGHT_STORAGE_KEY,
+  });
 
   const centerColumnStyle = hasResizableCenterPanels && infoPanelHeightPx != null && Number.isFinite(infoPanelHeightPx)
     ? { '--run-console-info-panel-height': `${infoPanelHeightPx}px` }
@@ -494,7 +394,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       </Space>
     ),
   } : null;
-  const canStopRun = ACTIVE_RUN_STATUSES.includes(run.status);
+  const canStopRun = isRunActive(run.status);
 
   const centerTabs = [
     { key: 'graph', label: t('runConsole.panelGraph') },
@@ -502,39 +402,19 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     ...(gateTab ? [gateTab] : []),
   ];
 
-  const viewsMenu: MenuProps = {
-    className: 'panels-dropdown-menu',
-    items: [
-      {
-        key: 'show',
-        type: 'group',
-        label: t('runConsole.show'),
-        children: RUN_CONSOLE_VIEW_PANELS.map((panel) => {
-          const visible = visiblePanels.includes(panel.key);
-          return {
-            key: panel.key,
-            icon: (
-              <span className={`flow-debugger-view-menu-icon ${visible ? 'is-visible' : 'is-hidden'}`}>
-                {visible ? <EyeOutlined /> : <EyeInvisibleOutlined />}
-              </span>
-            ) as ReactNode,
-            label: (
-              <span className={`flow-debugger-view-menu-label ${visible ? 'is-visible' : 'is-hidden'}`}>
-                {t(panel.labelKey)}
-              </span>
-            ) as ReactNode,
-          };
-        }),
-      },
-    ],
-    onClick: ({ key }: { key: string }) => {
+  const viewsMenu = buildPanelsDropdownMenu({
+    panels: RUN_CONSOLE_VIEW_PANELS,
+    visiblePanels,
+    t,
+    groupLabelKey: 'runConsole.show',
+    onToggle: (key) => {
       if (visiblePanels.includes(key)) {
         hidePanel(key);
       } else {
         showPanel(key);
       }
     },
-  };
+  });
 
   return (
     <div className="flow-debugger-page run-console-debug-page">
@@ -636,53 +516,24 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             style={centerColumnStyle as React.CSSProperties}
           >
             {isGraphPanelVisible && (
-              <div ref={graphPanelRef} className="flow-debugger-graph-shell">
-                <Card className="flow-debugger-center-card">
-                  <div className="flow-debugger-panel-head">
-                    <Text strong style={{ fontSize: 12 }}>{t('runConsole.panelGraph')}</Text>
-                    <Space size={4}>
-                      <Button
-                        className="flow-debugger-hide-btn"
-                        type="text"
-                        size="small"
-                        icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                        onClick={toggleGraphFullscreen}
-                        title={isGraphFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
-                        aria-label={isGraphFullscreen
-                          ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.panelGraph') })
-                          : t('runConsole.ariaFullscreen', { panel: t('runConsole.panelGraph') })}
-                      />
-                      <Button
-                        className="flow-debugger-hide-btn"
-                        type="text"
-                        size="small"
-                        icon={<EyeInvisibleOutlined />}
-                        onClick={() => hidePanel('graph')}
-                        title={t('runConsole.hide')}
-                        aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.panelGraph') })}
-                      />
-                    </Space>
-                  </div>
-                  <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>
-                    {centerTabs.map((tab) => (
-                      <div
-                        key={tab.key}
-                        data-testid={TESTIDS.run.centerTab(tab.key)}
-                        style={{
-                          padding: '8px 12px',
-                          cursor: 'pointer',
-                          fontSize: 13,
-                          borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
-                          color: centerTab === tab.key ? '#1677ff' : undefined,
-                          userSelect: 'none',
-                        }}
-                        onClick={() => setCenterTab(tab.key)}
-                      >
-                        {tab.label}
-                      </div>
-                    ))}
-                  </div>
-                  <div style={{ flex: 1, minHeight: 0 }}>
+              <CenterCardShell
+                panelRef={graphPanelRef}
+                title={t('runConsole.panelGraph')}
+                isFullscreen={isGraphFullscreen}
+                onToggleFullscreen={toggleGraphFullscreen}
+                fullscreenTitle={t('runConsole.fullscreen')}
+                exitFullscreenTitle={t('runConsole.exitFullscreen')}
+                fullscreenAria={t('runConsole.ariaFullscreen', { panel: t('runConsole.panelGraph') })}
+                exitFullscreenAria={t('runConsole.ariaExitFullscreen', { panel: t('runConsole.panelGraph') })}
+                onHide={() => hidePanel('graph')}
+                hideTitle={t('runConsole.hide')}
+                hideAria={t('runConsole.ariaHidePanel', { panel: t('runConsole.panelGraph') })}
+                tabs={centerTabs}
+                activeTab={centerTab}
+                onTabChange={setCenterTab}
+                tabTestId={(key) => TESTIDS.run.centerTab(key)}
+              >
+                <div style={{ flex: 1, minHeight: 0 }}>
                     {centerTab === 'graph' && (
                       run.flow_snapshot ? (
                         <LiveGraph
@@ -728,8 +579,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                       </div>
                     )}
                   </div>
-                </Card>
-              </div>
+              </CenterCardShell>
             )}
 
             {hasResizableCenterPanels && (

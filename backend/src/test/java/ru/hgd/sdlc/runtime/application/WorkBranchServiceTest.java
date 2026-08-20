@@ -92,6 +92,38 @@ class WorkBranchServiceTest {
         Assertions.assertEquals(0, result.exitCode());
     }
 
+    @Test
+    void checkoutSkipsRemoteWorkBranchCheckForDebugRun() throws Exception {
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.any(), Mockito.anyList(), Mockito.any(), Mockito.anyInt(),
+                        Mockito.any(), Mockito.any()))
+                .thenAnswer(invocation -> {
+                    List<String> command = invocation.getArgument(1);
+                    if (command.contains("ls-remote")) {
+                        return new CommandResult(0, "0123456789abcdef\trefs/heads/feature-x\n", "", "stdout.log", "stderr.log");
+                    }
+                    if (command.contains("show-ref")) {
+                        return new CommandResult(1, "", "", "stdout.log", "stderr.log");
+                    }
+                    return new CommandResult(0, "ok", "", "stdout.log", "stderr.log");
+                });
+
+        WorkBranchService service = service(gitCommandRunner);
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .targetBranch("main")
+                .workBranch("feature-x")
+                .debugMode(true)
+                .build();
+        RunRepositoryWorkspace repository = repository(run, "main", "feature-x");
+
+        CommandResult result = service.runGitCheckout(run, repository);
+        Assertions.assertEquals(0, result.exitCode());
+        Mockito.verify(gitCommandRunner, Mockito.never()).runGitCommand(
+                Mockito.any(), Mockito.argThat(cmd -> cmd.contains("ls-remote")), Mockito.any(), Mockito.anyInt(),
+                Mockito.any(), Mockito.any());
+    }
+
     private WorkBranchService service(RunGitCommandRunner gitCommandRunner) throws IOException {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);

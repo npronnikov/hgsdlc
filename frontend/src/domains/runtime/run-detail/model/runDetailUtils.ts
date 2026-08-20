@@ -4,7 +4,7 @@
  * Форматтеры дат реэкспортируются из @shared/lib/format (R7: один источник).
  */
 
-import { formatDateTimeLocale } from '@shared/lib/format';
+import { formatDateTimeLocale, formatDuration as formatElapsedDuration } from '@shared/lib/format';
 import type {
   AnyRecord,
   LoadedSkill,
@@ -31,6 +31,14 @@ const STATUS_COLORS: Record<string, string> = {
   skipped: 'default',
 };
 
+// Общие viewer-опции Monaco для read-only просмотров (as const обязателен — wordWrap union).
+export const READONLY_MONACO_VIEWER_OPTIONS = {
+  readOnly: true,
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  wordWrap: 'on',
+} as const;
+
 export function shortSha(value: unknown): string {
   if (!value) {
     return '—';
@@ -40,16 +48,8 @@ export function shortSha(value: unknown): string {
 
 export { formatDateTimeLocale as formatDateTime };
 
-export function formatElapsedDuration(totalSeconds: number): string {
-  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  }
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
+// Канон [H:]MM:SS — shared/lib/format formatDuration (R7: один источник).
+export { formatElapsedDuration };
 
 export function formatRunElapsed(startedAt: unknown, finishedAt: unknown, nowTimestamp: number): string {
   if (!startedAt) {

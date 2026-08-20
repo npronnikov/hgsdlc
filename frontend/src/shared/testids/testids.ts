@@ -64,6 +64,16 @@ export const TESTIDS = {
     team: 'project-team', // корень AntD Select для lib/antd.js
   },
 
+  /** Страница отладки флоу (FlowDebugger*). */
+  flowDebug: {
+    projectSelect: 'flow-debug-project-select', // корень AntD Select для lib/antd.js
+    runDraftOpen: 'flow-debug-run-draft-open',
+    runDraftConfirm: 'flow-debug-run-draft-confirm',
+    runDraftFeatureRequest: 'flow-debug-run-draft-feature-request',
+    runsPanel: 'flow-debug-runs-panel',
+    runsRow: 'flow-debug-runs-row', // generic-repeatable; filter по хвосту run_id
+  },
+
   /** Детальный вид рана (RunDetailView.jsx) — чип статуса, вкладка Code (RunCodeEditor),
    *  центральные вкладки Graph/Code/Gate (key — 'graph' | 'code' | 'gate'). */
   run: {

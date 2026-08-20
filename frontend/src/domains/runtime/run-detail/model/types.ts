@@ -43,6 +43,7 @@ export interface NodeExecutionLike {
   requested_model?: string;
   token_usage?: AnyRecord;
   step_summary_json?: unknown;
+  node_kind?: string;
 }
 
 export interface RunRepositoryLike {
@@ -55,8 +56,10 @@ export interface RunRepositoryLike {
 }
 
 export interface RunLike {
+  run_id?: string;
   status?: string;
   feature_request?: string;
+  project_id?: string;
   started_at?: string;
   finished_at?: string;
   publish_status?: string | null;
@@ -73,7 +76,10 @@ export interface RunLike {
   acp_process_command?: string;
   acp_process_pid?: string | number;
   repositories?: RunRepositoryLike[];
-  current_gate?: { payload?: AnyRecord } | null;
+  flow_snapshot?: { nodes?: Array<Record<string, unknown>>; start_node_id?: string } | null;
+  current_gate?: { gate_id?: string; payload?: AnyRecord } | null;
+  retryable_node_error_codes?: unknown[];
+  [key: string]: unknown;
 }
 
 /** Строка execution context после нормализации в useNodeDetail. */

@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+
+import { buildEnvObject, collectRequiredEnvVarsFromNodes } from './envVariables';
+
+describe('collectRequiredEnvVarsFromNodes (env-переменные)', () => {
+  it('collects dot and bracket env refs from ai nodes, sorted and deduped', () => {
+    const nodes = [
+      { type: 'ai', instruction: 'use env.BETA and env["ALPHA"] plus env.BETA again' },
+      { type: 'command', instruction: 'env.GAMMA must be ignored' },
+      { node_kind: 'ai', instruction: "also env['DELTA']" },
+    ];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['ALPHA', 'BETA', 'DELTA']);
+  });
+
+  it('skips FreeMarker <#assign> left-hand side (dot form)', () => {
+    const nodes = [{ type: 'ai', instruction: '<#assign env.TOKEN = env.REAL_TOKEN>curl -H $env.TOKEN' }];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['REAL_TOKEN', 'TOKEN']);
+  });
+
+  it('skips FreeMarker <#assign> left-hand side (bracket form)', () => {
+    const nodes = [{ type: 'ai', instruction: '<#assign env["SHORT"] = env.LONG_NAME>use ${env.SHORT}' }];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['LONG_NAME', 'SHORT']);
+  });
+
+  it('keeps refs after the assign tag closed and handles multiple assigns', () => {
+    const nodes = [{
+      type: 'ai',
+      instruction: '<#assign env.A = env.SRC><#assign env.B = 1>then env.A and env.B only',
+    }];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['A', 'B', 'SRC']);
+  });
+
+  it('assigned-but-never-used dot variable is NOT required', () => {
+    const nodes = [{ type: 'ai', instruction: '<#assign env.TOKEN = "static">plain text only' }];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual([]);
+  });
+
+  it('assigned-but-never-used bracket variable is NOT required', () => {
+    const nodes = [{ type: 'ai', instruction: '<#assign env["SHORT"] = 1>no refs here' }];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual([]);
+  });
+
+  it('returns empty list for empty or non-ai input', () => {
+    expect(collectRequiredEnvVarsFromNodes()).toEqual([]);
+    expect(collectRequiredEnvVarsFromNodes([{ type: 'human_approval', instruction: 'env.X' }])).toEqual([]);
+  });
+});
+
+describe('buildEnvObject (env-переменные)', () => {
+  it('trims keys/values and drops blanks', () => {
+    expect(buildEnvObject({ ' K ': ' v ', empty: '', zero: 0, nul: null }))
+      .toEqual({ K: 'v', zero: 0 });
+  });
+});

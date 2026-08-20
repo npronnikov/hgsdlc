@@ -112,14 +112,8 @@ export async function loadSkillContent(parsed: ParsedSkillRef): Promise<LoadedSk
 }
 
 // ───────── POST: publish retry / run recover ─────────
-
-export function retryPublish(runId: string): Promise<unknown> {
-  return apiRequest(`/runs/${runId}/publish/retry`, { method: 'POST' });
-}
-
-export function recoverRun(runId: string): Promise<unknown> {
-  return apiRequest(`/runs/${runId}/recover`, { method: 'POST' });
-}
+// Делегировано в lib/runTransports (общие POST-мутации с run-console/api).
+export { retryPublish, recoverRun } from '@domains/runtime/lib';
 
 // ───────── GET: node artifacts list + content ─────────
 

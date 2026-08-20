@@ -1,6 +1,6 @@
 // Cross-domain snapshot store for the Flow Editor's LIVE (unsaved) state.
 //
-// The Flow Editor (domain: flow-editor) WRITES into this module; the assistant
+// The Flow Editor (feature: runtime/flow-editor) WRITES into this module; the assistant
 // READS it at send-time when the user is on the FLOW_EDITOR screen. This keeps
 // the coupling one-directional: the editor reaches into the assistant's barrel
 // (`@domains/assistant`) to publish its snapshot, while the assistant never

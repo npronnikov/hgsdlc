@@ -17,7 +17,7 @@ import type { PipelineProject } from '@domains/project/pipeline';
 import {
   buildRepositoryMappingState,
   extractFlowRepositoryAliases,
-} from '@domains/flow-editor/lib';
+} from '@domains/runtime/lib';
 import { createRun } from '../api';
 import type {
   LaunchConfig,

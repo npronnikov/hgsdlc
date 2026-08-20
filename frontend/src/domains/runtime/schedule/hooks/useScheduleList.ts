@@ -22,7 +22,7 @@ import {
 import {
   extractFlowRepositoryAliases,
   buildRepositoryMappingState,
-} from '@domains/flow-editor/lib';
+} from '@domains/runtime/lib';
 import {
   fetchProjects,
   fetchFlows,

@@ -1,14 +1,23 @@
 /**
- * Чистые функции для env-переменных run/debug-run. Порт 1:1 из
- * frontend/src/utils/envVariables.js (43 строки).
+ * Чистые функции для env-переменных run/debug-run.
  *
- * Лежит в @shared/lib (не в домене flow-editor), потому что используется 3+ доменами
- * (flow-editor/debug, runtime/run-launch, runtime/schedule) — правило «3+ домена → shared»
- * (05-decision.md §5.7). В v1 это был utils/envVariables.js, при миграции сабагент D
- * положил в flow-editor/lib, что создало 9 cross-domain связей runtime→flow-editor.
+ * Лежит в @shared/lib (не в домене runtime), потому что используется 3+ доменами
+ * (runtime/flow-debug, runtime/run-launch, runtime/schedule) — правило «3+ домена → shared»
+ * (05-decision.md §5.7).
  */
 
 type RawNode = Record<string, unknown> | null | undefined;
+
+// LHS <#assign env.X = ...> задаёт переменную, а не требует её (parity AiInstructionEnvVarScanner)
+function isAssignLeftSide(instruction: string, matchStart: number): boolean {
+  const assignStart = instruction.lastIndexOf('<#assign', matchStart);
+  if (assignStart < 0) return false;
+  const assignEnd = instruction.indexOf('>', assignStart);
+  if (assignEnd < 0 || matchStart > assignEnd) return false;
+  const eq = instruction.indexOf('=', assignStart);
+  if (eq < 0 || eq > assignEnd) return false;
+  return matchStart < eq;
+}
 
 export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[] {
   const required = new Set<string>();
@@ -23,13 +32,13 @@ export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[]
     const instruction = String(node?.instruction ?? '');
     for (const match of instruction.matchAll(dot)) {
       const g = match[1];
-      if (g !== undefined) {
+      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
         required.add(g);
       }
     }
     for (const match of instruction.matchAll(bracket)) {
       const g = match[1] ?? match[2];
-      if (g !== undefined) {
+      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
         required.add(g);
       }
     }

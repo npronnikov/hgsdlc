@@ -15,16 +15,16 @@
  * UI (Lab*Tab.tsx) — state-less: всё, что им нужно, приходит из этого хука. Контракт
  * useBenchmarkLab() сохранён 1:1: внешние потребители (BenchmarkLabPage) не меняются.
  *
- * Машиная граница: хук ВЫЗЫВАЕТ только api/benchmarkLabApi и @domains/flow-editor/debug
+ * Машиная граница: хук ВЫЗЫВАЕТ только api/benchmarkLabApi и @domains/runtime/run-detail
  * useRunPolling, НЕ делает apiRequest напрямую (R5). Тип результата выводится через
  * ReturnType (как в useGate), чтобы не дублировать огромный интерфейс.
  */
 
 import { useCallback, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
-// useRunPolling v1-контракта (run/nodes/gates/isActive) перенесён в домен flow-editor/debug
-// как специализированная реализация; @shared/useRunPolling — generic-заглушка без run-данных.
-import { useRunPolling } from '@domains/flow-editor/debug';
+// useRunPolling v1-контракта (run/nodes/isActive) — специализированная реализация
+// в домене runtime/run-detail; @shared/useRunPolling — generic-заглушка без run-данных.
+import { useRunPolling } from '@domains/runtime/run-detail';
 import {
   type AnyRecord,
   type LabPanelKey,
@@ -56,8 +56,8 @@ export function useBenchmarkLab() {
     return state.selectedRun.run_a_id || state.selectedRun.run_b_id || null;
   }, [state.selectedRun, state.graphArm]);
 
-  // useRunPolling из @domains/flow-editor/debug (1:1 контракт v1: возвращает
-  // run/nodeExecutions/gates/isActive).
+  // useRunPolling из @domains/runtime/run-detail (1:1 контракт v1: возвращает
+  // run/nodeExecutions/isActive).
   const { run: graphRuntimeRunAny, nodeExecutions: graphNodeExecutionsAny, isActive: graphRunIsActiveAny } =
     useRunPolling(selectedRuntimeRunId);
   const graphRuntimeRun = (graphRuntimeRunAny || null) as AnyRecord | null;

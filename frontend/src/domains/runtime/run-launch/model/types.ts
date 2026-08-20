@@ -12,15 +12,23 @@
  * по форме с этими объявлениями).
  */
 
+// Launch-словарь (branch-оверрайды, alias-маппинг, опции селектов) каноничен в
+// runtime/lib/launchTypes — общий для run-launch и schedule; здесь реэкспорт.
+import type {
+  RepositoryAliasMapping,
+  RepositoryBranchOverrides,
+} from '@domains/runtime/lib';
+
+export type {
+  FlowOption,
+  NamedOption,
+  RepositoryAliasMapping,
+  RepositoryBranchOverrides,
+} from '@domains/runtime/lib';
+
 /** Окружение запуска: { ENV_KEY: 'value' }. Локальный тип — используется только внутри
  *  этого файла (RunLaunchFormValues.env); наружу не экспортируется. */
 type RunLaunchEnvMap = Record<string, string>;
-
-/** Бранч-оверрайды вида { [alias]: 'branch' }. */
-export type RepositoryBranchOverrides = Record<string, string>;
-
-/** Маппинг flow-alias → project-alias для multirepository flows. */
-export type RepositoryAliasMapping = Record<string, string>;
 
 /** Минимальная запись проекта (полная приходит из /projects). */
 export interface PipelineProjectLite {
@@ -79,16 +87,6 @@ export interface OutboundHook {
   id: string;
   name: string;
   event: string;
-}
-
-/** Опция селекта проекта/flow. */
-export interface NamedOption {
-  value: string;
-  label: string;
-}
-
-export interface FlowOption extends NamedOption {
-  canonicalName: string;
 }
 
 /** Значения формы RunLaunch (имена полей = ключи в POST /runs). */

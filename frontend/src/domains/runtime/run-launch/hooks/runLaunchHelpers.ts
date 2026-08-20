@@ -7,11 +7,7 @@
  */
 
 import { parse as parseYaml } from 'yaml';
-import {
-  repositoryAliases,
-  type PipelineProject,
-} from '@domains/project/pipeline';
-import { buildRepositoryAliasMapping } from '@domains/flow-editor/lib';
+import { buildRepositoryAliasMapping } from '@domains/runtime/lib';
 import type {
   ParsedFlowYaml,
   RepositoryAliasMapping,
@@ -98,9 +94,4 @@ export function mergeRepositoryAliasMappingForSelection(args: {
   return next;
 }
 
-export function defaultRepositoryAliasesForFlow(
-  project: PipelineProject | null | undefined,
-): string[] {
-  const aliases = repositoryAliases(project);
-  return aliases.length === 0 ? [] : aliases;
-}
+export { repositoryAliases as defaultRepositoryAliasesForFlow } from '@domains/project/pipeline';

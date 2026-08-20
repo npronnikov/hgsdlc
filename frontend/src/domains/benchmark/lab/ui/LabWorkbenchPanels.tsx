@@ -12,7 +12,7 @@ import { type ReactNode } from 'react';
 import { Button, Card, Empty, Segmented, Space, Tag, Tree, Typography } from 'antd';
 import Editor from '@monaco-editor/react';
 import { useTranslation } from 'react-i18next';
-import { LiveGraph } from '@domains/flow-editor/graph';
+import { LiveGraph } from '@domains/runtime/flow-graph';
 import { configureMonacoThemes, detectLanguage } from '@shared/index';
 import type {
   AnyRecord,

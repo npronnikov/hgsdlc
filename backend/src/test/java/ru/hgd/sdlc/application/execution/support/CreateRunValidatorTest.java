@@ -46,6 +46,30 @@ class CreateRunValidatorTest {
     }
 
     @Test
+    void resolveWorkBranchDefaultsToRunPrefixWithoutDebugMode() {
+        CreateRunValidator validator = new CreateRunValidator();
+        UUID runId = UUID.randomUUID();
+        Assertions.assertEquals("run/" + runId, validator.resolveWorkBranch(runId, null, "main", false));
+    }
+
+    @Test
+    void resolveWorkBranchDefaultsToDebugPrefixInDebugMode() {
+        CreateRunValidator validator = new CreateRunValidator();
+        UUID runId = UUID.randomUUID();
+        Assertions.assertEquals("debug/" + runId, validator.resolveWorkBranch(runId, null, "main", true));
+    }
+
+    @Test
+    void resolveWorkBranchIgnoresExplicitBranchInDebugMode() {
+        CreateRunValidator validator = new CreateRunValidator();
+        UUID runId = UUID.randomUUID();
+        Assertions.assertEquals(
+                "debug/" + runId,
+                validator.resolveWorkBranch(runId, "release/evil", "main", true)
+        );
+    }
+
+    @Test
     void resolvePublishModeRejectsUnknownModeWithUpdatedMessage() {
         CreateRunValidator validator = new CreateRunValidator();
         ValidationException ex = Assertions.assertThrows(

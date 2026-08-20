@@ -30,7 +30,7 @@ import type {
   PipelineProject,
   PipelineFlow,
 } from '@domains/project/pipeline';
-import type { RepositoryMappingState } from '@domains/flow-editor/lib';
+import type { RepositoryMappingState } from '@domains/runtime/lib';
 import type {
   ScheduleRecord,
   NamedOption,

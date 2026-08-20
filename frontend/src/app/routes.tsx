@@ -60,8 +60,8 @@ const SubagentsPage = lazyWithRetry(() => import('@domains/catalog').then((m) =>
 const SkillEditorPage = lazyWithRetry(() => import('@domains/catalog').then((m) => ({ default: m.SkillEditorPage })));
 const SubagentEditorPage = lazyWithRetry(() => import('@domains/catalog').then((m) => ({ default: m.SubagentEditorPage })));
 const RequestsPage = lazyWithRetry(() => import('@domains/catalog').then((m) => ({ default: m.RequestsPage })));
-const FlowEditorPage = lazyWithRetry(() => import('@domains/flow-editor').then((m) => ({ default: m.FlowEditorPage })));
-const FlowDebuggerPage = lazyWithRetry(() => import('@domains/flow-editor').then((m) => ({ default: m.FlowDebuggerPage })));
+const FlowEditorPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.FlowEditorPage })));
+const FlowDebuggerPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.FlowDebuggerPage })));
 const RunConsolePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.RunConsolePage })));
 const RunLaunchPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.RunLaunchPage })));
 const SchedulePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.SchedulePage })));
@@ -278,7 +278,14 @@ export function AppRoutes(): JSX.Element {
             </RequireBenchmark>
           }
         />
-        <Route path="flow-debug" element={<FlowDebuggerPage />} />
+        <Route
+          path="flow-debug"
+          element={
+            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+              <FlowDebuggerPage />
+            </RequireAnyRole>
+          }
+        />
         <Route
           path="users"
           element={

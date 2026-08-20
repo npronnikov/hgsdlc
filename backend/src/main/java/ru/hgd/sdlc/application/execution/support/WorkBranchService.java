@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+
+import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -21,8 +23,8 @@ import java.util.List;
 import java.util.UUID;
 
 @Component
+@RequiredArgsConstructor
 public class WorkBranchService {
-
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
@@ -33,30 +35,6 @@ public class WorkBranchService {
     private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ScmGitAuthService scmGitAuthService;
-
-    public WorkBranchService(
-            RunGitCommandRunner gitCommandRunner,
-            RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService,
-            WorkspacePort workspacePort,
-            WorkspaceFs workspaceFs,
-            AuditTxService auditTxService,
-            JsonPayloads jsonPayloads,
-            ProjectRepository projectRepository,
-            ScmProviderConfigService scmProviderConfigService,
-            ScmGitAuthService scmGitAuthService
-    ) {
-        this.gitCommandRunner = gitCommandRunner;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
-        this.workspacePort = workspacePort;
-        this.workspaceFs = workspaceFs;
-        this.auditTxService = auditTxService;
-        this.jsonPayloads = jsonPayloads;
-        this.projectRepository = projectRepository;
-        this.scmProviderConfigService = scmProviderConfigService;
-        this.scmGitAuthService = scmGitAuthService;
-    }
 
     public CommandResult runGitCheckout(RunEntity run, Path projectRoot) {
         throw new NodeFailureException(
@@ -178,6 +156,11 @@ public class WorkBranchService {
                             "work_branch", workBranch
                     )
             );
+        }
+        if (run.isDebugMode()) {
+            // debug-run owns its work branch (debug/<runId>) and force-pushes it, so a leftover
+            // remote branch from a previous push of the same run must not block checkout
+            return;
         }
         Path runtimeLogsRoot = runWorkspacePaths.resolveRuntimeLogsRoot(run);
         workspaceFs.createDirectories(runtimeLogsRoot);

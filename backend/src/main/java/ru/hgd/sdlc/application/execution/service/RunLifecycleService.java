@@ -2,10 +2,11 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -49,6 +50,7 @@ import java.time.Instant;
 import java.util.*;
 
 @Service
+@RequiredArgsConstructor
 public class RunLifecycleService {
     private static final Logger log = LoggerFactory.getLogger(RunLifecycleService.class);
 
@@ -83,183 +85,6 @@ public class RunLifecycleService {
     private final McpRunSnapshotService mcpRunSnapshotService;
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunModelResolutionService runModelResolutionService;
-
-    public RunLifecycleService(
-            ExecutionRunRepository runRepository,
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            WorkflowRepository flowVersionRepository,
-            RunStateTxService runStateTxService,
-            AuditTxService auditTxService,
-            RunStepService runStepService,
-            FlowYamlParser flowYamlParser,
-            SettingsService settingsService,
-            CatalogContentResolver catalogContentResolver,
-            ClockPort clockPort,
-            IdentityPort identityPort,
-            RunPublishService runPublishService,
-            JsonPayloads jsonPayloads,
-            RunWorkspacePaths runWorkspacePaths,
-            WorkspaceFs workspaceFs,
-            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
-            CreateRunValidator createRunValidator,
-            RunWorkspaceBootstrap runWorkspaceBootstrap,
-            RevisitWorkspaceService revisitWorkspaceService,
-            ProjectRepository projectRepository,
-            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
-            HookDispatchService hookDispatchService,
-            AuthorizationService authorizationService,
-            RunRepositorySelectionService runRepositorySelectionService,
-            MultirepoFlowPathService multirepoFlowPathService,
-            RunRepositoryRepository runRepositoryRepository,
-            AcpProcessLifecyclePort acpProcessLifecyclePort,
-            ScmProviderUsageService scmProviderUsageService,
-            McpRunSnapshotService mcpRunSnapshotService,
-            RuntimeRetryProperties runtimeRetryProperties
-    ) {
-        this(
-                runRepository, nodeExecutionRepository, flowVersionRepository, runStateTxService,
-                auditTxService, runStepService, flowYamlParser, settingsService, catalogContentResolver,
-                clockPort, identityPort, runPublishService, jsonPayloads, runWorkspacePaths, workspaceFs,
-                flowSnapshotPathNormalizer, createRunValidator, runWorkspaceBootstrap, revisitWorkspaceService,
-                projectRepository, aiInstructionEnvVarScanner, hookDispatchService, authorizationService,
-                runRepositorySelectionService, multirepoFlowPathService, runRepositoryRepository,
-                acpProcessLifecyclePort, scmProviderUsageService, mcpRunSnapshotService,
-                runtimeRetryProperties, null
-        );
-    }
-
-    @Autowired
-    public RunLifecycleService(
-            ExecutionRunRepository runRepository,
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            WorkflowRepository flowVersionRepository,
-            RunStateTxService runStateTxService,
-            AuditTxService auditTxService,
-            RunStepService runStepService,
-            FlowYamlParser flowYamlParser,
-            SettingsService settingsService,
-            CatalogContentResolver catalogContentResolver,
-            ClockPort clockPort,
-            IdentityPort identityPort,
-            RunPublishService runPublishService,
-            JsonPayloads jsonPayloads,
-            RunWorkspacePaths runWorkspacePaths,
-            WorkspaceFs workspaceFs,
-            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
-            CreateRunValidator createRunValidator,
-            RunWorkspaceBootstrap runWorkspaceBootstrap,
-            RevisitWorkspaceService revisitWorkspaceService,
-            ProjectRepository projectRepository,
-            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
-            HookDispatchService hookDispatchService,
-            AuthorizationService authorizationService,
-            RunRepositorySelectionService runRepositorySelectionService,
-            MultirepoFlowPathService multirepoFlowPathService,
-            RunRepositoryRepository runRepositoryRepository,
-            AcpProcessLifecyclePort acpProcessLifecyclePort,
-            ScmProviderUsageService scmProviderUsageService,
-            McpRunSnapshotService mcpRunSnapshotService,
-            RuntimeRetryProperties runtimeRetryProperties,
-            RunModelResolutionService runModelResolutionService
-    ) {
-        this.runRepository = runRepository;
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.flowVersionRepository = flowVersionRepository;
-        this.runStateTxService = runStateTxService;
-        this.auditTxService = auditTxService;
-        this.runStepService = runStepService;
-        this.flowYamlParser = flowYamlParser;
-        this.settingsService = settingsService;
-        this.catalogContentResolver = catalogContentResolver;
-        this.clockPort = clockPort;
-        this.identityPort = identityPort;
-        this.runPublishService = runPublishService;
-        this.jsonPayloads = jsonPayloads;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.workspaceFs = workspaceFs;
-        this.flowSnapshotPathNormalizer = flowSnapshotPathNormalizer;
-        this.createRunValidator = createRunValidator;
-        this.runWorkspaceBootstrap = runWorkspaceBootstrap;
-        this.revisitWorkspaceService = revisitWorkspaceService;
-        this.projectRepository = projectRepository;
-        this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
-        this.hookDispatchService = hookDispatchService;
-        this.authorizationService = authorizationService;
-        this.runRepositorySelectionService = runRepositorySelectionService;
-        this.multirepoFlowPathService = multirepoFlowPathService;
-        this.runRepositoryRepository = runRepositoryRepository;
-        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
-        this.scmProviderUsageService = scmProviderUsageService;
-        this.mcpRunSnapshotService = mcpRunSnapshotService;
-        this.runtimeRetryProperties = runtimeRetryProperties;
-        this.runModelResolutionService = runModelResolutionService;
-    }
-
-    public RunLifecycleService(
-            ExecutionRunRepository runRepository,
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            WorkflowRepository flowVersionRepository,
-            RunStateTxService runStateTxService,
-            AuditTxService auditTxService,
-            RunStepService runStepService,
-            FlowYamlParser flowYamlParser,
-            SettingsService settingsService,
-            CatalogContentResolver catalogContentResolver,
-            ClockPort clockPort,
-            IdentityPort identityPort,
-            RunPublishService runPublishService,
-            JsonPayloads jsonPayloads,
-            RunWorkspacePaths runWorkspacePaths,
-            WorkspaceFs workspaceFs,
-            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
-            CreateRunValidator createRunValidator,
-            RunWorkspaceBootstrap runWorkspaceBootstrap,
-            RevisitWorkspaceService revisitWorkspaceService,
-            ProjectRepository projectRepository,
-            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
-            HookDispatchService hookDispatchService,
-            AuthorizationService authorizationService,
-            RunRepositorySelectionService runRepositorySelectionService,
-            MultirepoFlowPathService multirepoFlowPathService,
-            RunRepositoryRepository runRepositoryRepository,
-            AcpProcessLifecyclePort acpProcessLifecyclePort,
-            ScmProviderUsageService scmProviderUsageService,
-            RuntimeRetryProperties runtimeRetryProperties
-    ) {
-        this(
-                runRepository,
-                nodeExecutionRepository,
-                flowVersionRepository,
-                runStateTxService,
-                auditTxService,
-                runStepService,
-                flowYamlParser,
-                settingsService,
-                catalogContentResolver,
-                clockPort,
-                identityPort,
-                runPublishService,
-                jsonPayloads,
-                runWorkspacePaths,
-                workspaceFs,
-                flowSnapshotPathNormalizer,
-                createRunValidator,
-                runWorkspaceBootstrap,
-                revisitWorkspaceService,
-                projectRepository,
-                aiInstructionEnvVarScanner,
-                hookDispatchService,
-                authorizationService,
-                runRepositorySelectionService,
-                multirepoFlowPathService,
-                runRepositoryRepository,
-                acpProcessLifecyclePort,
-                scmProviderUsageService,
-                null,
-                runtimeRetryProperties,
-                null
-        );
-    }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
@@ -336,7 +161,10 @@ public class RunLifecycleService {
         }
         List<ProjectRepositoryEntity> selectedRepositories =
                 runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
-        RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
+        // debug-run всегда публикуется веткой (branch) — режим не выбирается клиентом
+        RunPublishMode publishMode = debugMode
+                ? RunPublishMode.BRANCH
+                : createRunValidator.resolvePublishMode(command.publishMode());
         scmProviderUsageService.validateProjectRun(project, selectedRepositories, publishMode);
         Set<String> selectedAliases = selectedRepositories.stream()
                 .map(ProjectRepositoryEntity::getAlias)
@@ -375,7 +203,7 @@ public class RunLifecycleService {
         String runSessionId = null;
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
-        String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), normalizedBranch);
+        String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), normalizedBranch, debugMode);
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
         RunPublishStatus initialPushStatus = switch (publishMode) {
             case PR, BRANCH, DIRECT_PUSH -> RunPublishStatus.PENDING;

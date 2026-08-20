@@ -29,7 +29,7 @@ import {
   buildRepositoryMappingState,
   extractFlowRepositoryAliases,
   type RepositoryMappingState,
-} from '@domains/flow-editor/lib';
+} from '@domains/runtime/lib';
 import { collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
 import {
   fetchProjects,

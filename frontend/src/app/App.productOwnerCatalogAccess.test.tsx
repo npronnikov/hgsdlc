@@ -117,6 +117,14 @@ function renderAt(initialPath: string): ReturnType<typeof render> {
               </RequireRole>
             }
           />
+          <Route
+            path="flow-debug"
+            element={
+              <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR']}>
+                <div>Flow debug page</div>
+              </RequireAnyRole>
+            }
+          />
         </Route>
         <Route path="/login" element={<div>Login page</div>} />
       </Routes>
@@ -192,6 +200,31 @@ describe('Catalog access RBAC (v2 guards)', () => {
       renderAt('/projects/project-1/settings');
 
       expect(screen.getByText('Project settings page')).toBeInTheDocument();
+    });
+  });
+
+  describe('flow-debug route guard (план 0.2)', () => {
+    it('redirects PRODUCT_OWNER to overview', () => {
+      setUser(['PRODUCT_OWNER']);
+      renderAt('/flow-debug');
+      expect(screen.queryByText('Flow debug page')).toBeNull();
+      expect(screen.getByText('Overview page')).toBeInTheDocument();
+    });
+
+    it('redirects TEAM_MEMBER to overview', () => {
+      setUser(['TEAM_MEMBER']);
+      renderAt('/flow-debug');
+      expect(screen.queryByText('Flow debug page')).toBeNull();
+      expect(screen.getByText('Overview page')).toBeInTheDocument();
+    });
+
+    it.each<[string, Role[]]>([
+      ['ADMIN', ['ADMIN']],
+      ['FLOW_CONFIGURATOR', ['FLOW_CONFIGURATOR']],
+    ])('renders for %s', (_, roles) => {
+      setUser(roles);
+      renderAt('/flow-debug');
+      expect(screen.getByText('Flow debug page')).toBeInTheDocument();
     });
   });
 

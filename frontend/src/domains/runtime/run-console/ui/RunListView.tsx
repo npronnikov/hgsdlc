@@ -7,11 +7,12 @@ import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
   formatStatusLabel,
-  isProductOwner,
+  isPlatformOperator,
   getRunDetailPath,
   useAuth,
 } from '@shared/index';
-import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import type { RoleHaver } from '@shared/rbac/roleModel';
+import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   formatDate,
   formatRunIdLabel,
@@ -23,6 +24,15 @@ import { useRunList } from '../hooks';
 const FAILED_GROUP_STATUSES = ['failed', 'publish_failed', 'cancelled', 'crashed'];
 const RUN_LIST_PAGE_SIZE = 10;
 const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
+
+/** Debug-ран ведёт в flow-debug только платформенным операторам (ADMIN/FLOW_CONFIGURATOR);
+ *  остальные роли (TEAM_MEMBER, PRODUCT_OWNER) — на обычный run-detail. */
+export function canOpenDebugFromRun(
+  record: { debug_mode?: boolean; flow_canonical_name?: string | null },
+  user: RoleHaver,
+): boolean {
+  return Boolean(record.debug_mode && record.flow_canonical_name && isPlatformOperator(user));
+}
 
 type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
 
@@ -64,7 +74,7 @@ export function RunListView({
         project_name: projectNames.get(run.project_id) || run.project_id || '—',
       }))
       .filter((run) => {
-        if (statusFilter === 'active' && !ACTIVE_RUN_STATUSES.includes(run.status)) {
+        if (statusFilter === 'active' && !isRunActive(run.status)) {
           return false;
         }
         if (statusFilter === 'failed_group' && !FAILED_GROUP_STATUSES.includes(run.status)) {
@@ -111,7 +121,7 @@ export function RunListView({
 
   const stats = useMemo(() => {
     const total = rows.length;
-    const active = rows.filter((run) => ACTIVE_RUN_STATUSES.includes(run.status)).length;
+    const active = rows.filter((run) => isRunActive(run.status)).length;
     const waitingGate = rows.filter((run) => run.status === 'waiting_gate').length;
     const publishFailed = rows.filter((run) => run.status === 'publish_failed').length;
     const completed = rows.filter((run) => run.status === 'completed').length;
@@ -264,7 +274,7 @@ export function RunListView({
             rowClassName={(record: any) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record: any) => ({
               onClick: () => {
-                if (record.debug_mode && record.flow_canonical_name && !isProductOwner(user)) {
+                if (canOpenDebugFromRun(record, user)) {
                   navigate(`/flow-debug?flowId=${encodeURIComponent(record.flow_canonical_name)}&runId=${record.run_id}`);
                   return;
                 }

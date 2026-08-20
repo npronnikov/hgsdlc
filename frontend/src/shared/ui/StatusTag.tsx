@@ -40,6 +40,7 @@ const toneMap: Record<string, Tone> = {
   waiting_publish: 'info',
   created: 'info',
   running: 'info',
+  queued: 'info',
   branch: 'info',
   local: 'info',
   pr: 'info',

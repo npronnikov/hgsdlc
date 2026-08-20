@@ -197,6 +197,34 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void markRunCrashedSkipsRunAlreadyCrashedByParallelReconcile() {
+        RunEntity runningRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Loser of parallel reconciliation race",
+                        "run_console",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+        runStateTxService.markRunStarted(runningRun.getId(), Instant.now());
+        runtimeCommandService.recoverActiveRuns();
+
+        // проигравший в гонке двух стартующих инстансов: ран уже CRASHED к моменту его
+        // REQUIRES_NEW-перечитывания — толерантный skip, а не Conflict, роняющий старт бэкенда
+        RunEntity result = runStateTxService.markRunCrashed(runningRun.getId(), "backend_restart_reconciliation");
+
+        assertEquals(RunStatus.CRASHED, result.getStatus());
+        assertEquals(1, countRunCrashedEvents(runningRun.getId()));
+    }
+
+    @Test
     void recoverActiveRunsLeavesWaitingGateAndMarksWaitingPublishFailed() {
         RunEntity waitingGateRun = runtimeCommandService.createRun(
                 new CreateRunCommand(

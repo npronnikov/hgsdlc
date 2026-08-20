@@ -1,0 +1,126 @@
+/**
+ * API-слой debug'а flow: loadDebugRuns, startDebugRun (POST + idempotency),
+ * saveFlow (POST + idempotency, делегирует в editor/api/flowApi по контракту),
+ * applyVersionToDraft (загружает source + draft, затем POST /flows/:id/save
+ * с publish=false — идемпотентен), publishDraft (POST /flows/:id/save с
+ * publish=true/release — идемпотентен). Run-management (retryRun/cancelRun/
+ * recoverRun) и список проектов — из соседних фич домена runtime
+ * (run-console/api, run-launch/api), здесь копий нет.
+ *
+ * В UI/hooks — НЕТ apiRequest напрямую (только отсюда и из editor/api/flowApi).
+ */
+
+import { apiRequest } from '@shared/index';
+import { buildEnvObject } from '@shared/lib/envVariables';
+import { postRun } from '@domains/runtime/lib';
+import { buildDraftSaveBody, fetchFlowVersion, saveFlow as editorSaveFlow, type FlowApiResponse, type FlowVersionApiEntry, type SaveFlowBody } from '@domains/runtime/flow-editor';
+
+/** GET /runs/debug — элемент списка runs. */
+export interface DebugRunEntry {
+  run_id: string;
+  status?: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at?: string;
+  project_id?: string;
+}
+
+/** Аргументы запуска debug-run. */
+export interface StartDebugRunArgs {
+  projectId: string;
+  flowCanonicalName: string;
+  featureRequest: string;
+  envValues?: Record<string, string>;
+  repositoryAliases?: string[];
+}
+
+/**
+ * Создать debug-run (POST /runs + Idempotency-Key). debug_mode=true принудительно
+ * даёт publish_mode=branch; work_branch клиент не отправляет — сервер именует
+ * ветку debug/<runId> и force-push'ит её при перезапусках.
+ */
+export async function startDebugRun(args: StartDebugRunArgs): Promise<{ run_id: string }> {
+  const repositoryAliases = (args.repositoryAliases || [])
+    .map((alias) => alias.trim())
+    .filter(Boolean);
+  return postRun({
+    project_id: args.projectId,
+    flow_canonical_name: args.flowCanonicalName,
+    feature_request: args.featureRequest.trim(),
+    ai_session_mode: 'isolated_attempt_sessions',
+    publish_mode: 'branch',
+    gate_mode: 'require_all_gates',
+    debug_mode: true,
+    // ровно один alias (D5): при ≠1 репо запуск блокируется в useFlowDebugger
+    repository_aliases: repositoryAliases.length === 1 ? repositoryAliases : undefined,
+    env: buildEnvObject(args.envValues || {}),
+  });
+}
+
+/** Загрузить список debug-runs (GET /runs/debug?canonicalName=...&limit=50). */
+export async function loadDebugRuns(canonicalName: string | null): Promise<DebugRunEntry[]> {
+  if (!canonicalName) {
+    return [];
+  }
+  const data = await apiRequest<DebugRunEntry[]>(
+    `/runs/debug?canonicalName=${encodeURIComponent(canonicalName)}&limit=50`,
+  );
+  return data || [];
+}
+
+/** Применить published-версию как новый draft-контент (POST /flows/:id/save, publish=false). */
+export async function applyVersionToDraft(
+  flowId: string,
+  sourceVersion: string,
+  draftVersion: string,
+): Promise<FlowApiResponse> {
+  const [sourceFlow, draftFlow] = await Promise.all([
+    fetchFlowVersion(flowId, sourceVersion),
+    fetchFlowVersion(flowId, draftVersion),
+  ]);
+  // По-полевая резолюция source→draft — микс || и ?? сохранён дословно (это и есть поведение).
+  return editorSaveFlow(
+    flowId,
+    buildDraftSaveBody(draftFlow, {
+      flow_yaml: sourceFlow.flow_yaml || '',
+      coding_agent: sourceFlow.coding_agent || draftFlow.coding_agent,
+      team_code: sourceFlow.team_code ?? draftFlow.team_code,
+      platform_code: sourceFlow.platform_code || draftFlow.platform_code,
+      tags: sourceFlow.tags ?? draftFlow.tags ?? [],
+      flow_kind: sourceFlow.flow_kind || draftFlow.flow_kind,
+      risk_level: sourceFlow.risk_level ?? draftFlow.risk_level,
+      scope: sourceFlow.scope || draftFlow.scope,
+      lifecycle_status: sourceFlow.lifecycle_status || draftFlow.lifecycle_status,
+      forked_from: sourceFlow.forked_from ?? draftFlow.forked_from,
+      source_ref: sourceFlow.source_ref ?? draftFlow.source_ref,
+      source_path: sourceFlow.source_path ?? draftFlow.source_path,
+      publish: false,
+    }),
+  );
+}
+
+/** Опубликовать draft (POST /flows/:id/save, publish=true, optional release). Идемпотентна. */
+export async function publishDraft(
+  flowId: string,
+  draftVersion: string,
+  release: boolean,
+): Promise<FlowApiResponse> {
+  const draftFlow = await fetchFlowVersion(flowId, draftVersion);
+  return editorSaveFlow(
+    flowId,
+    buildDraftSaveBody(draftFlow, {
+      flow_yaml: draftFlow.flow_yaml || '',
+      publish: true,
+      release,
+      tags: draftFlow.tags || [],
+    }),
+  );
+}
+
+/** Сохранить draft yaml (POST /flows/:id/save). Делегирует editor/api/flowApi. Идемпотентна. */
+export async function saveFlow(flowId: string, body: SaveFlowBody): Promise<FlowApiResponse> {
+  return editorSaveFlow(flowId, body);
+}
+
+/** Re-export for callers that want the same vocabulary across debug + editor. */
+export type { FlowApiResponse, FlowVersionApiEntry };

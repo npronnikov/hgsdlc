@@ -3,6 +3,8 @@ export * from './lib';
 
 export { RunConsolePage } from './run-console';
 export { RunLaunchPage } from './run-launch';
+export { FlowEditorPage } from './flow-editor';
+export { FlowDebuggerPage } from './flow-debug';
 export { SchedulePage } from './schedule';
 export { GatesInboxPage } from './inbox';
 export { AuditRuntimePage, AuditAgentPage, AuditReviewPage } from './audit';

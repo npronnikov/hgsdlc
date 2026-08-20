@@ -56,7 +56,7 @@ vi.mock('@domains/runtime/run-detail', () => ({
   NodeExecDuration: () => <span>0s</span>,
 }));
 
-vi.mock('@domains/flow-editor/graph', () => ({
+vi.mock('@domains/runtime/flow-graph', () => ({
   LiveGraph: ({ initialDirection }: { initialDirection?: string }) => (
     <div data-testid="live-graph" data-initial-direction={initialDirection || ''}>Live graph</div>
   ),

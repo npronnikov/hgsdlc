@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+
+import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
@@ -13,30 +15,17 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 
 @Component
+@RequiredArgsConstructor
 public class RunGitRepositoryOperations {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ScmGitAuthService scmGitAuthService;
-
-    public RunGitRepositoryOperations(
-            RunGitCommandRunner gitCommandRunner,
-            RunWorkspacePaths runWorkspacePaths,
-            ProjectRepository projectRepository,
-            ScmProviderConfigService scmProviderConfigService,
-            ScmGitAuthService scmGitAuthService
-    ) {
-        this.gitCommandRunner = gitCommandRunner;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.projectRepository = projectRepository;
-        this.scmProviderConfigService = scmProviderConfigService;
-        this.scmGitAuthService = scmGitAuthService;
-    }
 
     public boolean hasChanges(RunEntity run, RunRepositoryWorkspace repository) {
         String status = TextUtil.trimToNull(runGitOrThrow(
@@ -75,10 +64,14 @@ public class RunGitRepositoryOperations {
     }
 
     public void pushWorkBranch(RunEntity run, RunRepositoryWorkspace repository, String remoteName) {
-        List<String> command = List.of("git", "push", "--set-upstream", remoteName, repository.workBranch());
+        List<String> command = new ArrayList<>(List.of("git", "push"));
+        if (run.isDebugMode()) {
+            command.add("--force");
+        }
+        command.addAll(List.of("--set-upstream", remoteName, repository.workBranch()));
         ScmProviderConfig provider = resolveRunScmProvider(run);
         if (provider != null) {
-            command = scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider);
+            command = new ArrayList<>(scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider));
         }
         runGitOrThrow(
                 run,

@@ -5,7 +5,7 @@
 import type { FormInstance } from 'antd';
 import type { toPublishModeSelectOptions } from '@shared/index';
 import type { PipelineProject, PipelineFlow } from '@domains/project/pipeline';
-import type { RepositoryMappingState } from '@domains/flow-editor/lib';
+import type { RepositoryMappingState } from '@domains/runtime/lib';
 import type {
   LaunchConfig,
   NamedOption,
