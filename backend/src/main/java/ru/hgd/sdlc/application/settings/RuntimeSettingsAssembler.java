@@ -3,7 +3,9 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.beans.factory.annotation.Autowired;
+
+import lombok.RequiredArgsConstructor;
+
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -11,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @Component
+@RequiredArgsConstructor
 public class RuntimeSettingsAssembler {
 
     private final SystemSettingStore systemSettingStore;
@@ -18,29 +21,6 @@ public class RuntimeSettingsAssembler {
     private final AgentTemplateLoader agentTemplateLoader;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
-
-    @Autowired
-    public RuntimeSettingsAssembler(
-            SystemSettingStore systemSettingStore,
-            SettingsNormalizer normalizer,
-            AgentTemplateLoader agentTemplateLoader,
-            ScmProviderConfigService scmProviderConfigService,
-            ApplicationEventPublisher eventPublisher
-    ) {
-        this.systemSettingStore = systemSettingStore;
-        this.normalizer = normalizer;
-        this.agentTemplateLoader = agentTemplateLoader;
-        this.scmProviderConfigService = scmProviderConfigService;
-        this.eventPublisher = eventPublisher;
-    }
-
-    public RuntimeSettingsAssembler(
-            SystemSettingStore systemSettingStore,
-            SettingsNormalizer normalizer,
-            AgentTemplateLoader agentTemplateLoader
-    ) {
-        this(systemSettingStore, normalizer, agentTemplateLoader, null, null);
-    }
 
     @Transactional(readOnly = true)
     public SettingsService.RuntimeSettings getRuntimeSettings() {
@@ -77,6 +57,8 @@ public class RuntimeSettingsAssembler {
                 normalizer.resolveWorkspaceRetentionDaysTerminal(str(all, SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY, null)),
                 normalizer.resolveWorkspaceRetentionDaysActive(str(all, SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY, null)),
                 normalizer.resolveWorkspaceCleanupCron(str(all, SettingsService.WORKSPACE_CLEANUP_CRON_KEY, null)),
+                normalizer.resolveServerMetricIntervalSeconds(str(all, SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY, null)),
+                normalizer.resolveServerMetricRetentionDays(str(all, SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, null)),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
                 promptLanguage(all),
                 launchCommand,
@@ -150,6 +132,8 @@ public class RuntimeSettingsAssembler {
                 null,
                 null,
                 null,
+                null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -176,6 +160,8 @@ public class RuntimeSettingsAssembler {
             Integer workspaceRetentionDaysTerminal,
             Integer workspaceRetentionDaysActive,
             String workspaceCleanupCron,
+            Integer serverMetricIntervalSeconds,
+            Integer serverMetricRetentionDays,
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
@@ -251,6 +237,16 @@ public class RuntimeSettingsAssembler {
                 : systemSettingStore.getWorkspaceCleanupCron();
         SystemSetting workspaceCleanupCronSetting = systemSettingStore.updateWorkspaceCleanupCron(
                 resolvedWorkspaceCleanupCron, actorId);
+        int normalizedServerMetricIntervalSeconds = serverMetricIntervalSeconds != null
+                ? serverMetricIntervalSeconds
+                : systemSettingStore.getServerMetricIntervalSeconds();
+        SystemSetting serverMetricIntervalSecondsSetting = systemSettingStore.updateServerMetricIntervalSeconds(
+                normalizedServerMetricIntervalSeconds, actorId);
+        int normalizedServerMetricRetentionDays = serverMetricRetentionDays != null
+                ? serverMetricRetentionDays
+                : systemSettingStore.getServerMetricRetentionDays();
+        SystemSetting serverMetricRetentionDaysSetting = systemSettingStore.updateServerMetricRetentionDays(
+                normalizedServerMetricRetentionDays, actorId);
         boolean normalizedAllowParallelRuns = allowParallelRuns != null
                 ? allowParallelRuns
                 : systemSettingStore.isAllowParallelRuns();
@@ -290,7 +286,7 @@ public class RuntimeSettingsAssembler {
                 assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
                 assistantTurnTimeoutSetting,
                 diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,
-                workspaceCleanupCronSetting,
+                workspaceCleanupCronSetting, serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
                 settingsJsonSetting, settingsJsonEnabledSetting,
                 loginShellEnabledSetting

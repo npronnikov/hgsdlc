@@ -106,6 +106,8 @@
   --overlay-item-selected-bg: color-mix(in oklab, #10b981 10%, white);
   --overlay-item-selected-text: #0d1117;
   --overlay-divider: #e3e6ec;
+  --chart-cpu: #2a78d6;
+  --chart-ram: #1baf7a;
 }
 
 :root[data-theme="dark"] {
@@ -199,6 +201,8 @@
   --overlay-item-selected-bg: color-mix(in oklab, #3b82f6 24%, transparent);
   --overlay-item-selected-text: #a8d1ff;
   --overlay-divider: #2a3140;
+  --chart-cpu: #3987e5;
+  --chart-ram: #199e70;
 }
 
 * {

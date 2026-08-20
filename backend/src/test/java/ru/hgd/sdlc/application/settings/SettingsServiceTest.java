@@ -19,7 +19,7 @@ class SettingsServiceTest {
         SettingsNormalizer normalizer = new SettingsNormalizer();
         AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
         SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader);
-        RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer, agentTemplateLoader);
+        RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer, agentTemplateLoader, null, null);
         return new SettingsService(
                 systemSettingStore,
                 runtimeSettingsAssembler,
@@ -201,7 +201,7 @@ class SettingsServiceTest {
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                25, 7, 14, "0 0 5 * * *",
+                25, 7, 14, "0 0 5 * * *", 30, 14,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
 
@@ -212,6 +212,10 @@ class SettingsServiceTest {
         Assertions.assertEquals(25, service.getRuntimeSettings().diskMinFreeGb());
         Assertions.assertEquals(7, service.getRuntimeSettings().workspaceRetentionDaysTerminal());
         Assertions.assertEquals(14, service.getRuntimeSettings().workspaceRetentionDaysActive());
+        Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
+        Assertions.assertEquals(30, service.getRuntimeSettings().serverMetricIntervalSeconds());
+        Assertions.assertEquals(14, service.getRuntimeSettings().serverMetricRetentionDays());
     }
 
     @Test
@@ -232,7 +236,7 @@ class SettingsServiceTest {
         SettingsService service = newService(repository);
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "claude", 900, null, null, null, null, null, null, null,
-                null, null, null, "0 0/30 * * * *",
+                null, null, null, "0 0/30 * * * *", null, null,
                 null, null, null, null, null, null, "tester"
         ));
 
@@ -260,13 +264,13 @@ class SettingsServiceTest {
         SettingsService service = newService(repository);
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                25, 7, 14, "0 0 5 * * *",
+                25, 7, 14, "0 0 5 * * *", 30, 14,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                null, null, null, null,
+                null, null, null, null, null, null,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
 
@@ -274,6 +278,8 @@ class SettingsServiceTest {
         Assertions.assertEquals("7", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY).getSettingValue());
         Assertions.assertEquals("14", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY).getSettingValue());
         Assertions.assertEquals("0 0 5 * * *", storage.get(SettingsService.WORKSPACE_CLEANUP_CRON_KEY).getSettingValue());
+        Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
     }
 
     @Test
@@ -297,7 +303,7 @@ class SettingsServiceTest {
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                        -1, null, null, null,
+                        -1, null, null, null, null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
         );
@@ -305,7 +311,7 @@ class SettingsServiceTest {
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                        null, 0, null, null,
+                        null, 0, null, null, null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
         );
@@ -313,7 +319,7 @@ class SettingsServiceTest {
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                        null, null, 3651, null,
+                        null, null, 3651, null, null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
         );
@@ -321,7 +327,73 @@ class SettingsServiceTest {
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
-                        null, null, null, "not-a-cron",
+                        null, null, null, "not-a-cron", null, null,
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
+    }
+
+    @Test
+    void serverMetricSettingsDefaultPersistKeepAndValidate() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertEquals(10, service.getRuntimeSettings().serverMetricIntervalSeconds());
+        Assertions.assertEquals(7, service.getRuntimeSettings().serverMetricRetentionDays());
+
+        service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                null, null, null, null, 30, 14,
+                false, "en", "qwen --acp", "", false, null, "tester"
+        ));
+
+        Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
+        Assertions.assertEquals(30, service.getRuntimeSettings().serverMetricIntervalSeconds());
+        Assertions.assertEquals(14, service.getRuntimeSettings().serverMetricRetentionDays());
+
+        service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                false, "en", "qwen --acp", "", false, null, "tester"
+        ));
+
+        Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
+
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        null, null, null, null, 4, null,
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        null, null, null, null, 3601, null,
+                        false, "en", "qwen --acp", "", false, null, "tester"
+                ))
+        );
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
+                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        null, null, null, null, null, 0,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
         );

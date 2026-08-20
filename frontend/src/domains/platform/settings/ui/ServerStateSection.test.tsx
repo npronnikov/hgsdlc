@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiRequest, message, type ApiRequestOptions } from '@shared/index';
+import { apiRequest, message, TESTIDS, type ApiRequestOptions } from '@shared/index';
 import { fetchRuntimeSettings } from '@shared/api/lookups';
-import { WorkspaceCleanupSection } from './WorkspaceCleanupSection';
+import { ServerStateSection } from './ServerStateSection';
 
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
@@ -29,6 +29,16 @@ vi.mock('@shared/api/lookups', async () => {
     fetchRuntimeSettings: vi.fn(),
   };
 });
+
+const GB = 1024 ** 3;
+
+const metricSamples = {
+  samples: [
+    { captured_at: '2026-08-20T10:05:00Z', cpu_percent: 10, mem_used_bytes: 1 * GB, mem_total_bytes: 8 * GB },
+    { captured_at: '2026-08-20T10:30:00Z', cpu_percent: 25, mem_used_bytes: 4 * GB, mem_total_bytes: 8 * GB },
+    { captured_at: '2026-08-20T10:55:00Z', cpu_percent: 40, mem_used_bytes: 4 * GB, mem_total_bytes: 8 * GB },
+  ],
+};
 
 const cleanupStatus = {
   log: [
@@ -55,7 +65,7 @@ const cleanupStatus = {
 // HeaderActionsPortal рендерит Save в фиксированный DOM-контейнер хедера
 let headerActionsRoot: HTMLElement;
 
-describe('WorkspaceCleanupSection', () => {
+describe('ServerStateSection', () => {
   beforeEach(() => {
     headerActionsRoot = document.createElement('div');
     headerActionsRoot.id = 'hg-header-actions-root';
@@ -68,6 +78,9 @@ describe('WorkspaceCleanupSection', () => {
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
       if (path === '/runtime/workspace-cleanup') {
         return cleanupStatus;
+      }
+      if (path.startsWith('/runtime/server-state/metrics')) {
+        return metricSamples;
       }
       if (path === '/settings/runtime' && options?.method === 'PUT') {
         return {};
@@ -82,6 +95,8 @@ describe('WorkspaceCleanupSection', () => {
       workspace_retention_days_terminal: 7,
       workspace_retention_days_active: 21,
       workspace_cleanup_cron: '0 0 13 * * *',
+      server_metric_interval_seconds: 30,
+      server_metric_retention_days: 14,
     });
   });
 
@@ -89,8 +104,23 @@ describe('WorkspaceCleanupSection', () => {
     headerActionsRoot.remove();
   });
 
+  it('renders the server load chart above the cleanup block', async () => {
+    render(<ServerStateSection readOnly={false} />);
+
+    expect(await screen.findByText('Server load')).toBeInTheDocument();
+    expect(await screen.findByTestId(TESTIDS.serverState.chart)).toBeInTheDocument();
+    expect(screen.getAllByTestId(TESTIDS.serverState.cpuLine)).toHaveLength(1);
+    expect(screen.getAllByTestId(TESTIDS.serverState.ramLine)).toHaveLength(1);
+    expect(screen.getByTestId(TESTIDS.serverState.cpuBadge)).toHaveTextContent('CPU40%');
+    expect(screen.getByTestId(TESTIDS.serverState.ramBadge)).toHaveTextContent('RAM4.0 GB / 8.0 GB');
+    expect(screen.getByTestId(TESTIDS.serverState.windowSize)).toHaveTextContent('60 min');
+    expect(screen.getByTestId(TESTIDS.serverState.windowSize)).toHaveTextContent('15 min');
+    expect(screen.getByRole('button', { name: 'Next period' })).toBeDisabled();
+    expect(screen.getByText('Workspace cleanup')).toBeInTheDocument();
+  });
+
   it('renders free space line, log columns and cleanup entries', async () => {
-    render(<WorkspaceCleanupSection readOnly={false} />);
+    render(<ServerStateSection readOnly={false} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
     expect(await screen.findByText('Free 1.5 GB of 32.0 GB')).toBeInTheDocument();
@@ -112,9 +142,9 @@ describe('WorkspaceCleanupSection', () => {
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('0 0 13 * * *'));
   });
 
-  it('saves only the cleanup fields via PUT /settings/runtime', async () => {
+  it('saves all six server-state fields via PUT /settings/runtime', async () => {
     const user = userEvent.setup();
-    render(<WorkspaceCleanupSection readOnly={false} />);
+    render(<ServerStateSection readOnly={false} />);
 
     await screen.findByText('Free 1.5 GB of 32.0 GB');
     const inputs = screen.getAllByRole('spinbutton');
@@ -122,6 +152,8 @@ describe('WorkspaceCleanupSection', () => {
       expect(inputs[0]).toHaveValue('10');
       expect(inputs[1]).toHaveValue('7');
       expect(inputs[2]).toHaveValue('21');
+      expect(inputs[3]).toHaveValue('30');
+      expect(inputs[4]).toHaveValue('14');
     });
     fireEvent.change(inputs[0]!, { target: { value: '5' } });
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -135,12 +167,14 @@ describe('WorkspaceCleanupSection', () => {
       workspace_retention_days_terminal: 7,
       workspace_retention_days_active: 21,
       workspace_cleanup_cron: '0 0 13 * * *',
+      server_metric_interval_seconds: 30,
+      server_metric_retention_days: 14,
     });
   });
 
   it('runs cleanup on demand and refreshes the status', async () => {
     const user = userEvent.setup();
-    render(<WorkspaceCleanupSection readOnly={false} />);
+    render(<ServerStateSection readOnly={false} />);
 
     await screen.findByText('Free 1.5 GB of 32.0 GB');
     await user.click(screen.getByRole('button', { name: 'Clean up now' }));
@@ -171,7 +205,7 @@ describe('WorkspaceCleanupSection', () => {
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
-    render(<WorkspaceCleanupSection readOnly={false} />);
+    render(<ServerStateSection readOnly={false} />);
 
     await screen.findByText('Free 1.5 GB of 32.0 GB');
     await user.click(screen.getByRole('button', { name: 'Clean up now' }));
@@ -187,7 +221,7 @@ describe('WorkspaceCleanupSection', () => {
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
-    render(<WorkspaceCleanupSection readOnly={false} />);
+    render(<ServerStateSection readOnly={false} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
     await waitFor(() =>
@@ -200,14 +234,23 @@ describe('WorkspaceCleanupSection', () => {
   });
 
   it('disables inputs and buttons in read-only mode without fetching status', async () => {
-    render(<WorkspaceCleanupSection readOnly={true} />);
+    render(<ServerStateSection readOnly={true} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
+    expect(
+      screen.getByText('Server load chart is available to platform operators'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Clean up now' })).toBeDisabled();
     screen.getAllByRole('spinbutton').forEach((input) => expect(input).toBeDisabled());
     expect(
       vi.mocked(apiRequest).mock.calls.filter(([path]) => path === '/runtime/workspace-cleanup'),
+    ).toHaveLength(0);
+    // readOnly-юзеры график не грузят (как сегодня статус cleanup); сами настройки cleanup-хук тянет
+    expect(
+      vi.mocked(apiRequest).mock.calls.filter(([path]) =>
+        typeof path === 'string' && path.startsWith('/runtime/server-state/metrics'),
+      ),
     ).toHaveLength(0);
   });
 });

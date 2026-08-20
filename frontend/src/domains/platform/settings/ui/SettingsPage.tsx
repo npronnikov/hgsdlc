@@ -28,7 +28,7 @@ import { McpServersSection } from './McpServersSection';
 import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
 import { WebhooksSettingsSection } from './WebhooksSettingsSection';
-import { WorkspaceCleanupSection } from './WorkspaceCleanupSection';
+import { ServerStateSection } from './ServerStateSection';
 
 const { Text } = Typography;
 
@@ -39,7 +39,7 @@ type ActiveSection =
   | 'MCP Servers'
   | 'API Keys Settings'
   | 'Webhooks Settings'
-  | 'System Cleanup';
+  | 'Server State';
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
@@ -254,8 +254,8 @@ export function SettingsPage(): JSX.Element {
             />
           )}
 
-          {!isFormSection && !loading && activeSection === 'System Cleanup' && (
-            <WorkspaceCleanupSection readOnly={isReadOnlySettings} />
+          {!isFormSection && !loading && activeSection === 'Server State' && (
+            <ServerStateSection readOnly={isReadOnlySettings} />
           )}
 
           {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (
@@ -269,7 +269,7 @@ export function SettingsPage(): JSX.Element {
           {!isFormSection &&
             !loading &&
             activeSection !== 'API Keys Settings' &&
-            activeSection !== 'System Cleanup' &&
+            activeSection !== 'Server State' &&
             activeSection !== 'Webhooks Settings' &&
             activeSection !== 'MCP Servers' && (
               <div className="settings-stub">

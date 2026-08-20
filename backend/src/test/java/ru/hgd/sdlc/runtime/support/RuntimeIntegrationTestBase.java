@@ -109,6 +109,7 @@ public abstract class RuntimeIntegrationTestBase {
         List<String> statements = List.of(
                 "DELETE FROM gate_conversation_link",
                 "DELETE FROM run_workspace_cleanup_log",
+                "DELETE FROM server_metric_samples",
                 "DELETE FROM assistant_chat_messages",
                 "DELETE FROM assistant_proposals",
                 "DELETE FROM assistant_conversations",

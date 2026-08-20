@@ -30,5 +30,6 @@ export {
   deleteMcpServer,
   getWorkspaceCleanupStatus,
   runWorkspaceCleanup,
-  updateWorkspaceCleanupSettings,
+  updateServerStateSettings,
+  getServerStateMetrics,
 } from './settingsApi';

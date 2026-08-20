@@ -1,5 +1,5 @@
 /**
- * useWorkspaceCleanup — state hook для WorkspaceCleanupSection.
+ * useWorkspaceCleanup — cleanup-часть ServerStateSection (бывший WorkspaceCleanupSection).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import {
   getRuntimeSettings,
   getWorkspaceCleanupStatus,
   runWorkspaceCleanup,
-  updateWorkspaceCleanupSettings,
+  updateServerStateSettings,
 } from '../api';
 import { formatBytes } from '../lib';
 import type { WorkspaceCleanupSettings, WorkspaceCleanupStatus } from '../model';
@@ -19,6 +19,8 @@ const DEFAULT_CLEANUP_SETTINGS: WorkspaceCleanupSettings = {
   workspace_retention_days_terminal: 3,
   workspace_retention_days_active: 10,
   workspace_cleanup_cron: '0 0 * * * *',
+  server_metric_interval_seconds: 10,
+  server_metric_retention_days: 7,
 };
 
 export interface UseWorkspaceCleanupResult {
@@ -88,6 +90,14 @@ export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult
         ),
         workspace_cleanup_cron:
           runtimeSettings?.workspace_cleanup_cron ?? DEFAULT_CLEANUP_SETTINGS.workspace_cleanup_cron,
+        server_metric_interval_seconds: Number(
+          runtimeSettings?.server_metric_interval_seconds
+            ?? DEFAULT_CLEANUP_SETTINGS.server_metric_interval_seconds,
+        ),
+        server_metric_retention_days: Number(
+          runtimeSettings?.server_metric_retention_days
+            ?? DEFAULT_CLEANUP_SETTINGS.server_metric_retention_days,
+        ),
       });
       setSettingsLoaded(true);
     } catch (err) {
@@ -106,7 +116,7 @@ export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult
   const saveSettings = useCallback(async (values: WorkspaceCleanupSettings) => {
     setSaving(true);
     try {
-      await updateWorkspaceCleanupSettings(values);
+      await updateServerStateSettings(values);
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedSaveWorkspaceCleanup'));

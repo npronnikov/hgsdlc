@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Component;
+
+import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -12,6 +14,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Component
+@RequiredArgsConstructor
 public class SystemSettingStore {
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
@@ -34,16 +37,6 @@ public class SystemSettingStore {
     private final SettingsRepository repository;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
-
-    public SystemSettingStore(
-            SettingsRepository repository,
-            SettingsNormalizer normalizer,
-            AgentTemplateLoader agentTemplateLoader
-    ) {
-        this.repository = repository;
-        this.normalizer = normalizer;
-        this.agentTemplateLoader = agentTemplateLoader;
-    }
 
     public Optional<SystemSetting> findSetting(String key) {
         return repository.findById(key);
@@ -181,6 +174,22 @@ public class SystemSettingStore {
     public int getWorkspaceRetentionDaysActive() {
         return normalizer.resolveWorkspaceRetentionDaysActive(
                 repository.findById(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
+    public int getServerMetricIntervalSeconds() {
+        return normalizer.resolveServerMetricIntervalSeconds(
+                repository.findById(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
+    public int getServerMetricRetentionDays() {
+        return normalizer.resolveServerMetricRetentionDays(
+                repository.findById(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)
                         .map(SystemSetting::getSettingValue)
                         .orElse(null)
         );
@@ -377,6 +386,16 @@ public class SystemSettingStore {
     public SystemSetting updateWorkspaceRetentionDaysActive(int retentionDays, String actorId) {
         int normalized = normalizer.normalizeWorkspaceRetentionDaysActive(retentionDays);
         return upsert(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateServerMetricIntervalSeconds(int intervalSeconds, String actorId) {
+        int normalized = normalizer.normalizeServerMetricIntervalSeconds(intervalSeconds);
+        return upsert(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateServerMetricRetentionDays(int retentionDays, String actorId) {
+        int normalized = normalizer.normalizeServerMetricRetentionDays(retentionDays);
+        return upsert(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, String.valueOf(normalized), actorId);
     }
 
     public String getWorkspaceCleanupCron() {

@@ -541,6 +541,8 @@ class PublicationServiceTest {
                 3,
                 10,
                 "0 0 * * * *",
+                10,
+                7,
                 true,
                 "en",
                 null,

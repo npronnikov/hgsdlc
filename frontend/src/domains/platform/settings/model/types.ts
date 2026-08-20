@@ -48,6 +48,8 @@ export interface RuntimeSettingsData {
   workspace_retention_days_terminal?: number;
   workspace_retention_days_active?: number;
   workspace_cleanup_cron?: string;
+  server_metric_interval_seconds?: number;
+  server_metric_retention_days?: number;
   catalog_repo_url?: string;
   catalog_default_branch?: string;
   catalog_verify_checksum?: boolean;
@@ -276,10 +278,27 @@ export interface WorkspaceCleanupRunResult {
   disk: DiskSpaceInfo;
 }
 
-/** Текущие значения настроек очистки (PUT /settings/runtime отправляет только их). */
-export interface WorkspaceCleanupSettings {
+/** Текущие значения настроек секции «Состояние сервера» (PUT /settings/runtime отправляет только их). */
+export interface ServerStateSettings {
   disk_min_free_gb: number;
   workspace_retention_days_terminal: number;
   workspace_retention_days_active: number;
   workspace_cleanup_cron: string;
+  server_metric_interval_seconds: number;
+  server_metric_retention_days: number;
+}
+
+/** @deprecated — прежнее имя ServerStateSettings (секция переименована в Server State). */
+export type WorkspaceCleanupSettings = ServerStateSettings;
+
+/** Строка таблицы server_metric_samples (GET /runtime/server-state/metrics), ASC по captured_at. */
+export interface ServerMetricSample {
+  captured_at: string;
+  cpu_percent: number | null;
+  mem_used_bytes: number;
+  mem_total_bytes: number;
+}
+
+export interface ServerStateMetrics {
+  samples: ServerMetricSample[];
 }

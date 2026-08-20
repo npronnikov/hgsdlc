@@ -98,7 +98,7 @@ ru.hgd.sdlc.
 **Каждый новый SQL-файл миграции надо регистрировать в:**
 `backend/src/main/resources/db/changelog/db.changelog-master.yaml`
 
-Файлы нумеруются по порядку: `NNN-description.sql`. Текущий максимум — `097`.
+Файлы нумеруются по порядку: `NNN-description.sql`. Текущий максимум — `098`.
 Формат файла:
 ```sql
 --liquibase formatted sql

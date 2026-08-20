@@ -24,9 +24,10 @@ import type {
   McpServerPayload,
   McpServerPreview,
   McpServerPreviewPayload,
-  WorkspaceCleanupSettings,
+  ServerStateSettings,
   WorkspaceCleanupStatus,
   WorkspaceCleanupRunResult,
+  ServerStateMetrics,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -304,9 +305,9 @@ export function runWorkspaceCleanup(): Promise<WorkspaceCleanupRunResult> {
   });
 }
 
-/** PUT /settings/runtime — только 3 поля очистки воркспейсов, остальные не меняются. */
-export function updateWorkspaceCleanupSettings(
-  payload: WorkspaceCleanupSettings,
+/** PUT /settings/runtime — только 6 полей секции «Состояние сервера» (cleanup + метрики), остальные не меняются. */
+export function updateServerStateSettings(
+  payload: ServerStateSettings,
 ): Promise<RuntimeSettingsData> {
   return apiRequest<RuntimeSettingsData>('/settings/runtime', {
     method: 'PUT',
@@ -315,6 +316,16 @@ export function updateWorkspaceCleanupSettings(
       workspace_retention_days_terminal: payload.workspace_retention_days_terminal,
       workspace_retention_days_active: payload.workspace_retention_days_active,
       workspace_cleanup_cron: payload.workspace_cleanup_cron,
+      server_metric_interval_seconds: payload.server_metric_interval_seconds,
+      server_metric_retention_days: payload.server_metric_retention_days,
     }),
   });
+}
+
+// === Server state ===
+
+/** GET /runtime/server-state/metrics?from=&to= (ISO8601, from<to, спан ≤7 дней). */
+export function getServerStateMetrics(from: string, to: string, signal?: AbortSignal): Promise<ServerStateMetrics> {
+  const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  return apiRequest<ServerStateMetrics>(`/runtime/server-state/metrics?${query}`, { signal });
 }

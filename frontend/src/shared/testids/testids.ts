@@ -112,6 +112,18 @@ export const TESTIDS = {
     proposalAccept: (id: string) => `assistant-proposal-accept-${id}`, // Accept Button on the card
     proposalDecline: (id: string) => `assistant-proposal-decline-${id}`, // Decline Button on the card
   },
+
+  /** Состояние сервера (ServerStateSection + ServerStateChart, /settings). */
+  serverState: {
+    chart: 'server-state-chart', // контейнер svg-графика CPU/RAM
+    cpuLine: 'server-state-cpu-line', // path-сегменты линии CPU (разрыв при null-cpu = новый сегмент)
+    ramLine: 'server-state-ram-line', // path-сегменты линии RAM %
+    windowPrev: 'server-state-window-prev', // «‹» — окно на шаг назад
+    windowNext: 'server-state-window-next', // «›» — окно на шаг вперёд (disabled на текущем)
+    windowSize: 'server-state-window-size', // Segmented 60/15 мин
+    cpuBadge: 'server-state-cpu-badge', // легенда CPU: имя + текущее значение
+    ramBadge: 'server-state-ram-badge', // легенда RAM: имя + used/total
+  },
 } as const;
 
 export type TestIds = typeof TESTIDS;

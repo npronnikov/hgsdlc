@@ -26,6 +26,12 @@ public class SettingsNormalizer {
     private static final int DEFAULT_WORKSPACE_RETENTION_DAYS_ACTIVE = 10;
     private static final int MIN_WORKSPACE_RETENTION_DAYS = 1;
     private static final int MAX_WORKSPACE_RETENTION_DAYS = 3650;
+    private static final int DEFAULT_SERVER_METRIC_INTERVAL_SECONDS = 10;
+    private static final int MIN_SERVER_METRIC_INTERVAL_SECONDS = 5;
+    private static final int MAX_SERVER_METRIC_INTERVAL_SECONDS = 3600;
+    private static final int DEFAULT_SERVER_METRIC_RETENTION_DAYS = 7;
+    private static final int MIN_SERVER_METRIC_RETENTION_DAYS = 1;
+    private static final int MAX_SERVER_METRIC_RETENTION_DAYS = 90;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     public static final String DEFAULT_WORKSPACE_CLEANUP_CRON = "0 0 * * * *";
 
@@ -292,6 +298,48 @@ public class SettingsNormalizer {
             return DEFAULT_WORKSPACE_CLEANUP_CRON;
         }
         return normalizeWorkspaceCleanupCron(cron);
+    }
+
+    public int normalizeServerMetricIntervalSeconds(int intervalSeconds) {
+        if (intervalSeconds < MIN_SERVER_METRIC_INTERVAL_SECONDS) {
+            throw new ValidationException("server_metric_interval_seconds must be at least " + MIN_SERVER_METRIC_INTERVAL_SECONDS);
+        }
+        if (intervalSeconds > MAX_SERVER_METRIC_INTERVAL_SECONDS) {
+            throw new ValidationException("server_metric_interval_seconds must not exceed " + MAX_SERVER_METRIC_INTERVAL_SECONDS);
+        }
+        return intervalSeconds;
+    }
+
+    public int resolveServerMetricIntervalSeconds(String intervalSeconds) {
+        if (intervalSeconds == null || intervalSeconds.isBlank()) {
+            return DEFAULT_SERVER_METRIC_INTERVAL_SECONDS;
+        }
+        try {
+            return normalizeServerMetricIntervalSeconds(Integer.parseInt(intervalSeconds.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException("server_metric_interval_seconds must be an integer");
+        }
+    }
+
+    public int normalizeServerMetricRetentionDays(int retentionDays) {
+        if (retentionDays < MIN_SERVER_METRIC_RETENTION_DAYS) {
+            throw new ValidationException("server_metric_retention_days must be at least " + MIN_SERVER_METRIC_RETENTION_DAYS);
+        }
+        if (retentionDays > MAX_SERVER_METRIC_RETENTION_DAYS) {
+            throw new ValidationException("server_metric_retention_days must not exceed " + MAX_SERVER_METRIC_RETENTION_DAYS);
+        }
+        return retentionDays;
+    }
+
+    public int resolveServerMetricRetentionDays(String retentionDays) {
+        if (retentionDays == null || retentionDays.isBlank()) {
+            return DEFAULT_SERVER_METRIC_RETENTION_DAYS;
+        }
+        try {
+            return normalizeServerMetricRetentionDays(Integer.parseInt(retentionDays.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException("server_metric_retention_days must be an integer");
+        }
     }
 
     public String normalizeCodingAgent(String codingAgent) {
