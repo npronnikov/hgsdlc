@@ -1,18 +1,23 @@
 /**
- * Витрина runtime/lib — чистые утилиты, шарящиеся между страницами runtime
- * (run-console, run-detail, schedule, run-launch, inbox). Машиная граница:
- * эти функции НЕ делают apiRequest и не зависят от @domains/runtime/* (кроме себя).
+ * Витрина runtime/lib — чистые утилиты, общие React-хуки и UI-хелперы, шарящиеся
+ * между страницами runtime (run-console, run-detail, schedule, run-launch, inbox,
+ * flow-editor, flow-debug, flow-graph).
+ * Машиная граница: эти функции НЕ делают apiRequest (единственное
+ * исключение — runTransports: POST-транспорты run-эндпоинтов, общие для фич
+ * домена) и не зависят от @domains/runtime/* (кроме себя).
  *
  * Источники:
  *   - runConsoleFormat:       utils/runConsoleFormat.js
  *   - runConsoleGatePolicy:   utils/runConsoleGatePolicy.js
  *   - runConsoleUserRequest:  utils/runConsoleUserRequest.js  (реэкспорт shared)
  *   - notifiedGates:          utils/notifiedGates.js
+ *   - flow-утилиты (types/flowSerializer/flowValidator/flowLayout/
+ *     flowRepositoryAliases/flowExecutionContext/humanInputArtifacts/
+ *     applyFlowDelta/infoPanelHeight/envVariables) — lib бывшего домена
+ *     flow-editor, влитого в runtime.
  *
  * Прочие runtime-утилиты из v1 разложены по доменам потребителей (R7, см. карту):
  *   - codeReview                  → runtime/code/model/codeReview.ts
- *   - infoPanelHeight             → flow-editor/lib/infoPanelHeight.ts
- *   - envVariables                → flow-editor/lib/envVariables.ts
  *   - lastRunStorage              → shared/lib/lastRunStorage.ts
  *   - repositoryLaunch            → project/pipeline/api/repositoryLaunch.ts
  *   - scmProviderRepositoryMatch  → project/lib/scmProviderRepositoryMatch.ts
@@ -35,6 +40,16 @@ export {
 
 export { shouldShowRunConsoleGate } from './runConsoleGatePolicy';
 
+export { postRun, retryPublish, recoverRun } from './runTransports';
+
+export { encodeBase64 } from './base64';
+
+export {
+  buildSubmitInputPayload,
+  type SubmitInputEditDraft,
+  type SubmitInputPayloadArgs,
+} from './submitInputPayload';
+
 export { formatRunConsoleUserRequest } from './runConsoleUserRequest';
 
 export {
@@ -45,3 +60,111 @@ export {
   hasGateBeenNotified,
   markGateNotified,
 } from './notifiedGates';
+
+export type {
+  FlowNodeKind,
+  AiRoutingType,
+  EdgeDirection,
+  ExecutionContextEntry,
+  ArtifactEntry,
+  ReworkHandler,
+  RetryPolicy,
+  CustomHandler,
+  FlowNodeData,
+  FlowGraphNode,
+  FlowGraphEdge,
+  FlowMetadata,
+  FlowVersionOption,
+  SelectOption,
+  CatalogItem,
+  FlowContextMenu,
+  PendingConnection,
+  ValidationIssue,
+  FlowSnapshot,
+} from './types';
+
+export {
+  DEFAULT_REWORK,
+  DEFAULT_AI_ROUTING_TYPE,
+  buildEdges,
+  annotateNodeHandleRouteTypes,
+  addParallelEdgeMetadata,
+  addLoopBackEdgeMetadata,
+  toNodeData,
+  relayoutEditorNodes,
+  parseFlowYaml,
+  parseFlowYamlWithMeta,
+  findFlowYamlNodeIdAtOffset,
+} from './flowSerializer';
+
+export {
+  EXECUTION_CONTEXT_TYPES,
+  AI_DYNAMIC_RESERVED_HANDLERS,
+  RESERVED_REPOSITORY_ALIASES,
+  validateFlow,
+} from './flowValidator';
+
+export { buildFlowLayout } from './flowLayout';
+
+export {
+  extractFlowRepositoryAliases,
+  buildRepositoryAliasMapping,
+  buildRepositoryMappingState,
+  type RepositoryMappingState,
+} from './flowRepositoryAliases';
+
+export type {
+  NamedOption,
+  FlowOption,
+  RepositoryAliasMapping,
+  RepositoryBranchOverrides,
+} from './launchTypes';
+
+export { buildRepositoryBranchOverrides } from './repositoryBranchOverrides';
+
+export {
+  normalizeExecutionContextScope,
+  shouldShowExecutionContextSourceNode,
+  isExecutionContextSourceNodeRequired,
+} from './flowExecutionContext';
+
+export {
+  normalizeNodeKind,
+  normalizeArtifactScope,
+  normalizeArtifactPath,
+  artifactIdentityKey,
+  buildPredecessorMap,
+  buildHumanInputExecutionContextSyncContracts,
+  buildHumanInputArtifactContracts,
+  toDeclaredArtifactCountMap,
+  toDeclaredArtifactKeySet,
+  isManagedArtifactListEqual,
+  isExecutionContextListEqual,
+  syncHumanInputManagedOutputs,
+  type ExecutionContextSyncContract,
+  type HumanInputArtifactContract,
+} from './humanInputArtifacts';
+
+export {
+  collectRequiredEnvVarsFromNodes,
+  buildEnvObject,
+} from './envVariables';
+
+export {
+  INFO_PANEL_DEFAULT_HEIGHT_RATIO,
+  INFO_PANEL_MIN_HEIGHT_PX,
+  GRAPH_PANEL_MIN_HEIGHT_PX,
+  PANEL_RESIZER_HEIGHT_PX,
+  readStoredInfoPanelHeight,
+  storeInfoPanelHeight,
+} from './infoPanelHeight';
+
+export {
+  useInfoPanelResize,
+  type UseInfoPanelResizeArgs,
+  type InfoPanelResizeController,
+} from './useInfoPanelResize';
+
+export { buildPanelsDropdownMenu, type PanelsDropdownMenuArgs } from './panelsDropdownMenu';
+
+export { CenterCardShell, type CenterCardShellProps } from './CenterCardShell';

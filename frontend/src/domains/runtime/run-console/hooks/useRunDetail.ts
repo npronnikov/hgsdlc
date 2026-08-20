@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message, writeLastRunId } from '@shared/index';
-import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import { useRunPolling } from '@shared/lib/useRunPolling';
 import { isSamePollPayload } from '@domains/runtime/lib';
 import {
@@ -128,7 +128,7 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
     [runId, run?.status],
     {
       intervalMs: POLL_INTERVAL_MS,
-      enabled: Boolean(runId) && (!run || ACTIVE_RUN_STATUSES.includes(run.status)),
+      enabled: Boolean(runId) && (!run || isRunActive(run.status)),
     },
   );
 

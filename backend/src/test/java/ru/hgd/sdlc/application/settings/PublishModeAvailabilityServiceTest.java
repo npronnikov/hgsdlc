@@ -44,7 +44,7 @@ class PublishModeAvailabilityServiceTest {
     }
 
     @Test
-    void debugOnlyOffersLocalWithoutProject() {
+    void debugOnlyOffersBranchWithoutProject() {
         PublishModeAvailabilityService service = new PublishModeAvailabilityService(
                 Mockito.mock(ProjectRepository.class),
                 Mockito.mock(ScmProviderUsageService.class)
@@ -52,7 +52,7 @@ class PublishModeAvailabilityServiceTest {
 
         List<SettingsService.PublishModeOption> options = service.list("debug", null);
 
-        Assertions.assertEquals(List.of("local"),
+        Assertions.assertEquals(List.of("branch"),
                 options.stream().map(SettingsService.PublishModeOption::code).toList());
         Assertions.assertTrue(options.getFirst().enabled());
     }

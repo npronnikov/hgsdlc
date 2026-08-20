@@ -80,6 +80,7 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const asToken = (v: string): RegExp => new RegExp(`(?<![\\w-])${escapeRe(v)}(?![\\w-])`);
 
 let dataTestidLines: string[] = [];
+let allSourceLines: string[] = [];
 const leaves = collectLeaves(TESTIDS);
 const staticLeaves = leaves.filter((l) => l.kind === 'string');
 const keyedLeaves = leaves.filter((l) => l.kind === 'function');
@@ -87,6 +88,7 @@ const keyedLeaves = leaves.filter((l) => l.kind === 'function');
 beforeAll(() => {
   const files = SRC_DIRS.flatMap((d) => collectSourceFiles(d));
   const lines = files.flatMap((f) => fs.readFileSync(f, 'utf8').split('\n'));
+  allSourceLines = lines;
   dataTestidLines = lines.filter((l) => l.includes('data-testid'));
   // Санитарная проверка: если сканер вдруг ничего не нашёл, тесты ниже прошли бы вакуумно.
   expect(dataTestidLines.length, 'scan found zero data-testid lines — scanner is broken').toBeGreaterThan(0);
@@ -119,11 +121,17 @@ describe('TESTIDS drift guard — каждое значение реестра �
       expect(prefix.length, `не удалось выделить префикс для TESTIDS.${regPath}`).toBeGreaterThan(0);
       const refCall = `TESTIDS.${regPath}(`;
       const prefixFound = dataTestidLines.some((line) => line.includes('data-testid') && line.includes(prefix));
-      const refCallFound = dataTestidLines.some((line) => line.includes(refCall));
+      // Вызов реестра может жить и вне data-testid-строки (резолвер передаётся в общий
+      // компонент) — такая ссылка сильнее: опечатку пути ловит tsc (как в static-ветке).
+      // Но строка вызова обязана быть testid-контекстом (data-testid или идентификатор
+      // вида *TestId*) — иначе вызов где угодно в коде вакуумно удовлетворял бы guard.
+      const refCallFound = allSourceLines.some(
+        (line) => line.includes(refCall) && /testid/i.test(line),
+      );
       expect(
         prefixFound || refCallFound,
         `TESTIDS.${regPath}(...) → префикс шаблона "${prefix}" (или вызов ${refCall}) ` +
-          `не найден в data-testid-разметке.\n` +
+          `не найден в исходниках.\n` +
           `Если шаблон в компоненте переименован, обнови TESTIDS.${regPath} (или наоборот).`,
       ).toBe(true);
     },

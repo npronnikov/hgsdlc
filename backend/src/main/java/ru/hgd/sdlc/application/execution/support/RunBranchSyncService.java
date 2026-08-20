@@ -12,6 +12,8 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import org.springframework.stereotype.Service;
 
+import lombok.RequiredArgsConstructor;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 
 @Service
+@RequiredArgsConstructor
 public class RunBranchSyncService {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -26,22 +29,6 @@ public class RunBranchSyncService {
     private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ScmGitAuthService scmGitAuthService;
-
-    public RunBranchSyncService(
-            RunGitCommandRunner gitCommandRunner,
-            RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService,
-            ProjectRepository projectRepository,
-            ScmProviderConfigService scmProviderConfigService,
-            ScmGitAuthService scmGitAuthService
-    ) {
-        this.gitCommandRunner = gitCommandRunner;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
-        this.projectRepository = projectRepository;
-        this.scmProviderConfigService = scmProviderConfigService;
-        this.scmGitAuthService = scmGitAuthService;
-    }
 
     public void ensureOnWorkBranch(RunEntity run) {
         runGitOrThrow(
@@ -154,7 +141,7 @@ public class RunBranchSyncService {
         runGitOrThrow(
                 run,
                 "push_work_branch",
-                buildRemoteCommand(run, List.of("push", "--set-upstream", remoteName, run.getWorkBranch()))
+                buildRemoteCommand(run, pushWorkBranchArgs(run, remoteName, run.getWorkBranch()))
         );
     }
 
@@ -163,8 +150,17 @@ public class RunBranchSyncService {
                 run,
                 repository.root(),
                 "push_work_branch",
-                buildRemoteCommand(run, repository, List.of("push", "--set-upstream", remoteName, repository.workBranch()))
+                buildRemoteCommand(run, repository, pushWorkBranchArgs(run, remoteName, repository.workBranch()))
         );
+    }
+
+    private List<String> pushWorkBranchArgs(RunEntity run, String remoteName, String workBranch) {
+        List<String> args = new ArrayList<>(List.of("push"));
+        if (run.isDebugMode()) {
+            args.add("--force");
+        }
+        args.addAll(List.of("--set-upstream", remoteName, workBranch));
+        return args;
     }
 
     public String resolveHead(RunEntity run) {

@@ -2,7 +2,7 @@
  * Маршруты Benchmark Lab. Порт дословный из frontend/src/utils/benchmarkRoutes.js.
  *
  * Здесь — только чистые функции роутинга, не зависящие от lab-компонентов.
- * (LiveGraph перенесён в @domains/flow-editor/graph; NodeDetailPanel — в runtime/run-detail.)
+ * (LiveGraph перенесён в @domains/runtime/flow-graph; NodeDetailPanel — в runtime/run-detail.)
  */
 
 import type { TFunction } from 'i18next';

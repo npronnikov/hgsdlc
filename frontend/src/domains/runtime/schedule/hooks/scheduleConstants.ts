@@ -9,7 +9,6 @@
 import type { TFunction } from 'i18next';
 import {
   projectRepositories,
-  repositoryAliases,
   type PipelineProject,
 } from '@domains/project/pipeline';
 import type { NamedOption } from '../model';
@@ -74,12 +73,7 @@ export function defaultBranchForProject(
   return projectRepositories(project)[0]?.default_branch || 'main';
 }
 
-export function defaultRepositoryAliasesForFlow(
-  project: PipelineProject | null | undefined,
-): string[] {
-  const aliases = repositoryAliases(project);
-  return aliases.length === 0 ? [] : aliases;
-}
+export { repositoryAliases as defaultRepositoryAliasesForFlow } from '@domains/project/pipeline';
 
 export function parseEnvJson(rawEnvJson: string | undefined): Record<string, string> {
   if (!rawEnvJson) return {};

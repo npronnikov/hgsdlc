@@ -770,7 +770,7 @@ public class RunStateTxService {
     public RunEntity markRunCrashed(UUID runId, String reason) {
         RunEntity run = getRun(runId);
         if (run.getStatus() != RunStatus.RUNNING) {
-            throw new ConflictException("Crash reconciliation is allowed only for running runs");
+            return run;
         }
 
         Instant now = clockPort.now();

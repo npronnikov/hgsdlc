@@ -22,11 +22,11 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import Editor from '@monaco-editor/react';
 import {
-  ACTIVE_RUN_STATUSES,
   configureMonacoThemes,
   detectLanguage,
   formatTokenCount,
   getMonacoThemeName,
+  isRunActive,
   message,
   useRunHooksPolling,
   useThemeMode,
@@ -34,6 +34,7 @@ import {
 import { useNodeDetail } from '../hooks/useNodeDetail';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
+  READONLY_MONACO_VIEWER_OPTIONS,
   STATUS_COLORS,
   normalizeStepSummary,
   type NodeDetailPanelProps,
@@ -128,7 +129,7 @@ function NodeDetailPanelImpl({
   const isHumanInputNode = normalizedNodeKind === 'human_input';
   const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
   const isArtifactsTabEligibleNode = isAiNode || isCommandNode || isHumanInputNode;
-  const isRunActive = (ACTIVE_RUN_STATUSES as readonly string[]).includes(String(run?.status || ''));
+  const runActive = isRunActive(String(run?.status || ''));
 
   const detail = useNodeDetail({
     nodeModel,
@@ -145,7 +146,7 @@ function NodeDetailPanelImpl({
 
   const { inboundHooks, outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
     enabled: activeTabKey === 'hooks',
-    poll: (ACTIVE_RUN_STATUSES as readonly string[]).includes(run?.status ?? ''),
+    poll: isRunActive(run?.status ?? ''),
   });
 
   const fullUserRequest = String(run?.feature_request || '');
@@ -189,7 +190,7 @@ function NodeDetailPanelImpl({
         children: (
           <RunInfoTab
             run={run}
-            isRunActive={isRunActive}
+            isRunActive={runActive}
             hasUserRequest={hasUserRequest}
             copyFullUserRequest={copyFullUserRequest}
             recoverRunLoading={recoverRunLoading}
@@ -227,7 +228,7 @@ function NodeDetailPanelImpl({
           <AuditTab
             runId={runId}
             nodeExecutions={nodeExecutions}
-            autoRefresh={isRunActive}
+            autoRefresh={runActive}
             refreshIntervalMs={2000}
           />
         ),
@@ -307,7 +308,7 @@ function NodeDetailPanelImpl({
             value={instruction}
             beforeMount={configureMonacoThemes}
             theme={monacoTheme}
-            options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+            options={READONLY_MONACO_VIEWER_OPTIONS}
           />
         </div>
       )}
@@ -345,7 +346,7 @@ function NodeDetailPanelImpl({
         value={detail.renderedPrompt}
         beforeMount={configureMonacoThemes}
         theme={monacoTheme}
-        options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+        options={READONLY_MONACO_VIEWER_OPTIONS}
       />
     </div>
   ) : (
@@ -455,7 +456,7 @@ function NodeDetailPanelImpl({
             value={summary.content}
             beforeMount={configureMonacoThemes}
             theme={monacoTheme}
-            options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+            options={READONLY_MONACO_VIEWER_OPTIONS}
           />
         </div>
       </div>
@@ -468,7 +469,7 @@ function NodeDetailPanelImpl({
       nodeExecutions={nodeExecutions}
       preFilterNodeExecutionId={nodeExecution.node_execution_id}
       hideNodeExecutionFilter
-      autoRefresh={isRunActive}
+      autoRefresh={runActive}
       refreshIntervalMs={2000}
     />
   ) : (
@@ -564,7 +565,7 @@ function NodeDetailPanelImpl({
                   value={detail.selectedArtifactContent}
                   beforeMount={configureMonacoThemes}
                   theme={monacoTheme}
-                  options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+                  options={READONLY_MONACO_VIEWER_OPTIONS}
                 />
               </div>
             </>

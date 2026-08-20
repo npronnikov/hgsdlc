@@ -186,7 +186,9 @@ class RunLifecycleServiceTest {
                 runRepositoryRepository,
                 acpProcessLifecyclePort,
                 Mockito.mock(ScmProviderUsageService.class),
-                runtimeRetryProperties
+                null,
+                runtimeRetryProperties,
+                null
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -709,7 +711,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
         Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
         Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
-        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main"), Mockito.anyBoolean()))
                 .thenReturn("run/work");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
@@ -862,7 +864,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
         Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
         Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
-        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main"), Mockito.anyBoolean()))
                 .thenReturn("main");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
@@ -1442,7 +1444,7 @@ class RunLifecycleServiceTest {
         Mockito.when(createRunValidator.normalizeBranch("main")).thenReturn("main");
         Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
         Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
-        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main"), Mockito.anyBoolean()))
                 .thenReturn("main");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
@@ -1581,7 +1583,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
         Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
         Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
-        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main"), Mockito.anyBoolean()))
                 .thenReturn("run/work");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
@@ -1641,7 +1643,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
         Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
         Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
-        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.nullable(String.class)))
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.nullable(String.class), Mockito.anyBoolean()))
                 .thenReturn("run/work");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
@@ -2190,7 +2192,8 @@ class RunLifecycleServiceTest {
                 acpProcessLifecyclePort,
                 Mockito.mock(ScmProviderUsageService.class),
                 new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper),
-                runtimeRetryProperties
+                runtimeRetryProperties,
+                null
         );
     }
 

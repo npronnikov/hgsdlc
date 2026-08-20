@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '@shared/index';
+import { READONLY_MONACO_VIEWER_OPTIONS } from '../model';
 import { useNodeExecutionLog } from '../hooks/useNodeExecutionLog';
 
 export interface NodeLogViewerProps {
@@ -54,7 +55,7 @@ export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme }: NodeLogVi
           value={active.content || (active.running ? t('runInfo.waitingForLog') : t('runInfo.noLog'))}
           beforeMount={configureMonacoThemes}
           theme={monacoTheme}
-          options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+          options={READONLY_MONACO_VIEWER_OPTIONS}
         />
       </div>
       {active.running && (

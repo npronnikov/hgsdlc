@@ -286,6 +286,14 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected FlowVersion createPublishedFlow(String flowId, String flowYaml, String startNodeId) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.PUBLISHED);
+    }
+
+    protected FlowVersion createDraftFlow(String flowId, String flowYaml, String startNodeId) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.DRAFT);
+    }
+
+    private FlowVersion createFlowVersion(String flowId, String flowYaml, String startNodeId, FlowStatus status) {
         String normalizedFlowYaml = normalizeLegacyFlowYaml(flowYaml, startNodeId);
         String version = "1.0";
         Instant now = Instant.now();
@@ -296,7 +304,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .flowId(flowId)
                 .version(version)
                 .canonicalName(flowId + "@" + version)
-                .status(FlowStatus.PUBLISHED)
+                .status(status)
                 .title(flowId)
                 .description("runtime test flow")
                 .startNodeId(startNodeId)

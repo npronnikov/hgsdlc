@@ -870,6 +870,11 @@ body {
   font-weight: 600 !important;
 }
 
+/* Inset-разделитель блоков навигации: не доходит до краёв меню. */
+.hg-sider .ant-menu-item-divider {
+  margin-inline: 16px;
+}
+
 .hg-sider .ant-menu .ant-menu-item:hover,
 .hg-sider .ant-menu .ant-menu-submenu-title:hover {
   background: var(--surface-2) !important;

@@ -7,7 +7,7 @@
  */
 
 import { apiRequest, withIdempotencyKey } from '@shared/index';
-import { encodeBase64 } from '@domains/runtime/code';
+import { buildSubmitInputPayload } from '@domains/runtime/lib';
 import type {
   GateArtifact,
   Gate,
@@ -138,19 +138,7 @@ export function submitInput(gateId: string, params: SubmitInputRequest): Promise
   return apiRequest(`/gates/${gateId}/submit-input`, {
     method: 'POST',
     headers: withIdempotencyKey(),
-    body: JSON.stringify({
-      expected_gate_version: params.expectedGateVersion,
-      // Контракт 1:1 с v1 (gateCodeDataSource.submitBuffer): content кодируется в base64
-      // (UTF-8 → btoa), НЕ отдаётся сырой строкой — иначе бэкенд декодирует криво и gateKind
-      // не меняется (регрессия e2e/gate-human-input).
-      artifacts: params.edits.map((edit) => ({
-        artifact_key: edit.artifactKey,
-        path: edit.path,
-        scope: edit.scope || 'run',
-        content_base64: encodeBase64(edit.content ?? ''),
-      })),
-      comment: params.comment ?? '',
-    }),
+    body: JSON.stringify(buildSubmitInputPayload(params)),
   });
 }
 

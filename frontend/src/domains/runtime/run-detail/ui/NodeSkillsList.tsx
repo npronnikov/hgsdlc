@@ -12,7 +12,7 @@ import { Collapse, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '@shared/index';
-import type { LoadedSkill } from '../model';
+import { READONLY_MONACO_VIEWER_OPTIONS, type LoadedSkill } from '../model';
 
 const { Text } = Typography;
 
@@ -76,7 +76,7 @@ export function NodeSkillsList({
                   value={skill.textContent || t('runDetail.skillContentEmpty')}
                   beforeMount={configureMonacoThemes}
                   theme={monacoTheme}
-                  options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+                  options={READONLY_MONACO_VIEWER_OPTIONS}
                 />
               </div>
             ),

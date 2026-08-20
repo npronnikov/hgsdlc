@@ -48,32 +48,44 @@ interface NavItem {
   label: string;
 }
 
+// Разделитель блоков меню (AntD рисует inset-линию, не на всю ширину).
+interface NavDivider {
+  key: string;
+  type: 'divider';
+}
+
 interface NavT {
   (key: string, options?: Record<string, unknown>): string;
 }
 
-function buildNavItems(userRoles: Role[], t: NavT): NavItem[] {
-  const items: NavItem[] = [
+function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
+  const items: (NavItem | NavDivider)[] = [];
+  if (canUseRunConsole({ roles: userRoles })) {
+    items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
+  }
+  if (canUseRunList({ roles: userRoles })) {
+    items.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: t('nav.runs') });
+  }
+  if (canUseRunConsole({ roles: userRoles })) {
+    items.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
+  }
+  if (canUseProductLaunch({ roles: userRoles })) {
+    items.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: t('nav.ideaToDev') });
+  }
+  if (items.length > 0) {
+    items.push({ key: 'nav-run-section-divider', type: 'divider' });
+  }
+  items.push(
     { key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') },
     { key: '/flows', icon: <ApartmentOutlined />, label: t('nav.flows') },
     { key: '/skills', icon: <RobotOutlined />, label: t('nav.skills') },
     { key: '/subagents', icon: <UserSwitchOutlined />, label: t('nav.subagents') },
-  ];
+  );
   if (canUseBenchmark({ roles: userRoles })) {
     items.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
   }
   if (canViewPublicationQueue({ roles: userRoles })) {
     items.push({ key: '/requests', icon: <GithubOutlined />, label: t('nav.catalogRequests') });
-  }
-  if (canUseProductLaunch({ roles: userRoles })) {
-    items.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: t('nav.ideaToDev') });
-  }
-  if (canUseRunConsole({ roles: userRoles })) {
-    items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
-    items.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
-  }
-  if (canUseRunList({ roles: userRoles })) {
-    items.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: t('nav.runs') });
   }
   return items;
 }

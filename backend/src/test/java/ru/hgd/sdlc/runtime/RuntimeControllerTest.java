@@ -537,6 +537,74 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void debugRunEndpointLaunchesDraftFlow() throws Exception {
+        var draft = createDraftFlow(
+                "ctrl-debug-draft-flow",
+                terminalOnlyFlowYaml("ctrl-debug-draft-flow"),
+                "complete"
+        );
+
+        var result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "project_id", project.getId(),
+                                "target_branch", "main",
+                                "flow_canonical_name", draft.getCanonicalName(),
+                                "feature_request", "Debug draft launch",
+                                "ai_session_mode", "isolated_attempt_sessions",
+                                "publish_mode", "branch",
+                                "debug_mode", true
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.flow_canonical_name").value(draft.getCanonicalName()))
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertTrue(run.isDebugMode());
+        Assertions.assertEquals("debug/" + runId, run.getWorkBranch());
+    }
+
+    @Test
+    void debugRunForcesBranchModeAndServerNamedWorkBranch() throws Exception {
+        var draft = createDraftFlow(
+                "ctrl-debug-invariants-flow",
+                terminalOnlyFlowYaml("ctrl-debug-invariants-flow"),
+                "complete"
+        );
+
+        var result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "project_id", project.getId(),
+                                "target_branch", "main",
+                                "flow_canonical_name", draft.getCanonicalName(),
+                                "feature_request", "Debug invariants",
+                                "ai_session_mode", "isolated_attempt_sessions",
+                                "publish_mode", "local",
+                                "work_branch", "release/evil",
+                                "debug_mode", true
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertEquals(RunPublishMode.BRANCH, run.getPublishMode());
+        Assertions.assertEquals("debug/" + runId, run.getWorkBranch());
+    }
+
+    @Test
     void productOwnerCannotLaunchRunConsoleEndpointEvenWhenPayloadClaimsProductUi() throws Exception {
         var team = createTeam("po-run-console");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);

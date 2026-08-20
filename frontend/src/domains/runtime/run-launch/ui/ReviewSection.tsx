@@ -12,13 +12,13 @@
  * `flow-preview-placeholder`, `flow-preview-canvas`, `flow-canvas`, `card-muted`
  * сохранены дословно.
  *
- * Машинная граница: LiveGraph импортируется из flow-editor/graph (flow-graph
- * компонент, перенесён из runtime).
+ * Машинная граница: LiveGraph импортируется из @domains/runtime/flow-graph
+ * (flow-graph компонент).
  */
 
 import { Card } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { LiveGraph } from '@domains/flow-editor/graph';
+import { LiveGraph } from '@domains/runtime/flow-graph';
 import type { UseRunLaunchResult } from '../hooks';
 
 interface ReviewSectionProps {

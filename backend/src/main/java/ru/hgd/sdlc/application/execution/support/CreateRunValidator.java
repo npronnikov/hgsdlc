@@ -108,11 +108,12 @@ public class CreateRunValidator {
         return normalized;
     }
 
-    public String resolveWorkBranch(UUID runId, String rawWorkBranch, String rawTargetBranch) {
+    public String resolveWorkBranch(UUID runId, String rawWorkBranch, String rawTargetBranch, boolean debugMode) {
         String targetBranch = normalizeBranch(rawTargetBranch);
-        String resolved = TextUtil.trimToNull(rawWorkBranch);
+        // debug-run владеет своей веткой debug/{runId}: клиентское значение игнорируется
+        String resolved = debugMode ? null : TextUtil.trimToNull(rawWorkBranch);
         if (resolved == null) {
-            resolved = "run/" + runId;
+            resolved = (debugMode ? "debug/" : "run/") + runId;
         }
         if (resolved.equals(targetBranch)) {
             throw new ValidationException("work_branch must differ from target_branch");

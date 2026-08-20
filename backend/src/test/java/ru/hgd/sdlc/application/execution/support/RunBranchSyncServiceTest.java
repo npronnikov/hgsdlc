@@ -100,6 +100,63 @@ class RunBranchSyncServiceTest {
                 "origin",
                 repository.workBranch()
         )));
+        Assertions.assertFalse(command.contains("--force"), "regular run must push without --force: " + command);
         Mockito.verify(settingsService, Mockito.never()).getRuntimeSettings();
+    }
+
+    @Test
+    void pushWorkBranchForcesForDebugRun() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(UUID.randomUUID())
+                .workBranch("debug/" + runId)
+                .debugMode(true)
+                .build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId,
+                "main",
+                Path.of("/workspace/main"),
+                "https://github.example.com/org/repo.git",
+                "main",
+                "debug/" + runId,
+                null
+        );
+
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace"));
+        Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/workspace"))).thenReturn(Path.of("/workspace"));
+        Mockito.when(gitCommandRunner.runGitCommand(
+                        Mockito.eq(runId),
+                        Mockito.anyList(),
+                        Mockito.eq(repository.root()),
+                        Mockito.any(Path.class),
+                        Mockito.any(Path.class)
+                ))
+                .thenReturn(new CommandResult(0, "", "", "stdout", "stderr"));
+
+        RunBranchSyncService service = new RunBranchSyncService(
+                gitCommandRunner,
+                runWorkspacePaths,
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ScmProviderConfigService.class),
+                new ScmGitAuthService()
+        );
+
+        service.pushWorkBranch(run, repository, "origin");
+
+        ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(gitCommandRunner).runGitCommand(
+                Mockito.eq(runId),
+                commandCaptor.capture(),
+                Mockito.eq(repository.root()),
+                Mockito.any(Path.class),
+                Mockito.any(Path.class)
+        );
+        List<String> command = commandCaptor.getValue();
+        Assertions.assertTrue(command.containsAll(List.of("push", "--force", "--set-upstream", "origin", repository.workBranch())),
+                "debug run must force-push its work branch: " + command);
     }
 }

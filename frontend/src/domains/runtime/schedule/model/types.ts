@@ -4,45 +4,25 @@
  * Расписание (Schedule) — cron-конфигурация периодического запуска flow.
  * В PATCH/POST используется тот же body-контракт, что и в /runs (port from Schedule.jsx:427).
  *
- * R5: model — чистый слой, НЕ импортирует api. Поэтому PipelineFlow/PipelineProject
- * объявлены как структурные мини-типы (совместимы по форме с @domains/project/pipeline/api).
+ * R5: model — чистый слой, НЕ импортирует api. Launch-словарь (branch-оверрайды,
+ * alias-маппинг, опции селектов) каноничен в runtime/lib/launchTypes (общий для
+ * run-launch и schedule) и берётся оттуда type-only; локальны только cron-типы
+ * (SchedulePayload/ScheduleRecord/ScheduleEnvMap).
  */
+
+import type { RepositoryAliasMapping, RepositoryBranchOverrides } from '@domains/runtime/lib';
+
+export type {
+  RepositoryAliasMapping,
+  RepositoryBranchOverrides,
+  NamedOption,
+  FlowOption,
+} from '@domains/runtime/lib';
 
 /** Окружение запуска (buildEnvObject возвращает Record<string, unknown>).
  *  Локальный тип — используется только внутри этого файла (SchedulePayload.env);
  *  наружу не экспортируется. */
 type ScheduleEnvMap = Record<string, unknown>;
-
-/** Бранч-оверрайды вида { [alias]: 'branch' }. */
-export type RepositoryBranchOverrides = Record<string, string>;
-
-/** Маппинг flow-alias → project-alias. */
-export type RepositoryAliasMapping = Record<string, string>;
-
-/** Минимальная запись проекта (полная приходит из /projects). */
-export interface PipelineProjectLite {
-  id: string;
-  name?: string;
-  status?: string;
-  scm_provider_id?: string;
-  repo_url?: string;
-  default_branch?: string;
-  repositories?: { alias?: string; repo_url?: string; default_branch?: string }[];
-  [key: string]: unknown;
-}
-
-/** Минимальная запись flow (полная приходит из /flows[/:id]). */
-export interface PipelineFlowLite {
-  flow_id: string;
-  canonical_name?: string;
-  title?: string;
-  coding_agent?: string | null;
-  status?: string;
-  lifecycle_status?: string;
-  flow_yaml?: string;
-  multirepository?: boolean;
-  [key: string]: unknown;
-}
 
 /** Body создания/обновления расписания (POST/PATCH /run-schedules[/:id]). */
 export interface SchedulePayload {
@@ -93,15 +73,4 @@ export interface ScheduleRecord {
   env_json?: string;
   queue_one_pending?: boolean;
   [key: string]: unknown;
-}
-
-/** Опция селекта проекта/flow. */
-export interface NamedOption {
-  value: string;
-  label: string;
-}
-
-/** Опция flow с canonical_name. */
-export interface FlowOption extends NamedOption {
-  canonicalName: string;
 }

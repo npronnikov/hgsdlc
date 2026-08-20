@@ -2,13 +2,13 @@ import { apiRequest, apiRequestBlob, detectLanguage, isHumanForm } from '@shared
 import type {
   CodeChange,
   CodeChangesData,
-  CodeRepositoryGroup,
   DataSourceAdapter,
   DiffResult,
   FileData,
   SubmitBufferParams,
 } from '../model/types';
-import { encodeBase64 } from './base64';
+import { buildSubmitInputPayload } from '@domains/runtime/lib';
+import { normalizeChange, normalizeRepositoryGroups } from './codeChangeNormalize';
 
 /**
  * Перенос frontend/src/components/code/gateCodeDataSource.js.
@@ -17,44 +17,6 @@ import { encodeBase64 } from './base64';
  * Гейт не имеет своего /raw эндпоинта — берёт из run-эндпоинта, теперь через apiRequestBlob
  * (401 → UNAUTHORIZED_EVENT). detectLanguage/isHumanForm приходят из @shared/index.
  */
-
-function normalizeChange(
-  change: Record<string, unknown> | undefined,
-  repoAlias = '',
-): CodeChange {
-  const alias = (change?.repo_alias as string | undefined) || repoAlias || '';
-  const repoPath = String(change?.path ?? '').trim();
-  const workspacePath =
-    String(change?.workspace_path ?? '').trim() ||
-    (alias && repoPath ? `${alias}/${repoPath}` : repoPath);
-  return {
-    ...(change as CodeChange | undefined),
-    repo_alias: alias,
-    repo_path: repoPath,
-    path: workspacePath,
-  } as CodeChange;
-}
-
-function normalizeRepositoryGroups(data: { repositories?: unknown } | null | undefined): CodeRepositoryGroup[] {
-  const repositories = Array.isArray(data?.repositories) ? data!.repositories : [];
-  return repositories
-    .map((repositoryRaw) => {
-      const repository = (repositoryRaw ?? {}) as Record<string, unknown>;
-      const alias = (repository?.alias as string | undefined) || '';
-      const changesRaw = Array.isArray(repository?.changes) ? repository!.changes : [];
-      const changes = changesRaw.map((change) =>
-        normalizeChange(change as Record<string, unknown> | undefined, alias),
-      );
-      return {
-        alias,
-        changes,
-        files_changed: (repository?.files_changed as number | undefined) || 0,
-        added_lines: (repository?.added_lines as number | undefined) || 0,
-        removed_lines: (repository?.removed_lines as number | undefined) || 0,
-      };
-    })
-    .filter((repository) => repository.alias && repository.changes.length > 0);
-}
 
 export interface CreateGateCodeDataSourceOptions {
   /** Дополнительный SHA для takeover-диффа. */
@@ -191,16 +153,7 @@ export function createGateCodeDataSource(
     submitBuffer({ expectedGateVersion, comment, edits }: SubmitBufferParams): Promise<unknown> {
       return apiRequest(`/gates/${gateId}/submit-input`, {
         method: 'POST',
-        body: JSON.stringify({
-          expected_gate_version: expectedGateVersion,
-          artifacts: (edits || []).map((edit) => ({
-            artifact_key: edit.artifactKey,
-            path: edit.path,
-            scope: edit.scope || 'run',
-            content_base64: encodeBase64(edit.content),
-          })),
-          comment: comment ?? '',
-        }),
+        body: JSON.stringify(buildSubmitInputPayload({ expectedGateVersion, comment, edits })),
       });
     },
   };
