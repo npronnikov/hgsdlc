@@ -164,4 +164,45 @@ describe('useServerStateMetrics', () => {
     expect(runtimeSettingsMock).not.toHaveBeenCalled();
     expect(message.errorFrom).not.toHaveBeenCalled();
   });
+
+  it('applies a changed sampling interval via refreshInterval without remount', async () => {
+    const { result } = renderHook(() => useServerStateMetrics(false));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await vi.waitFor(() => expect(result.current.intervalSeconds).toBe(5));
+    expect(runtimeSettingsMock).toHaveBeenCalledTimes(1);
+
+    runtimeSettingsMock.mockResolvedValue({ server_metric_interval_seconds: 3600 } as never);
+    await act(async () => {
+      await result.current.refreshInterval();
+    });
+
+    expect(result.current.intervalSeconds).toBe(3600);
+    expect(runtimeSettingsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('flags stale data after silent poll failures and clears it on recovery', async () => {
+    const { result } = renderHook(() => useServerStateMetrics(false));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await vi.waitFor(() => expect(result.current.intervalSeconds).toBe(5));
+    expect(result.current.stale).toBe(false);
+
+    requestMock.mockRejectedValue(new Error('network down') as never);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+
+    expect(result.current.stale).toBe(true);
+    expect(message.errorFrom).not.toHaveBeenCalled();
+
+    requestMock.mockResolvedValue({ samples: [] } as never);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(result.current.stale).toBe(false);
+  });
 });

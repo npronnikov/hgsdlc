@@ -288,9 +288,6 @@ export interface ServerStateSettings {
   server_metric_retention_days: number;
 }
 
-/** @deprecated — прежнее имя ServerStateSettings (секция переименована в Server State). */
-export type WorkspaceCleanupSettings = ServerStateSettings;
-
 /** Строка таблицы server_metric_samples (GET /runtime/server-state/metrics), ASC по captured_at. */
 export interface ServerMetricSample {
   captured_at: string;

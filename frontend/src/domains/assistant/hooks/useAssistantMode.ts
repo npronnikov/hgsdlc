@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { fetchCurrentGateId, fetchRunFlowName } from '../api';
 import { useRunPolling } from '@shared/lib/useRunPolling';
@@ -67,14 +67,32 @@ export function useAssistantMode(): AssistantContext {
   const [currentGateId, setCurrentGateId] = useState<string | null>(null);
   const [resolved, setResolved] = useState(false);
   const [benchmarkRun, setBenchmarkRun] = useState(false);
+  const benchmarkKnownRef = useRef(false);
 
   const gateTab = kind === 'gate-tab' && !!runId;
 
+  // Поллинг: ошибочный тик не подтверждает закрытие гейта (прежнее значение
+  // живёт); benchmark-имя добирается тем же тиком, пока не подтвердится.
   useRunPolling(
     async (signal) => {
-      const gid = runId ? await fetchCurrentGateId(runId, signal) : null;
-      setCurrentGateId(gid);
+      if (!runId) return;
+      try {
+        setCurrentGateId(await fetchCurrentGateId(runId, signal));
+      } catch {
+        // сбойный тик: currentGateId не трогаем
+      }
       setResolved(true);
+      if (!benchmarkKnownRef.current) {
+        try {
+          const name = await fetchRunFlowName(runId, signal);
+          if (name !== null) {
+            benchmarkKnownRef.current = true;
+            setBenchmarkRun(isBenchmarkFlowName(name));
+          }
+        } catch {
+          // ретрай на следующем тике
+        }
+      }
     },
     [runId],
     { enabled: gateTab, intervalMs: CURRENT_GATE_POLL_MS },
@@ -84,27 +102,9 @@ export function useAssistantMode(): AssistantContext {
   useEffect(() => {
     setCurrentGateId(null);
     setResolved(false);
+    setBenchmarkRun(false);
+    benchmarkKnownRef.current = false;
   }, [runId]);
-
-  useEffect(() => {
-    if (!gateTab || !runId) {
-      setBenchmarkRun(false);
-      return;
-    }
-    let active = true;
-    const controller = new AbortController();
-    void fetchRunFlowName(runId, controller.signal)
-      .then((name) => {
-        if (active) setBenchmarkRun(isBenchmarkFlowName(name));
-      })
-      .catch(() => {
-        if (active) setBenchmarkRun(false);
-      });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [gateTab, runId]);
 
   if (kind === 'gate-page') {
     return {

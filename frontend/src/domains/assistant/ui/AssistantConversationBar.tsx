@@ -140,13 +140,23 @@ export function AssistantConversationBar({
             else onSelect(v);
           }}
           placeholder={t('assistant.select_conversation')}
-          disabled={disabled || loading}
+          // List refetch must not lock the selector: the footer scope toggle
+          // lives inside the same dropdown (loading only shows the spinner).
+          disabled={disabled}
+          loading={loading}
           optionFilterProp="label"
           notFoundContent={
             loading
               ? t('common.loading')
               : scope === 'context'
-                ? t('assistant.no_context_conversations')
+                ? (
+                  <div>
+                    <div>{t('assistant.no_context_conversations')}</div>
+                    <div style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary }}>
+                      {t('assistant.no_context_hint')}
+                    </div>
+                  </div>
+                )
                 : t('assistant.no_conversations')
           }
           options={groupedOptions}

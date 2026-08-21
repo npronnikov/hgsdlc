@@ -32,7 +32,6 @@ export type {
   WorkspaceCleanupStatus,
   WorkspaceCleanupRunResult,
   ServerStateSettings,
-  WorkspaceCleanupSettings,
   ServerMetricSample,
   ServerStateMetrics,
 } from './types';

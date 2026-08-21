@@ -16,9 +16,9 @@ import { StatusTag, TESTIDS } from '@shared/index';
 import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
 import { formatBytes } from '../lib';
 import type {
+  ServerStateSettings,
   ServerStateWindowMinutes,
   WorkspaceCleanupLogEntry,
-  WorkspaceCleanupSettings,
 } from '../model';
 import { ServerStateChart } from './ServerStateChart';
 import { SettingRow, SettingSection } from './SettingSection';
@@ -52,8 +52,11 @@ export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.E
     bounds,
     samples,
     latest,
+    intervalSeconds,
+    stale,
+    refreshInterval,
   } = useServerStateMetrics(readOnly);
-  const [form] = Form.useForm<WorkspaceCleanupSettings>();
+  const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
 
   useEffect(() => {
@@ -69,6 +72,8 @@ export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.E
     try {
       const values = await form.validateFields();
       await saveSettings(values);
+      // сохранённый интервал сэмплирования применяем к работающему poll-у без перезагрузки
+      await refreshInterval();
     } catch {
       // validation error
     }
@@ -182,12 +187,18 @@ export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.E
             <span style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
               {dayjs(bounds.from).format(rangeFormat)}–{dayjs(bounds.to).format(rangeFormat)}
             </span>
+            {stale && stepsBack === 0 && (
+              <span style={{ fontSize: 12, color: 'var(--warning)' }}>
+                {t('settingsPage.serverState.staleData')}
+              </span>
+            )}
           </div>
           <ServerStateChart
             samples={samples}
             bounds={bounds}
             latest={latest}
             byteUnits={byteUnits}
+            intervalSeconds={intervalSeconds}
           />
         </>
       )}

@@ -99,7 +99,14 @@ public class GateChatStoreImpl implements GateChatStore {
     }
 
     private String truncate(String title) {
-        return title.length() > TITLE_MAX_LENGTH ? title.substring(0, TITLE_MAX_LENGTH) : title;
+        if (title.length() <= TITLE_MAX_LENGTH) {
+            return title;
+        }
+        int end = TITLE_MAX_LENGTH;
+        if (Character.isHighSurrogate(title.charAt(end - 1))) {
+            end--;
+        }
+        return title.substring(0, end);
     }
 
     @Override

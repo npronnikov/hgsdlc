@@ -2,13 +2,12 @@
  * Пины оконной математики графика «Состояние сервера»:
  *   - текущее окно анкерится к now (to=now, from=now-окно);
  *   - шаг назад = сдвиг обеих границ на размер окна;
- *   - «вперёд» запрещён на текущем окне (epsilon на устаревший now) и разрешён на прошлом;
  *   - deriveLatest берёт последний сэмпл ASC-выборки, пустая выборка → null;
  *   - memPercent = used/total*100, total<=0 → null.
  */
 import { describe, expect, it } from 'vitest';
 
-import { canStepForward, deriveLatest, memPercent, windowBounds } from './serverStateWindow';
+import { deriveLatest, memPercent, windowBounds } from './serverStateWindow';
 import type { ServerMetricSample } from './types';
 
 const NOW = Date.UTC(2026, 7, 20, 12, 0, 0); // 2026-08-20T12:00:00Z
@@ -38,21 +37,6 @@ describe('windowBounds', () => {
 
   it('accepts an ISO string as now', () => {
     expect(windowBounds('2026-08-20T12:00:00Z', 60, 0)).toEqual({ from: NOW - HOUR, to: NOW });
-  });
-});
-
-describe('canStepForward', () => {
-  it('is false on the current window', () => {
-    expect(canStepForward({ from: NOW - HOUR, to: NOW }, NOW)).toBe(false);
-  });
-
-  it('is false when to lags now by less than the epsilon', () => {
-    expect(canStepForward({ from: NOW - HOUR, to: NOW - 500 }, NOW)).toBe(false);
-  });
-
-  it('is true on a past window', () => {
-    expect(canStepForward({ from: NOW - 2 * HOUR, to: NOW - HOUR }, NOW)).toBe(true);
-    expect(canStepForward({ from: NOW - HOUR, to: NOW - HOUR }, '2026-08-20T12:05:00Z')).toBe(true);
   });
 });
 

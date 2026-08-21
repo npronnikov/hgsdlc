@@ -8,7 +8,7 @@ import java.util.List;
 public interface ServerMetricSampleRepository {
     ServerMetricSampleEntity save(ServerMetricSampleEntity sample);
 
-    List<ServerMetricSampleEntity> findByCapturedAtBetweenOrderByCapturedAtAsc(Instant from, Instant to);
+    List<ServerMetricSampleEntity> findByCapturedAtBetweenOrderByCapturedAtAsc(Instant from, Instant to, int limit);
 
-    void deleteByCapturedAtBefore(Instant capturedAt);
+    int deleteByCapturedAtBefore(Instant capturedAt, int limit);
 }

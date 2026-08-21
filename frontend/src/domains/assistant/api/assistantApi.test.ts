@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createConversation,
   fetchAssistantChatModels,
+  fetchCurrentGateId,
   fetchRunGates,
   listConversations,
 } from './assistantApi';
@@ -164,5 +165,29 @@ describe('fetchRunGates', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await fetchRunGates('r-1')).toEqual([]);
+  });
+});
+
+describe('fetchCurrentGateId', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('propagates errors: a failed poll tick must not read as "gate closed"', async () => {
+    const fetchMock = vi.fn(async () => new Response('boom', { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchCurrentGateId('r-1')).rejects.toThrow();
+  });
+
+  it('returns the gate_id; a confirmed no-gate response resolves to null', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ gate_id: 'g-9' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchCurrentGateId('r-1')).resolves.toBe('g-9');
+    expect(fetchMock).toHaveBeenCalledWith('/api/runs/r-1/gates/current', expect.anything());
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(null)));
+    await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();
   });
 });

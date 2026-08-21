@@ -59,7 +59,9 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
   await test.step('Тогда гейт-строка видна в группе Run gates селектора, ход персистирован в чате гейта', async () => {
     await assistant.openConversations();
     await expect(
-      page.locator('.ant-select-dropdown .ant-select-item-option', { hasText: 'approval-review' }),
+      page.locator('.ant-select-dropdown .ant-select-item-option', {
+        hasText: /approval-review|Ревью работы агента/,
+      }),
     ).toBeVisible();
     await page.keyboard.press('Escape');
 

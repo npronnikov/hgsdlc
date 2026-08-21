@@ -15,13 +15,17 @@ const HEIGHT = 220;
 const FALLBACK_WIDTH = 640;
 const PAD = { top: 12, right: 54, bottom: 24, left: 38 };
 const Y_TICKS = [0, 25, 50, 75, 100];
-const X_TICK_COUNT = 6;
+const GAP_FLOOR_MS = 60_000;
+const NICE_TICK_STEPS_MS = [1, 2, 5, 10, 15, 30].map((m) => m * 60_000);
+const FALLBACK_TICK_STEP_MS = 30 * 60_000;
 
 interface ServerStateChartProps {
   samples: ServerMetricSample[];
   bounds: ServerStateWindowBounds;
   latest: LatestServerState | null;
   byteUnits: readonly string[];
+  /** Интервал сэмплирования из runtime-настроек — им же измеряется «дырка» во времени. */
+  intervalSeconds: number;
 }
 
 interface Point {
@@ -29,20 +33,51 @@ interface Point {
   y: number;
 }
 
-/** Непрерывные сегменты: null-значение разрывает линию (не ноль). */
-function buildSegments(points: Array<Point | null>): Point[][] {
+interface TimedPoint {
+  time: number;
+  cpu: Point | null;
+  ram: Point | null;
+}
+
+/** Непрерывные сегменты: null-значение или дырка во времени (dt > maxGapMs — простой/рестарт сервера) разрывает линию. */
+function buildSegments(
+  points: Array<TimedPoint | null>,
+  pick: (point: TimedPoint) => Point | null,
+  maxGapMs: number,
+): Point[][] {
   const segments: Point[][] = [];
   let current: Point[] = [];
+  let prevTime: number | null = null;
   for (const point of points) {
-    if (point) {
-      current.push(point);
-    } else if (current.length > 0) {
-      segments.push(current);
-      current = [];
+    if (!point) {
+      if (current.length > 0) {
+        segments.push(current);
+        current = [];
+      }
+      prevTime = null;
+      continue;
     }
+    const value = pick(point);
+    if ((prevTime != null && point.time - prevTime > maxGapMs) || value == null) {
+      if (current.length > 0) {
+        segments.push(current);
+        current = [];
+      }
+    }
+    if (value) current.push(value);
+    prevTime = point.time;
   }
   if (current.length > 0) segments.push(current);
   return segments;
+}
+
+/** X-тики на «круглых» минутах сетки (5/10/15…), а не на равных долях ширины от произвольного now. */
+function xTickTimes(from: number, to: number): number[] {
+  const span = to - from;
+  const step = NICE_TICK_STEPS_MS.find((s) => span / s <= 6) ?? FALLBACK_TICK_STEP_MS;
+  const times: number[] = [];
+  for (let t = Math.ceil(from / step) * step; t <= to; t += step) times.push(t);
+  return times;
 }
 
 const pathOf = (points: Point[]): string =>
@@ -53,6 +88,7 @@ export function ServerStateChart({
   bounds,
   latest,
   byteUnits,
+  intervalSeconds,
 }: ServerStateChartProps): JSX.Element {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -98,22 +134,24 @@ export function ServerStateChart({
     [samples, bounds.from, bounds.to, plotWidth, plotHeight],
   );
 
+  const maxGapMs = Math.max(2 * intervalSeconds * 1000, GAP_FLOOR_MS);
   const cpuSegments = useMemo(
-    () => buildSegments(points.map((p) => (p ? p.cpu : null))),
-    [points],
+    () => buildSegments(points, (p) => p.cpu, maxGapMs),
+    [points, maxGapMs],
   );
   const ramSegments = useMemo(
-    () => buildSegments(points.map((p) => (p ? p.ram : null))),
-    [points],
+    () => buildSegments(points, (p) => p.ram, maxGapMs),
+    [points, maxGapMs],
   );
 
   const xTicks = useMemo(
     () =>
-      Array.from({ length: X_TICK_COUNT }, (_, i) => ({
-        x: PAD.left + (plotWidth * i) / (X_TICK_COUNT - 1),
-        label: dayjs(bounds.from + (span * i) / (X_TICK_COUNT - 1)).format('HH:mm'),
+      xTickTimes(bounds.from, bounds.to).map((time) => ({
+        x: xOf(time),
+        label: dayjs(time).format('HH:mm'),
       })),
-    [bounds.from, span, plotWidth],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bounds.from, bounds.to, plotWidth],
   );
 
   const lastCpu = cpuSegments[cpuSegments.length - 1]?.at(-1) ?? null;
@@ -234,28 +272,52 @@ export function ServerStateChart({
             </text>
           ))}
           <g clipPath={`url(#${clipId})`}>
-            {cpuSegments.map((segment, index) => (
-              <path
-                key={`cpu-${index}`}
-                data-testid={TESTIDS.serverState.cpuLine}
-                d={pathOf(segment)}
-                fill="none"
-                stroke="var(--chart-cpu)"
-                strokeWidth={2}
-                strokeLinejoin="round"
-              />
-            ))}
-            {ramSegments.map((segment, index) => (
-              <path
-                key={`ram-${index}`}
-                data-testid={TESTIDS.serverState.ramLine}
-                d={pathOf(segment)}
-                fill="none"
-                stroke="var(--chart-ram)"
-                strokeWidth={2}
-                strokeLinejoin="round"
-              />
-            ))}
+            {cpuSegments.map((segment, index) => {
+              const [dot] = segment;
+              return dot && segment.length === 1 ? (
+                <circle
+                  key={`cpu-${index}`}
+                  data-testid={TESTIDS.serverState.cpuLine}
+                  cx={dot.x}
+                  cy={dot.y}
+                  r={3}
+                  fill="var(--chart-cpu)"
+                />
+              ) : (
+                <path
+                  key={`cpu-${index}`}
+                  data-testid={TESTIDS.serverState.cpuLine}
+                  d={pathOf(segment)}
+                  fill="none"
+                  stroke="var(--chart-cpu)"
+                  strokeWidth={2}
+                  strokeLinejoin="round"
+                />
+              );
+            })}
+            {ramSegments.map((segment, index) => {
+              const [dot] = segment;
+              return dot && segment.length === 1 ? (
+                <circle
+                  key={`ram-${index}`}
+                  data-testid={TESTIDS.serverState.ramLine}
+                  cx={dot.x}
+                  cy={dot.y}
+                  r={3}
+                  fill="var(--chart-ram)"
+                />
+              ) : (
+                <path
+                  key={`ram-${index}`}
+                  data-testid={TESTIDS.serverState.ramLine}
+                  d={pathOf(segment)}
+                  fill="none"
+                  stroke="var(--chart-ram)"
+                  strokeWidth={2}
+                  strokeLinejoin="round"
+                />
+              );
+            })}
           </g>
           {lastCpu && (
             <g>

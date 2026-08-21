@@ -161,9 +161,25 @@ export function useAssistantThreads({
   // Refs guard "Load more" against double-fetch (the loadingMore* state is async, so two clicks in one cycle both pass).
   const loadingMoreConvRef = useRef(false);
   const loadingMoreMsgRef = useRef(false);
+  // In-flight lazy create in send: a sync guard (isTyping re-renders too late to block a second send).
+  const creatingRef = useRef(false);
   // Mirrors the load effect's active flag for loadMoreConversations (loadMoreMessages is guarded by activeThreadKeyRef).
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
+
+  // Live prop mirrors for post-await stale checks: a create/loadMore resolving after
+  // the context or selection moved on must not hijack the panel (synced in render —
+  // a post-render effect would land after the first chunks).
+  const contextKeyRef = useRef(contextKey);
+  contextKeyRef.current = contextKey;
+  const activeConversationIdRef = useRef(activeConversationId);
+  activeConversationIdRef.current = activeConversationId;
+  const listFilterRef = useRef('');
+  listFilterRef.current = scope === 'context' && contextKey ? contextKey : '';
+  // The hydration effect reads the live typing flag through a ref: with isTyping
+  // in its deps its own setIsTyping(true) would re-run it and double-fetch.
+  const isTypingRef = useRef(isTyping);
+  isTypingRef.current = isTyping;
 
   // ───────── CHAT mode: load the conversation list (context-filtered in scope 'context') ─────────
   useEffect(() => {
@@ -172,9 +188,8 @@ export function useAssistantThreads({
     const controller = new AbortController();
     setConversationsLoading(true);
     setError(null);
-    // Смена scope/contextKey рвёт стрим старого треда и сбрасывает курсорную позицию чисто.
-    abortRef.current?.abort();
-    setIsTyping(false);
+    // Смена scope/contextKey только рефетчит список: идущий ход живёт в своём кэше
+    // (#19) и не рвётся навигацией; аборт делает только смена выбора треда.
     loadingMoreConvRef.current = false;
     setLoadingMoreConversations(false);
     const filter = scope === 'context' && contextKey ? { contextKey } : {};
@@ -198,7 +213,7 @@ export function useAssistantThreads({
       active = false;
       controller.abort();
     };
-  }, [listEnabled, scope, contextKey, threadsRef, setActiveConversationId, abortRef, setIsTyping, setError, t]);
+  }, [listEnabled, scope, contextKey, threadsRef, setActiveConversationId, setError, t]);
 
   // ───────── CHAT mode: hydrate the active conversation's messages ─────────
   // hydratedKeyRef: сбросы (abort/error/typing) только при СМЕНЕ выбора; флаг
@@ -212,10 +227,11 @@ export function useAssistantThreads({
     }
     const selectionChanged = hydratedKeyRef.current !== key;
     hydratedKeyRef.current = key;
-    // Ленивое создание в send переключает выбор ПОД идущим стримом этого же
-    // треда — в этом переходе не рвём контроллер и не гасим typing.
-    const streamingHere = isTyping && activeThreadKeyRef.current === activeConversationId;
-    if (selectionChanged && !streamingHere) {
+    // Навигация/ленивое создание переключает выбор ПОД идущим ходом (в т.ч. на
+    // пустой контекст) — не рвём контроллер и не гасим typing; аборт делает
+    // только явная смена выбора (selectConversation/newChat/clear).
+    const turnInFlight = isTypingRef.current;
+    if (selectionChanged && !turnInFlight) {
       abortRef.current?.abort();
       setError(null);
       setIsTyping(false);
@@ -251,13 +267,14 @@ export function useAssistantThreads({
         if (active && !isAbort(e)) setError(t('assistant.failedToLoadChatHistory'));
       })
       .finally(() => {
-        if (active) setIsTyping(false);
+        // Typing может принадлежать фоновому ходу другого треда — не гасим чужой.
+        if (active && !turnInFlight) setIsTyping(false);
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [mode, activeConversationId, isTyping, abortRef, threadsRef, activeThreadKeyRef, setMessages, setIsTyping, setError, t]);
+  }, [mode, activeConversationId, abortRef, threadsRef, activeThreadKeyRef, isTypingRef, setMessages, setIsTyping, setError, t]);
 
   // Apply a chunk to thread k's placeholder; a switched-away thread touches only its cache (#19).
   const appendChunk = useCallback(
@@ -303,7 +320,7 @@ export function useAssistantThreads({
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || isTyping || resolving) return;
+      if (!trimmed || isTyping || resolving || creatingRef.current) return;
       if (mode !== 'chat') return;
       // GATE conversations are read-only from the assistant surface; the input is
       // disabled for them, this is a defensive net against any stray invocation.
@@ -313,25 +330,41 @@ export function useAssistantThreads({
       // Ленивое создание: пустой контекст → чат создаётся первым сообщением.
       let conversationId = activeConversationId;
       if (!conversationId) {
+        creatingRef.current = true;
         const createController = new AbortController();
+        // Как в newChat: смена выбора/действие панели могут отменить идущий create.
+        abortRef.current = createController;
+        setIsTyping(true);
+        const ctxAtSend = contextKey;
+        const selectionAtSend = activeConversationId;
         try {
           const created = await createConversation(contextKey ?? undefined, createController.signal);
+          // Контекст или выбор ушли вперёд (навигация/newChat) — протухший create отбрасываем.
+          if (contextKeyRef.current !== ctxAtSend || activeConversationIdRef.current !== selectionAtSend) {
+            setIsTyping(false);
+            return;
+          }
           conversationId = created.id;
+          const fresh: ConversationSummary = {
+            id: conversationId,
+            title: null,
+            kind: 'ASSISTANT',
+            context_key: contextKey,
+            updated_at: nowIso(),
+          };
+          setConversations((prev) => [fresh, ...prev]);
+          threadsRef.current.set(conversationId, []);
+          messageCursorsRef.current.set(conversationId, null);
+          setActiveConversationId(conversationId);
         } catch (e) {
-          if (!isAbort(e)) setError(t('assistant.failedToCreateConversation'));
+          // Серверное сообщение (например, кап 20) информативнее generic-строки.
+          if (!isAbort(e)) setError((e as Error)?.message || t('assistant.failedToCreateConversation'));
+          setIsTyping(false);
           return;
+        } finally {
+          creatingRef.current = false;
+          if (abortRef.current === createController) abortRef.current = null;
         }
-        const fresh: ConversationSummary = {
-          id: conversationId,
-          title: null,
-          kind: 'ASSISTANT',
-          context_key: contextKey,
-          updated_at: nowIso(),
-        };
-        setConversations((prev) => [fresh, ...prev]);
-        threadsRef.current.set(conversationId, []);
-        messageCursorsRef.current.set(conversationId, null);
-        setActiveConversationId(conversationId);
       }
 
       // ───────── CHAT mode: stream over the active conversation ─────────
@@ -401,8 +434,10 @@ export function useAssistantThreads({
         // session's authoritative current model (self-heals a silently skipped one).
         if (turnReachedAgent) modelPickRef.current.delete(k);
         // The backward cursor (into the past) never re-fetches the optimistic
-        // tail, so the pagination position survives a send (LC-3).
-        if (activeThreadKeyRef.current === k) {
+        // tail, so the pagination position survives a send (LC-3). A turn ending
+        // in the background (panel moved to another context) still owns typing
+        // until a later action replaced the controller.
+        if (activeThreadKeyRef.current === k || abortRef.current === controller) {
           setIsTyping(false);
         }
         if (abortRef.current === controller) abortRef.current = null;
@@ -446,7 +481,8 @@ export function useAssistantThreads({
       setActiveConversationId(created.id);
       setMessages([]);
     } catch (e) {
-      if (!isAbort(e)) setError(t('assistant.failedToCreateConversation'));
+      // Серверное сообщение (например, кап 20) информативнее generic-строки.
+      if (!isAbort(e)) setError((e as Error)?.message || t('assistant.failedToCreateConversation'));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
@@ -517,10 +553,14 @@ export function useAssistantThreads({
     loadingMoreConvRef.current = true;
     setLoadingMoreConversations(true);
     const controller = new AbortController();
+    // Страницу чужого фильтра (scope/contextKey сменились в полёте) не дописываем
+    // и курсор нового контекста не затираем.
+    const filterAtStart = listFilterRef.current;
+    const stale = () => listFilterRef.current !== filterAtStart;
     const filter = scope === 'context' && contextKey ? { contextKey } : {};
     void listConversations({ ...filter, cursor, signal: controller.signal })
       .then((page) => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || stale()) return;
         // Conversations are newest-first; pages go older → append at the end.
         setConversations((prev) => {
           const seen = new Set(prev.map((c) => c.id));
@@ -530,9 +570,11 @@ export function useAssistantThreads({
         setHasMoreConversations(page.nextCursor !== null);
       })
       .catch((e) => {
-        if (mountedRef.current && !isAbort(e)) setError(t('assistant.failedToLoadMoreConversations'));
+        if (mountedRef.current && !stale() && !isAbort(e)) setError(t('assistant.failedToLoadMoreConversations'));
       })
       .finally(() => {
+        // List-эффект нового фильтра уже сбросил флаги — не мешаем новому циклу.
+        if (stale()) return;
         loadingMoreConvRef.current = false;
         if (mountedRef.current) setLoadingMoreConversations(false);
       });

@@ -74,7 +74,8 @@
     "run_gates": "Run gates",
     "show_all_chats": "Show all chats",
     "context_chats": "Chats for this screen",
-    "no_context_conversations": "No chats for this screen"
+    "no_context_conversations": "No chats for this screen",
+    "no_context_hint": "Chats created before the update are not tied to a screen — switch to \"Show all chats\" below"
   },
   "brand": {
     "name": "SDLC",
@@ -2230,7 +2231,8 @@
       "samplingIntervalSeconds": "Sampling interval",
       "samplingIntervalSecondsHint": "How often CPU and RAM are sampled, in seconds",
       "retentionDays": "Metrics retention",
-      "retentionDaysHint": "How many days server metric samples are kept; older ones are deleted"
+      "retentionDaysHint": "How many days server metric samples are kept; older ones are deleted",
+      "staleData": "Data may be outdated"
     },
     "unitBytes": "B",
     "unitKb": "KB",

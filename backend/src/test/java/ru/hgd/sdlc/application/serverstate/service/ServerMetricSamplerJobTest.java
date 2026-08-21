@@ -14,6 +14,7 @@ import java.util.concurrent.ScheduledFuture;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -32,6 +33,7 @@ class ServerMetricSamplerJobTest {
         ScheduledFuture<?> future = Mockito.mock(ScheduledFuture.class);
         when(taskScheduler.scheduleAtFixedRate(any(Runnable.class), any(Duration.class))).thenAnswer(inv -> future);
         when(settingStore.getServerMetricIntervalSeconds()).thenReturn(30);
+        when(settingStore.getServerMetricRetentionDays()).thenReturn(7);
         ServerMetricSamplerJob job = new ServerMetricSamplerJob(samplerService, settingStore, taskScheduler);
 
         job.reschedule();
@@ -55,7 +57,29 @@ class ServerMetricSamplerJobTest {
     }
 
     @Test
-    void tickDelegatesToServiceAndSwallowsFailures() {
+    void retentionReadPerRescheduleAndKeepsLastValidOnBrokenValue() {
+        ServerMetricSamplerService samplerService = Mockito.mock(ServerMetricSamplerService.class);
+        SystemSettingStore settingStore = Mockito.mock(SystemSettingStore.class);
+        TaskScheduler taskScheduler = Mockito.mock(TaskScheduler.class);
+        @SuppressWarnings("unchecked")
+        ScheduledFuture<?> future = Mockito.mock(ScheduledFuture.class);
+        when(taskScheduler.scheduleAtFixedRate(any(Runnable.class), any(Duration.class))).thenAnswer(inv -> future);
+        when(settingStore.getServerMetricIntervalSeconds()).thenReturn(10);
+        when(settingStore.getServerMetricRetentionDays()).thenReturn(14);
+        ServerMetricSamplerJob job = new ServerMetricSamplerJob(samplerService, settingStore, taskScheduler);
+
+        job.reschedule();
+        job.tick();
+        verify(samplerService).tick(14);
+
+        when(settingStore.getServerMetricRetentionDays()).thenThrow(new ValidationException("broken retention"));
+        job.reschedule();
+        job.tick();
+        verify(samplerService, times(2)).tick(14);
+    }
+
+    @Test
+    void tickDelegatesToServiceWithStartupRetentionAndSwallowsFailures() {
         ServerMetricSamplerService samplerService = Mockito.mock(ServerMetricSamplerService.class);
         SystemSettingStore settingStore = Mockito.mock(SystemSettingStore.class);
         TaskScheduler taskScheduler = Mockito.mock(TaskScheduler.class);
@@ -63,9 +87,9 @@ class ServerMetricSamplerJobTest {
         ServerMetricSamplerJob job = new ServerMetricSamplerJob(samplerService, settingStore, taskScheduler);
 
         job.tick();
-        verify(samplerService).tick();
+        verify(samplerService).tick(ServerMetricSamplerJob.FALLBACK_RETENTION_DAYS);
 
-        doThrow(new RuntimeException("sample boom")).when(samplerService).tick();
+        doThrow(new RuntimeException("sample boom")).when(samplerService).tick(anyInt());
         assertDoesNotThrow(job::tick);
     }
 }

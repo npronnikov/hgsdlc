@@ -20,21 +20,19 @@ import java.util.concurrent.ScheduledFuture;
 public class ServerMetricSamplerJob {
     private static final Logger log = LoggerFactory.getLogger(ServerMetricSamplerJob.class);
     static final int FALLBACK_INTERVAL_SECONDS = 10;
+    static final int FALLBACK_RETENTION_DAYS = 7;
 
     private final ServerMetricSamplerService samplerService;
     private final SystemSettingStore settingStore;
     private final TaskScheduler taskScheduler;
     private ScheduledFuture<?> scheduled;
     private int activeIntervalSeconds = -1;
+    private volatile int retentionDays = FALLBACK_RETENTION_DAYS;
 
     @PostConstruct
     public synchronized void reschedule() {
-        int intervalSeconds = FALLBACK_INTERVAL_SECONDS;
-        try {
-            intervalSeconds = settingStore.getServerMetricIntervalSeconds();
-        } catch (RuntimeException ex) {
-            log.warn("server_metric_interval_invalid_fallback seconds={}", FALLBACK_INTERVAL_SECONDS, ex);
-        }
+        int intervalSeconds = readIntervalSeconds();
+        retentionDays = readRetentionDays();
         if (intervalSeconds == activeIntervalSeconds) {
             return;
         }
@@ -53,9 +51,27 @@ public class ServerMetricSamplerJob {
 
     void tick() {
         try {
-            samplerService.tick();
+            samplerService.tick(retentionDays);
         } catch (RuntimeException ex) {
             log.warn("server_metric_sample_failed", ex);
+        }
+    }
+
+    private int readIntervalSeconds() {
+        try {
+            return settingStore.getServerMetricIntervalSeconds();
+        } catch (RuntimeException ex) {
+            log.warn("server_metric_interval_invalid_fallback seconds={}", FALLBACK_INTERVAL_SECONDS, ex);
+            return FALLBACK_INTERVAL_SECONDS;
+        }
+    }
+
+    private int readRetentionDays() {
+        try {
+            return settingStore.getServerMetricRetentionDays();
+        } catch (RuntimeException ex) {
+            log.warn("server_metric_retention_invalid_keep_last days={}", retentionDays, ex);
+            return retentionDays;
         }
     }
 }

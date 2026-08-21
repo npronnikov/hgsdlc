@@ -9,6 +9,7 @@ vi.mock('../api', async (importOriginal) => ({
 import { fetchRunGates } from '../api';
 import { useRunGateRows } from './useRunGateRows';
 import type { UseRunGateRows } from './useRunGateRows';
+import { notifyGateAskSettled } from './useGateChat';
 
 interface HarnessProps {
   enabled: boolean;
@@ -123,5 +124,35 @@ describe('useRunGateRows auto-select state machine', () => {
     expect(fetchRunGates).not.toHaveBeenCalled();
     expect(h.out.selectedGateId).toBeNull();
     expect(h.out.rows).toEqual([]);
+  });
+
+  it('a failed list refetch keeps the previous rows instead of wiping them', async () => {
+    vi.mocked(fetchRunGates).mockResolvedValueOnce([gateRow('g-live', { chat_conversation_id: 'c-1' })]);
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null, benchmarkRun: false });
+    await act(async () => {});
+    expect(h.out.rows.map((r) => r.gateId)).toEqual(['g-live']);
+
+    vi.mocked(fetchRunGates).mockRejectedValueOnce(new Error('500'));
+    setProps(h, { currentGateId: 'g-live' });
+    await act(async () => {});
+    expect(fetchRunGates).toHaveBeenCalledTimes(2);
+    expect(h.out.rows.map((r) => r.gateId)).toEqual(['g-live']);
+  });
+
+  it('refetches the rows after a gate ask settles (turn creates the GATE conversation)', async () => {
+    vi.mocked(fetchRunGates).mockResolvedValue([gateRow('g-live', { chat_conversation_id: null })]);
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-live', benchmarkRun: false });
+    await act(async () => {});
+    expect(fetchRunGates).toHaveBeenCalledTimes(1);
+
+    vi.mocked(fetchRunGates).mockResolvedValue([
+      gateRow('g-live', { chat_conversation_id: 'c-1', chat_title: 'Review changes.' }),
+    ]);
+    act(() => {
+      notifyGateAskSettled();
+    });
+    await act(async () => {});
+    expect(fetchRunGates).toHaveBeenCalledTimes(2);
+    expect(h.out.rows[0]).toMatchObject({ label: 'Review changes.', conversationId: 'c-1' });
   });
 });

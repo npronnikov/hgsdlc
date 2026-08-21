@@ -4,7 +4,6 @@ import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
@@ -19,13 +18,14 @@ import java.util.UUID;
 @Component
 public class ServerMetricSamplerService {
     private static final Duration MAX_QUERY_RANGE = Duration.ofDays(7);
+    public static final int MAX_SAMPLES = 5000;
+    static final int PRUNE_CHUNK_SIZE = 5000;
 
     private final SystemMetricsPort systemMetricsPort;
     private final ServerMetricSampleRepository repository;
-    private final SystemSettingStore settingStore;
     private final ClockPort clockPort;
 
-    public void tick() {
+    public void tick(int retentionDays) {
         Instant now = clockPort.now();
         SystemMetricsPort.SystemMetrics metrics = systemMetricsPort.read();
         repository.save(ServerMetricSampleEntity.builder()
@@ -35,10 +35,11 @@ public class ServerMetricSamplerService {
                 .memUsedBytes(metrics.memUsedBytes())
                 .memTotalBytes(metrics.memTotalBytes())
                 .build());
-        int retentionDays = settingStore.getServerMetricRetentionDays();
-        if (retentionDays > 0) {
-            repository.deleteByCapturedAtBefore(now.minus(Duration.ofDays(retentionDays)));
-        }
+        Instant cutoff = now.minus(Duration.ofDays(retentionDays));
+        int deleted;
+        do {
+            deleted = repository.deleteByCapturedAtBefore(cutoff, PRUNE_CHUNK_SIZE);
+        } while (deleted == PRUNE_CHUNK_SIZE);
     }
 
     public List<ServerMetricSampleEntity> findSamples(Instant from, Instant to) {
@@ -51,6 +52,6 @@ public class ServerMetricSamplerService {
         if (Duration.between(from, to).compareTo(MAX_QUERY_RANGE) > 0) {
             throw new ValidationException("time range must not exceed 7 days");
         }
-        return repository.findByCapturedAtBetweenOrderByCapturedAtAsc(from, to);
+        return repository.findByCapturedAtBetweenOrderByCapturedAtAsc(from, to, MAX_SAMPLES);
     }
 }

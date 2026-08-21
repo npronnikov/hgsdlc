@@ -32,9 +32,10 @@ describe('buildGateRows (pure)', () => {
     expect(rows[0]?.label).toBe('review-change');
   });
 
-  it('current gate missing from the list still gets a placeholder row (read-only until refetch)', () => {
+  it('current gate missing from the list still gets an optimistically open row', () => {
     const rows = buildGateRows([], 'g-unknown');
-    expect(rows).toEqual([{ gateId: 'g-unknown', label: 'g-unknown', status: '', conversationId: null }]);
+    expect(rows).toEqual([{ gateId: 'g-unknown', label: 'g-unknown', status: 'awaiting_input', conversationId: null }]);
+    expect(isGateOpenForChat(rows[0]?.status)).toBe(true);
   });
 
   it('no current gate -> only conversation-backed rows', () => {

@@ -20,7 +20,7 @@ import {
   listConversations,
   streamAssistantMessage,
 } from '../api';
-import type { ConversationSummary } from '../api';
+import type { ConversationCreated, ConversationSummary } from '../api';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { derivePageContext } from '../model';
 import { useAssistantThreads } from './useAssistantThreads';
@@ -34,12 +34,73 @@ const conv = (id: string, contextKey: string | null = null): ConversationSummary
   updated_at: '2026-08-16T00:00:00Z',
 });
 
+const createdRow = (id: string): ConversationCreated => ({
+  id,
+  title: null,
+  kind: 'ASSISTANT',
+  context_key: null,
+  created_at: '2026-08-20T00:00:00Z',
+  updated_at: '2026-08-20T00:00:00Z',
+});
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+
+// Lazy-create placeholder: resolves only when the test calls resolve().
+function deferredCreate(): Deferred<ConversationCreated> {
+  const lazy = deferred<ConversationCreated>();
+  vi.mocked(createConversation).mockImplementationOnce(() => lazy.promise);
+  return lazy;
+}
+
+// Create that can only end via abort (pins the abort-during-create branch).
+function abortableCreate(): void {
+  vi.mocked(createConversation).mockImplementationOnce(
+    (_contextKey, signal) =>
+      new Promise<ConversationCreated>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(abortError()));
+      }),
+  );
+}
+
+// Hanging turn: finish() completes it, an abort rejects it like the real stream.
+function hangingStream(): { finish: () => void } {
+  const handle = { finish: () => {} };
+  vi.mocked(streamAssistantMessage).mockImplementationOnce((_id, _ctx, signal, onEvent) =>
+    new Promise<boolean>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(abortError()));
+      handle.finish = () => {
+        onEvent({ type: 'message', text: 'answer' });
+        onEvent({ type: 'done' });
+        resolve(true);
+      };
+    }),
+  );
+  return handle;
+}
+
 interface Captured {
   hook: UseAssistantThreads;
   isTyping: boolean;
   messages: ChatMessage[];
   error: string | null;
   activeConversationId: string | null;
+  rerender: (next: RenderOpts) => void;
 }
 
 interface RenderOpts {
@@ -49,9 +110,10 @@ interface RenderOpts {
 }
 
 function renderThreads(opts: RenderOpts = {}): Captured {
-  const { contextKey = null, scope = 'context', pageCtx = derivePageContext('/overview', '') } = opts;
+  const { pageCtx = derivePageContext('/overview', '') } = opts;
   const out = {} as Captured;
-  function Harness(): null {
+  function Harness(props: RenderOpts): null {
+    const { contextKey = null, scope = 'context' } = props;
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [isTyping, setIsTyping] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -86,7 +148,8 @@ function renderThreads(opts: RenderOpts = {}): Captured {
     Object.assign(out, { hook, isTyping, messages, error, activeConversationId });
     return null;
   }
-  render(<Harness />);
+  const view = render(<Harness {...opts} pageCtx={pageCtx} />);
+  out.rerender = (next: RenderOpts) => view.rerender(<Harness {...{ ...opts, ...next }} pageCtx={pageCtx} />);
   return out;
 }
 
@@ -276,5 +339,209 @@ describe('useAssistantThreads model options', () => {
     act(() => out.hook.selectConversation('c2'));
     await waitFor(() => expect(out.hook.modelsReady).toBe(true));
     expect(out.hook.modelOptions).toEqual([]);
+  });
+});
+
+describe('useAssistantThreads lazy-create races', () => {
+  it('ignores a second send while the lazy create is in flight (one chat, one turn)', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    const lazy = deferredCreate();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    let first: Promise<void> = Promise.resolve();
+    let second: Promise<void> = Promise.resolve();
+    // Same tick: the isTyping re-render has not landed yet — only the in-flight
+    // ref can block the second Enter.
+    act(() => {
+      first = out.hook.send('one');
+      second = out.hook.send('two');
+    });
+    lazy.resolve(createdRow('c-lazy'));
+    await act(async () => {
+      await first;
+      await second;
+    });
+    expect(vi.mocked(createConversation)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(streamAssistantMessage)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(streamAssistantMessage).mock.calls[0]?.[0]).toBe('c-lazy');
+    expect(out.messages.map((m) => m.text)).toEqual(['one', 'answer']);
+  });
+
+  it('create failure surfaces the server message and never starts the stream', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(createConversation).mockRejectedValueOnce(
+      new Error('CONVERSATION_LIMIT_REACHED: Conversation limit reached (20) — delete an existing conversation first'),
+    );
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    await sendTurn(out, 'hello');
+    expect(out.error).toContain('Conversation limit reached');
+    expect(vi.mocked(streamAssistantMessage)).not.toHaveBeenCalled();
+    expect(out.isTyping).toBe(false);
+  });
+
+  it('newChat failure surfaces the server message too', async () => {
+    vi.mocked(createConversation).mockRejectedValueOnce(
+      new Error('CONVERSATION_LIMIT_REACHED: Conversation limit reached (20)'),
+    );
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.activeConversationId).toBe('c1'));
+    await act(async () => {
+      await out.hook.newChat();
+    });
+    expect(out.error).toContain('Conversation limit reached');
+  });
+
+  it('a lazy create resolving after a context switch is discarded (no foreign row, no hijack)', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    const lazy = deferredCreate();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    let sent: Promise<void> = Promise.resolve();
+    act(() => {
+      sent = out.hook.send('hello');
+    });
+    vi.mocked(listConversations).mockResolvedValue({ items: [conv('b1', 'run:r-2')], nextCursor: null });
+    act(() => out.rerender({ contextKey: 'run:r-2' }));
+    await waitFor(() => expect(out.activeConversationId).toBe('b1'));
+    await act(async () => {
+      lazy.resolve(createdRow('c-lazy'));
+      await sent;
+    });
+    expect(out.hook.conversations.map((c) => c.id)).toEqual(['b1']);
+    expect(out.activeConversationId).toBe('b1');
+    expect(vi.mocked(streamAssistantMessage)).not.toHaveBeenCalled();
+    expect(out.isTyping).toBe(false);
+  });
+
+  it('newChat during a lazy create aborts it and owns the selection', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    abortableCreate();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    let sent: Promise<void> = Promise.resolve();
+    act(() => {
+      sent = out.hook.send('hello');
+    });
+    await act(async () => {
+      await out.hook.newChat();
+    });
+    await act(async () => {
+      await sent;
+    });
+    expect(out.activeConversationId).toBe('c-new');
+    expect(out.hook.conversations.map((c) => c.id)).toEqual(['c-new']);
+    expect(vi.mocked(streamAssistantMessage)).not.toHaveBeenCalled();
+    expect(out.error).toBeNull();
+  });
+});
+
+describe('useAssistantThreads navigation under a live turn', () => {
+  it('keeps the stream controller alive across a context switch and clears typing when the turn ends', async () => {
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.activeConversationId).toBe('c1'));
+    await waitFor(() => expect(out.isTyping).toBe(false));
+    const turn = hangingStream();
+    let sent: Promise<void> = Promise.resolve();
+    act(() => {
+      sent = out.hook.send('hello');
+    });
+    const signal = vi.mocked(streamAssistantMessage).mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    vi.mocked(listConversations).mockResolvedValue({ items: [conv('b1', 'run:r-2')], nextCursor: null });
+    act(() => out.rerender({ contextKey: 'run:r-2' }));
+    await waitFor(() => expect(out.activeConversationId).toBe('b1'));
+    expect(vi.mocked(listConversations)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ contextKey: 'run:r-2' }),
+    );
+    expect(signal?.aborted).toBe(false);
+    expect(out.isTyping).toBe(true);
+    // Same for a context with no chats yet (selection resets to the empty panel).
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    act(() => out.rerender({ contextKey: 'run:r-3' }));
+    await waitFor(() => expect(out.activeConversationId).toBeNull());
+    expect(signal?.aborted).toBe(false);
+    expect(out.isTyping).toBe(true);
+    await act(async () => {
+      turn.finish();
+      await sent;
+    });
+    expect(signal?.aborted).toBe(false);
+    await waitFor(() => expect(out.isTyping).toBe(false));
+  });
+
+  it('the lazy create selecting the fresh thread does not abort its own stream', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    const lazy = deferredCreate();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    const turn = hangingStream();
+    let sent: Promise<void> = Promise.resolve();
+    act(() => {
+      sent = out.hook.send('hello');
+    });
+    await act(async () => {
+      lazy.resolve(createdRow('c-lazy'));
+    });
+    expect(out.activeConversationId).toBe('c-lazy');
+    const signal = vi.mocked(streamAssistantMessage).mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    expect(out.isTyping).toBe(true);
+    await act(async () => {
+      turn.finish();
+      await sent;
+    });
+    expect(out.messages.map((m) => m.text)).toEqual(['hello', 'answer']);
+    await waitFor(() => expect(out.isTyping).toBe(false));
+  });
+
+  it('manually selecting another thread under a live stream aborts it', async () => {
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.activeConversationId).toBe('c1'));
+    await waitFor(() => expect(out.isTyping).toBe(false));
+    hangingStream();
+    let sent: Promise<void> = Promise.resolve();
+    act(() => {
+      sent = out.hook.send('hello');
+    });
+    const signal = vi.mocked(streamAssistantMessage).mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    act(() => out.hook.selectConversation('c2'));
+    await act(async () => {
+      await sent;
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(out.isTyping).toBe(false);
+  });
+});
+
+describe('useAssistantThreads load-more races', () => {
+  it('discards a Load-more page from the previous context after a context switch', async () => {
+    vi.mocked(listConversations).mockImplementation(async (opts) =>
+      opts?.contextKey === 'run:r-2'
+        ? { items: [conv('b1', 'run:r-2')], nextCursor: 'cur-b1' }
+        : { items: [conv('a1', 'run:r-1')], nextCursor: 'cur-a1' },
+    );
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.hasMoreConversations).toBe(true));
+    const older = deferred<{ items: ConversationSummary[]; nextCursor: string | null }>();
+    vi.mocked(listConversations).mockImplementationOnce(async () => older.promise);
+    act(() => {
+      out.hook.loadMoreConversations();
+    });
+    act(() => out.rerender({ contextKey: 'run:r-2' }));
+    await waitFor(() => expect(out.activeConversationId).toBe('b1'));
+    await act(async () => {
+      older.resolve({ items: [conv('a2', 'run:r-1')], nextCursor: null });
+    });
+    expect(out.hook.conversations.map((c) => c.id)).toEqual(['b1']);
+    expect(out.hook.hasMoreConversations).toBe(true);
+    expect(out.hook.loadingMoreConversations).toBe(false);
+    await act(async () => {
+      out.hook.loadMoreConversations();
+    });
+    expect(vi.mocked(listConversations)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ contextKey: 'run:r-2', cursor: 'cur-b1' }),
+    );
   });
 });

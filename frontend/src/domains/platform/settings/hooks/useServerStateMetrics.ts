@@ -12,7 +12,6 @@ import { message, useRunPolling } from '@shared/index';
 import { getRuntimeSettings, getServerStateMetrics } from '../api';
 import type { ServerMetricSample } from '../model';
 import {
-  canStepForward,
   deriveLatest,
   windowBounds,
   type LatestServerState,
@@ -21,6 +20,7 @@ import {
 } from '../model';
 
 const DEFAULT_INTERVAL_SECONDS = 10;
+const STALE_AFTER_INTERVALS = 2;
 
 export interface UseServerStateMetricsResult {
   windowMinutes: ServerStateWindowMinutes;
@@ -34,6 +34,10 @@ export interface UseServerStateMetricsResult {
   latest: LatestServerState | null;
   /** Фактический интервал авто-рефреша, секунды (из runtime-настроек, дефолт 10). */
   intervalSeconds: number;
+  /** Перечитать интервал из runtime-настроек (после Save секции) — poll подхватит на следующем тике. */
+  refreshInterval: () => Promise<void>;
+  /** Живое окно не обновляется (тики полла падают дольше 2 интервалов). */
+  stale: boolean;
 }
 
 export function useServerStateMetrics(readOnly = false): UseServerStateMetricsResult {
@@ -43,32 +47,34 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
   const [bounds, setBounds] = useState<ServerStateWindowBounds>(() => windowBounds(Date.now(), 60, 0));
   const [samples, setSamples] = useState<ServerMetricSample[]>([]);
   const [intervalSeconds, setIntervalSeconds] = useState(DEFAULT_INTERVAL_SECONDS);
+  const [stale, setStale] = useState(false);
   const reqSeq = useRef(0);
+  const lastSuccessAt = useRef<number | null>(null);
 
-  // windowMinutes/stepsBack — в ref: poll-фетчер берёт актуальное окно без пересоздания poll-а
+  // windowMinutes/stepsBack/intervalSeconds — в ref: poll-фетчер берёт актуальное окно без пересоздания poll-а
   const windowMinutesRef = useRef(windowMinutes);
   windowMinutesRef.current = windowMinutes;
   const stepsBackRef = useRef(stepsBack);
   stepsBackRef.current = stepsBack;
+  const intervalSecondsRef = useRef(intervalSeconds);
+  intervalSecondsRef.current = intervalSeconds;
+
+  const refreshInterval = useCallback(async (): Promise<void> => {
+    if (readOnly) return;
+    try {
+      const settings = await getRuntimeSettings();
+      const seconds = Number(settings?.server_metric_interval_seconds);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        setIntervalSeconds(seconds);
+      }
+    } catch {
+      // интервал остаётся прежним — график не должен падать из-за настроек
+    }
+  }, [readOnly]);
 
   useEffect(() => {
-    if (readOnly) return;
-    let alive = true;
-    getRuntimeSettings()
-      .then((settings) => {
-        if (!alive) return;
-        const seconds = Number(settings?.server_metric_interval_seconds);
-        if (Number.isFinite(seconds) && seconds > 0) {
-          setIntervalSeconds(seconds);
-        }
-      })
-      .catch(() => {
-        // интервал остаётся дефолтным — график не должен падать из-за настроек
-      });
-    return () => {
-      alive = false;
-    };
-  }, [readOnly]);
+    void refreshInterval();
+  }, [refreshInterval]);
 
   const loadOnce = useCallback(
     async (signal?: AbortSignal, silent = false): Promise<void> => {
@@ -84,10 +90,19 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
         if (reqSeq.current === seq) {
           setSamples(Array.isArray(data?.samples) ? data.samples : []);
           setBounds(nextBounds);
+          lastSuccessAt.current = Date.now();
+          setStale(false);
         }
       } catch (err) {
-        if (!silent && reqSeq.current === seq) {
-          message.errorFrom(err as Error, t('settingsPage.serverState.failedLoad'));
+        if (reqSeq.current === seq) {
+          // живой тик молчит (без тостов), но затянувшийся сбой помечаем устареванием
+          const last = lastSuccessAt.current;
+          if (last != null) {
+            setStale(Date.now() - last > STALE_AFTER_INTERVALS * intervalSecondsRef.current * 1000);
+          }
+          if (!silent) {
+            message.errorFrom(err as Error, t('settingsPage.serverState.failedLoad'));
+          }
         }
       }
     },
@@ -132,10 +147,12 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
     stepsBack,
     stepBack,
     stepForward,
-    canGoForward: canStepForward(bounds, Date.now()),
+    canGoForward: stepsBack > 0,
     bounds,
     samples,
     latest,
     intervalSeconds,
+    refreshInterval,
+    stale,
   };
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchRunGates, type RunGateSummary } from '../api';
+import { subscribeGateAskSettled } from './useGateChat';
 
 /** Строка группы «Гейты рана» в селекторе чатов. */
 export interface GateRow {
@@ -37,9 +38,10 @@ export function buildGateRows(gates: RunGateSummary[], currentGateId: string | n
     seen.add(g.gate_id);
   }
   if (currentGateId && !seen.has(currentGateId)) {
-    // Живой гейт не попал в список рана (гонка списков) — строка без статуса:
-    // вход закрыт (read-only), пока рефетч не принесёт настоящий статус.
-    rows.push({ gateId: currentGateId, label: currentGateId, status: '', conversationId: null });
+    // Живой гейт не попал в список рана (гонка списков / сбойный рефетч):
+    // /runs/{id}/gates/current уже подтвердил его — статус оптимистично открыт,
+    // иначе один сбой списка запирал чат read-only до смены гейта.
+    rows.push({ gateId: currentGateId, label: currentGateId, status: 'awaiting_input', conversationId: null });
   }
   return rows;
 }
@@ -64,8 +66,10 @@ export interface UseRunGateRows {
 export function useRunGateRows({ enabled, runId, currentGateId, benchmarkRun }: Args): UseRunGateRows {
   const [gates, setGates] = useState<RunGateSummary[]>([]);
   const [selectedGateId, setSelectedGateId] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
-  // Список строк: один раз на ран + рефетч при смене живого гейта (строки открываются/закрываются).
+  // Список строк: на ран + рефетч при смене живого гейта и после gate-ask
+  // (ход создаёт GATE-разговор: label/conversationId строк меняются).
   useEffect(() => {
     if (!enabled || !runId) {
       setGates([]);
@@ -78,13 +82,18 @@ export function useRunGateRows({ enabled, runId, currentGateId, benchmarkRun }: 
         if (active) setGates(list);
       })
       .catch(() => {
-        if (active) setGates([]);
+        // Сбойный рефетч не гасит прежний список.
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [enabled, runId, currentGateId]);
+  }, [enabled, runId, currentGateId, reloadToken]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribeGateAskSettled(() => setReloadToken((v) => v + 1));
+  }, [enabled]);
 
   // Авто-выбор следует только за сменой живого гейта: ручной выбор строки между
   // сменами не перетирается (не боремся с пользователем).

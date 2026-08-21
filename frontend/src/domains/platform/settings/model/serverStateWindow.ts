@@ -22,14 +22,6 @@ export function windowBounds(
   return { from: to - span, to };
 }
 
-const STEP_FORWARD_EPSILON_MS = 1_000;
-
-/** Шаг «вперёд» разрешён, только если окно отстаёт от now больше чем на epsilon — дальше настоящего не идём. */
-export function canStepForward(bounds: ServerStateWindowBounds, now: number | string): boolean {
-  const nowMs = typeof now === 'string' ? Date.parse(now) : now;
-  return bounds.to < nowMs - STEP_FORWARD_EPSILON_MS;
-}
-
 export interface LatestServerState {
   cpuPercent: number | null;
   memUsedBytes: number;

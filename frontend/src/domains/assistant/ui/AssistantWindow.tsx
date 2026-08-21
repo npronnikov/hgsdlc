@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Rnd } from 'react-rnd';
 import { Button, theme } from 'antd';
 import { ClearOutlined, CloseOutlined, SafetyOutlined } from '@ant-design/icons';
@@ -18,9 +18,20 @@ import {
 } from '../hooks';
 import type { AssistantMode, AssistantScope } from '../hooks';
 import { deriveContextKey } from '../model';
+import { setChatNoneContext } from '../hooks/assistantThreadStore';
 
 const WIDTH = 380;
 const HEIGHT = 540;
+
+const SCOPE_STORAGE_KEY = 'hg-assistant-scope';
+
+const readStoredScope = (): AssistantScope => {
+  try {
+    return localStorage.getItem(SCOPE_STORAGE_KEY) === 'all' ? 'all' : 'context';
+  } catch {
+    return 'context';
+  }
+};
 
 // react-rnd is uncontrolled (default geometry only); the wrapper passes page clicks through (pointer-events:none).
 export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Element {
@@ -29,7 +40,20 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
   const assistantMode = useAssistantMode();
   const pageCtx = useAssistantPageContext();
   const contextKey = useMemo(() => deriveContextKey(pageCtx), [pageCtx]);
-  const [scope, setScope] = useState<AssistantScope>('context');
+  // The empty panel's draft lives under the context key — set the namespace
+  // before any threadKey read (declared above useAssistantChat's effects).
+  useEffect(() => {
+    setChatNoneContext(contextKey);
+  }, [contextKey]);
+  // The scope choice outlives the window: closing/reopening keeps "All chats".
+  const [scope, setScope] = useState<AssistantScope>(readStoredScope);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCOPE_STORAGE_KEY, scope);
+    } catch {
+      // private mode — the pick just doesn't survive
+    }
+  }, [scope]);
 
   // Автономные gate-страницы (/human-gate…) форсят gate-режим без селектора; на
   // run-страницах режим выбирается строкой селектора (гейт-строка → gate-движок).

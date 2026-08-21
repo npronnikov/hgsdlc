@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,9 +34,9 @@ const GB = 1024 ** 3;
 
 const metricSamples = {
   samples: [
-    { captured_at: '2026-08-20T10:05:00Z', cpu_percent: 10, mem_used_bytes: 1 * GB, mem_total_bytes: 8 * GB },
-    { captured_at: '2026-08-20T10:30:00Z', cpu_percent: 25, mem_used_bytes: 4 * GB, mem_total_bytes: 8 * GB },
-    { captured_at: '2026-08-20T10:55:00Z', cpu_percent: 40, mem_used_bytes: 4 * GB, mem_total_bytes: 8 * GB },
+    { captured_at: '2026-08-20T10:59:00Z', cpu_percent: 10, mem_used_bytes: 1 * GB, mem_total_bytes: 8 * GB },
+    { captured_at: '2026-08-20T10:59:20Z', cpu_percent: 25, mem_used_bytes: 2 * GB, mem_total_bytes: 8 * GB },
+    { captured_at: '2026-08-20T10:59:40Z', cpu_percent: 40, mem_used_bytes: 4 * GB, mem_total_bytes: 8 * GB },
   ],
 };
 
@@ -116,6 +116,7 @@ describe('ServerStateSection', () => {
     expect(screen.getByTestId(TESTIDS.serverState.windowSize)).toHaveTextContent('60 min');
     expect(screen.getByTestId(TESTIDS.serverState.windowSize)).toHaveTextContent('15 min');
     expect(screen.getByRole('button', { name: 'Next period' })).toBeDisabled();
+    expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
     expect(screen.getByText('Workspace cleanup')).toBeInTheDocument();
   });
 
@@ -170,6 +171,45 @@ describe('ServerStateSection', () => {
       server_metric_interval_seconds: 30,
       server_metric_retention_days: 14,
     });
+    // сохранённый интервал сэмплирования перечитывается для работающего poll-а (без перезагрузки)
+    await waitFor(() => expect(vi.mocked(fetchRuntimeSettings)).toHaveBeenCalledTimes(3));
+  });
+
+  it('shows a stale-data hint when live-window polls keep failing and clears it on recovery', async () => {
+    vi.useFakeTimers();
+    let metricsDown = false;
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/runtime/workspace-cleanup') return cleanupStatus;
+      if (path.startsWith('/runtime/server-state/metrics')) {
+        if (metricsDown) throw new Error('network down');
+        return metricSamples;
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    try {
+      render(<ServerStateSection readOnly={false} />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId(TESTIDS.serverState.chart)).toBeInTheDocument();
+      expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
+
+      metricsDown = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200_000);
+      });
+      expect(screen.getByText('Data may be outdated')).toBeInTheDocument();
+      expect(message.errorFrom).not.toHaveBeenCalled();
+
+      metricsDown = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35_000);
+      });
+      expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('runs cleanup on demand and refreshes the status', async () => {

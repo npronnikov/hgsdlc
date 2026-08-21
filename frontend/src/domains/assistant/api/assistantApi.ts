@@ -339,20 +339,17 @@ export async function fetchGateChat(
   }));
 }
 
-/** Resolve the current gate id for a run (used for detection on gate tabs). */
+/** Current gate id for a run; null = server confirmed no live gate. Errors
+ *  propagate: a failed poll tick must not read as "gate closed". */
 export async function fetchCurrentGateId(
   runId: string,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  try {
-    const gate = await apiRequest<{ gate_id?: string } | null>(
-      `/runs/${runId}/gates/current`,
-      { signal },
-    );
-    return gate?.gate_id ?? null;
-  } catch {
-    return null;
-  }
+  const gate = await apiRequest<{ gate_id?: string } | null>(
+    `/runs/${runId}/gates/current`,
+    { signal },
+  );
+  return gate?.gate_id ?? null;
 }
 
 /** Row of GET /runs/{runId}/gates; chat_* fields are null until the gate has

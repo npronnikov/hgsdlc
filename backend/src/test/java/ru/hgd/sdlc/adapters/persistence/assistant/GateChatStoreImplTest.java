@@ -112,6 +112,20 @@ class GateChatStoreImplTest {
     }
 
     @Test
+    void conversationTitleTruncationDoesNotSplitSurrogatePairs() {
+        String emoji = "🚀";
+        String longTitle = "x" + emoji.repeat(60);
+
+        UUID conversationId = gateChatStore.resolveOrCreateConversation(
+                UUID.randomUUID(), ownerUserId,
+                "{\"nodes\":[{\"id\":\"review\",\"title\":\"" + longTitle + "\"}]}", "review");
+
+        String stored = titleOf(conversationId);
+        Assertions.assertTrue(stored.length() <= 120);
+        Assertions.assertEquals("x" + emoji.repeat(59), stored);
+    }
+
+    @Test
     void existingConversationTitleIsNotOverwrittenOnReuse() {
         UUID gateId = UUID.randomUUID();
         UUID conversationId = gateChatStore.resolveOrCreateConversation(

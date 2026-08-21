@@ -15,8 +15,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +33,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -37,6 +42,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
@@ -1434,6 +1440,41 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.samples[1].cpu_percent").value(70.5))
                 .andExpect(jsonPath("$.data.samples[1].mem_used_bytes").value(12_000))
                 .andExpect(jsonPath("$.data.samples[1].mem_total_bytes").value(16_000));
+    }
+
+    @Test
+    void serverStateMetricsCapsResponseToLatestSamples() throws Exception {
+        jdbcTemplate.execute("DELETE FROM server_metric_samples");
+        Instant windowEnd = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
+        Instant windowStart = windowEnd.minus(Duration.ofMinutes(90));
+        int total = ServerMetricSamplerService.MAX_SAMPLES + 3;
+        jdbcTemplate.batchUpdate(
+                "INSERT INTO server_metric_samples (id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes) VALUES (?, ?, ?, ?, ?)",
+                new BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(PreparedStatement ps, int i) throws SQLException {
+                        ps.setObject(1, UUID.randomUUID());
+                        ps.setObject(2, OffsetDateTime.ofInstant(windowStart.plusSeconds(i), ZoneOffset.UTC));
+                        ps.setObject(3, 50.0);
+                        ps.setLong(4, 8_000L);
+                        ps.setLong(5, 16_000L);
+                    }
+
+                    @Override
+                    public int getBatchSize() {
+                        return total;
+                    }
+                });
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", windowStart.toString())
+                        .param("to", windowEnd.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(ServerMetricSamplerService.MAX_SAMPLES))
+                .andExpect(jsonPath("$.data.samples[0].captured_at").value(windowStart.plusSeconds(3).toString()))
+                .andExpect(jsonPath("$.data.samples[" + (ServerMetricSamplerService.MAX_SAMPLES - 1) + "].captured_at")
+                        .value(windowStart.plusSeconds(total - 1).toString()));
     }
 
     @Test
