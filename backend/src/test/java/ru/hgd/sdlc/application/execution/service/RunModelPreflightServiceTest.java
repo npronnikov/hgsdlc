@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -47,7 +48,11 @@ class RunModelPreflightServiceTest {
             workflowRepository,
             catalogContentResolver,
             flowYamlParser,
-            new RunModelResolutionService(catalogPort, new ObjectMapper().findAndRegisterModules())
+            new RunModelResolutionService(
+                    catalogPort,
+                    new ObjectMapper().findAndRegisterModules(),
+                    Mockito.mock(SettingsService.class)
+            )
     );
     private final User user = User.builder()
             .id(UUID.randomUUID())

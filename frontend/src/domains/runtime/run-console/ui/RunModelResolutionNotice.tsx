@@ -24,7 +24,6 @@ export function RunModelResolutionNotice({
 }): JSX.Element | null {
   if (!resolution) return null;
   const replacements = resolution.replacements || [];
-  const defaulted = resolution.defaulted_node_ids || [];
 
   return (
     <div className="run-model-resolution-notice">
@@ -54,11 +53,6 @@ export function RunModelResolutionNotice({
         <Descriptions.Item label="Selected model">
           <span className="mono">{resolution.selected_model || '—'}</span>
         </Descriptions.Item>
-        {defaulted.length > 0 && (
-          <Descriptions.Item label="Defaulted nodes">
-            <span className="mono">{defaulted.join(', ')}</span>
-          </Descriptions.Item>
-        )}
       </Descriptions>
     </div>
   );

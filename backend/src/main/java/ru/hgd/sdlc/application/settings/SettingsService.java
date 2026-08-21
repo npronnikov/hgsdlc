@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Service;
+
+import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
@@ -17,10 +19,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase {
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
+    public static final String DEFAULT_CODING_MODEL_KEY = "runtime.default_coding_model";
     public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = "runtime.agent_launch_command.";
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
@@ -37,6 +41,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String WORKSPACE_RETENTION_DAYS_TERMINAL_KEY = "runtime.workspace_retention_days_terminal";
     public static final String WORKSPACE_RETENTION_DAYS_ACTIVE_KEY = "runtime.workspace_retention_days_active";
     public static final String WORKSPACE_CLEANUP_CRON_KEY = "runtime.workspace_cleanup_cron";
+    public static final String SERVER_METRIC_INTERVAL_SECONDS_KEY = "runtime.server_metric_interval_seconds";
+    public static final String SERVER_METRIC_RETENTION_DAYS_KEY = "runtime.server_metric_retention_days";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
@@ -58,16 +64,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     private final SystemSettingStore systemSettingStore;
     private final RuntimeSettingsAssembler runtimeSettingsAssembler;
     private final PublishModeAvailabilityService publishModeAvailabilityService;
-
-    public SettingsService(
-            SystemSettingStore systemSettingStore,
-            RuntimeSettingsAssembler runtimeSettingsAssembler,
-            PublishModeAvailabilityService publishModeAvailabilityService
-    ) {
-        this.systemSettingStore = systemSettingStore;
-        this.runtimeSettingsAssembler = runtimeSettingsAssembler;
-        this.publishModeAvailabilityService = publishModeAvailabilityService;
-    }
 
     @Override
     public RuntimeSettings getRuntimeSettings(GetRuntimeSettingsQuery query) {
@@ -96,6 +92,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return runtimeSettingsAssembler.updateRuntimeSettings(
                 command.workspaceRoot(),
                 command.codingAgent(),
+                command.defaultCodingModel(),
                 command.aiTimeoutSeconds(),
                 command.acpIdleTimeoutSeconds(),
                 command.acpGateIdleTimeoutSeconds(),
@@ -108,6 +105,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.workspaceRetentionDaysTerminal(),
                 command.workspaceRetentionDaysActive(),
                 command.workspaceCleanupCron(),
+                command.serverMetricIntervalSeconds(),
+                command.serverMetricRetentionDays(),
                 command.allowParallelRuns(),
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
@@ -319,6 +318,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             int aiTimeoutSeconds,
             Boolean allowParallelRuns,
             String promptLanguage,
@@ -330,6 +330,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
+                defaultCodingModel,
                 aiTimeoutSeconds,
                 null,
                 null,
@@ -350,6 +351,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             int aiTimeoutSeconds,
             Boolean allowParallelRuns,
             String promptLanguage,
@@ -362,6 +364,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return runtimeSettingsAssembler.updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
+                defaultCodingModel,
                 aiTimeoutSeconds,
                 null,
                 null,
@@ -382,6 +385,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             int aiTimeoutSeconds,
             Integer acpIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
@@ -396,6 +400,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
+                defaultCodingModel,
                 aiTimeoutSeconds,
                 acpIdleTimeoutSeconds,
                 null,
@@ -416,6 +421,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             int aiTimeoutSeconds,
             Integer acpIdleTimeoutSeconds,
             Integer acpGateIdleTimeoutSeconds,
@@ -434,6 +440,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return runtimeSettingsAssembler.updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
+                defaultCodingModel,
                 aiTimeoutSeconds,
                 acpIdleTimeoutSeconds,
                 acpGateIdleTimeoutSeconds,
@@ -486,6 +493,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public record RuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             int aiTimeoutSeconds,
             int acpIdleTimeoutSeconds,
             int acpGateIdleTimeoutSeconds,
@@ -498,6 +506,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             int workspaceRetentionDaysTerminal,
             int workspaceRetentionDaysActive,
             String workspaceCleanupCron,
+            int serverMetricIntervalSeconds,
+            int serverMetricRetentionDays,
             boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,

@@ -38,7 +38,8 @@ class RuntimeArchitectureTest {
                         || packageName.startsWith("javax.")
                         || packageName.startsWith("jakarta.")
                         || packageName.startsWith("org.springframework.")
-                        || packageName.startsWith("com.fasterxml.")) {
+                        || packageName.startsWith("com.fasterxml.")
+                        || "lombok".equals(packageName)) {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.adapters.rest.runtime")) {
@@ -65,6 +66,12 @@ class RuntimeArchitectureTest {
                     return "RuntimeCommandService".equals(simpleName)
                             || "RuntimeQueryService".equals(simpleName)
                             || "RunScheduleService".equals(simpleName);
+                }
+                if (packageName.startsWith("ru.hgd.sdlc.application.serverstate.service")) {
+                    return "ServerMetricSamplerService".equals(simpleName);
+                }
+                if (packageName.startsWith("ru.hgd.sdlc.domain.serverstate")) {
+                    return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.domain.auth")
                         || packageName.startsWith("ru.hgd.sdlc.domain.shared")

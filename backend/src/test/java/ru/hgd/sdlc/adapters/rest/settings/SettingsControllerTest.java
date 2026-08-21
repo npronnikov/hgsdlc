@@ -121,6 +121,138 @@ class SettingsControllerTest {
     }
 
     @Test
+    void serverMetricSettingsPersistKeepAndValidateThroughRuntimeApi() throws Exception {
+        String token = loginAsAdmin();
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(10))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(7));
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "server_metric_interval_seconds", 30,
+                "server_metric_retention_days", 14
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
+
+        String keepPayload = objectMapper.writeValueAsString(Map.of(
+                "ai_timeout_seconds", 900
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(keepPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
+
+        String intervalTooSmall = objectMapper.writeValueAsString(Map.of(
+                "server_metric_interval_seconds", 4
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(intervalTooSmall))
+                .andExpect(status().isBadRequest());
+
+        String intervalTooLarge = objectMapper.writeValueAsString(Map.of(
+                "server_metric_interval_seconds", 3601
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(intervalTooLarge))
+                .andExpect(status().isBadRequest());
+
+        String retentionZero = objectMapper.writeValueAsString(Map.of(
+                "server_metric_retention_days", 0
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(retentionZero))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void defaultCodingModelRoundTripsAndClearsThroughRuntimeApi() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "workspace_root", "/tmp/default-model-check",
+                "coding_agent", "qwen",
+                "ai_timeout_seconds", 900,
+                "default_coding_model", "e2e-default"
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value("e2e-default"));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value("e2e-default"));
+
+        String partialKeepPayload = objectMapper.writeValueAsString(Map.of(
+                "ai_timeout_seconds", 900
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(partialKeepPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value("e2e-default"));
+
+        String clearPayload = objectMapper.writeValueAsString(Map.of(
+                "default_coding_model", ""
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value(nullValue()));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value(nullValue()));
+    }
+
+    @Test
+    void codingAgentModelsEndpointReturnsCatalogForExplicitAndDefaultAgent() throws Exception {
+        String token = loginAsAdmin();
+
+        mockMvc.perform(get("/api/settings/coding-agent/models")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("coding_agent", "qwen"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.models[0].model_id").value("e2e-default"))
+                .andExpect(jsonPath("$.data.models[0].name").value("E2E Default"));
+
+        mockMvc.perform(get("/api/settings/coding-agent/models")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.models[0].model_id").value("e2e-default"));
+    }
+
+    @Test
     void mcpServerCreateRequiresAdminRole() throws Exception {
         String token = loginAsTeamMember();
         String payload = objectMapper.writeValueAsString(Map.of(

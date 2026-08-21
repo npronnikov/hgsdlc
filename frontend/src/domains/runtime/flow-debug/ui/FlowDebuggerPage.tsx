@@ -18,14 +18,15 @@
  *   - isDraftDirty state — выставляет DraftYamlEditor через onDirtyChange
  *   - visiblePanels + infoPanelHeightPx state (layout-local, не в hook)
  *   - refs (centerColumn/graphPanel/infoPanel) + useFullscreen на них
- *   - route-парсинг из URL (flowId/runId)
+ *   - route-парсинг из URL (flowId/runId) + URL-синхронизация выборов панели
+ *     (runId/flowId, replace-семантика) — URL остаётся источником контекста ассистента
  *
  * Контракт DOM/className/testid 1:1 с v1.
  * Машиная граница (R5): композитор НЕ вызывает apiRequest. Все POST — в
  * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Alert, Badge, Button, Modal, Spin, Tag, Typography, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -58,11 +59,22 @@ export function FlowDebuggerPage(): JSX.Element {
   const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const flowParam = searchParams.get('flowId');
   const preferredRunId = searchParams.get('runId');
   const baseFlowId = flowParam?.split('@')[0];
   const flowIdIsCanonical = !!flowParam?.includes('@');
+
+  // URL — источник контекста ассистента (run:{id} / flow-debug:{flowId}): выборы панели
+  // пишутся в query с replace-семантикой (Back не листает выборы), прочие params сохраняются.
+  const replaceQueryParam = useCallback((key: string, value: string) => {
+    if (searchParams.get(key) === value) return;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set(key, value);
+      return next;
+    }, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Layout-local state (composer-owned; hook doesn't need them).
   const [centerTab, setCenterTab] = useState<CenterTab>('graph');
@@ -85,6 +97,7 @@ export function FlowDebuggerPage(): JSX.Element {
     setCenterTab: (tab) => setCenterTab(tab as CenterTab),
     isDraftDirty,
     setIsDraftDirty,
+    syncRunIdToUrl: (runId) => replaceQueryParam('runId', runId),
   });
   const {
     rawVersions, debugRuns, projects, debugCanonicalName,
@@ -143,10 +156,11 @@ export function FlowDebuggerPage(): JSX.Element {
   // save/publish/apply) НЕ размонтируют страницу: иначе теряется несохранённый YAML драфта.
   const hasLoadedOnceRef = useRef(false);
   if (!loading && !loadError) hasLoadedOnceRef.current = true;
-  // страница переиспользуется при смене ?flowId= — латч сбрасываем
+  // страница переиспользуется при смене flow — латч сбрасываем; @version-часть flowId
+  // (её пишет выбор версии) базу не меняет и полноэкранный спиннер не включает
   useEffect(() => {
     hasLoadedOnceRef.current = false;
-  }, [flowParam]);
+  }, [baseFlowId]);
   if (loading && !hasLoadedOnceRef.current) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
@@ -270,7 +284,12 @@ export function FlowDebuggerPage(): JSX.Element {
               <VersionsSidePanel
                 versions={rawVersions as VersionItem[]}
                 applyingVersion={applyingVersion}
-                onVersionClick={handleVersionClick}
+                onVersionClick={(item) => {
+                  // выбор версии пишем в URL как canonical name@version (контекст ассистента её читает)
+                  const canonical = item.canonical_name || (baseFlowId ? `${baseFlowId}@${item.version}` : null);
+                  if (canonical) replaceQueryParam('flowId', canonical);
+                  handleVersionClick(item);
+                }}
                 onHide={() => hidePanel('versions')}
               />
             )}

@@ -55,16 +55,18 @@ public class AssistantController {
     public ResponseEntity<List<ConversationListItem>> listConversations(
             @RequestParam(value = "limit", required = false) Integer limit,
             @RequestParam(value = "cursor", required = false) String cursor,
+            @RequestParam(value = "contextKey", required = false) String contextKey,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         Cursor before = parseCursor(cursor);
         AssistantChatService.ConversationPage page =
-                chatService.listConversations(user.getId(), limit, before);
+                chatService.listConversations(user.getId(), limit, before, contextKey);
         List<ConversationListItem> items = page.rows().stream()
                 .map(c -> new ConversationListItem(
                         c.getId().toString(),
                         c.getTitle(),
                         kindCode(c.getConversationKind()),
+                        c.getContextKey(),
                         c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString()))
                 .toList();
         return cursorResponse(items, page.nextCursor());
@@ -73,12 +75,16 @@ public class AssistantController {
     @PostMapping("/conversations")
     public CreateConversationResponse createConversation(
             @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody(required = false) CreateConversationRequest request,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        var conv = chatService.createConversation(user.getId(), bearerToken(authorization));
+        var conv = chatService.createConversation(
+                user.getId(), bearerToken(authorization), request == null ? null : request.contextKey());
         return new CreateConversationResponse(
                 conv.getId().toString(),
                 conv.getTitle(),
+                kindCode(conv.getConversationKind()),
+                conv.getContextKey(),
                 conv.getCreatedAt() == null ? null : conv.getCreatedAt().toString(),
                 conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString());
     }
@@ -123,6 +129,7 @@ public class AssistantController {
                 conv.getId().toString(),
                 conv.getTitle(),
                 kindCode(conv.getConversationKind()),
+                conv.getContextKey(),
                 conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString());
     }
 
@@ -366,9 +373,15 @@ public class AssistantController {
             @JsonProperty("created_at") String createdAt
     ) {}
 
+    public record CreateConversationRequest(
+            @JsonProperty("context_key") String contextKey
+    ) {}
+
     public record CreateConversationResponse(
             @JsonProperty("id") String id,
             @JsonProperty("title") String title,
+            @JsonProperty("kind") String kind,
+            @JsonProperty("context_key") String contextKey,
             @JsonProperty("created_at") String createdAt,
             @JsonProperty("updated_at") String updatedAt
     ) {}
@@ -377,6 +390,7 @@ public class AssistantController {
             @JsonProperty("id") String id,
             @JsonProperty("title") String title,
             @JsonProperty("kind") String kind,
+            @JsonProperty("context_key") String contextKey,
             @JsonProperty("updated_at") String updatedAt
     ) {}
 

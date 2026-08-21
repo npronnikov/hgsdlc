@@ -185,3 +185,40 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
 
   return { screen, route: pathname, mode, entity_ids };
 }
+
+// PURE: context_key — приоритет GATE > RUN > entity-редактора (по экрану) > screen:{SCREEN};
+// UNKNOWN → null (общий чат, туда же попадают все старые чаты с NULL ключа).
+export function deriveContextKey(page: DerivedPageContext): string | null {
+  const idOf = (type: string): string | undefined =>
+    page.entity_ids.find((e) => e.type === type)?.id;
+
+  const gateId = idOf('GATE');
+  if (gateId) return `gate:${gateId}`;
+
+  const runId = idOf('RUN');
+  if (runId) return `run:${runId}`;
+
+  // flowId на /flow-debug несёт суффикс @version — ключ пинит голый id.
+  const flowId = idOf('FLOW')?.split('@')[0];
+  if (flowId && page.screen === AssistantScreen.FlowDebug) return `flow-debug:${flowId}`;
+  if (flowId && page.screen === AssistantScreen.FlowEditor) return `flow-editor:${flowId}`;
+
+  const skillId = idOf('SKILL');
+  if (skillId) return `skill-editor:${skillId}`;
+
+  const subagentId = idOf('SUBAGENT');
+  if (subagentId) return `subagent-editor:${subagentId}`;
+
+  const caseId = idOf('BENCHMARK_CASE');
+  if (caseId) return `benchmark-lab:${caseId}`;
+
+  const projectId = idOf('PROJECT');
+  if (projectId) {
+    return page.screen === AssistantScreen.Autonomy
+      ? `project-autonomy:${projectId}`
+      : `project-settings:${projectId}`;
+  }
+
+  if (page.screen === AssistantScreen.Unknown) return null;
+  return `screen:${page.screen}`;
+}

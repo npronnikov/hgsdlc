@@ -45,6 +45,7 @@ public class AssistantChatService {
     public static final int MAX_MESSAGE_BYTES = 32 * 1024;
     public static final int MAX_ENTITY_IDS = 50;
     public static final int MAX_MODEL_ID_LENGTH = 200;
+    public static final int MAX_CONTEXT_KEY_LENGTH = 120;
 
     /** Default page sizes for cursor pagination (overridable via ?limit=). */
     public static final int DEFAULT_CONVERSATION_LIMIT = 50;
@@ -58,6 +59,9 @@ public class AssistantChatService {
     /** Max length of an auto-generated title derived from the first user message. */
     private static final int TITLE_MAX_LENGTH = 40;
 
+    private static final java.util.regex.Pattern CONTEXT_KEY_PATTERN =
+            java.util.regex.Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9:_-]*$");
+
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository chatMessageRepository;
     private final AssistantPromptBuilder assistantPromptBuilder;
@@ -69,19 +73,22 @@ public class AssistantChatService {
     private final ConcurrentMap<UUID, Object> createConversationLocks = new ConcurrentHashMap<>();
 
     @Transactional(readOnly = true)
-    public ConversationPage listConversations(UUID ownerUserId, Integer limit, Cursor before) {
+    public ConversationPage listConversations(UUID ownerUserId, Integer limit, Cursor before, String contextKey) {
+        String key = TextUtil.trimToNull(contextKey);
         int pageSize = limit == null ? DEFAULT_CONVERSATION_LIMIT : limit;
         int fetchSize = pageSize + 1;
         List<AssistantConversationEntity> rows = before == null
-                ? conversationRepository.findFirstPageByOwnerUserId(ownerUserId, fetchSize)
-                : conversationRepository.findPageByOwnerUserIdBefore(ownerUserId, before.at(), before.id(), fetchSize);
+                ? conversationRepository.findFirstPageByOwnerUserId(ownerUserId, ConversationKind.ASSISTANT, key, fetchSize)
+                : conversationRepository.findPageByOwnerUserIdBefore(
+                        ownerUserId, ConversationKind.ASSISTANT, key, before.at(), before.id(), fetchSize);
         return pageOf(rows, pageSize, c -> new Cursor(c.getUpdatedAt(), c.getId()));
     }
 
     // LC-2: the chat is bound to the caller's auth session (bearer token) so the sweep can retire it
     // when that session expires or is revoked; a null/unknown token simply leaves the chat unbound.
     @Transactional
-    public AssistantConversationEntity createConversation(UUID ownerUserId, String authToken) {
+    public AssistantConversationEntity createConversation(UUID ownerUserId, String authToken, String contextKey) {
+        String key = requireValidContextKey(contextKey);
         // Serialize count-check-save per owner: cap must survive same-owner TOCTOU (#11).
         Object lock = createConversationLocks.computeIfAbsent(ownerUserId, k -> new Object());
         synchronized (lock) {
@@ -102,11 +109,27 @@ public class AssistantChatService {
                     .ownerUserId(ownerUserId)
                     .title(PLACEHOLDER_TITLE)
                     .conversationKind(ConversationKind.ASSISTANT)
+                    .contextKey(key)
                     .authSessionId(authSessionId)
                     .createdAt(now)
                     .updatedAt(now)
                     .build());
         }
+    }
+
+    // contextKey wire contract: <=120 chars, ^[a-zA-Z0-9][a-zA-Z0-9:_-]*$; blank reads as absent.
+    private static String requireValidContextKey(String raw) {
+        String key = TextUtil.trimToNull(raw);
+        if (key == null) {
+            return null;
+        }
+        if (key.length() > MAX_CONTEXT_KEY_LENGTH) {
+            throw new ValidationException("context_key must be at most " + MAX_CONTEXT_KEY_LENGTH + " characters");
+        }
+        if (!CONTEXT_KEY_PATTERN.matcher(key).matches()) {
+            throw new ValidationException("context_key must match ^[a-zA-Z0-9][a-zA-Z0-9:_-]*$");
+        }
+        return key;
     }
 
     // LC-4: message/entity_ids caps are checked before any persist/fetch/ACP work (400 up front).

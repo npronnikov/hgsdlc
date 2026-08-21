@@ -1,8 +1,12 @@
 export { useAssistantChat } from './useAssistantChat';
 export type { UseAssistantChat } from './useAssistantChat';
-export { useAssistantMode, useAssistantPageContext, detectGateContext } from './useAssistantMode';
-export type { AssistantMode, AssistantContext } from './useAssistantMode';
+export { useAssistantMode, useAssistantPageContext, detectGateContext, isBenchmarkFlowName } from './useAssistantMode';
+export type { AssistantMode, AssistantContext, AssistantRouteKind, Detected } from './useAssistantMode';
 export { useAssistantProposals } from './useAssistantProposals';
 export { useConversationProposals } from './useConversationProposals';
 export type { UseConversationProposals } from './useConversationProposals';
 export { useAssistantProposalEvents } from './useAssistantProposalEvents';
+export { useAssistantThreads } from './useAssistantThreads';
+export type { UseAssistantThreads, AssistantScope } from './useAssistantThreads';
+export { useRunGateRows, buildGateRows, isGateOpenForChat } from './useRunGateRows';
+export type { UseRunGateRows, GateRow } from './useRunGateRows';

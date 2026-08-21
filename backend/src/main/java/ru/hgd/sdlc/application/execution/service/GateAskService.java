@@ -146,7 +146,7 @@ public class GateAskService {
         RunEntity run = context.run();
         String sessionId = context.sessionId();
 
-        UUID conversationId = resolveGateConversationId(gateId, run);
+        UUID conversationId = resolveGateConversationId(gateId, run, gateExecution.getNodeId());
         List<GateChatMessageView> history = gateChatStore.findMessagesByGateId(gateId);
 
         String nodeInstruction = resolveNodeInstruction(run, gateExecution.getNodeId());
@@ -270,16 +270,10 @@ public class GateAskService {
         gateChatStore.writeMessage(conversationId, "agent", answer);
     }
 
-    /**
-     * Resolve the 1:1 assistant conversation backing this gate's chat thread
-     * (creating it lazily on first ask). The owner is the run's creator
-     * ({@code run.createdBy} username → User); access is governed by
-     * gate-RBAC ({@code requireGateRespond}) at the controller, so ownership
-     * is nominal — the fallback to the first user keeps {@code owner_user_id}
-     * NOT-NULL for system-launched runs.
-     */
+    // Lazy 1:1 conversation backing the gate chat; owner is the run creator (nominal — gate-RBAC governs access),
+    // fallback to the first user keeps owner_user_id NOT-NULL for system-launched runs.
     @Transactional
-    protected UUID resolveGateConversationId(UUID gateId, RunEntity run) {
+    protected UUID resolveGateConversationId(UUID gateId, RunEntity run, String nodeId) {
         UUID ownerUserId = userRepository.findByUsername(run.getCreatedBy())
                 .map(User::getId)
                 .orElseGet(() -> userRepository.findAllByOrderByCreatedAtAsc().stream()
@@ -287,7 +281,7 @@ public class GateAskService {
                         .map(User::getId)
                         .orElseThrow(() -> new IllegalStateException(
                                 "No users exist to own a gate conversation for gate " + gateId)));
-        return gateChatStore.resolveOrCreateConversation(gateId, ownerUserId);
+        return gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, run.getFlowSnapshotJson(), nodeId);
     }
 
     private String buildPrompt(

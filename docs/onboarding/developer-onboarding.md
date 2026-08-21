@@ -1581,7 +1581,7 @@ classDiagram
 - **SCM Providers** — именованные API connections (`github`, `bitbucket`, `bitbucket-cloud`, `gitea`, `source-control`) для создания и отслеживания PR;
 - **MCP Servers** — canonical name, enabled flag и provider-neutral config, на которую ссылается `mcp_refs`;
 - **API Keys** и **Webhooks** — machine access и событийные интеграции;
-- **System Cleanup** — preview и удаление старых runs.
+- **Server State (Состояние сервера)** — график загрузки CPU/RAM (настройки сэмплирования и retention метрик) и очистка воркспейсов runs.
 
 Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. MCP-конфигурацию изменяет только `ADMIN`; preview показывает, как она будет материализована для выбранного coding agent.
 
@@ -1667,9 +1667,9 @@ Run и node execution сохраняют ACP session/model metadata и provider-
 
 `ADMIN` управляет пользователями через `/api/admin/users`: создание, роли/team membership, блокировка/обновление, смена пароля и удаление. Команды создаются и архивируются через `/api/admin/teams`; `/api/teams` возвращает только доступные текущему пользователю команды. Team scope применяется к проектам, runs и gate authorization, а глобальные `ADMIN`/`FLOW_CONFIGURATOR` дают platform-level доступ согласно таблице ролей выше.
 
-### System Cleanup и версия приложения
+### Очистка runs и версия приложения
 
-`POST /api/runs/purge` доступен platform operators и принимает `delete_before` плюс `dry_run`. Preview возвращает число затрагиваемых runs/workspaces/benchmark references; реальное выполнение удаляет связанные gate/chat/audit/artifact/webhook/repository records, benchmark runs и workspace directories, а также очищает ссылки из schedules/projects. Это необратимая административная операция — сначала используйте `dry_run=true`.
+`POST /api/runs/purge` — отдельная API-операция, не секция настроек Server State; доступен platform operators и принимает `delete_before` плюс `dry_run`. Preview возвращает число затрагиваемых runs/workspaces/benchmark references; реальное выполнение удаляет связанные gate/chat/audit/artifact/webhook/repository records, benchmark runs и workspace directories, а также очищает ссылки из schedules/projects. Это необратимая административная операция — сначала используйте `dry_run=true`.
 
 `GET /api/health` используется для health check. `GET /api/system/version` возвращает version/build/release-note metadata, которое frontend использует для отображения версии и release notes.
 

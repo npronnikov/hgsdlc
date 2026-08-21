@@ -39,6 +39,8 @@ import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
@@ -64,6 +66,7 @@ import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
+import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
@@ -176,6 +179,13 @@ public class PersistenceAdaptersConfig {
             RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository
     ) {
         return new RunWorkspaceCleanupLogRepositoryImpl(runWorkspaceCleanupLogRepository);
+    }
+
+    @Bean
+    public ServerMetricSampleRepository serverMetricSampleRepository(
+            ServerMetricSampleJpaRepository serverMetricSampleRepository
+    ) {
+        return new ServerMetricSampleRepositoryImpl(serverMetricSampleRepository);
     }
 
     @Bean

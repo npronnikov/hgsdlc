@@ -1,0 +1,40 @@
+/**
+ * Пин контракта GET /runtime/server-state/metrics: путь, encodeURIComponent-подобработка
+ * from/to и прокинутый AbortSignal (авто-рефреш графика отменяет залётевший запрос).
+ */
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+
+vi.mock('@shared/index', () => ({
+  apiRequest: vi.fn(),
+  withIdempotencyKey: vi.fn(() => ({ 'Idempotency-Key': 'test-key' })),
+  fetchProjectsLookup: vi.fn(),
+  fetchRuntimeSettingsLookup: vi.fn(),
+}));
+
+import { apiRequest } from '@shared/index';
+import { getServerStateMetrics } from './settingsApi';
+
+const requestMock = vi.mocked(apiRequest);
+
+describe('getServerStateMetrics', () => {
+  beforeEach(() => {
+    requestMock.mockReset();
+    requestMock.mockResolvedValue({ samples: [] } as never);
+  });
+
+  it('GETs the endpoint with encoded from/to query', async () => {
+    await getServerStateMetrics('2026-08-20T10:00:00Z', '2026-08-20T11:00:00Z');
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/runtime/server-state/metrics?from=2026-08-20T10%3A00%3A00Z&to=2026-08-20T11%3A00%3A00Z',
+      { signal: undefined },
+    );
+  });
+
+  it('passes the abort signal through', async () => {
+    const controller = new AbortController();
+    await getServerStateMetrics('2026-08-20T10:00:00Z', '2026-08-20T11:00:00Z', controller.signal);
+
+    expect(requestMock).toHaveBeenCalledWith(expect.any(String), { signal: controller.signal });
+  });
+});

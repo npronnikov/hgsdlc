@@ -307,4 +307,58 @@ describe('useFlowDebugger — characterization', () => {
     expect(message.warning).toHaveBeenCalledTimes(1);
     expect(message.warning).toHaveBeenCalledWith('Debug run failed');
   });
+
+  it('setSelectedRunId syncs explicit selection to URL, auto-select does not', async () => {
+    const syncRunIdToUrl = vi.fn();
+    const { result } = renderHook(() => useFlowDebugger({ ...makeArgs(), syncRunIdToUrl }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.selectedRunId).toBe('run-1');
+    expect(syncRunIdToUrl).not.toHaveBeenCalled();
+    act(() => { result.current.setSelectedRunId('run-2'); });
+    expect(result.current.selectedRunId).toBe('run-2');
+    expect(syncRunIdToUrl).toHaveBeenCalledWith('run-2');
+  });
+
+  it('starting a debug run syncs the new run id to URL', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
+      { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'main' }] },
+    ] as never);
+    const syncRunIdToUrl = vi.fn();
+    const { result } = renderHook(() => useFlowDebugger({ ...makeArgs(), syncRunIdToUrl }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { await result.current.confirmRunDraft(); });
+    expect(result.current.selectedRunId).toBe('run-2');
+    expect(syncRunIdToUrl).toHaveBeenCalledWith('run-2');
+  });
+
+  it('preferredRunId from URL selects the matching run once the list loads', async () => {
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([
+      { run_id: 'run-1', status: 'completed' },
+      { run_id: 'run-2', status: 'completed' },
+    ] as never);
+    const { result } = renderHook(() => useFlowDebugger({
+      ...makeArgs(),
+      route: { flowParam: 'my-flow', preferredRunId: 'run-2', baseFlowId: 'flow-1', flowIdIsCanonical: false },
+    }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.selectedRunId).toBe('run-2');
+  });
+
+  it('external preferredRunId change re-selects the run without refetching flow data', async () => {
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([
+      { run_id: 'run-1', status: 'completed' },
+      { run_id: 'run-2', status: 'completed' },
+    ] as never);
+    const args = makeArgs();
+    const { result, rerender } = renderHook(
+      ({ route }: { route: UseFlowDebuggerArgs['route'] }) => useFlowDebugger({ ...args, route }),
+      { initialProps: { route: args.route } },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.selectedRunId).toBe('run-1');
+    rerender({ route: { ...args.route, preferredRunId: 'run-2' } });
+    await waitFor(() => expect(result.current.selectedRunId).toBe('run-2'));
+    expect(flowApi.loadFlow).toHaveBeenCalledTimes(1);
+  });
 });

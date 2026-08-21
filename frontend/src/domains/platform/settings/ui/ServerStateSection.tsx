@@ -1,27 +1,35 @@
 /**
- * WorkspaceCleanupSection — блок авто-очистки воркспейсов ранов: свободное место,
- * 4 настройки (Save — в хедере через HeaderActionsPortal, локальная Form вне
- * родительской Form SettingsPage, паттерн webhooks), лог очисток и ручной запуск.
+ * ServerStateSection — секция «Состояние сервера»: график загрузки CPU/RAM сверху
+ * (окно 60/15 мин, авто-рефреш на текущем окне) и блок «Workspace cleanup» ниже
+ * (свободное место, 6 настроек — Save в хедере через HeaderActionsPortal, локальная
+ * Form вне родительской Form SettingsPage, паттерн webhooks), лог очисток и ручной запуск.
  */
 
 import { useEffect, useRef } from 'react';
-import { Button, Form, Input, InputNumber, Table, Typography } from 'antd';
+import { Button, Form, Input, InputNumber, Segmented, Table, Typography } from 'antd';
+import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
+import dayjs from 'dayjs';
 import { HeaderActionsPortal } from '@app/shell';
-import { StatusTag } from '@shared/index';
-import { useWorkspaceCleanup } from '../hooks';
+import { StatusTag, TESTIDS } from '@shared/index';
+import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
 import { formatBytes } from '../lib';
-import type { WorkspaceCleanupLogEntry, WorkspaceCleanupSettings } from '../model';
+import type {
+  ServerStateSettings,
+  ServerStateWindowMinutes,
+  WorkspaceCleanupLogEntry,
+} from '../model';
+import { ServerStateChart } from './ServerStateChart';
 import { SettingRow, SettingSection } from './SettingSection';
 
 const { Text } = Typography;
 
-interface WorkspaceCleanupSectionProps {
+interface ServerStateSectionProps {
   readOnly: boolean;
 }
 
-export function WorkspaceCleanupSection({ readOnly }: WorkspaceCleanupSectionProps): JSX.Element {
+export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.Element {
   const { t } = useTranslation();
   const {
     status,
@@ -34,7 +42,21 @@ export function WorkspaceCleanupSection({ readOnly }: WorkspaceCleanupSectionPro
     saveSettings,
     triggerCleanup,
   } = useWorkspaceCleanup(readOnly);
-  const [form] = Form.useForm<WorkspaceCleanupSettings>();
+  const {
+    windowMinutes,
+    setWindowMinutes,
+    stepsBack,
+    stepBack,
+    stepForward,
+    canGoForward,
+    bounds,
+    samples,
+    latest,
+    intervalSeconds,
+    stale,
+    refreshInterval,
+  } = useServerStateMetrics(readOnly);
+  const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
 
   useEffect(() => {
@@ -50,10 +72,18 @@ export function WorkspaceCleanupSection({ readOnly }: WorkspaceCleanupSectionPro
     try {
       const values = await form.validateFields();
       await saveSettings(values);
+      // сохранённый интервал сэмплирования применяем к работающему poll-у без перезагрузки
+      await refreshInterval();
     } catch {
       // validation error
     }
   };
+
+  // Дата добавляется к подписи диапазона только на историческом окне, перешедшем полночь
+  const rangeFormat =
+    stepsBack > 0 && dayjs(bounds.from).format('YYYY-MM-DD') !== dayjs(bounds.to).format('YYYY-MM-DD')
+      ? 'MMM D HH:mm'
+      : 'HH:mm';
 
   const columns: ColumnsType<WorkspaceCleanupLogEntry> = [
     {
@@ -105,9 +135,78 @@ export function WorkspaceCleanupSection({ readOnly }: WorkspaceCleanupSectionPro
           {t('common.save')}
         </Button>
       </HeaderActionsPortal>
+      <SettingSection title={t('settingsPage.serverState.chartTitle')}>
+      {readOnly ? (
+        <div
+          style={{
+            height: 220,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: '1px solid var(--border)',
+            borderRadius: 6,
+            color: 'var(--text-muted)',
+            fontSize: 12.5,
+          }}
+        >
+          {t('settingsPage.serverState.readOnlyHint')}
+        </div>
+      ) : (
+        <>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Segmented
+              data-testid={TESTIDS.serverState.windowSize}
+              value={windowMinutes}
+              onChange={(value) => setWindowMinutes(value as ServerStateWindowMinutes)}
+              options={[
+                { label: t('settingsPage.serverState.windowMinutes', { n: 60 }), value: 60 },
+                { label: t('settingsPage.serverState.windowMinutes', { n: 15 }), value: 15 },
+              ]}
+            />
+            <Button
+              data-testid={TESTIDS.serverState.windowPrev}
+              aria-label={t('settingsPage.serverState.prevPeriod')}
+              icon={<LeftOutlined />}
+              onClick={stepBack}
+            />
+            <Button
+              data-testid={TESTIDS.serverState.windowNext}
+              aria-label={t('settingsPage.serverState.nextPeriod')}
+              icon={<RightOutlined />}
+              onClick={stepForward}
+              disabled={!canGoForward}
+            />
+            <span style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+              {dayjs(bounds.from).format(rangeFormat)}–{dayjs(bounds.to).format(rangeFormat)}
+            </span>
+            {stale && stepsBack === 0 && (
+              <span style={{ fontSize: 12, color: 'var(--warning)' }}>
+                {t('settingsPage.serverState.staleData')}
+              </span>
+            )}
+          </div>
+          <ServerStateChart
+            samples={samples}
+            bounds={bounds}
+            latest={latest}
+            byteUnits={byteUnits}
+            intervalSeconds={intervalSeconds}
+          />
+        </>
+      )}
+      </SettingSection>
       <SettingSection
         title={t('settingsPage.workspaceCleanup')}
         desc={t('settingsPage.workspaceCleanupDesc')}
+        last
       >
       {status && (
         <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
@@ -169,6 +268,30 @@ export function WorkspaceCleanupSection({ readOnly }: WorkspaceCleanupSectionPro
             rules={[{ required: true, message: t('settingsPage.workspaceCleanupCronRequired') }]}
           >
             <Input style={{ width: 200 }} placeholder="0 0 * * * *" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label={t('settingsPage.serverState.samplingIntervalSeconds')}
+          hint={t('settingsPage.serverState.samplingIntervalSecondsHint')}
+        >
+          <Form.Item
+            name="server_metric_interval_seconds"
+            noStyle
+            rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
+          >
+            <InputNumber min={5} max={3600} precision={0} style={{ width: 120 }} placeholder="10" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow
+          label={t('settingsPage.serverState.retentionDays')}
+          hint={t('settingsPage.serverState.retentionDaysHint')}
+        >
+          <Form.Item
+            name="server_metric_retention_days"
+            noStyle
+            rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
+          >
+            <InputNumber min={1} max={90} precision={0} style={{ width: 120 }} placeholder="7" />
           </Form.Item>
         </SettingRow>
       </Form>

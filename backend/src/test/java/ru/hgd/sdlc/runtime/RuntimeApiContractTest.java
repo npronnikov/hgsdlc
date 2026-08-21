@@ -5,13 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -126,6 +129,49 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.patch").isString())
                 .andExpect(jsonPath("$.data.original_content").isString())
                 .andExpect(jsonPath("$.data.modified_content").isString());
+    }
+
+    @Test
+    void gateListExposesChatBacklink() throws Exception {
+        var flow = createPublishedFlow("gate-chat-contract-flow", contractFlowYaml("gate-chat-contract-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Gate chat contract");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        mockMvc.perform(get("/api/runs/{runId}/gates", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].gate_id").value(gate.getId().toString()))
+                .andExpect(jsonPath("$.data[0].chat_conversation_id").value(nullValue()))
+                .andExpect(jsonPath("$.data[0].chat_title").value(nullValue()));
+
+        UUID conversationId = UUID.randomUUID();
+        UUID ownerUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE username = 'test'", UUID.class);
+        Instant now = Instant.now();
+        jdbcTemplate.update(
+                "INSERT INTO assistant_conversations (id, owner_user_id, title, conversation_kind, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, 'GATE', ?, ?)",
+                conversationId, ownerUserId, "Review the change", Timestamp.from(now), Timestamp.from(now));
+        jdbcTemplate.update(
+                "INSERT INTO gate_conversation_link (gate_id, conversation_id, created_at) VALUES (?, ?, ?)",
+                gate.getId(), conversationId, Timestamp.from(now));
+
+        mockMvc.perform(get("/api/runs/{runId}/gates", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].chat_conversation_id").value(conversationId.toString()))
+                .andExpect(jsonPath("$.data[0].chat_title").value("Review the change"));
+
+        jdbcTemplate.update("UPDATE assistant_conversations SET deleted_at = ? WHERE id = ?",
+                Timestamp.from(now), conversationId);
+
+        mockMvc.perform(get("/api/runs/{runId}/gates", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].chat_conversation_id").value(nullValue()))
+                .andExpect(jsonPath("$.data[0].chat_title").value(nullValue()));
     }
 
     @Test

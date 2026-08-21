@@ -20,13 +20,15 @@ import type {
   InboundHookFormValues,
   SettingsFormValues,
   AcpStatus,
+  CodingAgentModel,
   McpServer,
   McpServerPayload,
   McpServerPreview,
   McpServerPreviewPayload,
-  WorkspaceCleanupSettings,
+  ServerStateSettings,
   WorkspaceCleanupStatus,
   WorkspaceCleanupRunResult,
+  ServerStateMetrics,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -52,6 +54,14 @@ export function getAgentLaunchCommand(codingAgent: string): Promise<RuntimeSetti
   );
 }
 
+/** GET /settings/coding-agent/models?coding_agent=... */
+export async function getCodingAgentModels(codingAgent: string): Promise<CodingAgentModel[]> {
+  const data = await apiRequest<{ models?: CodingAgentModel[] }>(
+    `/settings/coding-agent/models?coding_agent=${encodeURIComponent(codingAgent)}`,
+  );
+  return Array.isArray(data?.models) ? data.models : [];
+}
+
 /** PUT /settings/runtime. */
 export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Promise<RuntimeSettingsData> {
   return apiRequest<RuntimeSettingsData>('/settings/runtime', {
@@ -59,6 +69,8 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
     body: JSON.stringify({
       workspace_root: payload.workspace_root,
       coding_agent: payload.coding_agent,
+      // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
+      default_coding_model: payload.default_coding_model ?? '',
       ai_timeout_seconds: payload.ai_timeout_seconds,
       acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
       acp_max_live_processes: payload.acp_max_live_processes,
@@ -304,9 +316,9 @@ export function runWorkspaceCleanup(): Promise<WorkspaceCleanupRunResult> {
   });
 }
 
-/** PUT /settings/runtime — только 3 поля очистки воркспейсов, остальные не меняются. */
-export function updateWorkspaceCleanupSettings(
-  payload: WorkspaceCleanupSettings,
+/** PUT /settings/runtime — только 6 полей секции «Состояние сервера» (cleanup + метрики), остальные не меняются. */
+export function updateServerStateSettings(
+  payload: ServerStateSettings,
 ): Promise<RuntimeSettingsData> {
   return apiRequest<RuntimeSettingsData>('/settings/runtime', {
     method: 'PUT',
@@ -315,6 +327,16 @@ export function updateWorkspaceCleanupSettings(
       workspace_retention_days_terminal: payload.workspace_retention_days_terminal,
       workspace_retention_days_active: payload.workspace_retention_days_active,
       workspace_cleanup_cron: payload.workspace_cleanup_cron,
+      server_metric_interval_seconds: payload.server_metric_interval_seconds,
+      server_metric_retention_days: payload.server_metric_retention_days,
     }),
   });
+}
+
+// === Server state ===
+
+/** GET /runtime/server-state/metrics?from=&to= (ISO8601, from<to, спан ≤7 дней). */
+export function getServerStateMetrics(from: string, to: string, signal?: AbortSignal): Promise<ServerStateMetrics> {
+  const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  return apiRequest<ServerStateMetrics>(`/runtime/server-state/metrics?${query}`, { signal });
 }

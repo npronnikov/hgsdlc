@@ -23,15 +23,24 @@ public interface AssistantConversationJpaRepository extends JpaRepository<Assist
     long countByOwnerUserIdAndConversationKindAndDeletedAtIsNull(UUID ownerUserId, ConversationKind conversationKind);
 
     @Query("select c from AssistantConversationEntity c where c.ownerUserId = :owner and c.deletedAt is null "
+            + "and c.conversationKind = :kind "
+            + "and (:contextKey is null or c.contextKey = :contextKey) "
             + "order by c.updatedAt desc, c.id desc")
     List<AssistantConversationEntity> findFirstPageByOwnerUserId(
-            @Param("owner") UUID ownerUserId, Pageable pageable);
+            @Param("owner") UUID ownerUserId,
+            @Param("kind") ConversationKind kind,
+            @Param("contextKey") String contextKey,
+            Pageable pageable);
 
     @Query("select c from AssistantConversationEntity c where c.ownerUserId = :owner and c.deletedAt is null "
+            + "and c.conversationKind = :kind "
+            + "and (:contextKey is null or c.contextKey = :contextKey) "
             + "and (c.updatedAt < :before or (c.updatedAt = :before and c.id < :beforeId)) "
             + "order by c.updatedAt desc, c.id desc")
     List<AssistantConversationEntity> findPageByOwnerUserIdBefore(
             @Param("owner") UUID ownerUserId,
+            @Param("kind") ConversationKind kind,
+            @Param("contextKey") String contextKey,
             @Param("before") Instant beforeUpdatedAt,
             @Param("beforeId") UUID beforeId,
             Pageable pageable);

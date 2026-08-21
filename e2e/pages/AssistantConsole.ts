@@ -59,6 +59,35 @@ export class AssistantConsole {
     await this.page.getByTestId(TESTIDS.assistant.clear).click();
   }
 
+  /** The conversation Select (chats + run-gate rows); visible on every screen
+   *  except the standalone gate pages (former forced gate mode). */
+  conversationSelect() {
+    return this.page.getByTestId(TESTIDS.assistant.convoSelect);
+  }
+
+  /** Open the conversation Select dropdown (portal-rendered options). */
+  async openConversations(): Promise<void> {
+    await this.conversationSelect().click();
+  }
+
+  /** Pick a selector row (a chat or a gate row) by visible label. */
+  async pickConversationRow(label: string): Promise<void> {
+    await this.openConversations();
+    await this.optionRow(label).click();
+  }
+
+  private optionRow(label: string) {
+    return this.page
+      .locator('.ant-select-dropdown .ant-select-item-option', { hasText: label })
+      .first();
+  }
+
+  /** Toggle "Show all chats"/"Chats for this screen" in the selector footer. */
+  async toggleAllChats(): Promise<void> {
+    await this.openConversations();
+    await this.page.getByTestId(TESTIDS.assistant.scopeToggle).click();
+  }
+
   /** Type into the input textarea. */
   async fill(text: string): Promise<void> {
     await this.page.getByTestId(TESTIDS.assistant.input).fill(text);

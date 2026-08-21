@@ -2,6 +2,9 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import lombok.RequiredArgsConstructor;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -15,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.*;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -30,26 +34,14 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api")
+@RequiredArgsConstructor
 public class RuntimeController {
     private final ExecutionCommandUseCase executionCommandUseCase;
     private final ExecutionQueryUseCase executionQueryUseCase;
     private final RuntimeRestMapper mapper;
     private final AuthorizationService authorizationService;
     private final ObjectMapper objectMapper;
-
-    public RuntimeController(
-            ExecutionCommandUseCase executionCommandUseCase,
-            ExecutionQueryUseCase executionQueryUseCase,
-            RuntimeRestMapper mapper,
-            AuthorizationService authorizationService,
-            ObjectMapper objectMapper
-    ) {
-        this.executionCommandUseCase = executionCommandUseCase;
-        this.executionQueryUseCase = executionQueryUseCase;
-        this.mapper = mapper;
-        this.authorizationService = authorizationService;
-        this.objectMapper = objectMapper;
-    }
+    private final ServerMetricSamplerService serverMetricSamplerService;
 
     @PostMapping("/runs/model-preflight")
     public RunModelPreflightResponse preflightRunModels(
@@ -175,6 +167,25 @@ public class RuntimeController {
         );
     }
 
+    @GetMapping("/runtime/server-state/metrics")
+    public ServerStateMetricsResponse getServerStateMetrics(
+            @RequestParam("from") Instant from,
+            @RequestParam("to") Instant to,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requirePlatformOperator(user, "Server state metrics are available only to platform operators");
+        return new ServerStateMetricsResponse(
+                serverMetricSamplerService.findSamples(from, to).stream()
+                        .map(sample -> new ServerStateMetricSampleResponse(
+                                sample.getCapturedAt(),
+                                sample.getCpuPercent(),
+                                sample.getMemUsedBytes(),
+                                sample.getMemTotalBytes()
+                        ))
+                        .toList()
+        );
+    }
+
     @GetMapping("/runs/debug")
     public List<RunResponse> listDebugRuns(
             @RequestParam String canonicalName,
@@ -256,7 +267,7 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/gates")
     public List<GateSummaryResponse> listGates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findGatesByRunId(runId).stream()
+        return executionQueryUseCase.findGatesWithChatByRunId(runId).stream()
                 .map(mapper::toGateSummaryResponse).toList();
     }
 
@@ -928,6 +939,17 @@ public class RuntimeController {
             @JsonProperty("total_bytes") long totalBytes
     ) {}
 
+    public record ServerStateMetricsResponse(
+            @JsonProperty("samples") List<ServerStateMetricSampleResponse> samples
+    ) {}
+
+    public record ServerStateMetricSampleResponse(
+            @JsonProperty("captured_at") Instant capturedAt,
+            @JsonProperty("cpu_percent") Double cpuPercent,
+            @JsonProperty("mem_used_bytes") long memUsedBytes,
+            @JsonProperty("mem_total_bytes") long memTotalBytes
+    ) {}
+
     public record RunResponse(
             @JsonProperty("run_id") UUID runId,
             @JsonProperty("project_id") UUID projectId,
@@ -1132,7 +1154,9 @@ public class RuntimeController {
             @JsonProperty("payload") Object payload,
             @JsonProperty("opened_at") Instant openedAt,
             @JsonProperty("closed_at") Instant closedAt,
-            @JsonProperty("resource_version") long resourceVersion
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("chat_conversation_id") UUID chatConversationId,
+            @JsonProperty("chat_title") String chatTitle
     ) {}
 
     public record ArtifactResponse(

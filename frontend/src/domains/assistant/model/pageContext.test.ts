@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   AssistantScreen,
   deriveAssistantScreen,
+  deriveContextKey,
   derivePageContext,
 } from './pageContext';
 
@@ -240,5 +241,90 @@ describe('derivePageContext (pure)', () => {
       mode: 'view',
       entity_ids: [{ type: 'RUN', id: 'r' }],
     });
+  });
+});
+
+describe('deriveContextKey (pure)', () => {
+  const keyOf = (pathname: string, search = ''): string | null =>
+    deriveContextKey(derivePageContext(pathname, search));
+
+  it('GATE beats RUN (?runId + ?gateId)', () => {
+    expect(keyOf('/human-gate', '?runId=r-1&gateId=g-1')).toBe('gate:g-1');
+  });
+
+  it('bare ?gateId -> gate key', () => {
+    expect(keyOf('/gate-input', '?gateId=g-2')).toBe('gate:g-2');
+  });
+
+  it('RUN beats FLOW on /flow-debug (?runId + ?flowId)', () => {
+    expect(keyOf('/flow-debug', '?runId=r-2&flowId=fl-2')).toBe('run:r-2');
+  });
+
+  it('/run-console?runId -> run key', () => {
+    expect(keyOf('/run-console', '?runId=r-1')).toBe('run:r-1');
+  });
+
+  it('empty /run-console -> screen key', () => {
+    expect(keyOf('/run-console')).toBe('screen:RUN_CONSOLE');
+  });
+
+  it('/flows/:id -> flow-editor key', () => {
+    expect(keyOf('/flows/f-1')).toBe('flow-editor:f-1');
+  });
+
+  it('/flows/create -> screen key (create mode, no entity)', () => {
+    expect(keyOf('/flows/create')).toBe('screen:FLOW_EDITOR');
+  });
+
+  it('/flow-debug?flowId -> flow-debug key', () => {
+    expect(keyOf('/flow-debug', '?flowId=fl-1')).toBe('flow-debug:fl-1');
+  });
+
+  it('flowId@version strips the @version part', () => {
+    expect(keyOf('/flow-debug', '?flowId=fl-1@3')).toBe('flow-debug:fl-1');
+  });
+
+  it('/skills/:id -> skill-editor key', () => {
+    expect(keyOf('/skills/s-1')).toBe('skill-editor:s-1');
+  });
+
+  it('/skills/create -> screen key (create mode, no entity)', () => {
+    expect(keyOf('/skills/create')).toBe('screen:SKILL_EDITOR');
+  });
+
+  it('/subagents/:id -> subagent-editor key', () => {
+    expect(keyOf('/subagents/sub-1')).toBe('subagent-editor:sub-1');
+  });
+
+  it('/benchmark/:caseId -> benchmark-lab key', () => {
+    expect(keyOf('/benchmark/c-1')).toBe('benchmark-lab:c-1');
+  });
+
+  it('legacy /benchmark/lab/:caseId -> screen key (lab is a route keyword, no entity)', () => {
+    expect(keyOf('/benchmark/lab/c-1')).toBe('screen:BENCHMARK_LAB');
+  });
+
+  it('/projects/:id/settings -> project-settings key', () => {
+    expect(keyOf('/projects/p-1/settings')).toBe('project-settings:p-1');
+  });
+
+  it('/projects/:id/autonomy -> project-autonomy key', () => {
+    expect(keyOf('/projects/p-1/autonomy')).toBe('project-autonomy:p-1');
+  });
+
+  it('/projects list -> screen key', () => {
+    expect(keyOf('/projects')).toBe('screen:PROJECTS');
+  });
+
+  it('/overview -> screen key', () => {
+    expect(keyOf('/overview')).toBe('screen:OVERVIEW');
+  });
+
+  it('unknown screen -> null (general chat)', () => {
+    expect(keyOf('/nope')).toBeNull();
+  });
+
+  it('runId on an unknown screen still binds the run (entity beats screen fallback)', () => {
+    expect(keyOf('/nope', '?runId=r-9')).toBe('run:r-9');
   });
 });

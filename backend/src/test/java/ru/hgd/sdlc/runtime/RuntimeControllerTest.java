@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,8 +15,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,13 +33,16 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
@@ -53,6 +62,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -70,6 +80,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private RunWorkspaceCleanupLogJpaRepository cleanupLogJpaRepository;
+
+    @Autowired
+    private ServerMetricSampleJpaRepository serverMetricSampleJpaRepository;
 
     private String token;
     private Project project;
@@ -1389,6 +1402,124 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/runtime/workspace-cleanup/run"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void serverStateMetricsReturnsWindowSamplesAscByCapturedAt() throws Exception {
+        jdbcTemplate.execute("DELETE FROM server_metric_samples");
+        // окно в прошлом, чтобы живой сэмплер (real clock) не попадал в выборку
+        Instant windowEnd = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
+        Instant windowStart = windowEnd.minus(Duration.ofMinutes(15));
+        serverMetricSampleJpaRepository.save(ServerMetricSampleEntity.builder()
+                .id(UUID.randomUUID())
+                .capturedAt(windowEnd)
+                .cpuPercent(70.5)
+                .memUsedBytes(12_000L)
+                .memTotalBytes(16_000L)
+                .build());
+        serverMetricSampleJpaRepository.save(ServerMetricSampleEntity.builder()
+                .id(UUID.randomUUID())
+                .capturedAt(windowStart)
+                .cpuPercent(null)
+                .memUsedBytes(8_000L)
+                .memTotalBytes(16_000L)
+                .build());
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", windowStart.toString())
+                        .param("to", windowEnd.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(2))
+                .andExpect(jsonPath("$.data.samples[0].captured_at").value(windowStart.toString()))
+                .andExpect(jsonPath("$.data.samples[0].cpu_percent").value(nullValue()))
+                .andExpect(jsonPath("$.data.samples[0].mem_used_bytes").value(8_000))
+                .andExpect(jsonPath("$.data.samples[0].mem_total_bytes").value(16_000))
+                .andExpect(jsonPath("$.data.samples[1].captured_at").value(windowEnd.toString()))
+                .andExpect(jsonPath("$.data.samples[1].cpu_percent").value(70.5))
+                .andExpect(jsonPath("$.data.samples[1].mem_used_bytes").value(12_000))
+                .andExpect(jsonPath("$.data.samples[1].mem_total_bytes").value(16_000));
+    }
+
+    @Test
+    void serverStateMetricsCapsResponseToLatestSamples() throws Exception {
+        jdbcTemplate.execute("DELETE FROM server_metric_samples");
+        Instant windowEnd = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
+        Instant windowStart = windowEnd.minus(Duration.ofMinutes(90));
+        int total = ServerMetricSamplerService.MAX_SAMPLES + 3;
+        jdbcTemplate.batchUpdate(
+                "INSERT INTO server_metric_samples (id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes) VALUES (?, ?, ?, ?, ?)",
+                new BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(PreparedStatement ps, int i) throws SQLException {
+                        ps.setObject(1, UUID.randomUUID());
+                        ps.setObject(2, OffsetDateTime.ofInstant(windowStart.plusSeconds(i), ZoneOffset.UTC));
+                        ps.setObject(3, 50.0);
+                        ps.setLong(4, 8_000L);
+                        ps.setLong(5, 16_000L);
+                    }
+
+                    @Override
+                    public int getBatchSize() {
+                        return total;
+                    }
+                });
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", windowStart.toString())
+                        .param("to", windowEnd.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(ServerMetricSamplerService.MAX_SAMPLES))
+                .andExpect(jsonPath("$.data.samples[0].captured_at").value(windowStart.plusSeconds(3).toString()))
+                .andExpect(jsonPath("$.data.samples[" + (ServerMetricSamplerService.MAX_SAMPLES - 1) + "].captured_at")
+                        .value(windowStart.plusSeconds(total - 1).toString()));
+    }
+
+    @Test
+    void serverStateMetricsRejectsInvalidRangesWith400() throws Exception {
+        Instant from = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", from.toString())
+                        .param("to", from.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", from.plusSeconds(60).toString())
+                        .param("to", from.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", from.toString())
+                        .param("to", from.plus(Duration.ofDays(7)).plusSeconds(1).toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void serverStateMetricsReturns403ForTeamUser() throws Exception {
+        var team = createTeam("server-state-team");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+        Instant from = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", from.toString())
+                        .param("to", from.plus(Duration.ofMinutes(15)).toString())
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unauthenticatedServerStateMetricsReturns401() throws Exception {
+        Instant from = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
+
+        mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("from", from.toString())
+                        .param("to", from.plus(Duration.ofMinutes(15)).toString()))
                 .andExpect(status().isUnauthorized());
     }
 

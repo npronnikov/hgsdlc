@@ -35,6 +35,7 @@ public class SettingsRestMapper {
         return new UpdateRuntimeSettingsCommand(
                 request.workspaceRoot(),
                 request.codingAgent(),
+                request.defaultCodingModel(),
                 request.aiTimeoutSeconds(),
                 request.acpIdleTimeoutSeconds(),
                 request.acpGateIdleTimeoutSeconds(),
@@ -47,6 +48,8 @@ public class SettingsRestMapper {
                 request.workspaceRetentionDaysTerminal(),
                 request.workspaceRetentionDaysActive(),
                 request.workspaceCleanupCron(),
+                request.serverMetricIntervalSeconds(),
+                request.serverMetricRetentionDays(),
                 request.allowParallelRuns(),
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
@@ -86,6 +89,7 @@ public class SettingsRestMapper {
         return new SettingsController.RuntimeSettingsResponse(
                 settings.workspaceRoot(),
                 settings.codingAgent(),
+                settings.defaultCodingModel(),
                 settings.aiTimeoutSeconds(),
                 settings.acpIdleTimeoutSeconds(),
                 settings.acpGateIdleTimeoutSeconds(),
@@ -98,6 +102,8 @@ public class SettingsRestMapper {
                 settings.workspaceRetentionDaysTerminal(),
                 settings.workspaceRetentionDaysActive(),
                 settings.workspaceCleanupCron(),
+                settings.serverMetricIntervalSeconds(),
+                settings.serverMetricRetentionDays(),
                 settings.allowParallelRuns(),
                 settings.promptLanguage(),
                 settings.agentLaunchCommand(),

@@ -2,6 +2,9 @@ package ru.hgd.sdlc.adapters.rest.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+
+import lombok.RequiredArgsConstructor;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -9,6 +12,8 @@ import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
@@ -40,6 +45,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/settings")
+@RequiredArgsConstructor
 public class SettingsController {
 
     private final SettingsQueryUseCase settingsQueryUseCase;
@@ -53,32 +59,7 @@ public class SettingsController {
     private final ScmProviderConfigService scmProviderConfigService;
     private final McpSettingsService mcpSettingsService;
     private final McpServerPreviewService mcpServerPreviewService;
-
-    public SettingsController(
-            SettingsQueryUseCase settingsQueryUseCase,
-            SettingsCommandUseCase settingsCommandUseCase,
-            CatalogRepairUseCase catalogRepairUseCase,
-            SettingsRestMapper mapper,
-            ApiKeyCommandUseCase apiKeyCommandUseCase,
-            ApiKeyQueryUseCase apiKeyQueryUseCase,
-            AuthorizationService authorizationService,
-            ProjectRepository projectRepository,
-            ScmProviderConfigService scmProviderConfigService,
-            McpSettingsService mcpSettingsService,
-            McpServerPreviewService mcpServerPreviewService
-    ) {
-        this.settingsQueryUseCase = settingsQueryUseCase;
-        this.settingsCommandUseCase = settingsCommandUseCase;
-        this.catalogRepairUseCase = catalogRepairUseCase;
-        this.mapper = mapper;
-        this.apiKeyCommandUseCase = apiKeyCommandUseCase;
-        this.apiKeyQueryUseCase = apiKeyQueryUseCase;
-        this.authorizationService = authorizationService;
-        this.projectRepository = projectRepository;
-        this.scmProviderConfigService = scmProviderConfigService;
-        this.mcpSettingsService = mcpSettingsService;
-        this.mcpServerPreviewService = mcpServerPreviewService;
-    }
+    private final RunModelResolutionService runModelResolutionService;
 
     @GetMapping("/runtime")
     public RuntimeSettingsResponse getRuntimeSettings(@AuthenticationPrincipal User user) {
@@ -108,6 +89,23 @@ public class SettingsController {
         return mapper.toAgentCommandResponse(settingsQueryUseCase.getRuntimeAgentCommand(
                 new GetRuntimeAgentCommandQuery(codingAgent)
         ));
+    }
+
+    @GetMapping("/coding-agent/models")
+    public CodingAgentModelsResponse getCodingAgentModels(
+            @AuthenticationPrincipal User user,
+            @RequestParam(value = "coding_agent", required = false) String codingAgent
+    ) {
+        authorizationService.requireSettingsView(user);
+        String agent = codingAgent != null && !codingAgent.isBlank()
+                ? codingAgent.trim()
+                : settingsQueryUseCase.getRuntimeSettings(new GetRuntimeSettingsQuery()).codingAgent();
+        List<CodingAgentModelResponse> models = agent == null || agent.isBlank()
+                ? List.of()
+                : runModelResolutionService.loadModels(agent).stream()
+                        .map(CodingAgentModelResponse::from)
+                        .toList();
+        return new CodingAgentModelsResponse(models);
     }
 
     @PutMapping("/runtime")
@@ -368,6 +366,7 @@ public class SettingsController {
     public record RuntimeSettingsRequest(
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("default_coding_model") String defaultCodingModel,
             @JsonProperty("ai_timeout_seconds") Integer aiTimeoutSeconds,
             @JsonProperty("acp_idle_timeout_seconds") Integer acpIdleTimeoutSeconds,
             @JsonProperty("acp_gate_idle_timeout_seconds") Integer acpGateIdleTimeoutSeconds,
@@ -380,6 +379,8 @@ public class SettingsController {
             @JsonProperty("workspace_retention_days_terminal") Integer workspaceRetentionDaysTerminal,
             @JsonProperty("workspace_retention_days_active") Integer workspaceRetentionDaysActive,
             @JsonProperty("workspace_cleanup_cron") String workspaceCleanupCron,
+            @JsonProperty("server_metric_interval_seconds") Integer serverMetricIntervalSeconds,
+            @JsonProperty("server_metric_retention_days") Integer serverMetricRetentionDays,
             @JsonProperty("allow_parallel_runs") Boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
@@ -391,6 +392,7 @@ public class SettingsController {
     public record RuntimeSettingsResponse(
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("default_coding_model") String defaultCodingModel,
             @JsonProperty("ai_timeout_seconds") int aiTimeoutSeconds,
             @JsonProperty("acp_idle_timeout_seconds") int acpIdleTimeoutSeconds,
             @JsonProperty("acp_gate_idle_timeout_seconds") int acpGateIdleTimeoutSeconds,
@@ -403,6 +405,8 @@ public class SettingsController {
             @JsonProperty("workspace_retention_days_terminal") int workspaceRetentionDaysTerminal,
             @JsonProperty("workspace_retention_days_active") int workspaceRetentionDaysActive,
             @JsonProperty("workspace_cleanup_cron") String workspaceCleanupCron,
+            @JsonProperty("server_metric_interval_seconds") int serverMetricIntervalSeconds,
+            @JsonProperty("server_metric_retention_days") int serverMetricRetentionDays,
             @JsonProperty("allow_parallel_runs") boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
@@ -442,6 +446,20 @@ public class SettingsController {
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
     ) {}
+
+    public record CodingAgentModelsResponse(
+            @JsonProperty("models") List<CodingAgentModelResponse> models
+    ) {}
+
+    public record CodingAgentModelResponse(
+            @JsonProperty("model_id") String modelId,
+            @JsonProperty("name") String name,
+            @JsonProperty("description") String description
+    ) {
+        static CodingAgentModelResponse from(AcpModelInfo model) {
+            return new CodingAgentModelResponse(model.modelId(), model.name(), model.description());
+        }
+    }
 
     public record PublishModesResponse(
             @JsonProperty("options") List<PublishModeOptionResponse> options

@@ -1,16 +1,19 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 // Execution-owned port; implemented by the assistant persistence adapter (inverts execution -> assistant coupling).
 public interface GateChatStore {
 
     // Owner is the run creator; gate-RBAC governs access, ownership is nominal.
-    UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId);
+    // The conversation title is fixed at creation from the flow snapshot node title (fallback nodeId).
+    UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId, String flowSnapshotJson, String nodeId);
 
     void writeMessage(UUID conversationId, String role, String content);
 
@@ -19,4 +22,7 @@ public interface GateChatStore {
 
     // No-op for an empty / unknown gate set.
     void deleteByGateIds(Collection<UUID> gateIds);
+
+    // Bulk gateId -> active chat backlink for a gate list; soft-deleted conversations read as absent.
+    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds);
 }

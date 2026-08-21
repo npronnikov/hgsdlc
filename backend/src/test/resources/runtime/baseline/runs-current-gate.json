@@ -1,6 +1,8 @@
 {
   "data" : {
     "assignee_role" : "FLOW_CONFIGURATOR",
+    "chat_conversation_id" : null,
+    "chat_title" : null,
     "closed_at" : null,
     "gate_id" : "<uuid>",
     "gate_kind" : "human_approval",

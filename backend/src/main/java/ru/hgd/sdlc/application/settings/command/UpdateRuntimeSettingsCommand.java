@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.settings.command;
 public record UpdateRuntimeSettingsCommand(
         String workspaceRoot,
         String codingAgent,
+        String defaultCodingModel,
         Integer aiTimeoutSeconds,
         Integer acpIdleTimeoutSeconds,
         Integer acpGateIdleTimeoutSeconds,
@@ -15,6 +16,8 @@ public record UpdateRuntimeSettingsCommand(
         Integer workspaceRetentionDaysTerminal,
         Integer workspaceRetentionDaysActive,
         String workspaceCleanupCron,
+        Integer serverMetricIntervalSeconds,
+        Integer serverMetricRetentionDays,
         Boolean allowParallelRuns,
         String promptLanguage,
         String agentLaunchCommand,

@@ -30,6 +30,10 @@ public class AssistantConversationEntity {
     @Column(length = 120)
     private String title;
 
+    // ASSISTANT chats carry the page context they were opened on (run:{id}, gate:{id}, screen:X, ...); GATE rows keep null.
+    @Column(name = "context_key", length = 120)
+    private String contextKey;
+
     // ASSISTANT counts toward the per-user conversation cap; GATE does not and is read-only from the assistant surface.
     @Enumerated(EnumType.STRING)
     @Column(name = "conversation_kind", nullable = false)

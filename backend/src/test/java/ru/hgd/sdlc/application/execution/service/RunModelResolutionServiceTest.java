@@ -11,13 +11,15 @@ import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.settings.SettingsService;
 
 import java.util.List;
 
 class RunModelResolutionServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final CodingAgentModelCatalogPort catalogPort = Mockito.mock(CodingAgentModelCatalogPort.class);
-    private final RunModelResolutionService service = new RunModelResolutionService(catalogPort, objectMapper);
+    private final SettingsService settingsService = Mockito.mock(SettingsService.class);
+    private final RunModelResolutionService service = new RunModelResolutionService(catalogPort, objectMapper, settingsService);
 
     @Test
     void resolvesBlankAndUnavailableModelsAndPreservesAvailableModel() {
@@ -115,6 +117,94 @@ class RunModelResolutionServiceTest {
 
         Assertions.assertEquals("model-a", result.selectedModel());
         Assertions.assertEquals(List.of("model-a"), result.availableModelIds());
+    }
+
+    @Test
+    void usesConfiguredDefaultModelWhenNoExplicitModelRequested() {
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings("model-b"));
+
+        RunModelResolution result = service.resolve(
+                FlowModel.builder().nodes(List.of()).build(),
+                List.of(
+                        new AcpModelInfo("model-a", "Model A", null),
+                        new AcpModelInfo("model-b", "Model B", null)
+                ),
+                null,
+                false
+        );
+
+        Assertions.assertEquals("model-b", result.selectedModel());
+    }
+
+    @Test
+    void fallsBackToFirstModelWhenConfiguredDefaultMissingFromCatalog() {
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings("missing-model"));
+
+        RunModelResolution result = service.resolve(
+                FlowModel.builder().nodes(List.of()).build(),
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                null,
+                false
+        );
+
+        Assertions.assertEquals("model-a", result.selectedModel());
+    }
+
+    @Test
+    void usesFirstModelWhenNoDefaultConfigured() {
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings(null));
+
+        RunModelResolution result = service.resolve(
+                FlowModel.builder().nodes(List.of()).build(),
+                List.of(new AcpModelInfo("model-a", "Model A", null)),
+                null,
+                false
+        );
+
+        Assertions.assertEquals("model-a", result.selectedModel());
+    }
+
+    private SettingsService.RuntimeSettings runtimeSettings(String defaultCodingModel) {
+        return new SettingsService.RuntimeSettings(
+                "/tmp/workspace",
+                "codex",
+                defaultCodingModel,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                null,
+                0,
+                0,
+                false,
+                null,
+                null,
+                null,
+                null,
+                false,
+                false,
+                null,
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+        );
     }
 
     @Test

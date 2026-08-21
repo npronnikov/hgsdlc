@@ -28,9 +28,17 @@ export interface AcpStatus {
   assistant_live_sessions?: number;
 }
 
+/** GET /settings/coding-agent/models — модель ACP-каталога для дропдауна. */
+export interface CodingAgentModel {
+  model_id: string;
+  name?: string | null;
+  description?: string | null;
+}
+
 export interface RuntimeSettingsData {
   workspace_root?: string;
   coding_agent?: string;
+  default_coding_model?: string | null;
   ai_timeout_seconds?: number;
   acp_idle_timeout_seconds?: number;
   acp_max_live_processes?: number;
@@ -48,6 +56,8 @@ export interface RuntimeSettingsData {
   workspace_retention_days_terminal?: number;
   workspace_retention_days_active?: number;
   workspace_cleanup_cron?: string;
+  server_metric_interval_seconds?: number;
+  server_metric_retention_days?: number;
   catalog_repo_url?: string;
   catalog_default_branch?: string;
   catalog_verify_checksum?: boolean;
@@ -65,6 +75,7 @@ export interface RuntimeSettingsData {
 export interface SettingsFormValues {
   workspace_root: string;
   coding_agent: string;
+  default_coding_model?: string;
   ai_timeout_seconds: number;
   acp_idle_timeout_seconds: number;
   acp_max_live_processes: number;
@@ -276,10 +287,24 @@ export interface WorkspaceCleanupRunResult {
   disk: DiskSpaceInfo;
 }
 
-/** Текущие значения настроек очистки (PUT /settings/runtime отправляет только их). */
-export interface WorkspaceCleanupSettings {
+/** Текущие значения настроек секции «Состояние сервера» (PUT /settings/runtime отправляет только их). */
+export interface ServerStateSettings {
   disk_min_free_gb: number;
   workspace_retention_days_terminal: number;
   workspace_retention_days_active: number;
   workspace_cleanup_cron: string;
+  server_metric_interval_seconds: number;
+  server_metric_retention_days: number;
+}
+
+/** Строка таблицы server_metric_samples (GET /runtime/server-state/metrics), ASC по captured_at. */
+export interface ServerMetricSample {
+  captured_at: string;
+  cpu_percent: number | null;
+  mem_used_bytes: number;
+  mem_total_bytes: number;
+}
+
+export interface ServerStateMetrics {
+  samples: ServerMetricSample[];
 }

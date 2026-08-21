@@ -3,6 +3,7 @@ export {
   listScmProviderConfigs,
   getAcpStatus,
   getAgentLaunchCommand,
+  getCodingAgentModels,
   updateRuntimeSettings,
   updateCatalogSettings,
   repairCatalog,
@@ -30,5 +31,6 @@ export {
   deleteMcpServer,
   getWorkspaceCleanupStatus,
   runWorkspaceCleanup,
-  updateWorkspaceCleanupSettings,
+  updateServerStateSettings,
+  getServerStateMetrics,
 } from './settingsApi';

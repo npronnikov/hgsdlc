@@ -7,6 +7,22 @@ import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, threadKey } from './assistantThreadStore';
 
+// «gate-ask завершён» → useRunGateRows рефетчит список строк (ход создаёт
+// GATE-разговор: label/conversationId строк устаревают).
+export type GateAskListener = () => void;
+const gateAskListeners = new Set<GateAskListener>();
+
+export function subscribeGateAskSettled(listener: GateAskListener): () => void {
+  gateAskListeners.add(listener);
+  return () => {
+    gateAskListeners.delete(listener);
+  };
+}
+
+export function notifyGateAskSettled(): void {
+  gateAskListeners.forEach((listener) => listener());
+}
+
 // Gate-mode engine: hydrates gate chat + selectors, sends via askGate. Shared state owned by the facade.
 export interface UseGateChatArgs {
   mode: AssistantMode;
@@ -60,7 +76,8 @@ export function useGateChat({
   useEffect(() => {
     if (mode !== 'gate') return;
     const k = threadKey(mode, gateId, null);
-    abortRef.current?.abort();
+    // Чужой (чатовый) стрим не рвём: авто-выбор гейт-строки не должен убивать
+    // идущий ответ — чанки и так пишутся в кэш своего треда (#19).
     setError(null);
     setIsTyping(false);
 
@@ -93,6 +110,13 @@ export function useGateChat({
     threadsRef.current.set(k, []);
     setMessages([]);
   }, [mode, gateId, abortRef, threadsRef, setMessages, setIsTyping, setError, t]);
+
+  // Смена гейт-строки обнуляет model/session (у каждого гейта своя сессия
+  // агента): иначе ask уходит с моделью предыдущего гейта.
+  useEffect(() => {
+    setModel('');
+    setSession('');
+  }, [gateId]);
 
   // Load selectors when entering gate mode.
   useEffect(() => {
@@ -169,6 +193,8 @@ export function useGateChat({
         // Only the still-active thread owns the shared typing flag (#19).
         if (activeThreadKeyRef.current === k) setIsTyping(false);
         if (abortRef.current === controller) abortRef.current = null;
+        // The turn may have lazily created the GATE conversation → rows refresh.
+        notifyGateAskSettled();
       }
     },
     [isTyping, resolving, mode, gateId, model, session, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, t],

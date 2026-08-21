@@ -2,6 +2,7 @@ export type {
   ScmProviderOption,
   ScmProviderConfig,
   AcpStatus,
+  CodingAgentModel,
   RuntimeSettingsData,
   SettingsFormValues,
   ApiKey,
@@ -31,5 +32,9 @@ export type {
   DiskSpaceInfo,
   WorkspaceCleanupStatus,
   WorkspaceCleanupRunResult,
-  WorkspaceCleanupSettings,
+  ServerStateSettings,
+  ServerMetricSample,
+  ServerStateMetrics,
 } from './types';
+
+export * from './serverStateWindow';

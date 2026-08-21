@@ -19,12 +19,12 @@ public interface AssistantConversationRepository {
     /** Soft-delete: sets deleted_at and keeps the row with its messages for audit (LC-1). No-op if already deleted. */
     void deleteById(UUID id);
 
-    /** First page of an owner's conversations, newest-first (backward cursor pagination). */
-    List<AssistantConversationEntity> findFirstPageByOwnerUserId(UUID ownerUserId, int limit);
+    /** First page of an owner's conversations of the given kind, newest-first (backward cursor pagination); non-null contextKey narrows to that page context. */
+    List<AssistantConversationEntity> findFirstPageByOwnerUserId(UUID ownerUserId, ConversationKind kind, String contextKey, int limit);
 
-    /** Page strictly before the ({@code beforeUpdatedAt}, {@code beforeId}) cursor, newest-first. */
+    /** Page strictly before the ({@code beforeUpdatedAt}, {@code beforeId}) cursor, newest-first; same kind/contextKey narrowing as the first page. */
     List<AssistantConversationEntity> findPageByOwnerUserIdBefore(
-            UUID ownerUserId, Instant beforeUpdatedAt, UUID beforeId, int limit);
+            UUID ownerUserId, ConversationKind kind, String contextKey, Instant beforeUpdatedAt, UUID beforeId, int limit);
 
     /** Number of conversations owned by a user (active-conversation cap admission, #11). */
     long countByOwnerUserId(UUID ownerUserId);

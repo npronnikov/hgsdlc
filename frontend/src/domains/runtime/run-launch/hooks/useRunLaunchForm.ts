@@ -102,7 +102,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     | Record<string, string>
     | undefined;
 
-  const publishModeOptions = usePublishModes('run_launch');
+  const publishModeOptions = usePublishModes('run_launch', projectIdValue);
   const publishModeSelectOptions = useMemo(
     () => toPublishModeSelectOptions(publishModeOptions),
     [publishModeOptions],

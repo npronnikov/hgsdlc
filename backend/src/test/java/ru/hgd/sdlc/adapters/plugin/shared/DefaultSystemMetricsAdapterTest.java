@@ -1,0 +1,151 @@
+package ru.hgd.sdlc.adapters.plugin.shared;
+
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DefaultSystemMetricsAdapterTest {
+
+    private com.sun.management.OperatingSystemMXBean sunBean(double cpuLoad, long totalBytes, long freeBytes) {
+        return new com.sun.management.OperatingSystemMXBean() {
+            @Override
+            public double getCpuLoad() {
+                return cpuLoad;
+            }
+
+            @Override
+            public long getTotalMemorySize() {
+                return totalBytes;
+            }
+
+            @Override
+            public long getFreeMemorySize() {
+                return freeBytes;
+            }
+
+            @Override
+            public long getCommittedVirtualMemorySize() {
+                return 0;
+            }
+
+            @Override
+            public long getTotalSwapSpaceSize() {
+                return 0;
+            }
+
+            @Override
+            public long getFreeSwapSpaceSize() {
+                return 0;
+            }
+
+            @Override
+            public double getProcessCpuLoad() {
+                return 0;
+            }
+
+            @Override
+            public long getProcessCpuTime() {
+                return 0;
+            }
+
+            @Override
+            public String getName() {
+                return "test";
+            }
+
+            @Override
+            public String getArch() {
+                return "test";
+            }
+
+            @Override
+            public String getVersion() {
+                return "test";
+            }
+
+            @Override
+            public int getAvailableProcessors() {
+                return 1;
+            }
+
+            @Override
+            public double getSystemLoadAverage() {
+                return 0;
+            }
+
+            @Override
+            public javax.management.ObjectName getObjectName() {
+                return null;
+            }
+        };
+    }
+
+    @Test
+    void readsCpuPercentAndMemoryFromSunBean() {
+        SystemMetricsPort.SystemMetrics metrics = new DefaultSystemMetricsAdapter()
+                .read(sunBean(0.125, 16_000L, 4_000L));
+
+        assertEquals(12.5, metrics.cpuPercent());
+        assertEquals(12_000L, metrics.memUsedBytes());
+        assertEquals(16_000L, metrics.memTotalBytes());
+    }
+
+    @Test
+    void negativeCpuLoadBecomesNullPercent() {
+        SystemMetricsPort.SystemMetrics metrics = new DefaultSystemMetricsAdapter()
+                .read(sunBean(-1.0, 16_000L, 4_000L));
+
+        assertNull(metrics.cpuPercent());
+        assertEquals(12_000L, metrics.memUsedBytes());
+        assertEquals(16_000L, metrics.memTotalBytes());
+    }
+
+    @Test
+    void beanWithoutSunExtensionsIsRejected() {
+        java.lang.management.OperatingSystemMXBean plain = new java.lang.management.OperatingSystemMXBean() {
+            @Override
+            public String getName() {
+                return "test";
+            }
+
+            @Override
+            public String getArch() {
+                return "test";
+            }
+
+            @Override
+            public String getVersion() {
+                return "test";
+            }
+
+            @Override
+            public int getAvailableProcessors() {
+                return 1;
+            }
+
+            @Override
+            public double getSystemLoadAverage() {
+                return 0;
+            }
+
+            @Override
+            public javax.management.ObjectName getObjectName() {
+                return null;
+            }
+        };
+
+        assertThrows(IllegalStateException.class, () -> new DefaultSystemMetricsAdapter().read(plain));
+    }
+
+    @Test
+    void liveReadFallsBackToRealBean() {
+        SystemMetricsPort.SystemMetrics metrics = new DefaultSystemMetricsAdapter().read();
+
+        assertTrue(metrics.memTotalBytes() > 0);
+        assertTrue(metrics.memUsedBytes() > 0 && metrics.memUsedBytes() <= metrics.memTotalBytes());
+    }
+}

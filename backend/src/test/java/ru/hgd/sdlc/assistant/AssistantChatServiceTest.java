@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -285,11 +286,11 @@ class AssistantChatServiceTest {
         AssistantConversationEntity a = conversation(UUID.randomUUID(), owner);
         AssistantConversationEntity b = conversation(UUID.randomUUID(), owner);
         // service fetches limit+1; returning 3 with limit 2 -> hasMore, last = b.
-        when(conversationRepository.findFirstPageByOwnerUserId(eq(owner), anyInt()))
+        when(conversationRepository.findFirstPageByOwnerUserId(eq(owner), eq(ConversationKind.ASSISTANT), isNull(), anyInt()))
                 .thenReturn(List.of(a, a, b));
 
         AssistantChatService.ConversationPage page =
-                service.listConversations(owner, 2, null);
+                service.listConversations(owner, 2, null, null);
 
         assertEquals(2, page.rows().size());
         assertTrue(page.nextCursor() != null, "a full page must report a next cursor");
@@ -301,7 +302,7 @@ class AssistantChatServiceTest {
         when(conversationRepository.countByOwnerUserIdAndConversationKind(owner, ConversationKind.ASSISTANT))
                 .thenReturn((long) AssistantChatService.MAX_CONVERSATIONS_PER_USER);
 
-        assertThrows(ConflictException.class, () -> service.createConversation(owner, null),
+        assertThrows(ConflictException.class, () -> service.createConversation(owner, null, null),
                 "an owner already at the cap must be rejected with 409 (#11)");
 
         verify(conversationRepository, never()).save(any());
@@ -314,7 +315,7 @@ class AssistantChatServiceTest {
                 .thenReturn((long) AssistantChatService.MAX_CONVERSATIONS_PER_USER - 1);
         when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        AssistantConversationEntity created = service.createConversation(owner, null);
+        AssistantConversationEntity created = service.createConversation(owner, null, null);
 
         assertEquals(owner, created.getOwnerUserId());
         assertEquals(ConversationKind.ASSISTANT, created.getConversationKind(),
@@ -384,7 +385,7 @@ class AssistantChatServiceTest {
                 .thenReturn(Optional.of(AuthSession.builder().id(sessionId).build()));
         when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        AssistantConversationEntity created = service.createConversation(owner, "tok-1");
+        AssistantConversationEntity created = service.createConversation(owner, "tok-1", null);
 
         assertEquals(sessionId, created.getAuthSessionId(),
                 "LC-2: the chat must be bound to the caller's auth session");
@@ -398,10 +399,63 @@ class AssistantChatServiceTest {
         when(authSessionRepository.findByToken(null)).thenReturn(Optional.empty());
         when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        AssistantConversationEntity created = service.createConversation(owner, null);
+        AssistantConversationEntity created = service.createConversation(owner, null, null);
 
         assertTrue(created.getAuthSessionId() == null,
                 "an unbound chat is only ever retired by retention, never by the session sweep");
+    }
+
+    @Test
+    void createConversationPersistsContextKey() {
+        UUID owner = UUID.randomUUID();
+        when(conversationRepository.countByOwnerUserIdAndConversationKind(owner, ConversationKind.ASSISTANT))
+                .thenReturn(0L);
+        when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        AssistantConversationEntity created = service.createConversation(owner, null, "run:11111111-1111-1111-1111-111111111111");
+
+        assertEquals("run:11111111-1111-1111-1111-111111111111", created.getContextKey(),
+                "the page context the chat was opened on must be persisted");
+    }
+
+    @Test
+    void createConversationBlankContextKeyStoredAsNull() {
+        UUID owner = UUID.randomUUID();
+        when(conversationRepository.countByOwnerUserIdAndConversationKind(owner, ConversationKind.ASSISTANT))
+                .thenReturn(0L);
+        when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        AssistantConversationEntity created = service.createConversation(owner, null, "   ");
+
+        assertTrue(created.getContextKey() == null, "a blank key reads as absent (general chat)");
+    }
+
+    @Test
+    void createConversationAcceptsMaxLengthKey() {
+        UUID owner = UUID.randomUUID();
+        when(conversationRepository.countByOwnerUserIdAndConversationKind(owner, ConversationKind.ASSISTANT))
+                .thenReturn(0L);
+        when(conversationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        String key = "a" + "b".repeat(AssistantChatService.MAX_CONTEXT_KEY_LENGTH - 1);
+
+        AssistantConversationEntity created = service.createConversation(owner, null, key);
+
+        assertEquals(key, created.getContextKey(), "exactly 120 chars is the accepted boundary");
+    }
+
+    @Test
+    void createConversationRejectsInvalidContextKey() {
+        UUID owner = UUID.randomUUID();
+
+        for (String bad : new String[] {
+                "-run:1", "_run:1", ":run:1",
+                "run key", "run:key!", "рун:1", "run:\n1",
+                "a" .repeat(AssistantChatService.MAX_CONTEXT_KEY_LENGTH + 1)}) {
+            assertThrows(ValidationException.class, () -> service.createConversation(owner, null, bad),
+                    "key must be rejected: [" + bad + "]");
+        }
+
+        verify(conversationRepository, never()).save(any());
     }
 
     @Test
@@ -611,7 +665,7 @@ class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationT
 
     @Test
     void idempotentReplayReturnsCachedReplyWithoutUnexpectedRollback() {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null).getId();
+        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
 
         // Turn 1: persist the keyed user message, then the matching agent reply.
         assertTrue(assistantChatService.persistUserMessage(conversationId, "hi", "replay-key").isEmpty());
@@ -626,7 +680,7 @@ class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationT
 
     @Test
     void turnBoundReplayDoesNotReturnLaterSuccessfulTurnsAnswer() {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null).getId();
+        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
 
         // Turn K: keyed user message, then an ERROR-flagged agent reply (the agent failed this turn).
         assertTrue(assistantChatService.persistUserMessage(conversationId, "question K", "key-K").isEmpty());
@@ -673,7 +727,7 @@ class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBa
 
     @Test
     void deletedConversationHiddenFromReadsButRowsAndMessagesKept() {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null).getId();
+        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
         assistantChatService.persistUserMessage(conversationId, "what did the user write", "sd-key");
         assistantChatService.saveAgentReply(conversationId, "an answer", "sd-key");
 
@@ -688,7 +742,7 @@ class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBa
                 Integer.class, conversationId);
         assertEquals(2, keptMessages, "messages must stay for audit");
 
-        assertTrue(assistantChatService.listConversations(ownerUserId, null, null).rows().isEmpty(),
+        assertTrue(assistantChatService.listConversations(ownerUserId, null, null, null).rows().isEmpty(),
                 "deleted conversations are hidden from the list");
         assertThrows(NotFoundException.class,
                 () -> assistantChatService.getMessages(conversationId, ownerUserId, null, null));
@@ -704,18 +758,18 @@ class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBa
     @Test
     void deletedConversationFreesThePerUserCapSlot() {
         for (int i = 0; i < AssistantChatService.MAX_CONVERSATIONS_PER_USER; i++) {
-            assistantChatService.createConversation(ownerUserId, null);
+            assistantChatService.createConversation(ownerUserId, null, null);
         }
-        UUID toDelete = assistantChatService.listConversations(ownerUserId, null, null).rows().get(0).getId();
-        assertThrows(ConflictException.class, () -> assistantChatService.createConversation(ownerUserId, null),
+        UUID toDelete = assistantChatService.listConversations(ownerUserId, null, null, null).rows().get(0).getId();
+        assertThrows(ConflictException.class, () -> assistantChatService.createConversation(ownerUserId, null, null),
                 "the cap must still hold at the limit");
 
         assistantChatService.deleteConversation(toDelete, ownerUserId);
 
         assertEquals(AssistantChatService.MAX_CONVERSATIONS_PER_USER - 1,
-                assistantChatService.listConversations(ownerUserId, null, null).rows().size(),
+                assistantChatService.listConversations(ownerUserId, null, null, null).rows().size(),
                 "soft-deleted conversations are not listed");
-        assistantChatService.createConversation(ownerUserId, null);
+        assistantChatService.createConversation(ownerUserId, null, null);
     }
 }
 
@@ -754,7 +808,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
     @Test
     void messagesPaginateNewestFirstIntoThePast() throws InterruptedException {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null).getId();
+        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
         for (int i = 1; i <= 5; i++) {
             assistantChatService.persistUserMessage(conversationId, "m" + i, "pag-key-" + i);
             Thread.sleep(5); // distinct createdAt so the (createdAt, id) cursor is deterministic
@@ -785,7 +839,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
     void conversationDiesWhenAuthSessionRevoked() {
         String token = "sweep-tok-" + UUID.randomUUID();
         UUID sessionId = insertSession(token, Instant.now().plusSeconds(3600));
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, token).getId();
+        UUID conversationId = assistantChatService.createConversation(ownerUserId, token, null).getId();
 
         String boundSession = jdbcTemplate.queryForObject(
                 "SELECT auth_session_id FROM assistant_conversations WHERE id = ?", String.class, conversationId);
@@ -798,7 +852,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
         assistantChatService.sweepExpiredConversations();
 
         assertEquals(1, deletedCount(conversationId), "a revoked session soft-deletes its chats");
-        assertTrue(assistantChatService.listConversations(ownerUserId, null, null).rows().isEmpty(),
+        assertTrue(assistantChatService.listConversations(ownerUserId, null, null, null).rows().isEmpty(),
                 "swept chats disappear from the list");
     }
 
@@ -806,7 +860,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
     void conversationDiesWhenAuthSessionExpired() {
         String token = "sweep-tok-" + UUID.randomUUID();
         insertSession(token, Instant.now().minusSeconds(1)); // row still present, already expired
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, token).getId();
+        UUID conversationId = assistantChatService.createConversation(ownerUserId, token, null).getId();
 
         assistantChatService.sweepExpiredConversations();
 
@@ -815,8 +869,8 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
     @Test
     void retentionSweepsOnlyStaleAssistantChats() {
-        UUID staleAssistant = assistantChatService.createConversation(ownerUserId, null).getId();
-        UUID freshAssistant = assistantChatService.createConversation(ownerUserId, null).getId();
+        UUID staleAssistant = assistantChatService.createConversation(ownerUserId, null, null).getId();
+        UUID freshAssistant = assistantChatService.createConversation(ownerUserId, null, null).getId();
         UUID staleGate = UUID.randomUUID();
         Instant stale = Instant.now().minus(40, ChronoUnit.DAYS);
         jdbcTemplate.update(
@@ -835,7 +889,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
     @Test
     void retentionDisabledAtZeroDaysKeepsStaleChats() {
-        UUID stale = assistantChatService.createConversation(ownerUserId, null).getId();
+        UUID stale = assistantChatService.createConversation(ownerUserId, null, null).getId();
         jdbcTemplate.update("UPDATE assistant_conversations SET updated_at = ? WHERE id = ?",
                 Timestamp.from(Instant.now().minus(400, ChronoUnit.DAYS)), stale);
         chatProperties.setRetentionDays(0);
@@ -843,5 +897,85 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
         assistantChatService.sweepExpiredConversations();
 
         assertEquals(0, deletedCount(stale), "retention-days=0 = keep forever");
+    }
+}
+
+// Page-context keyed ASSISTANT chats: both list variants are ASSISTANT-only and the key filter holds on every cursor page.
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@ActiveProfiles("test")
+class AssistantConversationContextKeyTest extends AssistantChatIntegrationTestBase {
+
+    @Autowired
+    private AssistantChatService assistantChatService;
+
+    @BeforeEach
+    void setUp() {
+        setUpAssistantTables("context-key-owner-");
+    }
+
+    @Test
+    void listNarrowsToTheRequestedContextKeyOnly() {
+        UUID runChat = assistantChatService
+                .createConversation(ownerUserId, null, "run:11111111-1111-1111-1111-111111111111").getId();
+        assistantChatService.createConversation(ownerUserId, null, "run:22222222-2222-2222-2222-222222222222");
+        assistantChatService.createConversation(ownerUserId, null, "screen:PROJECTS");
+        assistantChatService.createConversation(ownerUserId, null, null);
+
+        List<UUID> listed = assistantChatService
+                .listConversations(ownerUserId, null, null, "run:11111111-1111-1111-1111-111111111111")
+                .rows().stream().map(AssistantConversationEntity::getId).toList();
+
+        assertEquals(List.of(runChat), listed, "only chats of the exact context key are listed");
+    }
+
+    @Test
+    void listWithoutContextKeyHidesGateConversations() {
+        UUID assistantChat = assistantChatService.createConversation(ownerUserId, null, "screen:PROJECTS").getId();
+        jdbcTemplate.update(
+                "INSERT INTO assistant_conversations (id, owner_user_id, title, conversation_kind, created_at, updated_at) "
+                        + "VALUES (?, ?, 'Gate chat', 'GATE', ?, ?)",
+                UUID.randomUUID(), ownerUserId, Timestamp.from(Instant.now()), Timestamp.from(Instant.now()));
+
+        List<AssistantConversationEntity> rows =
+                assistantChatService.listConversations(ownerUserId, null, null, null).rows();
+
+        assertEquals(1, rows.size(), "GATE chats are visible only as rows on their run page");
+        assertEquals(assistantChat, rows.get(0).getId());
+    }
+
+    @Test
+    void cursorPagesKeepTheContextKeyFilter() throws InterruptedException {
+        String key = "flow-editor:33333333-3333-3333-3333-333333333333";
+        UUID oldest = assistantChatService.createConversation(ownerUserId, null, key).getId();
+        Thread.sleep(5); // distinct updatedAt so the (updatedAt, id) cursor is deterministic
+        assistantChatService.createConversation(ownerUserId, null, "screen:RUN_CONSOLE");
+        Thread.sleep(5);
+        UUID middle = assistantChatService.createConversation(ownerUserId, null, key).getId();
+        Thread.sleep(5);
+        UUID newest = assistantChatService.createConversation(ownerUserId, null, key).getId();
+
+        AssistantChatService.ConversationPage first =
+                assistantChatService.listConversations(ownerUserId, 2, null, key);
+        assertEquals(List.of(newest, middle),
+                first.rows().stream().map(AssistantConversationEntity::getId).toList(),
+                "the first page carries only the key's chats, newest-first");
+        assertTrue(first.nextCursor() != null, "a full page must report a next cursor");
+
+        AssistantChatService.ConversationPage second =
+                assistantChatService.listConversations(ownerUserId, 2, first.nextCursor(), key);
+        assertEquals(List.of(oldest),
+                second.rows().stream().map(AssistantConversationEntity::getId).toList(),
+                "the cursor page keeps the key filter and never leaks other contexts");
+        assertTrue(second.nextCursor() == null, "the tail page has no cursor");
+    }
+
+    @Test
+    void createPersistsContextKeyColumn() {
+        UUID conversationId = assistantChatService
+                .createConversation(ownerUserId, null, "gate:44444444-4444-4444-4444-444444444444").getId();
+
+        String stored = jdbcTemplate.queryForObject(
+                "SELECT context_key FROM assistant_conversations WHERE id = ?", String.class, conversationId);
+        assertEquals("gate:44444444-4444-4444-4444-444444444444", stored, "the key must survive the round trip to the DB");
     }
 }

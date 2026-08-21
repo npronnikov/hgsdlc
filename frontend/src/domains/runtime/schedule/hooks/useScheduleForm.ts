@@ -65,7 +65,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   const [requiredEnvVars, setRequiredEnvVars] = useState<string[]>([]);
   const [flowDetailsLoading, setFlowDetailsLoading] = useState(false);
 
-  const publishModeOptions = usePublishModes('schedule');
+  const publishModeOptions = usePublishModes('schedule', selectedProjectId);
   const publishModeValue = Form.useWatch('publish_mode', form) as string | undefined;
   const repositoryAliasesValue = Form.useWatch('repository_aliases', form) as
     | string[]
