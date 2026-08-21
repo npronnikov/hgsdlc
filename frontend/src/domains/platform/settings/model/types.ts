@@ -28,9 +28,17 @@ export interface AcpStatus {
   assistant_live_sessions?: number;
 }
 
+/** GET /settings/coding-agent/models — модель ACP-каталога для дропдауна. */
+export interface CodingAgentModel {
+  model_id: string;
+  name?: string | null;
+  description?: string | null;
+}
+
 export interface RuntimeSettingsData {
   workspace_root?: string;
   coding_agent?: string;
+  default_coding_model?: string | null;
   ai_timeout_seconds?: number;
   acp_idle_timeout_seconds?: number;
   acp_max_live_processes?: number;
@@ -67,6 +75,7 @@ export interface RuntimeSettingsData {
 export interface SettingsFormValues {
   workspace_root: string;
   coding_agent: string;
+  default_coding_model?: string;
   ai_timeout_seconds: number;
   acp_idle_timeout_seconds: number;
   acp_max_live_processes: number;

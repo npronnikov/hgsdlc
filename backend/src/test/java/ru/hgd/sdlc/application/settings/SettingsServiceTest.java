@@ -75,6 +75,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
+                null,
                 900,
                 false,
                 "en",
@@ -110,6 +111,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
+                null,
                 900,
                 true,
                 "en",
@@ -151,6 +153,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
+                null,
                 900,
                 120,
                 60,
@@ -200,7 +203,7 @@ class SettingsServiceTest {
         Assertions.assertEquals(10, service.getRuntimeSettings().workspaceRetentionDaysActive());
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 25, 7, 14, "0 0 5 * * *", 30, 14,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
@@ -235,7 +238,7 @@ class SettingsServiceTest {
 
         SettingsService service = newService(repository);
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                "/tmp/workspace", "claude", 900, null, null, null, null, null, null, null,
+                "/tmp/workspace", "claude", null, 900, null, null, null, null, null, null, null,
                 null, null, null, "0 0/30 * * * *", null, null,
                 null, null, null, null, null, null, "tester"
         ));
@@ -263,13 +266,13 @@ class SettingsServiceTest {
 
         SettingsService service = newService(repository);
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 25, 7, 14, "0 0 5 * * *", 30, 14,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 null, null, null, null, null, null,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
@@ -302,7 +305,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         -1, null, null, null, null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -310,7 +313,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, 0, null, null, null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -318,7 +321,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, 3651, null, null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -326,7 +329,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, "not-a-cron", null, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -354,7 +357,7 @@ class SettingsServiceTest {
         Assertions.assertEquals(7, service.getRuntimeSettings().serverMetricRetentionDays());
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 null, null, null, null, 30, 14,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
@@ -365,7 +368,7 @@ class SettingsServiceTest {
         Assertions.assertEquals(14, service.getRuntimeSettings().serverMetricRetentionDays());
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 null, null, null, null, null, null,
                 false, "en", "qwen --acp", "", false, null, "tester"
         ));
@@ -376,7 +379,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, null, 4, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -384,7 +387,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, null, 3601, null,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -392,7 +395,7 @@ class SettingsServiceTest {
         Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", 900, null, null, null, null, null, null, null,
+                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, null, null, 0,
                         false, "en", "qwen --acp", "", false, null, "tester"
                 ))
@@ -444,6 +447,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
+                null,
                 14400,
                 false,
                 "en",
@@ -462,6 +466,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(
                         "/tmp/workspace",
                         "qwen",
+                        null,
                         14401,
                         false,
                         "en",
@@ -496,6 +501,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
+                null,
                 900,
                 false,
                 "en",
@@ -594,6 +600,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "claude",
+                null,
                 1200,
                 true,
                 "ru",

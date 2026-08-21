@@ -53,12 +53,14 @@ class SettingsRestMapperTest {
         Assertions.assertEquals("0 0 * * * *", response.workspaceCleanupCron());
         Assertions.assertEquals(10, response.serverMetricIntervalSeconds());
         Assertions.assertEquals(7, response.serverMetricRetentionDays());
+        Assertions.assertEquals("qwen3-coder-plus", response.defaultCodingModel());
     }
 
     private SettingsService.RuntimeSettings runtimeSettings() {
         return new SettingsService.RuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
+                "qwen3-coder-plus",
                 900,
                 1800,
                 180,

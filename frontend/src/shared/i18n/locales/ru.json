@@ -2103,6 +2103,8 @@
     "workspaceRootHint": "Абсолютный путь на сервере, где рантайм создаёт рабочее пространство запуска",
     "codingAgent": "Кодинг-агент",
     "codingAgentHint": "Должно совпадать с настройкой coding_agent в flow",
+    "defaultCodingModel": "Модель по умолчанию",
+    "defaultCodingModelHint": "Модель для запуска, если run_model не выбран явно",
     "promptLanguage": "Язык промпта",
     "promptLanguageHint": "Язык, используемый для заголовков и инструкций AI-промптов",
     "interfaceLanguage": "Язык интерфейса",

@@ -349,6 +349,13 @@ public class SettingsNormalizer {
         return codingAgent.trim().toLowerCase().replace('-', '_');
     }
 
+    public String normalizeDefaultCodingModel(String defaultCodingModel) {
+        if (defaultCodingModel == null || defaultCodingModel.isBlank()) {
+            return null;
+        }
+        return defaultCodingModel.trim();
+    }
+
     public String normalizeAgentLaunchCommand(String command) {
         if (command == null || command.isBlank()) {
             throw new ValidationException("agent_launch_command is required");

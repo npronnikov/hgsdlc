@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -9,6 +11,7 @@ import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.ArrayList;
@@ -20,12 +23,20 @@ import java.util.Set;
 
 @Service
 public class RunModelResolutionService {
+    private static final Logger log = LoggerFactory.getLogger(RunModelResolutionService.class);
+
     private final CodingAgentModelCatalogPort catalogPort;
     private final ObjectMapper objectMapper;
+    private final SettingsService settingsService;
 
-    public RunModelResolutionService(CodingAgentModelCatalogPort catalogPort, ObjectMapper objectMapper) {
+    public RunModelResolutionService(
+            CodingAgentModelCatalogPort catalogPort,
+            ObjectMapper objectMapper,
+            SettingsService settingsService
+    ) {
         this.catalogPort = catalogPort;
         this.objectMapper = objectMapper;
+        this.settingsService = settingsService;
     }
 
     public List<AcpModelInfo> loadModels(String codingAgent) {
@@ -52,13 +63,13 @@ public class RunModelResolutionService {
         if (validModels.isEmpty()) {
             throw RunModelException.catalogEmpty();
         }
-        String selectedModel = TextUtil.trimToNull(requestedModel);
-        if (selectedModel == null) {
-            selectedModel = validModels.getFirst().modelId();
-        }
         Set<String> availableModelIds = validModels.stream()
                 .map(AcpModelInfo::modelId)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        String selectedModel = TextUtil.trimToNull(requestedModel);
+        if (selectedModel == null) {
+            selectedModel = resolveDefaultModel(availableModelIds, validModels);
+        }
         if (!availableModelIds.contains(selectedModel)) {
             throw RunModelException.modelUnavailable(selectedModel);
         }
@@ -129,6 +140,18 @@ public class RunModelResolutionService {
     }
 
     private record ReplacementKey(String nodeId, String configuredModel, String effectiveModel) {
+    }
+
+    private String resolveDefaultModel(Set<String> availableModelIds, List<AcpModelInfo> validModels) {
+        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
+        String configuredDefault = settings == null ? null : TextUtil.trimToNull(settings.defaultCodingModel());
+        if (configuredDefault != null) {
+            if (availableModelIds.contains(configuredDefault)) {
+                return configuredDefault;
+            }
+            log.warn("default_coding_model '{}' is not in the agent catalog, falling back to first model", configuredDefault);
+        }
+        return validModels.getFirst().modelId();
     }
 
     private List<AcpModelInfo> validModels(List<AcpModelInfo> availableModels) {

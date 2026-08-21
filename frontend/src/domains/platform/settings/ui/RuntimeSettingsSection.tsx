@@ -1,7 +1,7 @@
 /**
- * RuntimeSettingsSection — state-less блок Runtime Settings.
- * Дословный порт из pages/Settings.jsx (JSX-блок activeSection === 'Runtime Settings').
+ * RuntimeSettingsSection — блок Runtime Settings (порт из pages/Settings.jsx).
  * Form.Item'ы завязаны на родительский <Form form={form}> из SettingsPage.
+ * Опции «Модели по умолчанию» подтягиваются из ACP-каталога при смене coding_agent.
  *
  * «Interface language» — v2-only: в v1 такого ряда нет. LanguageSwitcher не является
  * Form.Item'ом (язык интерфейса меняется немедленно через setLocale, не требует Save),
@@ -13,6 +13,7 @@ import Editor from '@monaco-editor/react';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes, LanguageSwitcher } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';
+import { useCodingAgentModels } from '../hooks';
 import type { AcpStatus } from '../model';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
@@ -43,6 +44,8 @@ export function RuntimeSettingsSection({
   void codingAgentValue;
   void agentSettingsDefaults;
 
+  const { modelOptions, modelsLoading } = useCodingAgentModels();
+
   return (
     <>
       <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
@@ -63,6 +66,18 @@ export function RuntimeSettingsSection({
                 { value: 'codex', label: 'codex' },
                 { value: 'opencode', label: 'opencode' },
               ]}
+            />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.defaultCodingModel')} hint={t('settingsPage.defaultCodingModelHint')}>
+          <Form.Item name="default_coding_model" noStyle>
+            <Select
+              style={{ width: 280 }}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              loading={modelsLoading}
+              options={modelOptions}
             />
           </Form.Item>
         </SettingRow>

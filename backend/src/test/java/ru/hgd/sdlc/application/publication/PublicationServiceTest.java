@@ -529,6 +529,7 @@ class PublicationServiceTest {
         return new SettingsService.RuntimeSettings(
                 "/tmp/workspace",
                 "codex",
+                null,
                 60,
                 1800,
                 180,

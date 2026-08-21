@@ -260,6 +260,13 @@ public class SystemSettingStore {
                 .orElse(DEFAULT_PROMPT_LANGUAGE);
     }
 
+    public String getDefaultCodingModel() {
+        return repository.findById(SettingsService.DEFAULT_CODING_MODEL_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(normalizer::normalizeDefaultCodingModel)
+                .orElse(null);
+    }
+
     public Optional<SystemSetting> getPromptLanguageSetting() {
         return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY);
     }
@@ -437,6 +444,14 @@ public class SystemSettingStore {
 
     public SystemSetting updatePromptLanguage(String language, String actorId) {
         return upsert(SettingsService.PROMPT_LANGUAGE_KEY, normalizer.normalizePromptLanguage(language), actorId);
+    }
+
+    public SystemSetting updateDefaultCodingModel(String defaultCodingModel, String actorId) {
+        return upsert(
+                SettingsService.DEFAULT_CODING_MODEL_KEY,
+                normalizer.normalizeDefaultCodingModel(defaultCodingModel),
+                actorId
+        );
     }
 
     public SystemSetting updateAgentLoginShellEnabled(boolean enabled, String actorId) {

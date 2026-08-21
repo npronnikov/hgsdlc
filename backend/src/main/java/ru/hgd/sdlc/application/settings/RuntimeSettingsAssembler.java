@@ -45,6 +45,7 @@ public class RuntimeSettingsAssembler {
         return new SettingsService.RuntimeSettings(
                 strOr(all, SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace"),
                 codingAgent,
+                normalizer.normalizeDefaultCodingModel(str(all, SettingsService.DEFAULT_CODING_MODEL_KEY, null)),
                 intOr(all, SettingsService.AI_TIMEOUT_SECONDS_KEY, 900),
                 normalizer.resolveAcpIdleTimeoutSeconds(str(all, SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, null)),
                 normalizer.resolveAcpGateIdleTimeoutSeconds(str(all, SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, null)),
@@ -102,6 +103,7 @@ public class RuntimeSettingsAssembler {
     public SettingsService.RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             int aiTimeoutSeconds,
             Integer acpIdleTimeoutSeconds,
             Integer acpGateIdleTimeoutSeconds,
@@ -120,6 +122,7 @@ public class RuntimeSettingsAssembler {
         return updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
+                defaultCodingModel,
                 aiTimeoutSeconds,
                 acpIdleTimeoutSeconds,
                 acpGateIdleTimeoutSeconds,
@@ -148,6 +151,7 @@ public class RuntimeSettingsAssembler {
     public SettingsService.RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
+            String defaultCodingModel,
             Integer aiTimeoutSeconds,
             Integer acpIdleTimeoutSeconds,
             Integer acpGateIdleTimeoutSeconds,
@@ -178,6 +182,11 @@ public class RuntimeSettingsAssembler {
                 ? codingAgent
                 : systemSettingStore.getRuntimeCodingAgent();
         SystemSetting codingAgentSetting = systemSettingStore.updateRuntimeCodingAgent(resolvedCodingAgent, actorId);
+        String resolvedDefaultCodingModel = defaultCodingModel != null
+                ? defaultCodingModel
+                : systemSettingStore.getDefaultCodingModel();
+        SystemSetting defaultCodingModelSetting = systemSettingStore.updateDefaultCodingModel(
+                resolvedDefaultCodingModel, actorId);
         int resolvedAiTimeoutSeconds = aiTimeoutSeconds != null
                 ? aiTimeoutSeconds
                 : systemSettingStore.getAiTimeoutSeconds();
@@ -281,7 +290,7 @@ public class RuntimeSettingsAssembler {
                 normalizedAgentLoginShellEnabled, actorId);
 
         systemSettingStore.latestOf(
-                workspaceSetting, codingAgentSetting, aiTimeoutSetting,
+                workspaceSetting, codingAgentSetting, defaultCodingModelSetting, aiTimeoutSetting,
                 acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
                 assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
                 assistantTurnTimeoutSetting,

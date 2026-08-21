@@ -35,6 +35,7 @@ public class SettingsRestMapper {
         return new UpdateRuntimeSettingsCommand(
                 request.workspaceRoot(),
                 request.codingAgent(),
+                request.defaultCodingModel(),
                 request.aiTimeoutSeconds(),
                 request.acpIdleTimeoutSeconds(),
                 request.acpGateIdleTimeoutSeconds(),
@@ -88,6 +89,7 @@ public class SettingsRestMapper {
         return new SettingsController.RuntimeSettingsResponse(
                 settings.workspaceRoot(),
                 settings.codingAgent(),
+                settings.defaultCodingModel(),
                 settings.aiTimeoutSeconds(),
                 settings.acpIdleTimeoutSeconds(),
                 settings.acpGateIdleTimeoutSeconds(),

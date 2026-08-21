@@ -114,6 +114,7 @@ export function runtimeDataToFormValues(
   return {
     workspace_root: data?.workspace_root || '/tmp/workspace',
     coding_agent: agent,
+    default_coding_model: data?.default_coding_model || undefined,
     ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,
     acp_idle_timeout_seconds: data?.acp_idle_timeout_seconds ?? 1800,
     acp_max_live_processes: data?.acp_max_live_processes ?? 4,

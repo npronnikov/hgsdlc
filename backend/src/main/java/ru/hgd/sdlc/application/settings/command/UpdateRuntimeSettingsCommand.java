@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.settings.command;
 public record UpdateRuntimeSettingsCommand(
         String workspaceRoot,
         String codingAgent,
+        String defaultCodingModel,
         Integer aiTimeoutSeconds,
         Integer acpIdleTimeoutSeconds,
         Integer acpGateIdleTimeoutSeconds,

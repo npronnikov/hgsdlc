@@ -2,6 +2,7 @@ export type {
   ScmProviderOption,
   ScmProviderConfig,
   AcpStatus,
+  CodingAgentModel,
   RuntimeSettingsData,
   SettingsFormValues,
   ApiKey,

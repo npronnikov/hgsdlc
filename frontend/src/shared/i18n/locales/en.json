@@ -2101,6 +2101,8 @@
     "workspaceRootHint": "Absolute path on the server where runtime creates the run workspace",
     "codingAgent": "Coding agent",
     "codingAgentHint": "Must match the flow's coding_agent setting",
+    "defaultCodingModel": "Default model",
+    "defaultCodingModelHint": "Model used when a run starts without an explicit run_model",
     "promptLanguage": "Prompt language",
     "promptLanguageHint": "Language used for AI prompt headers and instructions",
     "interfaceLanguage": "Interface language",

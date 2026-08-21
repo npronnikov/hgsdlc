@@ -20,6 +20,7 @@ import type {
   InboundHookFormValues,
   SettingsFormValues,
   AcpStatus,
+  CodingAgentModel,
   McpServer,
   McpServerPayload,
   McpServerPreview,
@@ -53,6 +54,14 @@ export function getAgentLaunchCommand(codingAgent: string): Promise<RuntimeSetti
   );
 }
 
+/** GET /settings/coding-agent/models?coding_agent=... */
+export async function getCodingAgentModels(codingAgent: string): Promise<CodingAgentModel[]> {
+  const data = await apiRequest<{ models?: CodingAgentModel[] }>(
+    `/settings/coding-agent/models?coding_agent=${encodeURIComponent(codingAgent)}`,
+  );
+  return Array.isArray(data?.models) ? data.models : [];
+}
+
 /** PUT /settings/runtime. */
 export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Promise<RuntimeSettingsData> {
   return apiRequest<RuntimeSettingsData>('/settings/runtime', {
@@ -60,6 +69,8 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
     body: JSON.stringify({
       workspace_root: payload.workspace_root,
       coding_agent: payload.coding_agent,
+      // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
+      default_coding_model: payload.default_coding_model ?? '',
       ai_timeout_seconds: payload.ai_timeout_seconds,
       acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
       acp_max_live_processes: payload.acp_max_live_processes,

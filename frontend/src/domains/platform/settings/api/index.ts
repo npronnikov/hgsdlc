@@ -3,6 +3,7 @@ export {
   listScmProviderConfigs,
   getAcpStatus,
   getAgentLaunchCommand,
+  getCodingAgentModels,
   updateRuntimeSettings,
   updateCatalogSettings,
   repairCatalog,
