@@ -42,8 +42,8 @@ spring:
       path: /h2-console
 
 app:
-  version: 1.1.0
-  nightly: true
+  version: 2.1.0
+  nightly: false
 
 auth:
   session-ttl-seconds: 86400
