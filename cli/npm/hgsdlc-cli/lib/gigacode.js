@@ -52,7 +52,31 @@ function pathGigacodeVersion() {
 }
 
 function pathEntries() {
-  return String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  return currentPathValue().split(path.delimiter).filter(Boolean);
+}
+
+function currentPathEnvName() {
+  if (Object.prototype.hasOwnProperty.call(process.env, 'Path')) {
+    return 'Path';
+  }
+  return 'PATH';
+}
+
+function currentPathValue() {
+  return String(process.env[currentPathEnvName()] || process.env.PATH || process.env.Path || '');
+}
+
+function normalizePathEntry(entry) {
+  let normalized = String(entry || '').trim().replace(/[\\/]+$/, '');
+  if (process.platform === 'win32') {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+function hasPathEntry(target) {
+  const normalizedTarget = normalizePathEntry(target);
+  return pathEntries().some((entry) => normalizePathEntry(entry) === normalizedTarget);
 }
 
 function commandCandidates(command) {
@@ -120,11 +144,11 @@ function writeGigacodeLaunchers() {
 }
 
 function printGigacodePathHint() {
-  if (pathEntries().includes(gigacodeInstallDir())) {
+  if (hasPathEntry(gigacodeInstallDir())) {
     return;
   }
   if (process.platform === 'win32') {
-    console.log(`Add ${gigacodeInstallDir()} to your user PATH to run gigacode from a new shell`);
+    console.log(`Open a new terminal to use gigacode directly`);
     return;
   }
   const profile = shellProfilePath();
@@ -132,14 +156,78 @@ function printGigacodePathHint() {
 }
 
 function prependGigacodeInstallDirForCurrentProcess() {
-  if (pathEntries().includes(gigacodeInstallDir())) {
+  if (hasPathEntry(gigacodeInstallDir())) {
     return;
   }
-  process.env.PATH = `${gigacodeInstallDir()}${path.delimiter}${process.env.PATH || ''}`;
+  const name = currentPathEnvName();
+  process.env[name] = `${gigacodeInstallDir()}${path.delimiter}${currentPathValue()}`;
+}
+
+function windowsUserPathScript() {
+  return `
+$ErrorActionPreference = 'Stop'
+$bin = $env:HGSDLC_GIGACODE_BIN
+if ([string]::IsNullOrWhiteSpace($bin)) {
+  throw 'HGSDLC_GIGACODE_BIN is empty'
+}
+
+function Normalize-PathEntry([string]$value) {
+  if ([string]::IsNullOrWhiteSpace($value)) {
+    return ''
+  }
+  return ($value.Trim() -replace '[\\\\/]+$', '')
+}
+
+$current = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($null -eq $current) {
+  $current = ''
+}
+
+$parts = $current -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+$normalizedBin = Normalize-PathEntry $bin
+foreach ($part in $parts) {
+  if ([string]::Equals((Normalize-PathEntry $part), $normalizedBin, [StringComparison]::OrdinalIgnoreCase)) {
+    Write-Output 'present'
+    exit 0
+  }
+}
+
+$next = (@($parts) + $bin) -join ';'
+[Environment]::SetEnvironmentVariable('Path', $next, 'User')
+Write-Output 'added'
+`;
+}
+
+function ensureWindowsUserPathConfigured() {
+  const installDir = gigacodeInstallDir();
+  const result = spawnSync('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-Command',
+    windowsUserPathScript(),
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, HGSDLC_GIGACODE_BIN: installDir },
+  });
+
+  if (result.status !== 0) {
+    const reason = (result.stderr || result.stdout || result.error?.message || '').trim();
+    console.error(`Could not add gigacode to user PATH: ${reason || 'PowerShell failed'}`);
+    return;
+  }
+
+  if (String(result.stdout || '').split(/\r?\n/).some((line) => line.trim() === 'added')) {
+    console.log(`Added gigacode to user PATH: ${installDir}`);
+    console.log('Open a new terminal to use gigacode directly');
+  }
+  prependGigacodeInstallDirForCurrentProcess();
 }
 
 function ensureGigacodePathConfigured() {
   if (process.platform === 'win32') {
+    ensureWindowsUserPathConfigured();
     return;
   }
   const profile = shellProfilePath();

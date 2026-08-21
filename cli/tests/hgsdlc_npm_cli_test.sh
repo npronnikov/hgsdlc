@@ -110,6 +110,65 @@ gigacode_manifest="$(fetch "$base_url/gigacode/manifest.json")"
 assert_contains "$gigacode_manifest" "\"linux-x64\""
 assert_contains "$gigacode_manifest" "\"sha256\""
 
+windows_home="$TMP_ROOT/windows-home"
+windows_fake_bin="$TMP_ROOT/windows-fake-bin"
+windows_ps_log="$TMP_ROOT/windows-powershell.log"
+node_cmd="$(command -v node)"
+mkdir -p "$windows_home" "$windows_fake_bin"
+cat > "$windows_fake_bin/powershell.exe" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$HGSDLC_GIGACODE_BIN" >> "$WINDOWS_PS_LOG"
+echo added
+EOF
+chmod +x "$windows_fake_bin/powershell.exe"
+PATH="$windows_fake_bin:/usr/bin:/bin" \
+HOME="$windows_home" \
+USERPROFILE="$windows_home" \
+WINDOWS_PS_LOG="$windows_ps_log" \
+"$node_cmd" - "$REPO_ROOT" "$base_url" "$windows_home" "$windows_ps_log" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+
+Object.defineProperty(process, 'platform', { value: 'win32' });
+
+const repoRoot = process.argv[2];
+const baseUrl = process.argv[3];
+const homeDir = process.argv[4];
+const powershellLog = process.argv[5];
+const { setupGigacode } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/gigacode'));
+
+(async () => {
+  const lines = [];
+  const originalLog = console.log;
+  console.log = (...args) => {
+    lines.push(args.join(' '));
+  };
+  try {
+    await setupGigacode(baseUrl);
+  } finally {
+    console.log = originalLog;
+  }
+
+  const installDir = path.join(homeDir, '.gigacode', 'bin');
+  const powershellCalls = fs.readFileSync(powershellLog, 'utf8').trim().split(/\r?\n/);
+  if (powershellCalls.length !== 1 || powershellCalls[0] !== installDir) {
+    throw new Error(`expected setup to add ${installDir} to Windows user PATH, got ${JSON.stringify(powershellCalls)}`);
+  }
+  if (!lines.some((line) => line.includes(`Added gigacode to user PATH: ${installDir}`))) {
+    throw new Error(`expected setup output to report Windows user PATH update, got ${JSON.stringify(lines)}`);
+  }
+  if (!lines.some((line) => line.includes('Open a new terminal to use gigacode directly'))) {
+    throw new Error(`expected setup output to tell Windows users to open a new terminal, got ${JSON.stringify(lines)}`);
+  }
+  if (!String(process.env.PATH || '').split(path.delimiter).includes(installDir)) {
+    throw new Error('expected setup to prepend gigacode dir to current process PATH');
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+NODE
+
 checksum_fixture="$TMP_ROOT/checksum-fixture.jar"
 create_fixture_jar "$checksum_fixture" "9.9.9"
 node - "$REPO_ROOT" "$TMP_ROOT/net-home" "$checksum_fixture" <<'NODE'
