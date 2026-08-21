@@ -1,5 +1,6 @@
 import org.springframework.boot.gradle.tasks.run.BootRun
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 plugins {
     java
@@ -82,6 +83,29 @@ tasks.withType<Test> {
 }
 
 val generatedBuildInfoDir = layout.buildDirectory.dir("generated/resources")
+val frontendDir = layout.projectDirectory.dir("../frontend")
+val frontendDistDir = frontendDir.dir("dist")
+val generatedFrontendResourcesDir = layout.buildDirectory.dir("generated/frontend-resources")
+val generatedFrontendStaticDir = generatedFrontendResourcesDir.map { it.dir("static") }
+val localNodeBinDir = run {
+    val nvmBin = System.getenv("NVM_BIN")?.let(::File)
+    if (nvmBin != null && nvmBin.resolve("node").isFile && nvmBin.resolve("npm").isFile) {
+        nvmBin
+    } else {
+        File(System.getProperty("user.home"), ".nvm/versions/node")
+            .listFiles()
+            ?.filter { it.resolve("bin/node").isFile && it.resolve("bin/npm").isFile }
+            ?.maxByOrNull { it.name }
+            ?.resolve("bin")
+    }
+}
+val npmCommand = if (System.getProperty("os.name").lowercase().contains("windows")) {
+    "npm.cmd"
+} else {
+    localNodeBinDir?.resolve("npm")?.absolutePath ?: "npm"
+}
+val npmPath = localNodeBinDir
+    ?.let { "${it.absolutePath}${File.pathSeparator}${System.getenv("PATH").orEmpty()}" }
 
 val generateBuildInfo by tasks.registering {
     outputs.dir(generatedBuildInfoDir)
@@ -107,6 +131,35 @@ val generateBuildInfo by tasks.registering {
     }
 }
 
+val npmInstall by tasks.registering(Exec::class) {
+    workingDir = frontendDir.asFile
+    inputs.file(frontendDir.file("package.json"))
+    inputs.file(frontendDir.file("package-lock.json"))
+    outputs.dir(frontendDir.dir("node_modules"))
+    npmPath?.let { environment("PATH", it) }
+    commandLine(npmCommand, "install")
+}
+
+val buildFrontend by tasks.registering(Exec::class) {
+    dependsOn(npmInstall)
+    workingDir = frontendDir.asFile
+    inputs.dir(frontendDir.dir("src"))
+    inputs.file(frontendDir.file("index.html"))
+    inputs.file(frontendDir.file("package.json"))
+    inputs.file(frontendDir.file("package-lock.json"))
+    inputs.file(frontendDir.file("tsconfig.json"))
+    inputs.file(frontendDir.file("vite.config.ts"))
+    outputs.dir(frontendDistDir)
+    npmPath?.let { environment("PATH", it) }
+    commandLine(npmCommand, "run", "build")
+}
+
+val copyFrontendDist by tasks.registering(Copy::class) {
+    dependsOn(buildFrontend)
+    from(frontendDistDir)
+    into(generatedFrontendStaticDir)
+}
+
 sourceSets {
     named("main") {
         resources.srcDir(generatedBuildInfoDir)
@@ -115,6 +168,13 @@ sourceSets {
 
 tasks.named("processResources") {
     dependsOn(generateBuildInfo)
+}
+
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    dependsOn(copyFrontendDist)
+    from(generatedFrontendStaticDir) {
+        into("BOOT-INF/classes/static")
+    }
 }
 
 tasks.withType<BootRun> {
