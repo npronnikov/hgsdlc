@@ -1952,7 +1952,6 @@
     "fieldRunModelExtra": "Used for AI nodes without a model and for configured models unavailable to this agent.",
     "modelsLoading": "Loading coding agent models…",
     "modelsUnavailable": "Coding agent models are unavailable",
-    "modelsDefaultedNodes": "{{count}} AI node(s) without a model will use this selection.",
     "modelsUnavailableNodes": "{{count}} unavailable node model(s) will be replaced after confirmation.",
     "errorModelsNotReady": "Wait until coding agent models are loaded",
     "replaceModelsTitle": "Replace unavailable AI node models?",

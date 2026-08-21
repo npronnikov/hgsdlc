@@ -1,4 +1,4 @@
-import { Alert, Button, Form, Select, Spin, Typography } from 'antd';
+import { Alert, Button, Form, Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { formatErrorMessage } from '@shared/index';
 import type { UseRunLaunchResult } from '../hooks';
@@ -42,11 +42,6 @@ export function RunModelSection({ vm }: { vm: UseRunLaunchResult }): JSX.Element
           }))}
         />
       </Form.Item>
-      {(preflight.data?.defaulted_node_ids.length || 0) > 0 && (
-        <Typography.Text type="secondary">
-          {t('runLaunch.modelsDefaultedNodes', { count: preflight.data?.defaulted_node_ids.length })}
-        </Typography.Text>
-      )}
       {(preflight.data?.unavailable_model_nodes.length || 0) > 0 && (
         <Alert
           type="warning"

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { RunModelResolutionNotice } from './RunModelResolutionNotice';
 
 describe('RunModelResolutionNotice', () => {
-  it('shows replacements, implicit consent and defaulted nodes', () => {
+  it('shows replacements and implicit consent', () => {
     render(
       <RunModelResolutionNotice
         launchSource="run_console"
@@ -25,7 +25,7 @@ describe('RunModelResolutionNotice', () => {
     expect(screen.getByText(/models were replaced/i)).toBeInTheDocument();
     expect(screen.getByText(/review: old-model → model-a/i)).toBeInTheDocument();
     expect(screen.getByText('implicit')).toBeInTheDocument();
-    expect(screen.getByText('draft')).toBeInTheDocument();
+    expect(screen.queryByText('draft')).not.toBeInTheDocument();
   });
 
   it('renders nothing for a legacy run', () => {

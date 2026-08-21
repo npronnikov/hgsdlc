@@ -57,7 +57,7 @@ describe('RunModelSection', () => {
 
     expect(screen.getByText('Coding agent model')).toBeInTheDocument();
     expect(screen.getByText('Used for AI nodes without a model and for configured models unavailable to this agent.')).toBeInTheDocument();
-    expect(screen.getByText('1 AI node(s) without a model will use this selection.')).toBeInTheDocument();
+    expect(screen.queryByText('1 AI node(s) without a model will use this selection.')).not.toBeInTheDocument();
     expect(screen.getByText('1 unavailable node model(s) will be replaced after confirmation.')).toBeInTheDocument();
   });
 
