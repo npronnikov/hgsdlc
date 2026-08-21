@@ -9,7 +9,72 @@ Human Guided SDLC — платформа для управляемого вып�
 - `deploy/` — production compose/Dockerfiles/scripts.
 - `docs/` — проектная документация.
 
-## Быстрый старт (H2 in-memory)
+## Быстрый старт через hgsdlc CLI
+
+Запустить локальный сервер дистрибуции из корня репозитория:
+
+```bash
+python3 cli/server.py --host 127.0.0.1 --port 8081
+```
+
+В другом терминале установить CLI из npm-архива, который отдаёт этот сервер:
+
+```bash
+npm install -g http://127.0.0.1:8081/cli/hgsdlc-cli-latest.tgz
+```
+
+Установить управляемые зависимости и запустить приложение:
+
+```bash
+hgsdlc setup
+hgsdlc run
+```
+
+CLI проверит Java 21+, установит/проверит `gigacode`, скачает JAR `human-guided-sdlc` в `~/.hgsdlc/jars` и запустит приложение через `java -jar`.
+
+Если нужно запустить конкретную версию:
+
+```bash
+hgsdlc run --version 1.2.3
+```
+
+Если нужно выбрать порт приложения:
+
+```bash
+hgsdlc run --port 8081
+```
+
+Остановить приложение, запущенное через CLI:
+
+```bash
+hgsdlc stop
+```
+
+Посмотреть версию CLI:
+
+```bash
+hgsdlc version
+hgsdlc --version
+hgsdlc -v
+```
+
+Показать логи приложения:
+
+```bash
+hgsdlc logs
+```
+
+Локальный сервер дистрибуции ищет backend JAR только в папке `cli/dist`, расположенной рядом с `cli/server.py`. Имя файла не важно: версия берётся из `META-INF/MANIFEST.MF`, а сервер публикует URL и SHA-256 выбранного JAR.
+
+Для локальной сборки JAR:
+
+```bash
+cd backend
+./gradlew bootJar
+cp build/libs/*.jar ../cli/dist/
+```
+
+## Ручной локальный запуск
 
 1. Запустить backend:
 
@@ -34,7 +99,14 @@ npm run dev
 
 Примечание: при таком запуске используется in-memory H2, данные не сохраняются между перезапусками backend.
 
-## Запуск с PostgreSQL (рекомендуется)
+## Запуск с PostgreSQL
+
+Через CLI:
+
+```bash
+hgsdlc configure
+hgsdlc run
+```
 
 1. Поднять локальный PostgreSQL:
 
@@ -67,6 +139,8 @@ Backend читает параметры БД из переменных окру�
 - `DB_PASSWORD`
 
 Если не задавать их, backend стартует на in-memory H2 (подходит для локальных быстрых запусков, но не основной режим разработки).
+
+CLI сохраняет PostgreSQL-настройки в `~/.hgsdlc/config.env`; следующий `hgsdlc run` подставит их в окружение backend.
 
 ## Дефолтный доступ
 
