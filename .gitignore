@@ -6,6 +6,7 @@
 /build/
 /dist/
 /out/
+node_modules/
 
 # Environment files
 .env
@@ -32,6 +33,8 @@ secrets/
 .factorypath
 .settings/
 bin/
+!cli/npm/hgsdlc-cli/bin/
+!cli/npm/hgsdlc-cli/bin/*.js
 
 # OS
 .DS_Store
