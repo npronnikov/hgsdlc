@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.execution.service;
+package ru.hgd.sdlc.runtime.application.service;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -9,6 +9,8 @@ import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;

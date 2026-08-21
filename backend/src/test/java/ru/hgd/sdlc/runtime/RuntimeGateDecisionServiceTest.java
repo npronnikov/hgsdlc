@@ -28,11 +28,9 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
@@ -48,6 +46,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)

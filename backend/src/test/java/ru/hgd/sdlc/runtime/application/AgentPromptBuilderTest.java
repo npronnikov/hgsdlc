@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.execution;
+package ru.hgd.sdlc.runtime.application;
 
 import java.util.List;
 import java.util.Map;
@@ -10,6 +10,7 @@ import org.springframework.core.io.ClassPathResource;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.application.settings.SettingsService;

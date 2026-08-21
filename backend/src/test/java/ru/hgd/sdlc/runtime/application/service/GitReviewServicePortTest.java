@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.execution.service;
+package ru.hgd.sdlc.runtime.application.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -19,6 +19,8 @@ import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.service.GitReviewService;
+import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;

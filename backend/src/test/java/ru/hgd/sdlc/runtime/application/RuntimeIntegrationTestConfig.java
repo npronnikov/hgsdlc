@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.execution;
+package ru.hgd.sdlc.runtime.application;
 
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
@@ -16,6 +16,11 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.task.TaskExecutor;
+
+import ru.hgd.sdlc.application.execution.AgentInvocationContext;
+import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;

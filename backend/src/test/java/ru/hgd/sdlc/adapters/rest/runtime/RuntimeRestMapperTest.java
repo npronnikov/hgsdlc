@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime;
+package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;

@@ -25,7 +25,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
     public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository) {
         this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost);
     }
-    DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector) {
+    public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector) {
         this.runRepository = runRepository;
         this.windowsDetector = windowsDetector;
     }
