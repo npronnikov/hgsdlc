@@ -14,6 +14,8 @@ import {
   message,
   useFullscreen,
   TESTIDS,
+  readStoredVisiblePanels,
+  storeVisiblePanels,
 } from '@shared/index';
 import type { TFunction } from 'i18next';
 import { isRunActive, isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
@@ -60,6 +62,8 @@ const RUN_CONSOLE_VIEW_PANELS = [
   { key: 'info', labelKey: 'runConsole.information' },
 ] as const;
 const INFO_PANEL_HEIGHT_STORAGE_KEY = 'runConsole.infoPanelHeightPx';
+const HIDDEN_PANELS_STORAGE_KEY = 'runConsole.hiddenPanels';
+const RUN_CONSOLE_PANEL_KEYS = RUN_CONSOLE_VIEW_PANELS.map(({ key }) => key);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -114,7 +118,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
   const [detailTabKey, setDetailTabKey] = useState('run-info');
   const [centerTab, setCenterTab] = useState('graph');
-  const [visiblePanels, setVisiblePanels] = useState<string[]>(['run', 'graph', 'timeline', 'info']);
+  const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
+    readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, RUN_CONSOLE_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
     readStoredInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY),
   );
@@ -151,8 +156,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     setInfoScope('flow');
     setDetailTabKey('run-info');
     setCenterTab('graph');
-    setVisiblePanels(['run', 'graph', 'timeline', 'info']);
   }, [runId]);
+
+  useEffect(() => {
+    storeVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, RUN_CONSOLE_PANEL_KEYS, visiblePanels);
+  }, [visiblePanels]);
 
   useEffect(() => {
     const gate = run?.current_gate;

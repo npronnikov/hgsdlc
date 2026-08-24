@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message, useThemeMode, getMonacoThemeName } from '@shared/index';
+import { message, useThemeMode, getMonacoThemeName, readStoredVisiblePanels, storeVisiblePanels } from '@shared/index';
 import {
   type LabArtifactMeta,
   type LabBenchCase,
@@ -64,6 +64,9 @@ function toBenchCase(c: BenchCase | undefined): LabBenchCase | null {
 
 type VersionSelections = Record<string, { a: string | null; b: string | null }>;
 
+const LAB_PANEL_KEYS = ['versions', 'runs', 'workbench', 'info', 'verdict'] as const;
+const HIDDEN_PANELS_STORAGE_KEY = 'benchmarkLab.hiddenPanels';
+
 export function useBenchmarkLabState(caseId: string | undefined) {
   const { t } = useTranslation();
   const { isDark } = useThemeMode();
@@ -91,9 +94,12 @@ export function useBenchmarkLabState(caseId: string | undefined) {
   const [loading, setLoading] = useState(false);
   const [centerTab, setCenterTab] = useState<LabCenterTabKey>('graph');
   const [graphArm, setGraphArm] = useState<LabSide>('A');
-  const [visiblePanels, setVisiblePanels] = useState<LabPanelKey[]>([
-    'versions', 'runs', 'workbench', 'info', 'verdict',
-  ]);
+  const [visiblePanels, setVisiblePanels] = useState<LabPanelKey[]>(() =>
+    readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, LAB_PANEL_KEYS) as LabPanelKey[]);
+
+  useEffect(() => {
+    storeVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, LAB_PANEL_KEYS, visiblePanels);
+  }, [visiblePanels]);
   const [isWorkbenchFullscreen, setIsWorkbenchFullscreen] = useState(false);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(
     () => resolvePortalContainer(),

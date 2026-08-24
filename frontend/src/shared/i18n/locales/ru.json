@@ -1790,7 +1790,9 @@
     "ariaResizeInfoPanel": "Изменить высоту информационной панели",
     "colRun": "Запуск",
     "colBranch": "Ветка",
-    "colNode": "Узел"
+    "colNode": "Узел",
+    "colUser": "Пользователь",
+    "colFeatureRequest": "Запрос функции"
   },
   "runInfo": {
     "userRequest": "Запрос пользователя",
