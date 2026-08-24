@@ -1788,7 +1788,9 @@
     "ariaResizeInfoPanel": "Resize information panel",
     "colRun": "Run",
     "colBranch": "Branch",
-    "colNode": "Node"
+    "colNode": "Node",
+    "colUser": "User",
+    "colFeatureRequest": "Feature request"
   },
   "runInfo": {
     "userRequest": "User Request",

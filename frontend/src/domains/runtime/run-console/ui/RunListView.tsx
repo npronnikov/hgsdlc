@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavigateFunction } from 'react-router-dom';
-import { Button, Card, Empty, Input, Select, Space, Table } from 'antd';
+import { Button, Card, Empty, Input, Select, Space, Table, Tooltip } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
 import {
@@ -165,6 +165,29 @@ export function RunListView({
       key: 'project_name',
       width: 220,
       responsive: ['xl' as Breakpoint],
+    },
+    {
+      title: t('runConsole.colUser'),
+      dataIndex: 'created_by',
+      key: 'created_by',
+      width: 130,
+      responsive: ['lg' as Breakpoint],
+      render: (value: string): ReactNode => <span>{value || '—'}</span>,
+    },
+    {
+      title: t('runConsole.colFeatureRequest'),
+      dataIndex: 'feature_request',
+      key: 'feature_request',
+      width: 260,
+      responsive: ['xl' as Breakpoint],
+      render: (value: string): ReactNode =>
+        value ? (
+          <Tooltip title={value} styles={{ root: { maxWidth: 480 }, body: { whiteSpace: 'pre-wrap' } }}>
+            <span className="run-console-feature-request">{value}</span>
+          </Tooltip>
+        ) : (
+          '—'
+        ),
     },
     {
       title: t('runConsole.colBranch'),

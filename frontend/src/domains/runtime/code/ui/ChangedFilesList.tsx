@@ -78,7 +78,8 @@ export default function ChangedFilesList({
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  width: '100%',
+                  width: 'max-content',
+                  minWidth: '100%',
                   border: 'none',
                   background: active
                     ? 'var(--surface-hover, rgba(22,119,255,0.10))'
@@ -124,8 +125,6 @@ export default function ChangedFilesList({
                   className="mono"
                   style={{
                     flex: 1,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
                     color: meta?.color,
                     fontWeight: action ? 600 : 400,

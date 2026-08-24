@@ -34,6 +34,8 @@ import {
   getMonacoThemeName,
   useFullscreen,
   useThemeMode,
+  readStoredVisiblePanels,
+  storeVisiblePanels,
 } from '@shared/index';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
 
@@ -54,6 +56,9 @@ import { RunDraftModal } from './RunDraftModal';
 const { Text } = Typography;
 
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
+
+const FLOW_DEBUGGER_PANEL_KEYS = ['versions', 'runs', 'graph', 'timeline', 'info'] as const;
+const HIDDEN_PANELS_STORAGE_KEY = 'flowDebugger.hiddenPanels';
 
 export function FlowDebuggerPage(): JSX.Element {
   const { t } = useTranslation();
@@ -79,10 +84,15 @@ export function FlowDebuggerPage(): JSX.Element {
   // Layout-local state (composer-owned; hook doesn't need them).
   const [centerTab, setCenterTab] = useState<CenterTab>('graph');
   const [isDraftDirty, setIsDraftDirty] = useState(false);
-  const [visiblePanels, setVisiblePanels] = useState<string[]>(['versions', 'runs', 'graph', 'timeline', 'info']);
+  const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
+    readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
     readStoredInfoPanelHeight(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY),
   );
+
+  useEffect(() => {
+    storeVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS, visiblePanels);
+  }, [visiblePanels]);
 
   const centerColumnRef = useRef<HTMLDivElement>(null);
   const graphPanelRef = useRef<HTMLDivElement>(null);

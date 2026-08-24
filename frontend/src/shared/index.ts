@@ -160,6 +160,7 @@ export {
   type ActiveRunStatus,
 } from '@shared/lib/ACTIVE_RUN_STATUSES';
 export { normalizeCodingAgent } from '@shared/lib/normalizeCodingAgent';
+export { readStoredVisiblePanels, storeVisiblePanels } from '@shared/lib/panelVisibilityStorage';
 export {
   LAST_RUN_ID_STORAGE_KEY,
   readLastRunId,

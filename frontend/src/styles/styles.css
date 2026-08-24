@@ -5992,6 +5992,13 @@ body {
   margin-right: 8px;
 }
 
+.run-console-feature-request {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .run-console-row td {
   transition: background-color 0.18s ease;
 }
