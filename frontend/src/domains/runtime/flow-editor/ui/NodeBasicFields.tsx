@@ -179,7 +179,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
           <div className="field-control">
             <Input.TextArea
               className="node-inspector-instruction-editor"
-              rows={3}
+              autoSize={{ minRows: 4, maxRows: 10 }}
               value={data.instruction as string}
               disabled={isReadOnly}
               title={t('flowEditor.tipGateInstruction')}
