@@ -308,8 +308,8 @@ async function setupGigacode(embeddedBaseUrl) {
   }
 
   const baseUrl = distributionBaseUrl(embeddedBaseUrl);
-  const manifest = await requestJson(`${baseUrl}/gigacode/manifest.json`);
-  const asset = manifest.assets?.[platformKey()] || manifest.assets?.['linux-x64'];
+  const manifest = await requestJson(`${baseUrl}/cli/gigacode/manifest.json`);
+  const asset = manifest.assets?.[platformKey()] || manifest.assets?.universal;
   if (!asset) {
     die(`gigacode is not available for ${platformKey()}`);
   }

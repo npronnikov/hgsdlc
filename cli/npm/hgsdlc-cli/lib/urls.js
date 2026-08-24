@@ -12,7 +12,7 @@ function distributionBaseUrl(embeddedBaseUrl) {
 }
 
 function nexusUrl(embeddedBaseUrl) {
-  return `${distributionBaseUrl(embeddedBaseUrl)}/repository/hgsdlc`;
+  return `${distributionBaseUrl(embeddedBaseUrl)}/cli/repository/hgsdlc`;
 }
 
 function artifactBaseUrl(embeddedBaseUrl) {

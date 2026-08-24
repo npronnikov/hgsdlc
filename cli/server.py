@@ -98,8 +98,8 @@ if (arg === '-v' || arg === '--version' || arg === 'version') {{
 def gigacode_manifest(gigacode_archive_payload: bytes, base_url: str) -> bytes:
     payload = {
         "assets": {
-            "linux-x64": {
-                "url": f"{base_url}/gigacode/download/linux-x64/gigacode.tar.gz",
+            "universal": {
+                "url": f"{base_url}/cli/gigacode/download/universal/gigacode.tar.gz",
                 "sha256": sha256(gigacode_archive_payload),
             }
         },
@@ -220,7 +220,7 @@ class DistributionHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
-        if path == "/health":
+        if path == "/cli/health":
             self.send_bytes(b"ok", "text/plain; charset=utf-8")
             return
         if path in ("/", "/index.html"):
@@ -232,16 +232,16 @@ class DistributionHandler(BaseHTTPRequestHandler):
         if path == "/cli/hgsdlc-cli-latest.tgz":
             self.send_bytes(npm_cli_tarball(self.server.cli_dir, self.public_base_url()), "application/gzip")
             return
-        if path == "/gigacode/manifest.json":
+        if path == "/cli/gigacode/manifest.json":
             self.send_bytes(
                 gigacode_manifest(self.server.gigacode_archive_payload, self.public_base_url()),
                 "application/json; charset=utf-8",
             )
             return
-        if path == "/gigacode/download/linux-x64/gigacode.tar.gz":
+        if path == "/cli/gigacode/download/universal/gigacode.tar.gz":
             self.send_bytes(self.server.gigacode_archive_payload, "application/gzip")
             return
-        if path == f"/repository/hgsdlc/{GROUP_PATH}/{APP_ARTIFACT_ID}/maven-metadata.xml":
+        if path == f"/cli/repository/hgsdlc/{GROUP_PATH}/{APP_ARTIFACT_ID}/maven-metadata.xml":
             artifact = self.resolve_backend_artifact()
             if artifact is None:
                 return
@@ -295,16 +295,17 @@ class DistributionHandler(BaseHTTPRequestHandler):
             return None
 
     def public_base_url(self) -> str:
-        host = self.headers.get("Host")
+        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
         if host:
-            return f"http://{host}"
+            proto = self.headers.get("X-Forwarded-Proto") or "http"
+            return f"{proto}://{host}"
         server_host, server_port = self.server.server_address
         return f"http://{server_host}:{server_port}"
 
     @staticmethod
     def artifact_jar_version(path: str) -> str | None:
         pattern = (
-            rf"^/repository/hgsdlc/{GROUP_PATH}/{APP_ARTIFACT_ID}/"
+            rf"^/cli/repository/hgsdlc/{GROUP_PATH}/{APP_ARTIFACT_ID}/"
             rf"([^/]+)/{APP_ARTIFACT_ID}-\1\.jar$"
         )
         match = re.match(pattern, path)
@@ -315,7 +316,7 @@ class DistributionHandler(BaseHTTPRequestHandler):
     @staticmethod
     def artifact_jar_checksum_version(path: str) -> str | None:
         pattern = (
-            rf"^/repository/hgsdlc/{GROUP_PATH}/{APP_ARTIFACT_ID}/"
+            rf"^/cli/repository/hgsdlc/{GROUP_PATH}/{APP_ARTIFACT_ID}/"
             rf"([^/]+)/{APP_ARTIFACT_ID}-\1\.jar\.sha256$"
         )
         match = re.match(pattern, path)
