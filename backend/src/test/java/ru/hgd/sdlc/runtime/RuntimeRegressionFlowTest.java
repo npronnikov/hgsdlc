@@ -22,7 +22,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -30,6 +29,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)

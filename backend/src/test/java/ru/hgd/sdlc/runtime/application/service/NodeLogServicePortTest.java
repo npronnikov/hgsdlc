@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.execution.service;
+package ru.hgd.sdlc.runtime.application.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.service.NodeLogService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;

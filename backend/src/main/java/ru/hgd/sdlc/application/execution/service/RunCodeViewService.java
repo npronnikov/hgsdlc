@@ -48,8 +48,8 @@ import java.util.function.Function;
 @Service
 public class RunCodeViewService {
 
-    static final long MAX_CONTENT_BYTES = 1_000_000L;
-    static final int MAX_CHANGES = 2000;
+    public static final long MAX_CONTENT_BYTES = 1_000_000L;
+    public static final int MAX_CHANGES = 2000;
     private static final int BINARY_PROBE_BYTES = 8000;
     private static final Set<String> ALWAYS_HIDDEN = Set.of(".git");
 

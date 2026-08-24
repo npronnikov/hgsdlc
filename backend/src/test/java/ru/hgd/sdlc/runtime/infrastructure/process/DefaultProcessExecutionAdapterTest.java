@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.adapters.plugin.shared;
+package ru.hgd.sdlc.runtime.infrastructure.process;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,6 +14,8 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 
 class DefaultProcessExecutionAdapterTest {

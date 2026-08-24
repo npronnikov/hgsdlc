@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.benchmark;
+package ru.hgd.sdlc.benchmark.application;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +17,8 @@ import ru.hgd.sdlc.domain.benchmark.BenchmarkCaseEntity;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkStatus;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
+import ru.hgd.sdlc.application.benchmark.BenchmarkDiffService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkService;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.project.Project;
