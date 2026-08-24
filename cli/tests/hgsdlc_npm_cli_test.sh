@@ -60,6 +60,38 @@ with zipfile.ZipFile(target, "w") as jar:
 PY
 }
 
+test_gigacode_archive_includes_source_tree() {
+  python3 - "$REPO_ROOT" "$TMP_ROOT/gigacode-package-fixture" <<'PY'
+import importlib.util
+import io
+import sys
+import tarfile
+from pathlib import Path
+
+repo_root = Path(sys.argv[1])
+fixture_dir = Path(sys.argv[2])
+fixture_dir.mkdir(parents=True)
+(fixture_dir / "cli.js").write_text("#!/usr/bin/env node\nconsole.log('gigacode 1.2.3')\n")
+(fixture_dir / "package.json").write_text('{"name":"gigacode-fixture"}\n')
+(fixture_dir / "chunks").mkdir()
+(fixture_dir / "chunks" / "runtime.js").write_text("export const runtime = true;\n")
+
+spec = importlib.util.spec_from_file_location("hgsdlc_cli_server", repo_root / "cli" / "server.py")
+server = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+sys.modules[spec.name] = server
+spec.loader.exec_module(server)
+
+archive = server.build_gigacode_archive(fixture_dir / "cli.js")
+with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+    actual = sorted(member.name for member in tar.getmembers() if member.isfile())
+
+expected = sorted(path.relative_to(fixture_dir).as_posix() for path in fixture_dir.rglob("*") if path.is_file())
+if actual != expected:
+    raise SystemExit(f"expected gigacode archive entries {expected}, got {actual}")
+PY
+}
+
 fetch() {
   python3 - "$1" <<'PY'
 import sys
@@ -84,6 +116,7 @@ port="$(free_port)"
 base_url="http://127.0.0.1:$port"
 server_log="$TMP_ROOT/server.log"
 npm_server_dir="$TMP_ROOT/npm-server"
+test_gigacode_archive_includes_source_tree
 mkdir -p "$npm_server_dir/dist"
 cp "$SERVER" "$npm_server_dir/server.py"
 cp "$REPO_ROOT/cli/index.html" "$npm_server_dir/index.html"
