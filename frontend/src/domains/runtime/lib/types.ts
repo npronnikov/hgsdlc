@@ -128,6 +128,8 @@ export interface FlowNodeData {
   errorCode?: string;
   edgeDirection?: EdgeDirection;
   handleRouteTypes?: FlowHandleRouteTypes;
+  connectionTargetState?: 'available' | 'existing' | 'unavailable';
+  connectionExistingRoutes?: string[];
   [key: string]: unknown;
 }
 
@@ -137,6 +139,7 @@ export type FlowGraphNode = Node<FlowNodeData>;
 /** data flow-edge (source: buildEdges). Локальный тип — используется только внутри
  *  этого файла (FlowGraphEdge); наружу не экспортируется. */
 interface FlowEdgeData {
+  existingConnectionTooltip?: string;
   label?: string;
   routeType?: string;
   parallelEdgeIndex?: number;

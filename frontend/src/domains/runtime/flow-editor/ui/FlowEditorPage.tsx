@@ -9,8 +9,8 @@
  * Использует useFlowEditor (композитор 5 под-хуков) и под-компоненты graph/editor/ui.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Background, Controls, ReactFlow } from 'reactflow';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Background, ConnectionMode, Controls, ReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
@@ -28,6 +28,7 @@ import Editor from '@monaco-editor/react';
 import {
   useFullscreen,
   configureMonacoThemes,
+  message,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 import { setFlowEditorLiveState } from '@domains/assistant';
@@ -41,9 +42,11 @@ import { FlowOutline } from './FlowOutline';
 import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
+import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
 import { findFlowYamlNodeIdAtOffset } from '../../lib';
 
 const { Text } = Typography;
+const EXISTING_CONNECTION_FEEDBACK_MS = 1600;
 
 const NODE_TYPE_OPTIONS = [
   { key: 'ai', labelKey: 'flowEditor.nodeTypeAi' },
@@ -81,6 +84,9 @@ const YAML_VIEW_OPTIONS: Record<string, unknown> = {
 
 // Дебаунс silent auto-apply YAML→граф при правке текста (порт FlowEditor.jsx:55).
 const YAML_AUTO_APPLY_DELAY_MS = 900;
+const GRAPH_DIRECTION_FIT_VIEW_DELAY_MS = 100;
+const GRAPH_DIRECTION_FIT_VIEW_PADDING = 0.15;
+const FLOW_EDITOR_MIN_ZOOM = 0.25;
 
 type MonacoYamlEditor = {
   getModel?: () => { getOffsetAt: (pos: { lineNumber: number; column: number }) => number } | null;
@@ -195,6 +201,14 @@ export function FlowEditorPage(): JSX.Element {
   const [yamlEditorValue, setYamlEditorValue] = useState<string>('');
   const [visiblePanels, setVisiblePanels] = useState<string[]>(PANEL_OPTIONS.map(({ key }) => key));
   const [problemsExpanded, setProblemsExpanded] = useState<boolean>(false);
+  const [connectionSourceNodeId, setConnectionSourceNodeId] = useState<string | null>(null);
+  const [recentExistingConnection, setRecentExistingConnection] = useState<{
+    source: string;
+    target: string;
+    routeKey: string;
+  } | null>(null);
+  const connectionSourceNodeIdRef = useRef<string | null>(null);
+  const existingConnectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // YAML↔граф sync refs (порт механизма из FlowEditor.jsx:118-219).
   const yamlAutoApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const yamlDirtyRef = useRef<boolean>(false);
@@ -283,6 +297,19 @@ export function FlowEditorPage(): JSX.Element {
   });
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
   const flowCanvasKey = `${graphDirection}-${nodes[0]?.data?.edgeDirection || 'none'}`;
+  const previousGraphDirectionRef = useRef(graphDirection);
+
+  useEffect(() => {
+    const previousDirection = previousGraphDirectionRef.current;
+    previousGraphDirectionRef.current = graphDirection;
+    if (previousDirection === graphDirection || graphDirection !== 'LR' || !flowInstance) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      void flowInstance.fitView({ duration: 400, padding: GRAPH_DIRECTION_FIT_VIEW_PADDING });
+    }, GRAPH_DIRECTION_FIT_VIEW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [flowInstance, graphDirection]);
 
   const isPanelVisible = (key: string): boolean => visiblePanels.includes(key);
   const togglePanel = (key: string): void => {
@@ -375,6 +402,146 @@ export function FlowEditorPage(): JSX.Element {
       setFlowEditorLiveState(null);
     };
   }, [liveFlowYaml, selectedNodeId, validationErrors, flowMeta.flowId, flowId]);
+
+  useEffect(() => () => {
+    if (existingConnectionTimerRef.current) {
+      clearTimeout(existingConnectionTimerRef.current);
+    }
+  }, []);
+
+  const showExistingConnectionFeedback = useCallback((source: string, target: string, routeKey: string) => {
+    if (existingConnectionTimerRef.current) {
+      clearTimeout(existingConnectionTimerRef.current);
+    }
+    setRecentExistingConnection({ source, target, routeKey });
+    message.info(t('flowEditor.connectionAlreadyExists', { route: routeKey, target }));
+    existingConnectionTimerRef.current = setTimeout(() => {
+      setRecentExistingConnection(null);
+      existingConnectionTimerRef.current = null;
+    }, EXISTING_CONNECTION_FEEDBACK_MS);
+  }, [t]);
+
+  const applyOrExplainConnection = useCallback((sourceId: string, targetId: string, routeKey: string) => {
+    const sourceNode = nodes.find((node) => node.id === sourceId);
+    if (sourceNode && getRouteTarget(sourceNode.data, routeKey) === targetId) {
+      showExistingConnectionFeedback(sourceId, targetId, routeKey);
+      return;
+    }
+    applyConnection(sourceId, targetId, routeKey);
+  }, [applyConnection, nodes, showExistingConnectionFeedback]);
+
+  const nodesForCanvas = useMemo(() => {
+    if (!connectionSourceNodeId) {
+      if (!recentExistingConnection) {
+        return nodes;
+      }
+      return nodes.map((node) => node.id === recentExistingConnection.target
+        ? {
+          ...node,
+          data: {
+            ...node.data,
+            connectionTargetState: 'existing' as const,
+            connectionExistingRoutes: [recentExistingConnection.routeKey],
+          },
+        }
+        : node);
+    }
+    if (isReadOnly) {
+      return nodes;
+    }
+    const sourceNode = nodes.find((node) => node.id === connectionSourceNodeId);
+    const options = getRouteOptions(sourceNode);
+    if (!sourceNode || options.length === 0) {
+      return nodes;
+    }
+    return nodes.map((node) => {
+      const existingRoutes = getExistingRouteKeys(sourceNode.data, options, node.id);
+      const connectionTargetState = node.id === connectionSourceNodeId
+        ? 'unavailable'
+        : existingRoutes.length > 0 ? 'existing' : 'available';
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          connectionTargetState,
+          connectionExistingRoutes: existingRoutes,
+        },
+      };
+    });
+  }, [connectionSourceNodeId, getRouteOptions, isReadOnly, nodes, recentExistingConnection]);
+
+  const edgesForCanvas = useMemo(() => {
+    const sourceId = connectionSourceNodeId ?? recentExistingConnection?.source;
+    if (!sourceId) {
+      return edges;
+    }
+    const sourceNode = nodes.find((node) => node.id === sourceId);
+    const routeKeys = connectionSourceNodeId && sourceNode
+      ? getRouteOptions(sourceNode).map((option) => option.value)
+      : recentExistingConnection ? [recentExistingConnection.routeKey] : [];
+    return edges.map((edge) => {
+      const routeKey = typeof edge.label === 'string' ? edge.label : '';
+      const isHighlighted = edge.source === sourceId
+        && routeKeys.includes(routeKey)
+        && (recentExistingConnection
+          ? edge.target === recentExistingConnection.target && routeKey === recentExistingConnection.routeKey
+          : sourceNode ? getRouteTarget(sourceNode.data, routeKey) === edge.target : false);
+      if (!isHighlighted) {
+        return edge;
+      }
+      return {
+        ...edge,
+        className: [edge.className, 'is-existing-connection-highlighted'].filter(Boolean).join(' '),
+        data: {
+          ...edge.data,
+          existingConnectionTooltip: t('flowEditor.connectionAlreadyExistsShort', { routes: routeKey }),
+        },
+      };
+    });
+  }, [connectionSourceNodeId, edges, getRouteOptions, nodes, recentExistingConnection, t]);
+
+  const pendingSourceNode = pendingConnection
+    ? nodes.find((node) => node.id === pendingConnection.source)
+    : null;
+  const routeOptionsForSelect = routeOptions.map((option) => {
+    const currentTarget = pendingSourceNode ? getRouteTarget(pendingSourceNode.data, option.value) : null;
+    const alreadyConnected = Boolean(currentTarget && currentTarget === pendingConnection?.target);
+    return {
+      ...option,
+      label: (
+        <span className="flow-route-option">
+          <span>{option.label}{currentTarget ? ` -> ${currentTarget}` : ''}</span>
+          {alreadyConnected && (
+            <span className="flow-route-option-existing">{t('flowEditor.connectionExistingBadge')}</span>
+          )}
+        </span>
+      ),
+    };
+  });
+
+  const clearConnectionCandidates = useCallback(() => {
+    connectionSourceNodeIdRef.current = null;
+    setConnectionSourceNodeId(null);
+  }, []);
+
+  const handleConnectStart = useCallback((nodeId: string | null | undefined) => {
+    if (existingConnectionTimerRef.current) {
+      clearTimeout(existingConnectionTimerRef.current);
+      existingConnectionTimerRef.current = null;
+    }
+    setRecentExistingConnection(null);
+    if (isReadOnly || !nodeId) {
+      clearConnectionCandidates();
+      return;
+    }
+    const sourceNode = nodes.find((node) => node.id === nodeId);
+    if (!sourceNode || getRouteOptions(sourceNode).length === 0) {
+      clearConnectionCandidates();
+      return;
+    }
+    connectionSourceNodeIdRef.current = nodeId;
+    setConnectionSourceNodeId(nodeId);
+  }, [clearConnectionCandidates, getRouteOptions, isReadOnly, nodes]);
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
@@ -569,9 +736,10 @@ export function FlowEditorPage(): JSX.Element {
                 <>
                   <ReactFlow
                     key={flowCanvasKey}
-                    nodes={nodes}
-                    edges={edges}
+                    nodes={nodesForCanvas}
+                    edges={edgesForCanvas}
                     edgeTypes={edgeTypes}
+                    connectionMode={ConnectionMode.Loose}
                     onNodesChange={onNodesChange}
                     onEdgesChange={(changes) => {
                       if (isReadOnly) {
@@ -590,24 +758,36 @@ export function FlowEditorPage(): JSX.Element {
                         });
                     }}
                     onConnect={(connection) => {
+                      const dragSourceNodeId = connectionSourceNodeIdRef.current;
+                      clearConnectionCandidates();
                       if (isReadOnly) {
                         return;
                       }
                       if (!connection.source || !connection.target) {
                         return;
                       }
-                      const sourceNode = nodes.find((node) => node.id === connection.source);
+                      const sourceId = dragSourceNodeId
+                        && (connection.source === dragSourceNodeId || connection.target === dragSourceNodeId)
+                        ? dragSourceNodeId
+                        : connection.source;
+                      const targetId = connection.source === sourceId
+                        ? connection.target
+                        : connection.source;
+                      if (sourceId === targetId) {
+                        return;
+                      }
+                      const sourceNode = nodes.find((node) => node.id === sourceId);
                       const options = getRouteOptions(sourceNode);
                       if (options.length === 0) {
                         return;
                       }
                       if (options.length === 1) {
-                        applyConnection(connection.source, connection.target, options[0]!.value);
+                        applyOrExplainConnection(sourceId, targetId, options[0]!.value);
                         return;
                       }
                       setPendingConnection({
-                        source: connection.source,
-                        target: connection.target,
+                        source: sourceId,
+                        target: targetId,
                       });
                       editor.setRouteOptions(options);
                       setRouteChoice(options[0]?.value || null);
@@ -615,8 +795,12 @@ export function FlowEditorPage(): JSX.Element {
                     nodeTypes={nodeTypes}
                     nodesDraggable={!isReadOnly}
                     nodesConnectable={!isReadOnly}
+                    isValidConnection={(connection) => connection.source !== connection.target}
+                    minZoom={FLOW_EDITOR_MIN_ZOOM}
                     fitView
                     onInit={setFlowInstance}
+                    onConnectStart={(_, params) => handleConnectStart(params?.nodeId)}
+                    onConnectEnd={clearConnectionCandidates}
                     onNodeClick={(_, node) => {
                       setSelectedNodeId(node.id);
                       setContextMenu(null);
@@ -794,7 +978,7 @@ export function FlowEditorPage(): JSX.Element {
         onCancel={() => setPendingConnection(null)}
         onOk={() => {
           if (pendingConnection?.source && pendingConnection?.target && routeChoice) {
-            applyConnection(pendingConnection.source, pendingConnection.target, routeChoice);
+            applyOrExplainConnection(pendingConnection.source, pendingConnection.target, routeChoice);
           }
           setPendingConnection(null);
         }}
@@ -802,7 +986,7 @@ export function FlowEditorPage(): JSX.Element {
         <Select
           value={routeChoice}
           onChange={(value: string) => setRouteChoice(value)}
-          options={routeOptions}
+          options={routeOptionsForSelect}
           className="dialog-input"
         />
       </Modal>

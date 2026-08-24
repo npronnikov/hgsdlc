@@ -1060,6 +1060,12 @@ body {
   .flow-node.is-waiting-gate::after {
     animation: none !important;
   }
+
+  .flow-node.is-connection-target-available,
+  .flow-node .react-flow__handle.flow-node-handle-connection-candidate,
+  .react-flow__edge.is-existing-connection-highlighted .react-flow__edge-path {
+    animation: none !important;
+  }
 }
 
 .brand-collapsed {
@@ -4955,6 +4961,55 @@ body {
     var(--surface);
 }
 
+.flow-node.is-connection-target-available {
+  animation: flowConnectionTargetPulse 1.05s ease-in-out infinite;
+  border-color: var(--info);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--info) 20%, transparent),
+    0 0 18px color-mix(in srgb, var(--info) 28%, transparent);
+}
+
+.flow-node.is-connection-target-existing {
+  border-color: var(--success);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--success) 24%, transparent),
+    0 0 16px color-mix(in srgb, var(--success) 24%, transparent);
+}
+
+.flow-node.is-connection-target-unavailable {
+  opacity: 0.62;
+}
+
+@keyframes flowConnectionTargetPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--info) 18%, transparent),
+      0 0 12px color-mix(in srgb, var(--info) 22%, transparent);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--info) 30%, transparent),
+      0 0 24px color-mix(in srgb, var(--info) 38%, transparent);
+  }
+}
+
+@keyframes flowConnectionHandlePulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--info) 22%, transparent),
+      0 0 10px color-mix(in srgb, var(--info) 24%, transparent);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 7px color-mix(in srgb, var(--info) 34%, transparent),
+      0 0 18px color-mix(in srgb, var(--info) 38%, transparent);
+  }
+}
+
 .flow-node-header {
   display: flex;
   align-items: flex-start;
@@ -5105,6 +5160,49 @@ body {
 .flow-node .react-flow__handle.flow-node-side-handle {
   width: 9px;
   height: 9px;
+}
+
+.flow-node .react-flow__handle.flow-node-handle-connection-candidate {
+  animation: flowConnectionHandlePulse 0.95s ease-in-out infinite;
+  z-index: 4;
+}
+
+.flow-node .react-flow__handle.flow-node-handle-connection-existing {
+  background: var(--success);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--success) 26%, transparent);
+  z-index: 4;
+}
+
+.flow-node .react-flow__handle.flow-node-handle-connection-unavailable {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.react-flow__edge.is-existing-connection-highlighted .react-flow__edge-path {
+  animation: flowExistingConnectionDirection 0.7s linear infinite;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--success) 55%, transparent));
+  stroke-dasharray: 9 5;
+  stroke-width: 4;
+}
+
+@keyframes flowExistingConnectionDirection {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+.flow-route-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.flow-route-option-existing {
+  color: var(--success);
+  font-size: var(--fs-12);
+  font-weight: 600;
 }
 
 .flow-node .react-flow__handle.flow-node-handle-main {

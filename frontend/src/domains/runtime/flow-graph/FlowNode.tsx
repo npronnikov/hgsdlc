@@ -39,7 +39,7 @@ const RUN_STATUS_CLASS: Record<string, string> = {
   failed: 'is-failed',
 };
 
-function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Element {
+function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNodeData>): JSX.Element {
   const { t } = useTranslation();
   const nodeData = data ?? ({} as FlowNodeData);
   const visuals = NODE_KIND_META[nodeData.nodeKind ?? ('' as FlowNodeKind)] ?? { labelKey: '', variant: '' };
@@ -55,6 +55,18 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
   const loopSourceStyle = isVerticalFlow ? { top: '62%' } : { left: '62%' };
   const handleRouteTypes = nodeData.handleRouteTypes ?? {};
   const hasCustomRoute = Object.values(handleRouteTypes).includes('custom');
+  const connectionTargetState = nodeData.connectionTargetState;
+  const connectionStateClass = connectionTargetState
+    ? `is-connection-target-${connectionTargetState}`
+    : '';
+  const connectionHandleClass = connectionTargetState
+    ? `flow-node-handle-connection-${connectionTargetState === 'available' ? 'candidate' : connectionTargetState}`
+    : '';
+  const existingConnectionTitle = connectionTargetState === 'existing'
+    ? t('flowEditor.connectionAlreadyExistsShort', {
+      routes: (nodeData.connectionExistingRoutes ?? []).join(', '),
+    })
+    : undefined;
   const getHandleRouteClass = (key: keyof NonNullable<FlowNodeData['handleRouteTypes']>): string => {
     const routeType = handleRouteTypes[key];
     if (routeType === 'rework') {
@@ -71,30 +83,44 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
     }
     return '';
   };
+  const getHandleClass = (
+    key: keyof NonNullable<FlowNodeData['handleRouteTypes']>,
+    extraClass = '',
+  ): string => [extraClass, getHandleRouteClass(key), connectionHandleClass].filter(Boolean).join(' ');
+  const looseHandleConnectionProps = {
+    isConnectableEnd: isConnectable,
+    isConnectableStart: isConnectable,
+  };
   const titleAttr = typeof nodeData.title === 'string' ? nodeData.title : undefined;
   return (
     <div
-      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${statusClass} ${selected ? 'is-selected' : ''}`}
+      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${connectionStateClass} ${statusClass} ${selected ? 'is-selected' : ''}`}
     >
       <Handle
         id="main-target"
         type="target"
         position={targetPosition}
-        className={getHandleRouteClass('mainTarget')}
+        className={getHandleClass('mainTarget')}
+        title={existingConnectionTitle}
+        {...looseHandleConnectionProps}
       />
       <Handle
         id="rework-target"
         type="target"
         position={reworkPosition}
-        className={`flow-node-side-handle flow-node-rework-target ${getHandleRouteClass('reworkTarget')}`}
+        className={getHandleClass('reworkTarget', 'flow-node-side-handle flow-node-rework-target')}
+        title={existingConnectionTitle}
         style={reworkTargetStyle}
+        {...looseHandleConnectionProps}
       />
       <Handle
         id="loop-target"
         type="target"
         position={loopPosition}
-        className={`flow-node-side-handle flow-node-loop-target ${getHandleRouteClass('loopTarget')}`}
+        className={getHandleClass('loopTarget', 'flow-node-side-handle flow-node-loop-target')}
+        title={existingConnectionTitle}
         style={loopTargetStyle}
+        {...looseHandleConnectionProps}
       />
       <div className="flow-node-header">
         <div>
@@ -118,21 +144,27 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
         id="rework-source"
         type="source"
         position={reworkPosition}
-        className={`flow-node-side-handle flow-node-rework-source ${getHandleRouteClass('reworkSource')}`}
+        className={getHandleClass('reworkSource', 'flow-node-side-handle flow-node-rework-source')}
+        title={existingConnectionTitle}
         style={reworkSourceStyle}
+        {...looseHandleConnectionProps}
       />
       <Handle
         id="loop-source"
         type="source"
         position={loopPosition}
-        className={`flow-node-side-handle flow-node-loop-source ${getHandleRouteClass('loopSource')}`}
+        className={getHandleClass('loopSource', 'flow-node-side-handle flow-node-loop-source')}
+        title={existingConnectionTitle}
         style={loopSourceStyle}
+        {...looseHandleConnectionProps}
       />
       <Handle
         id="main-source"
         type="source"
         position={sourcePosition}
-        className={getHandleRouteClass('mainSource')}
+        className={getHandleClass('mainSource')}
+        title={existingConnectionTitle}
+        {...looseHandleConnectionProps}
       />
     </div>
   );
