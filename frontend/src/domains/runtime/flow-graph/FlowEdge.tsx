@@ -240,6 +240,7 @@ export function FlowEdge({
 }: EdgeProps): JSX.Element {
   const edgeData = (data ?? {}) as {
     avoidNodeOverlap?: boolean;
+    existingConnectionTooltip?: string;
     label?: string;
     loopBackEdgeIndex?: number;
     nodeBounds?: NodeBounds[];
@@ -298,6 +299,9 @@ export function FlowEdge({
       return { path, labelX: labelPosX, labelY: labelPosY };
     })();
   const edgeLabel = edgeData.label ?? label ?? '';
+  const existingConnectionTooltip = typeof edgeData.existingConnectionTooltip === 'string'
+    ? edgeData.existingConnectionTooltip
+    : undefined;
   const reworkMarkerId = toMarkerId(id);
   const resolvedMarkerEnd = isReworkEdge ? `url(#${reworkMarkerId})` : markerEnd;
 
@@ -323,11 +327,13 @@ export function FlowEdge({
           </marker>
         </defs>
       ) : null}
+      {existingConnectionTooltip ? <title>{existingConnectionTooltip}</title> : null}
       <BaseEdge id={id} markerEnd={resolvedMarkerEnd} path={edgeGeometry.path} style={style} />
       {edgeLabel ? (
         <EdgeLabelRenderer>
           <div
             className="nodrag nopan flow-edge-label"
+            title={existingConnectionTooltip}
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${edgeGeometry.labelX}px, ${edgeGeometry.labelY}px)`,

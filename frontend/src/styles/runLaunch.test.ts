@@ -33,3 +33,24 @@ describe('Schedule styles', () => {
     );
   });
 });
+
+describe('Flow editor connection hints', () => {
+  it('pulses handles on available connection target nodes', () => {
+    const connectionHandleRule = cssRule('.flow-node .react-flow__handle.flow-node-handle-connection-candidate');
+
+    expect(connectionHandleRule).toMatch(/animation:\s*flowConnectionHandlePulse\s+0\.95s\s+ease-in-out\s+infinite/);
+    expect(connectionHandleRule).toMatch(/z-index:\s*4/);
+    expect(css).toContain('@keyframes flowConnectionHandlePulse');
+  });
+
+  it('disables connection hint animations when reduced motion is requested', () => {
+    const reducedMotionStart = css.indexOf('@media (prefers-reduced-motion: reduce)');
+    const reducedMotionEnd = css.indexOf('\n.brand-collapsed', reducedMotionStart);
+    const reducedMotionRule = css.slice(reducedMotionStart, reducedMotionEnd);
+
+    expect(reducedMotionRule).toContain('.flow-node.is-connection-target-available');
+    expect(reducedMotionRule).toContain('.flow-node-handle-connection-candidate');
+    expect(reducedMotionRule).toContain('.is-existing-connection-highlighted .react-flow__edge-path');
+    expect(reducedMotionRule).toMatch(/animation:\s*none\s*!important/);
+  });
+});

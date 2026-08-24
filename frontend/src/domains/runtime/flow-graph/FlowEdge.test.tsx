@@ -239,4 +239,27 @@ describe('FlowEdge', () => {
     expect(marker).toHaveAttribute('markerWidth', '8');
     expect(marker).toHaveAttribute('markerHeight', '8');
   });
+
+  it('renders a tooltip on a highlighted existing connection', () => {
+    renderEdge(
+      <FlowEdge
+        id="existing-success"
+        source="source"
+        target="target"
+        sourceX={0}
+        sourceY={0}
+        targetX={0}
+        targetY={100}
+        sourcePosition={Position.Bottom}
+        targetPosition={Position.Top}
+        data={{
+          label: 'on_success',
+          existingConnectionTooltip: 'Already connected: on_success',
+        }}
+      />,
+    );
+
+    expect(document.querySelector('svg title')).toHaveTextContent('Already connected: on_success');
+    expect(screen.getByText('on_success')).toHaveAttribute('title', 'Already connected: on_success');
+  });
 });
