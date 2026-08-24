@@ -104,6 +104,20 @@ with urlopen(sys.argv[1], timeout=5) as response:
 PY
 }
 
+fetch_forwarded() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from urllib.request import Request, urlopen
+
+request = Request(sys.argv[1], headers={
+    "Host": sys.argv[2],
+    "X-Forwarded-Proto": sys.argv[3],
+})
+with urlopen(request, timeout=5) as response:
+    sys.stdout.buffer.write(response.read())
+PY
+}
+
 file_hex_prefix() {
   python3 - "$1" "$2" <<'PY'
 import sys
@@ -196,17 +210,18 @@ python3 "$real_gigacode_dir/server.py" \
   --cli-js "$TMP_ROOT/gigacode-source/cli.js" > "$TMP_ROOT/gigacode-server.log" 2>&1 &
 GIGACODE_SERVER_PID="$!"
 for _ in {1..50}; do
-  if gigacode_health_output="$(fetch "$gigacode_base_url/health" 2>/dev/null)"; then
+  if gigacode_health_output="$(fetch "$gigacode_base_url/cli/health" 2>/dev/null)"; then
     break
   fi
   sleep 0.1
 done
 [[ "${gigacode_health_output:-}" == "ok" ]] || fail "gigacode server did not become healthy; log: $(cat "$TMP_ROOT/gigacode-server.log" 2>/dev/null || true)"
-real_gigacode_manifest="$(fetch "$gigacode_base_url/gigacode/manifest.json")"
+real_gigacode_manifest="$(fetch "$gigacode_base_url/cli/gigacode/manifest.json")"
 assert_not_contains "$real_gigacode_manifest" "\"version\""
+assert_contains "$real_gigacode_manifest" "\"universal\""
 real_gigacode_extract="$TMP_ROOT/real-gigacode-extract"
 mkdir -p "$real_gigacode_extract"
-extract_tgz_url "$gigacode_base_url/gigacode/download/linux-x64/gigacode.tar.gz" "$real_gigacode_extract"
+extract_tgz_url "$gigacode_base_url/cli/gigacode/download/universal/gigacode.tar.gz" "$real_gigacode_extract"
 [[ -f "$real_gigacode_extract/cli.js" ]] || fail "expected gigacode archive to contain cli.js"
 [[ ! -e "$real_gigacode_extract/chunks" ]] || fail "gigacode archive must only contain the configured cli.js"
 assert_contains "$(cat "$real_gigacode_extract/cli.js")" "server must not execute cli.js"
@@ -230,20 +245,20 @@ dynamic_server_log="$TMP_ROOT/dynamic-server.log"
 DYNAMIC_SERVER_PID="$!"
 
 for _ in {1..50}; do
-  if dynamic_health_output="$(fetch "$dynamic_base_url/health" 2>/dev/null)"; then
+  if dynamic_health_output="$(fetch "$dynamic_base_url/cli/health" 2>/dev/null)"; then
     break
   fi
   sleep 0.1
 done
 [[ "${dynamic_health_output:-}" == "ok" ]] || fail "dynamic server did not become healthy; log: $(cat "$dynamic_server_log" 2>/dev/null || true)"
 
-dynamic_metadata_url="$dynamic_base_url/repository/hgsdlc/ru/hgd/human-guided-sdlc/maven-metadata.xml"
+dynamic_metadata_url="$dynamic_base_url/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/maven-metadata.xml"
 [[ "$(fetch_status "$dynamic_metadata_url")" == "404" ]] || fail "dynamic server must return 404 while no backend JAR exists"
 mkdir -p "$dynamic_dir/dist"
 create_fixture_jar "$dynamic_dir/dist/completely-arbitrary-file-name.bin" "7.8.9"
 dynamic_metadata="$(fetch "$dynamic_metadata_url")"
 assert_contains "$dynamic_metadata" "<release>7.8.9</release>"
-dynamic_jar_url="$dynamic_base_url/repository/hgsdlc/ru/hgd/human-guided-sdlc/7.8.9/human-guided-sdlc-7.8.9.jar"
+dynamic_jar_url="$dynamic_base_url/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/7.8.9/human-guided-sdlc-7.8.9.jar"
 dynamic_jar_magic="$(fetch_hex_prefix "$dynamic_jar_url" 4)"
 [[ "$dynamic_jar_magic" == "504b0304" ]] || fail "dynamic server must serve newly discovered JAR, got magic $dynamic_jar_magic"
 dynamic_checksum="$(fetch "$dynamic_jar_url.sha256")"
@@ -269,7 +284,7 @@ python3 "$full_server_dir/server.py" \
 SERVER_PID="$!"
 
 for _ in {1..50}; do
-  if health_output="$(fetch "$base_url/health" 2>/dev/null)"; then
+  if health_output="$(fetch "$base_url/cli/health" 2>/dev/null)"; then
     break
   fi
   sleep 0.1
@@ -356,6 +371,11 @@ const { JSDOM } = require('./frontend/node_modules/jsdom');
   const { document, navigator } = dom.window;
   navigator.clipboard = { writeText: async () => undefined };
 
+  const favicon = document.querySelector('link[rel="icon"]');
+  if (!favicon || favicon.type !== 'image/svg+xml' || !favicon.href.startsWith('data:image/svg+xml,')) {
+    throw new Error(`landing page did not expose an inline SVG favicon: ${favicon?.outerHTML}`);
+  }
+
   const quickCommand = document.getElementById('install-command')?.textContent?.trim();
   if (quickCommand !== `npm install -g ${baseUrl}/cli/hgsdlc-cli-latest.tgz`) {
     throw new Error(`quick command did not use absolute install URL: ${quickCommand}`);
@@ -376,21 +396,27 @@ const { JSDOM } = require('./frontend/node_modules/jsdom');
 });
 NODE
 
-metadata="$(fetch "$base_url/repository/hgsdlc/ru/hgd/human-guided-sdlc/maven-metadata.xml")"
+metadata="$(fetch "$base_url/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/maven-metadata.xml")"
 assert_contains "$metadata" "<release>7.8.9</release>"
-jar_magic="$(fetch_hex_prefix "$base_url/repository/hgsdlc/ru/hgd/human-guided-sdlc/7.8.9/human-guided-sdlc-7.8.9.jar" 4)"
+jar_magic="$(fetch_hex_prefix "$base_url/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/7.8.9/human-guided-sdlc-7.8.9.jar" 4)"
 [[ "$jar_magic" == "504b0304" ]] || fail "server must serve a real JAR zip, got magic $jar_magic"
 
-gigacode_manifest="$(fetch "$base_url/gigacode/manifest.json")"
+gigacode_manifest="$(fetch "$base_url/cli/gigacode/manifest.json")"
 assert_not_contains "$gigacode_manifest" "\"version\""
-assert_contains "$gigacode_manifest" "/gigacode/download/linux-x64/gigacode.tar.gz"
+assert_contains "$gigacode_manifest" "\"universal\""
+assert_contains "$gigacode_manifest" "/cli/gigacode/download/universal/gigacode.tar.gz"
 gigacode_extract_dir="$TMP_ROOT/gigacode-extract"
 mkdir -p "$gigacode_extract_dir"
-extract_tgz_url "$base_url/gigacode/download/linux-x64/gigacode.tar.gz" "$gigacode_extract_dir"
+extract_tgz_url "$base_url/cli/gigacode/download/universal/gigacode.tar.gz" "$gigacode_extract_dir"
 [[ -f "$gigacode_extract_dir/cli.js" ]] || fail "expected archive to contain stub cli.js"
 [[ ! -e "$gigacode_extract_dir/gigacode" ]] || fail "archive must not contain platform-specific gigacode launcher"
 assert_contains "$(cat "$gigacode_extract_dir/cli.js")" "stub"
 gigacode_version="$(node "$gigacode_extract_dir/cli.js" --version)"
 assert_contains "$gigacode_version" "gigacode 0.0.1"
+
+forwarded_manifest="$(fetch_forwarded "$base_url/cli/manifest.json" "downloads.example.test" "https")"
+assert_contains "$forwarded_manifest" "https://downloads.example.test/cli/hgsdlc-cli-latest.tgz"
+forwarded_gigacode_manifest="$(fetch_forwarded "$base_url/cli/gigacode/manifest.json" "downloads.example.test" "https")"
+assert_contains "$forwarded_gigacode_manifest" "https://downloads.example.test/cli/gigacode/download/universal/gigacode.tar.gz"
 
 echo "hgsdlc server tests passed"

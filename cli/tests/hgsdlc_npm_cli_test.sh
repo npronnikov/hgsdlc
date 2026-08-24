@@ -129,7 +129,7 @@ python3 "$npm_server_dir/server.py" \
 SERVER_PID="$!"
 
 for _ in {1..50}; do
-  if health_output="$(fetch "$base_url/health" 2>/dev/null)"; then
+  if health_output="$(fetch "$base_url/cli/health" 2>/dev/null)"; then
     break
   fi
   sleep 0.1
@@ -139,8 +139,8 @@ done
 cli_manifest="$(fetch "$base_url/cli/manifest.json")"
 assert_contains "$cli_manifest" "\"version\""
 assert_contains "$cli_manifest" "\"tarballUrl\""
-gigacode_manifest="$(fetch "$base_url/gigacode/manifest.json")"
-assert_contains "$gigacode_manifest" "\"linux-x64\""
+gigacode_manifest="$(fetch "$base_url/cli/gigacode/manifest.json")"
+assert_contains "$gigacode_manifest" "\"universal\""
 assert_contains "$gigacode_manifest" "\"sha256\""
 
 windows_home="$TMP_ROOT/windows-home"
@@ -282,16 +282,16 @@ async function withServer(handler, callback) {
 
   await withServer((request, response) => {
     const jar = fs.readFileSync(fixtureJar);
-    if (request.url === '/repository/hgsdlc/ru/hgd/human-guided-sdlc/maven-metadata.xml') {
+    if (request.url === '/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/maven-metadata.xml') {
       response.setHeader('Content-Type', 'application/xml');
       response.end('<metadata><versioning><release>9.9.9</release></versioning></metadata>');
       return;
     }
-    if (request.url === '/repository/hgsdlc/ru/hgd/human-guided-sdlc/9.9.9/human-guided-sdlc-9.9.9.jar.sha256') {
+    if (request.url === '/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/9.9.9/human-guided-sdlc-9.9.9.jar.sha256') {
       response.end('0000000000000000000000000000000000000000000000000000000000000000');
       return;
     }
-    if (request.url === '/repository/hgsdlc/ru/hgd/human-guided-sdlc/9.9.9/human-guided-sdlc-9.9.9.jar') {
+    if (request.url === '/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc/9.9.9/human-guided-sdlc-9.9.9.jar') {
       response.end(jar);
       return;
     }
