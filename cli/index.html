@@ -52,6 +52,7 @@
       flex-direction: column;
       justify-content: center;
       gap: 24px;
+      min-width: 0;
       padding: 64px;
       border-right: 1px solid var(--border);
       background:
@@ -175,6 +176,13 @@
       gap: 18px;
     }
 
+    .download-panel,
+    .download-actions,
+    .install-section,
+    .bash-card {
+      min-width: 0;
+    }
+
     .install-section {
       display: grid;
       gap: 12px;
@@ -225,6 +233,7 @@
       border: 0;
       padding: 0 44px 0 0;
       background: transparent;
+      overflow-wrap: anywhere;
       white-space: pre-wrap;
     }
 
