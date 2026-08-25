@@ -225,10 +225,15 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   // Авто-выбор активной ноды: при реальной смене run.current_node_id выделяем
   // её в инфо-панели. Ручной выбор пользователем другой ноды (пока активная
   // нода не меняется) не перетирается — сравниваем с прошлым значением через реф.
+  // Если выбранная нода уже завершилась (пользователь читает её результат) —
+  // фокус с неё не уводим.
   const prevActiveNodeIdRef = useRef<string | null>(null);
   useEffect(() => {
     const activeNodeId = run?.current_node_id || null;
-    if (activeNodeId && activeNodeId !== prevActiveNodeIdRef.current) {
+    const selectedExec = selectedNodeId ? latestNodeExecByNodeId[selectedNodeId] : null;
+    const selectedFinished = !!selectedExec
+      && ['succeeded', 'failed', 'cancelled'].includes(String(selectedExec.status));
+    if (activeNodeId && activeNodeId !== prevActiveNodeIdRef.current && !selectedFinished) {
       setSelectedNodeId(activeNodeId);
       setSelectedNodeExecutionId(null);
       // Намеренно переводим инфо-панель в scope 'node' при смене активной ноды —
@@ -237,6 +242,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       setInfoScope('node');
     }
     prevActiveNodeIdRef.current = activeNodeId;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run?.current_node_id]);
 
   const latestNodeExecByNodeId = useMemo<Record<string, any>>(() => {

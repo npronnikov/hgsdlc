@@ -353,6 +353,16 @@ export function AuditTab({
             columns={columns as never}
             dataSource={audit.events}
             pagination={false}
+            rowClassName={() => 'audit-row-clickable'}
+            onRow={(record) => ({
+              onClick: (e) => {
+                if ((e.target as HTMLElement).closest('.ant-table-row-expand-icon')) {
+                  return;
+                }
+                const expanded = audit.expandedEventKeys.includes(record.event_id);
+                audit.setExpandedEventKeys(expanded ? [] : [record.event_id]);
+              },
+            })}
             expandable={{
               expandedRowRender: (record: AuditEvent) => renderAuditSections(record, t),
               expandedRowKeys: audit.expandedEventKeys,
