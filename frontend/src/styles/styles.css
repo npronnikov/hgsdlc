@@ -852,6 +852,10 @@ body {
   margin-top: 12px;
 }
 
+.audit-tab-body .audit-row-clickable {
+  cursor: pointer;
+}
+
 .audit-load-more-button.ant-btn {
   border: none;
   background: transparent;

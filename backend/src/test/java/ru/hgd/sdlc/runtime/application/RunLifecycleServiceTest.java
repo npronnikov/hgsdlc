@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
@@ -122,6 +123,7 @@ class RunLifecycleServiceTest {
     private RunRepositoryRepository runRepositoryRepository;
     private AcpProcessLifecyclePort acpProcessLifecyclePort;
     private RuntimeRetryProperties runtimeRetryProperties;
+    private RunWorkspaceCleanupService runWorkspaceCleanupService;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -131,6 +133,7 @@ class RunLifecycleServiceTest {
         projectRepository = Mockito.mock(ProjectRepository.class);
         flowVersionRepository = Mockito.mock(WorkflowRepository.class);
         runStateTxService = Mockito.mock(RunStateTxService.class);
+        runWorkspaceCleanupService = Mockito.mock(RunWorkspaceCleanupService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
         runStepService = Mockito.mock(RunStepService.class);
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
@@ -188,7 +191,8 @@ class RunLifecycleServiceTest {
                 Mockito.mock(ScmProviderUsageService.class),
                 null,
                 runtimeRetryProperties,
-                null
+                null,
+                runWorkspaceCleanupService
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -2161,6 +2165,29 @@ class RunLifecycleServiceTest {
         Mockito.verifyNoInteractions(runStepService);
     }
 
+    @Test
+    void startRunTriggersLowDiskWorkspaceCleanup() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRun));
+
+        service.startRun(runId);
+
+        Mockito.verify(runWorkspaceCleanupService).cleanupWorkspacesIfLowDisk("prelaunch");
+    }
+
+    @Test
+    void startRunSurvivesWorkspaceCleanupFailure() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRun));
+        Mockito.when(runWorkspaceCleanupService.cleanupWorkspacesIfLowDisk("prelaunch"))
+                .thenThrow(new IllegalStateException("disk check failed"));
+
+        Assertions.assertDoesNotThrow(() -> service.startRun(runId));
+        Mockito.verify(runStepService).processRunStep(runId);
+    }
+
     private RunLifecycleService serviceWithMcp(McpServerSettingsRepository mcpRepository) {
         return new RunLifecycleService(
                 runRepository,
@@ -2193,7 +2220,8 @@ class RunLifecycleServiceTest {
                 Mockito.mock(ScmProviderUsageService.class),
                 new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper),
                 runtimeRetryProperties,
-                null
+                null,
+                runWorkspaceCleanupService
         );
     }
 
