@@ -1,9 +1,24 @@
 'use strict';
 
+const STATUS_COLORS = {
+  OK: 32,
+  OPTIONAL: 33,
+  REQUIRED: 31,
+};
+
+function formatStatus(status, options = {}) {
+  const label = `[${status}]`;
+  const color = options.color ?? Boolean(process.stdout.isTTY && !process.env.NO_COLOR);
+  const code = STATUS_COLORS[status];
+  return color && code ? `\x1b[${code}m${label}\x1b[0m` : label;
+}
+
 function usage() {
   console.log(`Usage: hgsdlc <command> [options]
 
 Commands:
+  hgsdlc install             Install the CLI for the current user and run diagnostics
+  hgsdlc uninstall           Remove the user-installed CLI while preserving application data
   hgsdlc run [options]       Start the application JAR
   hgsdlc logs                Show logs for the running application
   hgsdlc stop                Stop the application started by run
@@ -54,6 +69,7 @@ function die(message) {
 module.exports = {
   configureUsage,
   die,
+  formatStatus,
   runUsage,
   usage,
 };

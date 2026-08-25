@@ -11,6 +11,26 @@ function configHome() {
   return path.join(homeDir(), '.hgsdlc');
 }
 
+function cliBinDir() {
+  return path.join(configHome(), 'bin');
+}
+
+function cliLauncherPath() {
+  return path.join(cliBinDir(), process.platform === 'win32' ? 'hgsdlc.cmd' : 'hgsdlc');
+}
+
+function cliRoot() {
+  return path.join(configHome(), 'cli');
+}
+
+function cliReleasesDir() {
+  return path.join(cliRoot(), 'releases');
+}
+
+function cliCurrentVersionFile() {
+  return path.join(cliRoot(), 'current-version');
+}
+
 function configFile() {
   return path.join(configHome(), 'config.env');
 }
@@ -56,10 +76,18 @@ function shellProfilePath() {
   if (shell === 'zsh') {
     return path.join(homeDir(), '.zshrc');
   }
+  if (shell === 'bash' && process.platform === 'darwin') {
+    return path.join(homeDir(), '.bash_profile');
+  }
   return path.join(homeDir(), '.bashrc');
 }
 
 module.exports = {
+  cliBinDir,
+  cliCurrentVersionFile,
+  cliLauncherPath,
+  cliReleasesDir,
+  cliRoot,
   configFile,
   configHome,
   gigacodeCliPath,

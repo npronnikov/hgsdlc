@@ -2,13 +2,14 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
 const { readConfig, writeConfig, hasPostgresConfig } = require('./config');
 const { javaMajorVersion, requireJava } = require('./java');
-const { requestJson } = require('./net');
-const { configureUsage, die, runUsage } = require('./output');
+const { requestJson, requestOk } = require('./net');
+const { configureUsage, die, formatStatus, runUsage } = require('./output');
 const {
   configFile,
   configHome,
@@ -29,6 +30,7 @@ const {
   writePidInfo,
 } = require('./process-manager');
 const { resolveBackendJar } = require('./backend-jar');
+const { installCli, uninstallCli } = require('./self-install');
 const { distributionBaseUrl } = require('./urls');
 const { runGigacodeVersion, setupGigacode } = require('./gigacode');
 
@@ -255,25 +257,82 @@ async function cmdStop(args) {
   console.log(`Stopped hgsdlc application (pid ${info.pid})`);
 }
 
-function cmdDoctor() {
+async function cmdDoctor(embeddedBaseUrl = '') {
   let failed = 0;
-  const java = spawnSync('java', ['-version'], { encoding: 'utf8' });
-  const major = java.error ? 0 : javaMajorVersion();
-  if (!java.error && major >= 21) {
-    const line = `${java.stderr || ''}${java.stdout || ''}`.split(/\r?\n/)[0];
-    console.log(`Java: ok (${line})`);
+  const report = (status, message) => console.log(`${formatStatus(status)} ${message}`);
+  const nodeMajor = Number(String(process.versions.node || '').split('.')[0]);
+  if (Number.isInteger(nodeMajor) && nodeMajor >= 18) {
+    report('OK', `Node.js ${process.versions.node}`);
   } else {
-    console.log('Java: missing or unsupported (Java 21+ required)');
+    report('REQUIRED', `Node.js 18+ is required, found ${process.versions.node || 'unknown'}`);
     failed = 1;
   }
-  failed = runGigacodeVersion() || failed;
+
+  const java = spawnSync('java', ['-version'], { encoding: 'utf8' });
+  const major = java.error ? 0 : javaMajorVersion();
+  if (!java.error && java.status === 0 && major >= 21) {
+    const line = `${java.stderr || ''}${java.stdout || ''}`.split(/\r?\n/)[0];
+    report('OK', `Java: ok (${line})`);
+  } else {
+    report('REQUIRED', 'Java 21+ was not found (required for hgsdlc run)');
+    failed = 1;
+  }
+
+  const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
+  if (git.status === 0) {
+    report('OK', `Git: ${(git.stdout || '').trim().split(/\r?\n/)[0]}`);
+  } else {
+    report('REQUIRED', 'Git was not found (required for Git-based flows)');
+    failed = 1;
+  }
+
+  const writableTarget = fs.existsSync(configHome()) ? configHome() : path.dirname(configHome());
+  try {
+    fs.accessSync(writableTarget, fs.constants.W_OK);
+    report('OK', 'hgsdlc home is writable');
+  } catch {
+    report('REQUIRED', `${configHome()} is not writable`);
+    failed = 1;
+  }
+
+  const baseUrl = distributionBaseUrl(embeddedBaseUrl);
+  if (await requestOk(`${baseUrl}/cli/health`, 3000)) {
+    report('OK', 'Distribution server is reachable');
+  } else {
+    report('REQUIRED', `Distribution server is unavailable at ${baseUrl}`);
+    failed = 1;
+  }
+
+  runGigacodeVersion();
   const config = readConfig();
   if (hasPostgresConfig(config)) {
-    console.log(`PostgreSQL config: configured (${config.DB_URL}, user ${config.DB_USERNAME})`);
+    report('OK', `PostgreSQL config: configured (${config.DB_URL}, user ${config.DB_USERNAME})`);
   } else {
-    console.log("PostgreSQL config: not configured (run 'hgsdlc configure')");
+    report('OPTIONAL', "PostgreSQL config: not configured (run 'hgsdlc configure' for persistent storage)");
   }
   return failed;
+}
+
+async function cmdInstall(embeddedBaseUrl, args) {
+  if (args.length > 0) {
+    die(`unknown install option: ${args[0]}`);
+  }
+  await installCli(embeddedBaseUrl);
+  console.log('');
+  console.log('Environment check');
+  const doctorStatus = await cmdDoctor(embeddedBaseUrl);
+  if (doctorStatus === 0) {
+    console.log('Environment is ready');
+  } else {
+    console.log("CLI installation completed; fix required items and run 'hgsdlc doctor' again");
+  }
+}
+
+function cmdUninstall(args) {
+  if (args.length > 0) {
+    die(`unknown uninstall option: ${args[0]}`);
+  }
+  uninstallCli();
 }
 
 async function updateCli(embeddedBaseUrl, packageJson) {
@@ -283,21 +342,22 @@ async function updateCli(embeddedBaseUrl, packageJson) {
     console.log(`hgsdlc cli is up to date (${packageJson.version})`);
     return;
   }
-  const result = spawnSync('npm', ['install', '-g', manifest.tarballUrl], { stdio: 'inherit' });
-  process.exit(result.status ?? 1);
+  await installCli(embeddedBaseUrl, manifest);
 }
 
 async function cmdSetup(embeddedBaseUrl) {
   await setupGigacode(embeddedBaseUrl);
-  process.exitCode = cmdDoctor();
+  process.exitCode = await cmdDoctor(embeddedBaseUrl);
 }
 
 module.exports = {
   cmdConfigure,
   cmdDoctor,
+  cmdInstall,
   cmdLogs,
   cmdRun,
   cmdSetup,
   cmdStop,
+  cmdUninstall,
   updateCli,
 };

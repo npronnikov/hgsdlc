@@ -5,10 +5,12 @@ const packageJson = require('../package.json');
 const {
   cmdConfigure,
   cmdDoctor,
+  cmdInstall,
   cmdLogs,
   cmdRun,
   cmdSetup,
   cmdStop,
+  cmdUninstall,
   updateCli,
 } = require('./commands');
 const { die, usage } = require('./output');
@@ -27,6 +29,14 @@ async function main(argv, options = {}) {
   }
   if (command === 'configure' || command === 'config') {
     await cmdConfigure(args.slice(1));
+    return;
+  }
+  if (command === 'install') {
+    await cmdInstall(embeddedBaseUrl, args.slice(1));
+    return;
+  }
+  if (command === 'uninstall') {
+    cmdUninstall(args.slice(1));
     return;
   }
   if (command === 'run') {
@@ -49,7 +59,7 @@ async function main(argv, options = {}) {
     return;
   }
   if (command === 'doctor') {
-    process.exitCode = cmdDoctor();
+    process.exitCode = await cmdDoctor(embeddedBaseUrl);
     return;
   }
   if (command === 'update') {

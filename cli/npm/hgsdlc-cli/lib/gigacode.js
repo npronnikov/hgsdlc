@@ -7,7 +7,7 @@ const { spawnSync } = require('child_process');
 
 const { extractTarGz } = require('./archive');
 const { compareVersions, sha256 } = require('./backend-jar');
-const { die } = require('./output');
+const { die, formatStatus } = require('./output');
 const {
   gigacodeCliPath,
   gigacodeExecutablePath,
@@ -348,12 +348,12 @@ async function setupGigacode(embeddedBaseUrl) {
 }
 
 function runGigacodeVersion() {
-  const result = spawnSync('gigacode', ['-v'], { encoding: 'utf8' });
-  if (result.status === 0) {
-    console.log(`gigacode: ok (${(result.stdout || '').trim().split(/\r?\n/)[0]})`);
+  const version = installedGigacodeVersion() || pathGigacodeVersion();
+  if (version) {
+    console.log(`${formatStatus('OK')} gigacode: ok (gigacode ${version})`);
     return 0;
   }
-  console.log("gigacode: missing or unavailable (run 'hgsdlc setup')");
+  console.log(`${formatStatus('OPTIONAL')} gigacode: missing or unavailable (run 'hgsdlc setup' when needed)`);
   return 1;
 }
 

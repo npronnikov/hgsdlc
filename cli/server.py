@@ -377,8 +377,11 @@ def main() -> None:
         print("Serving stub gigacode", flush=True)
     else:
         print(f"Serving gigacode from {gigacode_source}", flush=True)
-    print(f"Install npm CLI with: npm install -g http://{host}:{port}/cli/hgsdlc-cli-latest.tgz", flush=True)
-    print("Then run: hgsdlc setup", flush=True)
+    print(
+        f"Install npm CLI with: npm exec --yes --package=http://{host}:{port}/cli/hgsdlc-cli-latest.tgz -- hgsdlc install",
+        flush=True,
+    )
+    print("Optional managed agent setup: hgsdlc setup", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
