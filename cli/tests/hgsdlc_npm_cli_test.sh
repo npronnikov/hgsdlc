@@ -117,6 +117,38 @@ base_url="http://127.0.0.1:$port"
 server_log="$TMP_ROOT/server.log"
 npm_server_dir="$TMP_ROOT/npm-server"
 test_gigacode_archive_includes_source_tree
+node - "$REPO_ROOT" <<'NODE'
+const path = require('path');
+
+const repoRoot = process.argv[2];
+const { formatStatus } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/output'));
+
+if (formatStatus('OK', { color: false }) !== '[OK]') {
+  throw new Error('doctor status must remain readable without terminal colors');
+}
+if (formatStatus('OK', { color: true }) !== '\u001b[32m[OK]\u001b[0m') {
+  throw new Error('doctor OK status must be highlighted in green');
+}
+if (formatStatus('REQUIRED', { color: true }) !== '\u001b[31m[REQUIRED]\u001b[0m') {
+  throw new Error('doctor required status must be highlighted in red');
+}
+if (formatStatus('OPTIONAL', { color: true }) !== '\u001b[33m[OPTIONAL]\u001b[0m') {
+  throw new Error('doctor optional status must be highlighted in yellow');
+}
+NODE
+node - "$REPO_ROOT" <<'NODE'
+const path = require('path');
+
+const repoRoot = process.argv[2];
+process.env.HOME = '/tmp/hgsdlc-macos-bash-home';
+process.env.SHELL = '/bin/bash';
+Object.defineProperty(process, 'platform', { value: 'darwin' });
+const { shellProfilePath } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/paths'));
+
+if (shellProfilePath() !== '/tmp/hgsdlc-macos-bash-home/.bash_profile') {
+  throw new Error(`macOS bash PATH integration must target .bash_profile, got ${shellProfilePath()}`);
+}
+NODE
 mkdir -p "$npm_server_dir/dist"
 cp "$SERVER" "$npm_server_dir/server.py"
 cp "$REPO_ROOT/cli/index.html" "$npm_server_dir/index.html"
@@ -201,6 +233,111 @@ const { setupGigacode } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/gi
   process.exit(1);
 });
 NODE
+
+# A managed Windows install is valid even when the current process cannot execute
+# the .cmd launcher directly (Node child_process does not implicitly invoke cmd.exe).
+PATH="$windows_fake_bin:/usr/bin:/bin" \
+HOME="$windows_home" \
+USERPROFILE="$windows_home" \
+"$node_cmd" - "$REPO_ROOT" <<'NODE'
+const path = require('path');
+
+Object.defineProperty(process, 'platform', { value: 'win32' });
+
+const repoRoot = process.argv[2];
+const { runGigacodeVersion } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/gigacode'));
+const lines = [];
+const originalLog = console.log;
+console.log = (...args) => lines.push(args.join(' '));
+let status;
+try {
+  status = runGigacodeVersion();
+} finally {
+  console.log = originalLog;
+}
+
+if (status !== 0 || !lines.some((line) => line.includes('gigacode: ok (gigacode 0.0.1)'))) {
+  throw new Error(`doctor must detect the managed Windows gigacode install, got status=${status}, output=${JSON.stringify(lines)}`);
+}
+NODE
+
+windows_cli_home="$TMP_ROOT/windows-cli-home"
+windows_cli_fake_bin="$TMP_ROOT/windows-cli-fake-bin"
+windows_cli_ps_log="$TMP_ROOT/windows-cli-powershell.log"
+mkdir -p "$windows_cli_home" "$windows_cli_fake_bin"
+cat > "$windows_cli_fake_bin/powershell.exe" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$HGSDLC_CLI_PATH_OPERATION" "$HGSDLC_CLI_BIN" >> "$WINDOWS_CLI_PS_LOG"
+if [[ "$HGSDLC_CLI_PATH_OPERATION" == "add" ]]; then
+  if [[ "${WINDOWS_CLI_PATH_PREEXISTING:-}" == "1" ]]; then
+    echo present
+  else
+    echo added
+  fi
+else
+  echo removed
+fi
+EOF
+chmod +x "$windows_cli_fake_bin/powershell.exe"
+PATH="$windows_cli_fake_bin:/usr/bin:/bin" \
+HOME="$windows_cli_home" \
+USERPROFILE="$windows_cli_home" \
+WINDOWS_CLI_PS_LOG="$windows_cli_ps_log" \
+"$node_cmd" - "$REPO_ROOT" "$base_url" "$windows_cli_home" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+
+Object.defineProperty(process, 'platform', { value: 'win32' });
+
+const repoRoot = process.argv[2];
+const baseUrl = process.argv[3];
+const homeDir = process.argv[4];
+const { installCli, uninstallCli } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/self-install'));
+
+(async () => {
+  await installCli(baseUrl);
+  const launcher = path.join(homeDir, '.hgsdlc', 'bin', 'hgsdlc.cmd');
+  if (!fs.existsSync(launcher)) {
+    throw new Error('Windows install must create hgsdlc.cmd');
+  }
+  uninstallCli();
+  if (fs.existsSync(launcher)) {
+    throw new Error('Windows uninstall must remove hgsdlc.cmd');
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+NODE
+assert_contains "$(cat "$windows_cli_ps_log")" "add|$windows_cli_home/.hgsdlc/bin"
+assert_contains "$(cat "$windows_cli_ps_log")" "remove|$windows_cli_home/.hgsdlc/bin"
+
+windows_cli_existing_home="$TMP_ROOT/windows-cli-existing-home"
+windows_cli_existing_log="$TMP_ROOT/windows-cli-existing-powershell.log"
+mkdir -p "$windows_cli_existing_home"
+PATH="$windows_cli_fake_bin:/usr/bin:/bin" \
+HOME="$windows_cli_existing_home" \
+USERPROFILE="$windows_cli_existing_home" \
+WINDOWS_CLI_PS_LOG="$windows_cli_existing_log" \
+WINDOWS_CLI_PATH_PREEXISTING=1 \
+"$node_cmd" - "$REPO_ROOT" "$base_url" <<'NODE'
+const path = require('path');
+
+Object.defineProperty(process, 'platform', { value: 'win32' });
+const repoRoot = process.argv[2];
+const baseUrl = process.argv[3];
+const { installCli, uninstallCli } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/self-install'));
+
+(async () => {
+  await installCli(baseUrl);
+  uninstallCli();
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+NODE
+assert_contains "$(cat "$windows_cli_existing_log")" "add|$windows_cli_existing_home/.hgsdlc/bin"
+[[ "$(cat "$windows_cli_existing_log")" != *"remove|"* ]] || fail "uninstall must preserve a pre-existing Windows user PATH entry"
 
 checksum_fixture="$TMP_ROOT/checksum-fixture.jar"
 create_fixture_jar "$checksum_fixture" "9.9.9"
@@ -405,6 +542,123 @@ echo 'openjdk version "21.0.2" 2024-01-16' >&2
 EOF
 chmod +x "$fake_bin/java"
 ln -s "$(command -v node)" "$fake_bin/node"
+
+self_install_home="$TMP_ROOT/self-install-home"
+self_install_bin="$TMP_ROOT/self-install-bin"
+mkdir -p "$self_install_home" "$self_install_bin"
+printf '%s\n' \
+  '# disabled example: export PATH="$HOME/.hgsdlc/bin:$PATH"' \
+  '# # >>> hgsdlc managed PATH >>>' \
+  '# export PATH="$HOME/.hgsdlc/bin:$PATH"' \
+  '# # <<< hgsdlc managed PATH <<<' > "$self_install_home/.zshrc"
+ln -s "$(command -v node)" "$self_install_bin/node"
+cat > "$self_install_bin/java" <<'EOF'
+#!/usr/bin/env bash
+exit 127
+EOF
+cat > "$self_install_bin/git" <<'EOF'
+#!/usr/bin/env bash
+echo 'git version 2.48.0'
+EOF
+chmod +x "$self_install_bin/java" "$self_install_bin/git"
+
+self_install_output="$(
+  HOME="$self_install_home" \
+  SHELL=/bin/zsh \
+  PATH="$self_install_bin:/usr/bin:/bin" \
+  "$npm_cmd" exec --yes --package="$base_url/cli/hgsdlc-cli-latest.tgz" -- hgsdlc install
+)"
+assert_contains "$self_install_output" "hgsdlc CLI 0.0.1 installed successfully"
+assert_contains "$self_install_output" "[OK] hgsdlc home is writable"
+assert_contains "$self_install_output" "[OK] Distribution server is reachable"
+assert_contains "$self_install_output" "[REQUIRED] Java 21+ was not found"
+assert_contains "$self_install_output" "[OPTIONAL] gigacode: missing or unavailable"
+assert_contains "$self_install_output" "hgsdlc setup"
+[[ -x "$self_install_home/.hgsdlc/bin/hgsdlc" ]] || fail "install must create a user-owned hgsdlc launcher"
+[[ -f "$self_install_home/.hgsdlc/cli/current-version" ]] || fail "install must record the active CLI release"
+[[ ! -e "$self_install_home/.gigacode" ]] || fail "install must not run setup automatically"
+assert_contains "$(cat "$self_install_home/.zshrc")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
+assert_contains "$(cat "$self_install_home/.zshrc")" '# >>> hgsdlc managed PATH >>>'
+installed_version="$(HOME="$self_install_home" PATH="$self_install_bin:/usr/bin:/bin" "$self_install_home/.hgsdlc/bin/hgsdlc" --version)"
+assert_contains "$installed_version" "hgsdlc 0.0.1"
+
+cat > "$self_install_bin/java" <<'EOF'
+#!/usr/bin/env bash
+echo 'openjdk version "21.0.2" 2024-01-16' >&2
+EOF
+chmod +x "$self_install_bin/java"
+set +e
+self_doctor_output="$(
+  HOME="$self_install_home" \
+  PATH="$self_install_bin:/usr/bin:/bin" \
+  "$self_install_home/.hgsdlc/bin/hgsdlc" doctor
+)"
+self_doctor_exit=$?
+set -e
+[[ "$self_doctor_exit" -eq 0 ]] || fail "doctor must not fail when only optional gigacode and PostgreSQL are missing"
+assert_contains "$self_doctor_output" "[OPTIONAL] gigacode: missing or unavailable"
+assert_contains "$self_doctor_output" "[OPTIONAL] PostgreSQL config: not configured"
+
+HOME="$self_install_home" \
+SHELL=/bin/bash \
+PATH="$self_install_bin:/usr/bin:/bin" \
+"$self_install_home/.hgsdlc/bin/hgsdlc" install >/dev/null
+assert_contains "$(cat "$self_install_home/.zshrc")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
+assert_contains "$(cat "$self_install_home/.bashrc")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
+
+printf '%s\n' \
+  '# >>> hgsdlc managed PATH >>>' \
+  'echo preserve-user-authored-block' \
+  '# <<< hgsdlc managed PATH <<<' >> "$self_install_home/.zshrc"
+
+printf '%s\n' "DB_URL='jdbc:postgresql://preserved.example/hgsdlc'" > "$self_install_home/.hgsdlc/config.env"
+mkdir -p "$self_install_home/.gigacode/bin"
+printf '%s\n' 'preserve managed agent data' > "$self_install_home/.gigacode/bin/keep.txt"
+self_uninstall_output="$(
+  HOME="$self_install_home" \
+  SHELL=/bin/bash \
+  PATH="$self_install_bin:/usr/bin:/bin" \
+  "$self_install_home/.hgsdlc/bin/hgsdlc" uninstall
+)"
+assert_contains "$self_uninstall_output" "hgsdlc CLI uninstalled"
+[[ ! -e "$self_install_home/.hgsdlc/cli" ]] || fail "uninstall must remove installed CLI releases"
+[[ ! -e "$self_install_home/.hgsdlc/bin/hgsdlc" ]] || fail "uninstall must remove the hgsdlc launcher"
+[[ -f "$self_install_home/.hgsdlc/config.env" ]] || fail "uninstall must preserve hgsdlc configuration"
+[[ -f "$self_install_home/.gigacode/bin/keep.txt" ]] || fail "uninstall must preserve managed gigacode"
+if grep -Fxq 'export PATH="$HOME/.hgsdlc/bin:$PATH"' "$self_install_home/.zshrc"; then
+  fail "uninstall must remove its PATH entry"
+fi
+assert_contains "$(cat "$self_install_home/.zshrc")" '# disabled example: export PATH="$HOME/.hgsdlc/bin:$PATH"'
+assert_contains "$(cat "$self_install_home/.zshrc")" 'echo preserve-user-authored-block'
+if grep -Fxq 'export PATH="$HOME/.hgsdlc/bin:$PATH"' "$self_install_home/.bashrc"; then
+  fail "uninstall must remove PATH entries created by later installs from another shell"
+fi
+
+self_update_home="$TMP_ROOT/self-update-home"
+mkdir -p "$self_update_home"
+set +e
+self_update_output="$(
+  HOME="$self_update_home" \
+  SHELL=/bin/zsh \
+  PATH="$self_install_bin:/bin" \
+  "$node_cmd" - "$REPO_ROOT" "$base_url" <<'NODE'
+const path = require('path');
+
+const repoRoot = process.argv[2];
+const baseUrl = process.argv[3];
+const { updateCli } = require(path.join(repoRoot, 'cli/npm/hgsdlc-cli/lib/commands'));
+
+updateCli(baseUrl, { version: '0.0.0' }).catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});
+NODE
+)"
+self_update_exit=$?
+set -e
+[[ "$self_update_exit" -eq 0 ]] || fail "update must use the user-owned self-install path without global npm permissions"
+assert_contains "$self_update_output" "hgsdlc CLI 0.0.1 installed successfully"
+[[ -x "$self_update_home/.hgsdlc/bin/hgsdlc" ]] || fail "update must activate the downloaded CLI in the user-owned install"
 
 export PATH="$fake_bin:$npm_prefix/bin:/usr/bin:/bin"
 export HOME="$home_dir"
