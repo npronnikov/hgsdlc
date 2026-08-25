@@ -107,6 +107,19 @@ public class RunWorkspaceCleanupService {
         }
     }
 
+    // дешёвая предпроверка: полный проход cleanupWorkspaces только при нехватке места
+    public CleanupWorkspaceResult cleanupWorkspacesIfLowDisk(String triggeredBy) {
+        long minFreeBytes = settingStore.getDiskMinFreeGb() * BYTES_PER_GB;
+        if (minFreeBytes <= 0) {
+            return new CleanupWorkspaceResult(0, 0, true);
+        }
+        Path workspaceRoot = Path.of(settingStore.getWorkspaceRoot()).toAbsolutePath().normalize();
+        if (diskSpacePort.of(workspaceRoot).usableBytes() >= minFreeBytes) {
+            return new CleanupWorkspaceResult(0, 0, true);
+        }
+        return cleanupWorkspaces(new CleanupWorkspacesCommand(triggeredBy));
+    }
+
     private Map<UUID, Instant> resolveLastActivityByRunId(List<RunCleanupCandidate> runs) {
         Map<UUID, Instant> lastActivityByRunId = new HashMap<>();
         for (RunCleanupCandidate run : runs) {

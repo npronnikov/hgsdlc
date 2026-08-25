@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
+import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -85,6 +86,7 @@ public class RunLifecycleService {
     private final McpRunSnapshotService mcpRunSnapshotService;
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunModelResolutionService runModelResolutionService;
+    private final RunWorkspaceCleanupService runWorkspaceCleanupService;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
@@ -401,8 +403,21 @@ public class RunLifecycleService {
             run = runStateTxService.markRunStarted(runId, clockPort.now());
         }
         if (run.getStatus() == RunStatus.RUNNING) {
+            cleanupWorkspacesIfLowDisk();
             runWorkspaceBootstrap.ensureWorkspacePrepared(run);
             runTickSafely(runId);
+        }
+    }
+
+    // best-effort: уборка не должна валить старт рана
+    private void cleanupWorkspacesIfLowDisk() {
+        try {
+            CleanupWorkspaceResult result = runWorkspaceCleanupService.cleanupWorkspacesIfLowDisk("prelaunch");
+            if (result != null && !result.skipped()) {
+                log.info("prelaunch_workspace_cleanup runs={} bytes_freed={}", result.deletedRunCount(), result.bytesFreed());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("prelaunch_workspace_cleanup_failed", ex);
         }
     }
 
