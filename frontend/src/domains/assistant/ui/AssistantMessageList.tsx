@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Alert, Button, Empty, Spin, theme } from 'antd';
 import { ArrowDownOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { TESTIDS } from '@shared/index';
+import { MarkdownPreview, TESTIDS } from '@shared/index';
 import type { AssistantProposal, ChatMessage } from '../model';
 import { FLOW_EDIT_TYPE } from '../model';
 
@@ -226,14 +226,16 @@ function Bubble({ role, text }: { role: ChatMessage['role']; text: string }): JS
           maxWidth: '80%',
           padding: '8px 12px',
           borderRadius: token.borderRadiusLG,
-          whiteSpace: 'pre-wrap',
+          whiteSpace: isUser ? 'pre-wrap' : 'normal',
           wordBreak: 'break-word',
           background: isUser ? token.colorPrimaryBg : token.colorBgContainer,
           border: `1px solid ${isUser ? token.colorPrimaryBorder : token.colorBorderSecondary}`,
           color: token.colorText,
         }}
       >
-        {text}
+        {isUser ? text : (
+          <MarkdownPreview markdown={text} className="assistant-message-markdown" />
+        )}
       </div>
     </div>
   );
