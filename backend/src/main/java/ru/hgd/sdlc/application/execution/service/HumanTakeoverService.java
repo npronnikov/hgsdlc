@@ -236,47 +236,51 @@ public class HumanTakeoverService {
             }
         }
 
-        List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
-                ctx.run(),
-                ctx.gate(),
-                command.comment(),
-                user == null ? null : user.getUsername()
-        );
-        String approveCommitSha = approveCommits.stream()
-                .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
-                .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
-                .findFirst()
-                .orElse(null);
-        auditTxService.appendAudit(
-                ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getId(),
-                "gate_approve_commit_created",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf(
-                        "commit_sha", approveCommitSha,
-                        "repositories", approveCommits.stream()
-                                .map(result -> jsonPayloads.mapOf(
-                                        "alias", result.alias(),
-                                        "status", result.status(),
-                                        "commit_sha", result.commitSha()
-                                ))
-                                .toList()
-                )
-        );
-        auditTxService.appendAudit(
-                ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getId(),
-                AuditEvent.GATE_APPROVED,
-                ActorType.HUMAN,
-                actorId,
-                jsonPayloads.mapOf(
-                        "comment", TextUtil.trimToNull(command.comment()),
-                        "reviewed_artifact_version_ids", java.util.List.of()
-                )
-        );
+        // withoutApproval ends the session only: gate back to AWAITING_DECISION, run to WAITING_GATE.
+        boolean approveGate = !command.withoutApproval();
+        if (approveGate) {
+            List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
+                    ctx.run(),
+                    ctx.gate(),
+                    command.comment(),
+                    user == null ? null : user.getUsername()
+            );
+            String approveCommitSha = approveCommits.stream()
+                    .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
+                    .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
+                    .findFirst()
+                    .orElse(null);
+            auditTxService.appendAudit(
+                    ctx.run().getId(),
+                    ctx.gate().getNodeExecutionId(),
+                    ctx.gate().getId(),
+                    "gate_approve_commit_created",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "commit_sha", approveCommitSha,
+                            "repositories", approveCommits.stream()
+                                    .map(result -> jsonPayloads.mapOf(
+                                            "alias", result.alias(),
+                                            "status", result.status(),
+                                            "commit_sha", result.commitSha()
+                                    ))
+                                    .toList()
+                    )
+            );
+            auditTxService.appendAudit(
+                    ctx.run().getId(),
+                    ctx.gate().getNodeExecutionId(),
+                    ctx.gate().getId(),
+                    AuditEvent.GATE_APPROVED,
+                    ActorType.HUMAN,
+                    actorId,
+                    jsonPayloads.mapOf(
+                            "comment", TextUtil.trimToNull(command.comment()),
+                            "reviewed_artifact_version_ids", java.util.List.of()
+                    )
+            );
+        }
 
         // The workspace reset above is destructive but idempotent (reset --hard to the same
         // remote head), and it runs while the run is still HUMAN_TAKEOVER, so a failure there
@@ -288,26 +292,31 @@ public class HumanTakeoverService {
                 ctx.run().getId(),
                 ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(),
-                completedTakeoverPayload(ctx.gate().getPayloadJson(), command.comment(), actorId, remoteHeadSha)
+                completedTakeoverPayload(ctx.gate().getPayloadJson(), command.comment(), actorId, remoteHeadSha),
+                approveGate
         );
-        nodeExecutionTxService.markNodeExecutionSucceeded(
-                ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getNodeId(),
-                jsonPayloads.toJson(gateStepSummaryBuilder.buildGateApproveStepSummary(
-                        ctx.node(),
-                        ctx.execution(),
-                        TextUtil.trimToNull(command.comment())
-                ))
-        );
-        runStateTxService.completeHumanTakeover(ctx.run().getId());
-        gateTransitionService.applyTransition(
-                ctx.run(),
-                null,
-                updatedGate,
-                ctx.node().getHandlerTransition(TransitionName.ON_APPROVE),
-                TransitionName.ON_APPROVE
-        );
+        if (approveGate) {
+            nodeExecutionTxService.markNodeExecutionSucceeded(
+                    ctx.run().getId(),
+                    ctx.gate().getNodeExecutionId(),
+                    ctx.gate().getNodeId(),
+                    jsonPayloads.toJson(gateStepSummaryBuilder.buildGateApproveStepSummary(
+                            ctx.node(),
+                            ctx.execution(),
+                            TextUtil.trimToNull(command.comment())
+                    ))
+            );
+        }
+        runStateTxService.completeHumanTakeover(ctx.run().getId(), approveGate);
+        if (approveGate) {
+            gateTransitionService.applyTransition(
+                    ctx.run(),
+                    null,
+                    updatedGate,
+                    ctx.node().getHandlerTransition(TransitionName.ON_APPROVE),
+                    TransitionName.ON_APPROVE
+            );
+        }
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),

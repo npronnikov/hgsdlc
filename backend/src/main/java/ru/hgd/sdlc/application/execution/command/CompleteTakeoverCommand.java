@@ -4,5 +4,6 @@ public record CompleteTakeoverCommand(
         Long expectedGateVersion,
         String comment,
         String expectedRemoteHeadSha,
-        boolean allowUnchangedTakeover
+        boolean allowUnchangedTakeover,
+        boolean withoutApproval
 ) {}

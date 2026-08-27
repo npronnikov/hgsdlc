@@ -46,7 +46,7 @@ export interface GateActionRailProps {
   onReworkOpen: () => void;
   onSubmitInput: () => void;
   onTakeoverStart: (mode: 'local' | 'ide') => void;
-  onTakeoverEnd: () => void;
+  onTakeoverEnd: (withoutApproval: boolean) => void;
   activeActionPanel: 'approve' | 'rework' | null;
   onActionPanelClose: () => void;
   approveComment: string;
@@ -195,14 +195,20 @@ export function GateActionRail({
                 </Dropdown>
               )}
               {canContinueTakeover && (
-                <Button
-                  size="small"
-                  type="primary"
-                  data-testid={TESTIDS.gate.takeoverEnd}
-                  onClick={onTakeoverEnd}
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      { key: 'with_approval', label: t('gate.endTakeoverWithApproval') },
+                      { key: 'without_approval', label: t('gate.endTakeoverWithoutApproval') },
+                    ] as unknown as MenuProps['items'],
+                    onClick: ({ key }) => onTakeoverEnd(key === 'without_approval'),
+                  }}
                 >
-                  {t('gate.endTakeover')}
-                </Button>
+                  <Button size="small" type="primary" data-testid={TESTIDS.gate.takeoverEnd}>
+                    {t('gate.endTakeover')}
+                  </Button>
+                </Dropdown>
               )}
             </Space>
           )}

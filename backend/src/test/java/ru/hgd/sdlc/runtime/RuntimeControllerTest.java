@@ -884,6 +884,61 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void continueTakeoverEndpointWithoutApprovalReturnsGateToAwaitingDecision() throws Exception {
+        var flow = createPublishedFlow("ctrl-continue-takeover-without-approval-flow", approvalFlowYaml("ctrl-continue-takeover-without-approval-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover without approval");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over",
+                "takeover_mode", "ide"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover without approval");
+
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "End takeover only",
+                "expected_remote_head_sha", remoteHeadSha,
+                "without_approval", true
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"));
+
+        GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());
+        Assertions.assertNull(awaitingGate.getClosedAt());
+
+        String approveBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", awaitingGate.getResourceVersion(),
+                "comment", "Approve after takeover end"
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approveBody))
+                .andExpect(status().isOk());
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
     void continueTakeoverLocalModeAcceptsWorkspaceEditsWithoutRemoteCommit() throws Exception {
         var flow = createPublishedFlow("ctrl-continue-local-takeover-flow", approvalFlowYaml("ctrl-continue-local-takeover-flow"), "implement-change");
 

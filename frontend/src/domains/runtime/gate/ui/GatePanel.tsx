@@ -109,6 +109,7 @@ export function GatePanel({
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(() =>
     resolvePortalContainer(),
   );
+  const [endTakeoverWithoutApproval, setEndTakeoverWithoutApproval] = useState(false);
 
   useEffect(() => {
     const handleFullscreenChange = () => setPortalContainer(resolvePortalContainer());
@@ -168,7 +169,10 @@ export function GatePanel({
             setTakeoverStartMode(mode);
             setTakeoverPanelMode('start');
           }}
-          onTakeoverEnd={() => setTakeoverPanelMode('continue')}
+          onTakeoverEnd={(withoutApproval) => {
+            setEndTakeoverWithoutApproval(withoutApproval);
+            setTakeoverPanelMode('continue');
+          }}
           activeActionPanel={activeActionPanel}
           onActionPanelClose={() => setActiveActionPanel(null)}
           approveComment={approveComment}
@@ -284,7 +288,7 @@ export function GatePanel({
           onClose={() => setTakeoverPanelMode(null)}
           onSubmit={async () => {
             if (takeoverPanelMode === 'continue') {
-              await continueTakeover();
+              await continueTakeover(false, endTakeoverWithoutApproval);
               return;
             }
             const result = await startTakeover(takeoverStartMode);

@@ -271,7 +271,8 @@ public class RuntimeRestMapper {
                 request.expectedGateVersion(),
                 request.comment(),
                 request.expectedRemoteHeadSha(),
-                Boolean.TRUE.equals(request.allowUnchangedTakeover())
+                Boolean.TRUE.equals(request.allowUnchangedTakeover()),
+                Boolean.TRUE.equals(request.withoutApproval())
         );
     }
 

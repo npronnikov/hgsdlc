@@ -89,7 +89,7 @@ interface MockState {
   approve?: { expected_gate_version: number; comment: string; reviewed_artifact_version_ids: string[] };
   rework?: { keep_changes: boolean; session_policy: string; instruction: string; comment: string };
   takeoverStart?: { expected_gate_version: number; comment: string | null; takeover_mode: string };
-  takeoverContinueCalls?: Array<{ expected_gate_version: number; comment: string | null; expected_remote_head_sha: string | null; allow_unchanged_takeover: boolean }>;
+  takeoverContinueCalls?: Array<{ expected_gate_version: number; comment: string | null; expected_remote_head_sha: string | null; allow_unchanged_takeover: boolean; without_approval: boolean }>;
 }
 
 interface MockOptions {
@@ -253,7 +253,8 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       }),
       run: baseRun({ status: 'human_takeover' }),
     });
-    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    const onResolved = vi.fn();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
     await screen.findByText('src/a.js');
 
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).not.toBeInTheDocument();
@@ -262,6 +263,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     expect(screen.getByRole('button', { name: /Pull Diff/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
+    fireEvent.click(await screen.findByText('End and approve'));
     const drawerEndTakeoverButtons = await waitFor(() => {
       const buttons = screen.getAllByRole('button', { name: /^End Takeover$/i });
       expect(buttons.length).toBeGreaterThan(1);
@@ -275,7 +277,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       comment: null,
       expected_remote_head_sha: null,
       allow_unchanged_takeover: false,
+      without_approval: false,
     });
+    // Legacy-направление форка: обычный конец уходит через onResolved.
+    await waitFor(() => expect(onResolved).toHaveBeenCalled());
   });
 
   it('Browser Editor takeover скрывает Pull Diff', async () => {
@@ -309,6 +314,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await screen.findByText('src/a.js');
 
     fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
+    fireEvent.click(await screen.findByText('End and approve'));
     const drawerEndTakeoverButtons = await waitFor(() => {
       const buttons = screen.getAllByRole('button', { name: /^End Takeover$/i });
       expect(buttons.length).toBeGreaterThan(1);
@@ -328,7 +334,64 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await confirmArgs.onOk();
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(2));
-    expect(state.takeoverContinueCalls?.[1]).toMatchObject({ allow_unchanged_takeover: true });
+    expect(state.takeoverContinueCalls?.[1]).toMatchObject({ allow_unchanged_takeover: true, without_approval: false });
+  });
+
+  it('End without approval (dropdown) шлёт without_approval: true и сохраняет флаг в retry', async () => {
+    const state = mockGateApi({
+      gate: baseGate({ status: 'takeover_in_progress' }),
+      run: baseRun({ status: 'human_takeover' }),
+      extra: {
+        continueBehavior: (body: { allow_unchanged_takeover: boolean }) => {
+          if (!body.allow_unchanged_takeover) {
+            throw new Error('conflict: Takeover branch has no new commits to continue');
+          }
+          return {};
+        },
+      },
+    });
+    const onResolved = vi.fn();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
+    await screen.findByText('src/a.js');
+
+    // Пункт "End without approval" в выпадашке End Takeover открывает ту же панель.
+    fireEvent.click(screen.getByTestId('gate-takeover-end'));
+    fireEvent.click(await screen.findByText('End without approval'));
+
+    const drawerEndTakeoverButtons = await waitFor(() => {
+      const buttons = screen.getAllByRole('button', { name: /^End Takeover$/i });
+      expect(buttons.length).toBeGreaterThan(1);
+      return buttons;
+    });
+    clickLast(drawerEndTakeoverButtons);
+
+    await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
+    expect(state.takeoverContinueCalls?.[0]).toEqual({
+      expected_gate_version: 3,
+      comment: null,
+      expected_remote_head_sha: null,
+      allow_unchanged_takeover: false,
+      without_approval: true,
+    });
+
+    // Конфликт "no new commits" -> Continue anyway повторяет с ОБЕИМИ флагами
+    // (потеря флага молча вернула бы legacy-апрув).
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    const confirmArgs = confirmSpy.mock.calls[0]?.[0] as { onOk: () => Promise<void> };
+    const runLoadsBefore = state.calls.filter(([path]) => path === '/runs/run-1').length;
+    await confirmArgs.onOk();
+
+    await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(2));
+    expect(state.takeoverContinueCalls?.[1]).toMatchObject({
+      allow_unchanged_takeover: true,
+      without_approval: true,
+    });
+
+    // Гейт остаётся открытым: обновляем панель (GET run), НЕ уходим через onResolved.
+    await waitFor(() =>
+      expect(state.calls.filter(([path]) => path === '/runs/run-1').length).toBeGreaterThan(runLoadsBefore),
+    );
+    expect(onResolved).not.toHaveBeenCalled();
   });
 
   it('empty-diff во время takeover показывает Empty-состояние вместо workbench', async () => {

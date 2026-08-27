@@ -106,6 +106,7 @@ export interface TakeoverEndRequest {
   comment: string | null;
   expectedRemoteHeadSha: string | null;
   allowUnchangedTakeover: boolean;
+  withoutApproval: boolean;
 }
 
 export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise<unknown> {
@@ -117,6 +118,7 @@ export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise
       comment: params.comment,
       expected_remote_head_sha: params.expectedRemoteHeadSha,
       allow_unchanged_takeover: params.allowUnchangedTakeover,
+      without_approval: params.withoutApproval,
     }),
   });
 }

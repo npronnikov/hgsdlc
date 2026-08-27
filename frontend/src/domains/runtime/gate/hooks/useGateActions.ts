@@ -76,7 +76,7 @@ export interface UseGateActionsResult {
   approve: () => Promise<boolean>;
   requestRework: () => Promise<boolean>;
   startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
-  continueTakeover: (allowUnchangedTakeover?: boolean) => Promise<boolean>;
+  continueTakeover: (allowUnchangedTakeover?: boolean, withoutApproval?: boolean) => Promise<boolean>;
   submitInput: () => Promise<void>;
 }
 
@@ -199,7 +199,7 @@ export function useGateActions({
   );
 
   const continueTakeover = useCallback(
-    async (allowUnchangedTakeover = false): Promise<boolean> => {
+    async (allowUnchangedTakeover = false, withoutApproval = false): Promise<boolean> => {
       if (!gateId || gateExpectedVersion === undefined) return false;
       setSubmitting('takeover-continue');
       try {
@@ -208,10 +208,14 @@ export function useGateActions({
           comment: takeoverComment || null,
           expectedRemoteHeadSha: takeoverExpectedRemoteHeadSha.trim() || null,
           allowUnchangedTakeover,
+          withoutApproval,
         });
-        message.success(t('gate.takeoverChangesAccepted'));
+        message.success(
+          withoutApproval ? t('gate.takeoverEndedWithoutApproval') : t('gate.takeoverChangesAccepted'),
+        );
         setTakeoverPanelMode(null);
-        if (onResolved) {
+        // Без апрува гейт остаётся открытым — остаёмся на панели (refresh), не уходим через onResolved.
+        if (!withoutApproval && onResolved) {
           await onResolved();
         } else {
           await refresh();
@@ -224,7 +228,7 @@ export function useGateActions({
             content: t('gate.noNewRemoteCommitsContent'),
             okText: t('gate.continueAnyway'),
             cancelText: t('common.cancel'),
-            onOk: () => void continueTakeover(true),
+            onOk: () => void continueTakeover(true, withoutApproval),
           });
           return false;
         }

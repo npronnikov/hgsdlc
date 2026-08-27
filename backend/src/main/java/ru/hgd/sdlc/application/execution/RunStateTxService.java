@@ -753,12 +753,12 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity completeHumanTakeover(UUID runId) {
+    public RunEntity completeHumanTakeover(UUID runId, boolean resumeRun) {
         RunEntity run = getRun(runId);
         if (run.getStatus() != RunStatus.HUMAN_TAKEOVER) {
             throw new ConflictException("Human takeover completion is allowed only for takeover runs");
         }
-        run.setStatus(RunStatus.RUNNING);
+        run.setStatus(resumeRun ? RunStatus.RUNNING : RunStatus.WAITING_GATE);
         run.setErrorCode(null);
         run.setErrorMessage(null);
         runRepository.save(run);

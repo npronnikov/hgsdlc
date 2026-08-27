@@ -193,11 +193,14 @@ public class GateTxService {
             UUID runId,
             UUID gateId,
             UUID nodeExecutionId,
-            Map<String, Object> payload
+            Map<String, Object> payload,
+            boolean approveGate
     ) {
         GateInstanceEntity gate = getGate(gateId);
-        gate.setStatus(GateStatus.APPROVED);
-        gate.setClosedAt(Instant.now());
+        gate.setStatus(approveGate ? GateStatus.APPROVED : GateStatus.AWAITING_DECISION);
+        if (approveGate) {
+            gate.setClosedAt(Instant.now());
+        }
         gate.setPayloadJson(jsonPayloads.toJson(payload));
         gateInstanceRepository.save(gate);
         return gate;
