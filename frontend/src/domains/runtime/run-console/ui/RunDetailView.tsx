@@ -358,6 +358,12 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const runSummaryItems = [
     { key: 'section-live', section: t('runConsole.sectionLive') },
     { key: 'run-status', label: t('runConsole.runStatus'), tone: 'status', value: <StatusTag value={run.status} /> },
+    ...(run.model_resolution ? [{
+      key: 'selected-model',
+      label: t('runConsole.selectedModel'),
+      tone: 'status',
+      value: <span className="mono">{run.model_resolution.selected_model || '—'}</span>,
+    }] : []),
     { key: 'run-type', label: t('runConsole.runType'), tone: 'neutral', value: <span className="mono">{runType}</span> },
     { key: 'current-node', label: t('runConsole.currentNode'), tone: 'neutral', value: <span className="mono">{run.current_node_id || '—'}</span> },
     {

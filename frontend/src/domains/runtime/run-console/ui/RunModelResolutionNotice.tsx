@@ -1,4 +1,4 @@
-import { Alert, Descriptions, Tag, Typography } from 'antd';
+import { Alert, Tag, Typography } from 'antd';
 
 const { Text } = Typography;
 
@@ -24,36 +24,30 @@ export function RunModelResolutionNotice({
 }): JSX.Element | null {
   if (!resolution) return null;
   const replacements = resolution.replacements || [];
+  if (replacements.length === 0) return null;
 
   return (
     <div className="run-model-resolution-notice">
-      {replacements.length > 0 && (
-        <Alert
-          type="warning"
-          showIcon
-          message="AI node models were replaced"
-          description={(
-            <div>
-              {replacements.map((replacement) => (
-                <div key={replacement.node_id} className="mono">
-                  {replacement.node_id}: {replacement.configured_model} → {replacement.effective_model}
-                </div>
-              ))}
-              <div>
-                Confirmation: <Tag color={resolution.confirmation === 'explicit' ? 'blue' : 'orange'}>
-                  {resolution.confirmation || 'unknown'}
-                </Tag>
-                {launchSource ? <Text type="secondary"> source: {launchSource}</Text> : null}
+      <Alert
+        type="warning"
+        showIcon
+        message="AI node models were replaced"
+        description={(
+          <div>
+            {replacements.map((replacement) => (
+              <div key={replacement.node_id} className="mono">
+                {replacement.node_id}: {replacement.configured_model} → {replacement.effective_model}
               </div>
+            ))}
+            <div>
+              Confirmation: <Tag color={resolution.confirmation === 'explicit' ? 'blue' : 'orange'}>
+                {resolution.confirmation || 'unknown'}
+              </Tag>
+              {launchSource ? <Text type="secondary"> source: {launchSource}</Text> : null}
             </div>
-          )}
-        />
-      )}
-      <Descriptions size="small" column={1} colon={false}>
-        <Descriptions.Item label="Selected model">
-          <span className="mono">{resolution.selected_model || '—'}</span>
-        </Descriptions.Item>
-      </Descriptions>
+          </div>
+        )}
+      />
     </div>
   );
 }

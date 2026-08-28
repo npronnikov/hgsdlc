@@ -1774,6 +1774,7 @@
     "runRecoveryRequested": "Запрошено восстановление запуска",
     "runStatus": "Статус запуска",
     "runType": "Тип запуска",
+    "selectedModel": "Выбранная модель",
     "searchPlaceholder": "Поиск: ID запуска, flow, ветка, узел",
     "sectionContext": "Контекст",
     "sectionLive": "Состояние",

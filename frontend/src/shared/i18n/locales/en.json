@@ -1772,6 +1772,7 @@
     "runRecoveryRequested": "Run recovery requested",
     "runStatus": "Run Status",
     "runType": "Run Type",
+    "selectedModel": "Selected model",
     "searchPlaceholder": "Search run id, flow, branch, node",
     "sectionContext": "Context",
     "sectionLive": "Live",

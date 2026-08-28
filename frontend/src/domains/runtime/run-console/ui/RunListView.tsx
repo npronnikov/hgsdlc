@@ -15,7 +15,6 @@ import type { RoleHaver } from '@shared/rbac/roleModel';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   formatDate,
-  formatRunIdLabel,
   normalizeSearch,
   resolveRunProjectName,
 } from '@domains/runtime/lib';
@@ -136,43 +135,23 @@ export function RunListView({
 
   const columns = [
     {
-      title: t('runConsole.colRun'),
-      key: 'run',
+      title: t('runConsole.colProject'),
+      dataIndex: 'project_name',
+      key: 'project_name',
+      width: 280,
       render: (_: unknown, run: any): ReactNode => {
         const projectName = resolveRunProjectName(run);
         return (
           <div className="run-console-run-cell">
-            <div className="run-console-run-main mono">{formatRunIdLabel(run)}</div>
+            <div className="run-console-run-main">
+              {projectName} [source branch: {run.target_branch || '—'}]
+            </div>
             <div className="run-console-run-meta">
               <span className="mono">{run.flow_canonical_name || '—'}</span>
-              <span>{projectName}</span>
             </div>
           </div>
         );
       },
-    },
-    {
-      title: t('runConsole.colStarted'),
-      dataIndex: 'created_at',
-      key: 'created_at',
-      width: 180,
-      responsive: ['md' as Breakpoint],
-      render: (value: string): ReactNode => <span className="mono">{formatDate(value)}</span>,
-    },
-    {
-      title: t('runConsole.colProject'),
-      dataIndex: 'project_name',
-      key: 'project_name',
-      width: 220,
-      responsive: ['xl' as Breakpoint],
-    },
-    {
-      title: t('runConsole.colUser'),
-      dataIndex: 'created_by',
-      key: 'created_by',
-      width: 130,
-      responsive: ['lg' as Breakpoint],
-      render: (value: string): ReactNode => <span>{value || '—'}</span>,
     },
     {
       title: t('runConsole.colFeatureRequest'),
@@ -190,12 +169,20 @@ export function RunListView({
         ),
     },
     {
-      title: t('runConsole.colBranch'),
-      dataIndex: 'target_branch',
-      key: 'target_branch',
-      width: 140,
+      title: t('runConsole.colUser'),
+      dataIndex: 'created_by',
+      key: 'created_by',
+      width: 130,
       responsive: ['lg' as Breakpoint],
-      render: (value: string): ReactNode => <span className="mono">{value || '—'}</span>,
+      render: (value: string): ReactNode => <span>{value || '—'}</span>,
+    },
+    {
+      title: t('runConsole.colStarted'),
+      dataIndex: 'created_at',
+      key: 'created_at',
+      width: 180,
+      responsive: ['md' as Breakpoint],
+      render: (value: string): ReactNode => <span className="mono">{formatDate(value)}</span>,
     },
     {
       title: t('runConsole.colNode'),
