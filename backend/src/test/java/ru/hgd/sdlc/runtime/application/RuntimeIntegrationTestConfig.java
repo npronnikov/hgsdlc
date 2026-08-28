@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
@@ -37,8 +38,28 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 @TestConfiguration
 public class RuntimeIntegrationTestConfig {
     @Bean
-    public TaskExecutor taskExecutor() {
-        return Runnable::run;
+    public ControllableTaskExecutor taskExecutor() {
+        return new ControllableTaskExecutor();
+    }
+
+    public static final class ControllableTaskExecutor implements TaskExecutor {
+        private String rejectionMessage;
+
+        @Override
+        public void execute(Runnable task) {
+            if (rejectionMessage != null) {
+                throw new TaskRejectedException(rejectionMessage);
+            }
+            task.run();
+        }
+
+        public void rejectSubmissions(String message) {
+            rejectionMessage = message;
+        }
+
+        public void acceptSubmissions() {
+            rejectionMessage = null;
+        }
     }
 
     @Bean

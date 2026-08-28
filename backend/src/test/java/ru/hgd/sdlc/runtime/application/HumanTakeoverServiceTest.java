@@ -1,10 +1,19 @@
 package ru.hgd.sdlc.runtime.application;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import ru.hgd.sdlc.adapters.rest.ApiError;
+import ru.hgd.sdlc.adapters.rest.GlobalExceptionHandler;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -730,6 +739,12 @@ class HumanTakeoverServiceTest {
                         Mockito.eq("origin"),
                         Mockito.eq("run/" + runId)))
                 .thenReturn("abc123");
+        Mockito.when(runBranchSyncService.isAncestor(
+                        Mockito.eq(run),
+                        Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("abc123"),
+                        Mockito.eq("abc123")))
+                .thenReturn(true);
 
         Assertions.assertThrows(
                 ConflictException.class,
@@ -994,11 +1009,17 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals(Instant.parse("2026-06-27T10:20:00Z"), payload.get("takeover_completed_at"));
         Assertions.assertEquals("abc123", auditPayloadCaptor.getValue().get("takeover_base_head_sha"));
         Assertions.assertEquals("Continue", auditPayloadCaptor.getValue().get("comment"));
+        Assertions.assertNull(auditPayloadCaptor.getValue().get("takeover_remote_head_sha"));
+        Assertions.assertEquals(List.of(), auditPayloadCaptor.getValue().get("takeover_completed_repositories"));
+        Assertions.assertEquals("return_to_gate", auditPayloadCaptor.getValue().get("completion_mode"));
+        Assertions.assertEquals("awaiting_decision", auditPayloadCaptor.getValue().get("gate_status_after"));
+        Assertions.assertEquals("waiting_gate", auditPayloadCaptor.getValue().get("run_status_after"));
         Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(gateTxService, Mockito.never()).completeTakeover(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(gateTransitionService, Mockito.never()).applyTransition(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.any(), Mockito.anyBoolean());
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> requestedAuditPayloadCaptor = ArgumentCaptor.forClass(Map.class);
         Mockito.verify(auditTxService).appendAudit(
                 Mockito.eq(runId),
                 Mockito.eq(executionId),
@@ -1006,12 +1027,13 @@ class HumanTakeoverServiceTest {
                 eventCaptor.capture(),
                 Mockito.eq(ActorType.HUMAN),
                 Mockito.eq("flow-configurator"),
-                Mockito.any()
+                requestedAuditPayloadCaptor.capture()
         );
         Assertions.assertEquals(
                 List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED),
                 eventCaptor.getAllValues()
         );
+        Assertions.assertEquals("return_to_gate", requestedAuditPayloadCaptor.getValue().get("completion_mode"));
         Mockito.verify(auditTxService, Mockito.never()).appendAudit(
                 Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.eq("gate_approve_commit_created"),
@@ -1128,7 +1150,17 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .payloadJson("""
+                        {
+                          "takeover_branch": "run/%s",
+                          "takeover_base_head_sha": "abc123",
+                          "takeover_remote_name": "origin",
+                          "takeover_repositories": [
+                            {"alias": "main", "branch": "run/%s", "remote_name": "origin", "base_head_sha": "abc123"},
+                            {"alias": "front", "branch": "run/%s-front", "remote_name": "upstream", "base_head_sha": "front123"}
+                          ]
+                        }
+                        """.formatted(runId, runId, runId))
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -1161,6 +1193,14 @@ class HumanTakeoverServiceTest {
                 .role(Role.FLOW_CONFIGURATOR)
                 .roles(Set.of(Role.FLOW_CONFIGURATOR))
                 .build();
+        RunRepositoryWorkspace main = new RunRepositoryWorkspace(
+                runId, "main", java.nio.file.Path.of("/tmp/run/main"),
+                "https://example.com/main.git", "main", "run/" + runId, "abc123"
+        );
+        RunRepositoryWorkspace front = new RunRepositoryWorkspace(
+                runId, "front", java.nio.file.Path.of("/tmp/run/front"),
+                "https://example.com/front.git", "main", "run/" + runId + "-front", "front123"
+        );
 
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
@@ -1169,17 +1209,30 @@ class HumanTakeoverServiceTest {
         Mockito.when(gateDecisionPolicyService.requireNode(Mockito.any(), Mockito.eq("review-change"))).thenReturn(node);
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("flow-configurator");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-06-27T10:20:00Z"));
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(main, front));
         Mockito.when(runBranchSyncService.fetchBranch(
                         Mockito.eq(run),
-                        Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq(main),
                         Mockito.eq("origin"),
                         Mockito.eq("run/" + runId)))
                 .thenReturn("def456");
+        Mockito.when(runBranchSyncService.fetchBranch(
+                        Mockito.eq(run),
+                        Mockito.eq(front),
+                        Mockito.eq("upstream"),
+                        Mockito.eq("run/" + runId + "-front")))
+                .thenReturn("front456");
         Mockito.when(runBranchSyncService.isAncestor(
                         Mockito.eq(run),
-                        Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq(main),
                         Mockito.eq("abc123"),
                         Mockito.eq("def456")))
+                .thenReturn(true);
+        Mockito.when(runBranchSyncService.isAncestor(
+                        Mockito.eq(run),
+                        Mockito.eq(front),
+                        Mockito.eq("front123"),
+                        Mockito.eq("front456")))
                 .thenReturn(true);
         Mockito.when(gateStepSummaryBuilder.buildGateApproveStepSummary(node, execution, "Continue"))
                 .thenReturn(Map.of("result", "approved"));
@@ -1189,6 +1242,7 @@ class HumanTakeoverServiceTest {
         service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user);
 
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> requestedAuditPayloadCaptor = ArgumentCaptor.forClass(Map.class);
         Mockito.verify(auditTxService).appendAudit(
                 Mockito.eq(runId),
                 Mockito.eq(executionId),
@@ -1196,17 +1250,37 @@ class HumanTakeoverServiceTest {
                 eventCaptor.capture(),
                 Mockito.eq(ActorType.HUMAN),
                 Mockito.eq("flow-configurator"),
-                Mockito.any()
+                requestedAuditPayloadCaptor.capture()
         );
         Assertions.assertEquals(
                 List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED),
                 eventCaptor.getAllValues()
         );
+        Assertions.assertEquals("approve_and_continue", requestedAuditPayloadCaptor.getValue().get("completion_mode"));
         ArgumentCaptor<RunStateTxService.HumanTakeoverApprovalCommand> commandCaptor =
                 ArgumentCaptor.forClass(RunStateTxService.HumanTakeoverApprovalCommand.class);
         Mockito.verify(runStateTxService).approveHumanTakeover(commandCaptor.capture());
+        Assertions.assertEquals("def456", commandCaptor.getValue().completedPayload().get("takeover_remote_head_sha"));
+        Assertions.assertEquals(
+                List.of(
+                        completedRepository("main", "run/" + runId, "origin", "abc123", "def456"),
+                        completedRepository("front", "run/" + runId + "-front", "upstream", "front123", "front456")
+                ),
+                commandCaptor.getValue().completedPayload().get("takeover_completed_repositories")
+        );
         Assertions.assertTrue(commandCaptor.getValue().approveCommitAuditPayload().toString().contains("commit_sha"));
         Assertions.assertEquals("Continue", commandCaptor.getValue().completionAuditPayload().get("comment"));
+        Assertions.assertEquals("def456", commandCaptor.getValue().completionAuditPayload().get("takeover_remote_head_sha"));
+        Assertions.assertEquals(
+                List.of(
+                        completedRepository("main", "run/" + runId, "origin", "abc123", "def456"),
+                        completedRepository("front", "run/" + runId + "-front", "upstream", "front123", "front456")
+                ),
+                commandCaptor.getValue().completionAuditPayload().get("takeover_completed_repositories")
+        );
+        Assertions.assertEquals("approve_and_continue", commandCaptor.getValue().completionAuditPayload().get("completion_mode"));
+        Assertions.assertEquals("approved", commandCaptor.getValue().completionAuditPayload().get("gate_status_after"));
+        Assertions.assertEquals("running", commandCaptor.getValue().completionAuditPayload().get("run_status_after"));
         Mockito.verify(runBranchSyncService).resetWorkBranchToCommit(
                 Mockito.eq(run),
                 Mockito.any(RunRepositoryWorkspace.class),
@@ -1409,6 +1483,12 @@ class HumanTakeoverServiceTest {
                         Mockito.eq("origin"),
                         Mockito.eq("run/" + runId)))
                 .thenReturn("abc123");
+        Mockito.when(runBranchSyncService.isAncestor(
+                        Mockito.eq(run),
+                        Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("abc123"),
+                        Mockito.eq("abc123")))
+                .thenReturn(true);
 
         Assertions.assertThrows(
                 ConflictException.class,
@@ -1416,6 +1496,7 @@ class HumanTakeoverServiceTest {
         );
 
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> auditPayloadCaptor = ArgumentCaptor.forClass(Map.class);
         Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
                 Mockito.eq(runId),
                 Mockito.eq(executionId),
@@ -1423,13 +1504,510 @@ class HumanTakeoverServiceTest {
                 eventCaptor.capture(),
                 Mockito.eq(ActorType.HUMAN),
                 Mockito.eq("flow-configurator"),
-                Mockito.any()
+                auditPayloadCaptor.capture()
         );
         Assertions.assertEquals(
                 List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED),
                 eventCaptor.getAllValues()
         );
+        Assertions.assertEquals(
+                List.of("approve_and_continue", "approve_and_continue"),
+                auditPayloadCaptor.getAllValues().stream().map(payload -> payload.get("completion_mode")).toList()
+        );
+        Map<String, Object> failurePayload = auditPayloadCaptor.getAllValues().get(1);
+        Assertions.assertEquals("abc123", failurePayload.get("takeover_remote_head_sha"));
+        Assertions.assertEquals(
+                List.of(completedRepository("main", "run/" + runId, "origin", "abc123", "abc123")),
+                failurePayload.get("takeover_completed_repositories")
+        );
     }
+
+    @Test
+    void completeTakeoverAppendsCompletionModeToFetchFailedAudit() {
+        UUID runId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.HUMAN_TAKEOVER)
+                .workBranch("run/" + runId)
+                .flowSnapshotJson("{}")
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(executionId)
+                .nodeId("review-change")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .resourceVersion(4L)
+                .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("review-change")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.WAITING_GATE)
+                .startedAt(Instant.parse("2026-06-27T09:00:00Z"))
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("review-change")
+                .allowedRoles(List.of(Role.FLOW_CONFIGURATOR.name()))
+                .build();
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .username("flow-configurator")
+                .role(Role.FLOW_CONFIGURATOR)
+                .roles(Set.of(Role.FLOW_CONFIGURATOR))
+                .build();
+
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findById(executionId)).thenReturn(Optional.of(execution));
+        Mockito.when(gateDecisionPolicyService.parseFlowSnapshot(run)).thenReturn(FlowModel.builder().build());
+        Mockito.when(gateDecisionPolicyService.requireNode(Mockito.any(), Mockito.eq("review-change"))).thenReturn(node);
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("flow-configurator");
+        Mockito.when(runBranchSyncService.fetchBranch(
+                        Mockito.eq(run),
+                        Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("origin"),
+                        Mockito.eq("run/" + runId)))
+                .thenThrow(new IllegalStateException("remote unavailable"));
+
+        Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(
+                        4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE
+                ), user)
+        );
+
+        ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> auditPayloadCaptor = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(runId),
+                Mockito.eq(executionId),
+                Mockito.eq(gateId),
+                eventCaptor.capture(),
+                Mockito.eq(ActorType.HUMAN),
+                Mockito.eq("flow-configurator"),
+                auditPayloadCaptor.capture()
+        );
+        Assertions.assertEquals(
+                List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED, AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED),
+                eventCaptor.getAllValues()
+        );
+        Assertions.assertEquals(
+                List.of("return_to_gate", "return_to_gate"),
+                auditPayloadCaptor.getAllValues().stream().map(payload -> payload.get("completion_mode")).toList()
+        );
+    }
+
+    @Test
+    void completeTakeoverRejectsDuplicateRepositoryAliasesWithTerminalValidationAudit() {
+        CompletionFixture fixture = completionFixture();
+        fixture.gate().setPayloadJson("""
+                {
+                  "takeover_branch": "run/%s",
+                  "takeover_base_head_sha": "abc123",
+                  "takeover_remote_name": "origin",
+                  "takeover_repositories": [
+                    {"alias": "main", "branch": "run/%s", "remote_name": "origin", "base_head_sha": "abc123"},
+                    {"alias": "main", "branch": "run/%s-copy", "remote_name": "upstream", "base_head_sha": "copy123"}
+                  ]
+                }
+                """.formatted(fixture.runId(), fixture.runId(), fixture.runId()));
+
+        ValidationException error = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.completeTakeover(
+                        fixture.gateId(),
+                        new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE),
+                        fixture.user()
+                )
+        );
+
+        Assertions.assertEquals("Duplicate takeover repository alias: main", error.getMessage());
+        ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                eventCaptor.capture(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloadCaptor.capture()
+        );
+        Assertions.assertEquals(
+                List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED),
+                eventCaptor.getAllValues()
+        );
+        Map<String, Object> failure = payloadCaptor.getAllValues().get(1);
+        Assertions.assertEquals("return_to_gate", failure.get("completion_mode"));
+        Assertions.assertEquals("takeover_metadata_invalid", failure.get("error_code"));
+        Assertions.assertEquals("main", failure.get("repository_alias"));
+        Assertions.assertEquals("Takeover repository metadata is invalid", failure.get("error_message"));
+    }
+
+    @Test
+    void completeTakeoverRejectsNullAndBlankFetchedHeadsWithSafeFetchAudit() {
+        CompletionFixture fixture = completionFixture();
+        Mockito.when(runBranchSyncService.fetchBranch(
+                        Mockito.eq(fixture.run()), Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("origin"), Mockito.eq("run/" + fixture.runId())))
+                .thenReturn(null, "   ");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Assertions.assertThrows(
+                    RuntimeException.class,
+                    () -> service.completeTakeover(
+                            fixture.gateId(),
+                            new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE),
+                            fixture.user()
+                    )
+            );
+
+            ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+            ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+            Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                    Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                    eventCaptor.capture(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloadCaptor.capture()
+            );
+            Assertions.assertEquals(AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED, eventCaptor.getAllValues().get(1));
+            Map<String, Object> failure = payloadCaptor.getAllValues().get(1);
+            Assertions.assertEquals("return_to_gate", failure.get("completion_mode"));
+            Assertions.assertEquals("takeover_remote_head_invalid", failure.get("error_code"));
+            Assertions.assertEquals("main", failure.get("repository_alias"));
+            Assertions.assertEquals("Fetched repository head is missing", failure.get("error_message"));
+            Mockito.clearInvocations(auditTxService);
+        }
+        Mockito.verify(runBranchSyncService, Mockito.never()).resetWorkBranchToCommit(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void completeTakeoverSanitizesFetchFailureCredentialUrlAndPath() {
+        CompletionFixture fixture = completionFixture();
+        String secret = "https://alice:super-secret@example.com/repo.git /Users/alice/private/repo";
+        ListAppender<ILoggingEvent> serviceAppender = attachAppender(HumanTakeoverService.class);
+        ListAppender<ILoggingEvent> globalAppender = attachAppender(GlobalExceptionHandler.class);
+        Mockito.when(runBranchSyncService.fetchBranch(
+                        Mockito.eq(fixture.run()), Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("origin"), Mockito.eq("run/" + fixture.runId())))
+                .thenThrow(new IllegalStateException(secret));
+
+        IllegalStateException error = Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> service.completeTakeover(
+                        fixture.gateId(),
+                        new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE),
+                        fixture.user()
+                )
+        );
+        ResponseEntity<ApiError> response = new GlobalExceptionHandler().handleUnhandled(error);
+
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                Mockito.anyString(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloadCaptor.capture()
+        );
+        Map<String, Object> failure = payloadCaptor.getAllValues().get(1);
+        Assertions.assertEquals("takeover_repository_fetch_failed", failure.get("error_code"));
+        Assertions.assertEquals("main", failure.get("repository_alias"));
+        Assertions.assertEquals("Repository fetch failed", failure.get("error_message"));
+        String serviceLogs = renderedLogs(serviceAppender);
+        String globalLogs = renderedLogs(globalAppender);
+        Assertions.assertAll(
+                () -> Assertions.assertNull(error.getCause(), "sanitized fetch exception must not retain the raw cause"),
+                () -> Assertions.assertFalse(exceptionChainText(error).contains("super-secret")),
+                () -> Assertions.assertFalse(exceptionChainText(error).contains("/Users/alice")),
+                () -> Assertions.assertTrue(serviceLogs.contains("stage=fetch")),
+                () -> Assertions.assertTrue(serviceLogs.contains("run_id=" + fixture.runId())),
+                () -> Assertions.assertTrue(serviceLogs.contains("gate_id=" + fixture.gateId())),
+                () -> Assertions.assertTrue(serviceLogs.contains("repository_alias=main")),
+                () -> Assertions.assertTrue(serviceLogs.contains("error_class=IllegalStateException")),
+                () -> Assertions.assertTrue(serviceAppender.list.stream()
+                        .allMatch(event -> event.getThrowableProxy() == null)),
+                () -> Assertions.assertFalse(serviceLogs.contains("super-secret")),
+                () -> Assertions.assertFalse(serviceLogs.contains("/Users/alice")),
+                () -> Assertions.assertFalse(globalLogs.contains("super-secret")),
+                () -> Assertions.assertFalse(globalLogs.contains("/Users/alice")),
+                () -> Assertions.assertFalse(error.toString().contains("super-secret")),
+                () -> Assertions.assertFalse(error.toString().contains("/Users/alice")),
+                () -> Assertions.assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode()),
+                () -> Assertions.assertEquals("internal_error", response.getBody().error().code()),
+                () -> Assertions.assertEquals("Internal server error", response.getBody().error().message()),
+                () -> Assertions.assertFalse(response.getBody().toString().contains("super-secret")),
+                () -> Assertions.assertFalse(response.getBody().toString().contains("/Users/alice"))
+        );
+    }
+
+    @Test
+    void completeTakeoverFetchFailureRetainsEarlierRepositoryHeadsInOrder() {
+        CompletionFixture fixture = completionFixture();
+        RunRepositoryWorkspace main = new RunRepositoryWorkspace(
+                fixture.runId(), "main", java.nio.file.Path.of("/tmp/run/main"),
+                "https://example.com/main.git", "main", "run/" + fixture.runId(), "abc123"
+        );
+        RunRepositoryWorkspace front = new RunRepositoryWorkspace(
+                fixture.runId(), "front", java.nio.file.Path.of("/tmp/run/front"),
+                "https://example.com/front.git", "main", "run/" + fixture.runId() + "-front", "front123"
+        );
+        fixture.gate().setPayloadJson("""
+                {
+                  "takeover_branch": "run/%s",
+                  "takeover_base_head_sha": "abc123",
+                  "takeover_remote_name": "origin",
+                  "takeover_repositories": [
+                    {"alias": "main", "branch": "run/%s", "remote_name": "origin", "base_head_sha": "abc123"},
+                    {"alias": "front", "branch": "run/%s-front", "remote_name": "upstream", "base_head_sha": "front123"}
+                  ]
+                }
+                """.formatted(fixture.runId(), fixture.runId(), fixture.runId()));
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(fixture.run())).thenReturn(List.of(main, front));
+        Mockito.when(runBranchSyncService.fetchBranch(
+                fixture.run(), main, "origin", "run/" + fixture.runId())).thenReturn("def456");
+        Mockito.when(runBranchSyncService.isAncestor(
+                fixture.run(), main, "abc123", "def456")).thenReturn(true);
+        Mockito.when(runBranchSyncService.fetchBranch(
+                fixture.run(), front, "upstream", "run/" + fixture.runId() + "-front"))
+                .thenThrow(new IllegalStateException("https://alice:secret@example.com/repo.git /tmp/private/repo"));
+
+        Assertions.assertThrows(
+                RuntimeException.class,
+                () -> service.completeTakeover(
+                        fixture.gateId(),
+                        new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE),
+                        fixture.user()
+                )
+        );
+
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                Mockito.anyString(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloadCaptor.capture()
+        );
+        Map<String, Object> failure = payloadCaptor.getAllValues().get(1);
+        Assertions.assertEquals("front", failure.get("repository_alias"));
+        Assertions.assertEquals("def456", failure.get("takeover_remote_head_sha"));
+        Assertions.assertEquals(
+                List.of(completedRepository("main", "run/" + fixture.runId(), "origin", "abc123", "def456")),
+                failure.get("takeover_completed_repositories")
+        );
+    }
+
+    @Test
+    void completeTakeoverAuditsApprovalGitFailureAfterFetchWithCollectedHeads() {
+        CompletionFixture fixture = completionFixture();
+        ListAppender<ILoggingEvent> serviceAppender = attachAppender(HumanTakeoverService.class);
+        ListAppender<ILoggingEvent> globalAppender = attachAppender(GlobalExceptionHandler.class);
+        stubSuccessfulFetch(fixture, "def456");
+        Mockito.when(gateApproveCommitService.commitApproveRepositories(
+                        fixture.run(), fixture.gate(), "Continue", "flow-configurator"))
+                .thenThrow(new IllegalStateException(
+                        "https://alice:secret@example.com/repo.git /tmp/private/repo"
+                ));
+
+        IllegalStateException error = Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> service.completeTakeover(
+                        fixture.gateId(),
+                        new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE),
+                        fixture.user()
+                )
+        );
+        ResponseEntity<ApiError> response = new GlobalExceptionHandler().handleUnhandled(error);
+
+        ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                eventCaptor.capture(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloadCaptor.capture()
+        );
+        Assertions.assertEquals(AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED, eventCaptor.getAllValues().get(1));
+        Map<String, Object> failure = payloadCaptor.getAllValues().get(1);
+        Assertions.assertEquals("takeover_approval_git_failed", failure.get("error_code"));
+        Assertions.assertEquals("main", failure.get("repository_alias"));
+        Assertions.assertEquals("def456", failure.get("takeover_remote_head_sha"));
+        Assertions.assertEquals(1, ((List<?>) failure.get("takeover_completed_repositories")).size());
+        String serviceLogs = renderedLogs(serviceAppender);
+        String globalLogs = renderedLogs(globalAppender);
+        Assertions.assertAll(
+                () -> Assertions.assertNull(error.getCause(), "sanitized approval Git exception must not retain the raw cause"),
+                () -> Assertions.assertFalse(exceptionChainText(error).contains("secret")),
+                () -> Assertions.assertFalse(exceptionChainText(error).contains("/tmp/private")),
+                () -> Assertions.assertTrue(serviceLogs.contains("stage=approval_git")),
+                () -> Assertions.assertTrue(serviceLogs.contains("run_id=" + fixture.runId())),
+                () -> Assertions.assertTrue(serviceLogs.contains("gate_id=" + fixture.gateId())),
+                () -> Assertions.assertTrue(serviceLogs.contains("repository_alias=main")),
+                () -> Assertions.assertTrue(serviceLogs.contains("error_class=IllegalStateException")),
+                () -> Assertions.assertTrue(serviceAppender.list.stream()
+                        .allMatch(event -> event.getThrowableProxy() == null)),
+                () -> Assertions.assertFalse(serviceLogs.contains("secret")),
+                () -> Assertions.assertFalse(serviceLogs.contains("/tmp/private")),
+                () -> Assertions.assertFalse(globalLogs.contains("secret")),
+                () -> Assertions.assertFalse(globalLogs.contains("/tmp/private")),
+                () -> Assertions.assertFalse(failure.toString().contains("secret")),
+                () -> Assertions.assertFalse(failure.toString().contains("/tmp/private")),
+                () -> Assertions.assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode()),
+                () -> Assertions.assertEquals("internal_error", response.getBody().error().code()),
+                () -> Assertions.assertEquals("Internal server error", response.getBody().error().message()),
+                () -> Assertions.assertFalse(response.getBody().toString().contains("secret")),
+                () -> Assertions.assertFalse(response.getBody().toString().contains("/tmp/private"))
+        );
+    }
+
+    private ListAppender<ILoggingEvent> attachAppender(Class<?> type) {
+        Logger logger = (Logger) LoggerFactory.getLogger(type);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        return appender;
+    }
+
+    private String renderedLogs(ListAppender<ILoggingEvent> appender) {
+        return appender.list.stream()
+                .map(event -> event.getFormattedMessage() + " " + throwableProxyText(event.getThrowableProxy()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    private String throwableProxyText(IThrowableProxy throwable) {
+        if (throwable == null) {
+            return "";
+        }
+        return throwable.getClassName() + ":" + throwable.getMessage() + " "
+                + throwableProxyText(throwable.getCause());
+    }
+
+    private String exceptionChainText(Throwable error) {
+        StringBuilder text = new StringBuilder();
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            text.append(current.getClass().getName()).append(':').append(current.getMessage()).append('\n');
+        }
+        return text.toString();
+    }
+
+    @Test
+    void completeTakeoverAuditsAtomicRevalidationConflictAfterFetchWithoutDuplicateCompletion() {
+        CompletionFixture fixture = completionFixture();
+        stubSuccessfulFetch(fixture, "def456");
+        Mockito.when(gateStepSummaryBuilder.buildGateApproveStepSummary(
+                fixture.node(), fixture.execution(), "Continue")).thenReturn(Map.of("result", "approved"));
+        Mockito.when(runStateTxService.approveHumanTakeover(Mockito.any()))
+                .thenThrow(new ConflictException("stale https://alice:secret@example.com/repo.git /tmp/private/repo"));
+
+        Assertions.assertThrows(
+                ConflictException.class,
+                () -> service.completeTakeover(
+                        fixture.gateId(),
+                        new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE),
+                        fixture.user()
+                )
+        );
+
+        ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                eventCaptor.capture(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloadCaptor.capture()
+        );
+        Assertions.assertEquals(AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, eventCaptor.getAllValues().get(1));
+        Map<String, Object> failure = payloadCaptor.getAllValues().get(1);
+        Assertions.assertEquals("takeover_completion_validation_failed", failure.get("error_code"));
+        Assertions.assertEquals("def456", failure.get("takeover_remote_head_sha"));
+        Assertions.assertFalse(failure.toString().contains("secret"));
+        Assertions.assertFalse(failure.toString().contains("/tmp/private"));
+        Mockito.verify(runStateTxService, Mockito.times(1)).approveHumanTakeover(Mockito.any());
+    }
+
+    private CompletionFixture completionFixture() {
+        UUID runId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.HUMAN_TAKEOVER)
+                .targetBranch("main")
+                .workBranch("run/" + runId)
+                .baseHeadSha("abc123")
+                .flowSnapshotJson("{}")
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(executionId)
+                .nodeId("review-change")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .resourceVersion(4L)
+                .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("review-change")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.WAITING_GATE)
+                .startedAt(Instant.parse("2026-06-27T09:00:00Z"))
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("review-change")
+                .allowedRoles(List.of(Role.FLOW_CONFIGURATOR.name()))
+                .build();
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .username("flow-configurator")
+                .role(Role.FLOW_CONFIGURATOR)
+                .roles(Set.of(Role.FLOW_CONFIGURATOR))
+                .build();
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findById(executionId)).thenReturn(Optional.of(execution));
+        Mockito.when(gateDecisionPolicyService.parseFlowSnapshot(run)).thenReturn(FlowModel.builder().build());
+        Mockito.when(gateDecisionPolicyService.requireNode(Mockito.any(), Mockito.eq("review-change"))).thenReturn(node);
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("flow-configurator");
+        return new CompletionFixture(runId, gateId, executionId, run, gate, execution, node, user);
+    }
+
+    private void stubSuccessfulFetch(CompletionFixture fixture, String remoteHeadSha) {
+        Mockito.when(runBranchSyncService.fetchBranch(
+                        Mockito.eq(fixture.run()), Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("origin"), Mockito.eq("run/" + fixture.runId())))
+                .thenReturn(remoteHeadSha);
+        Mockito.when(runBranchSyncService.isAncestor(
+                        Mockito.eq(fixture.run()), Mockito.any(RunRepositoryWorkspace.class),
+                        Mockito.eq("abc123"), Mockito.eq(remoteHeadSha)))
+                .thenReturn(true);
+    }
+
+    private static Map<String, Object> completedRepository(
+            String alias,
+            String branch,
+            String remoteName,
+            String baseHeadSha,
+            String remoteHeadSha
+    ) {
+        return Map.of(
+                "alias", alias,
+                "branch", branch,
+                "remote_name", remoteName,
+                "remote_ref", remoteName + "/" + branch,
+                "takeover_base_head_sha", baseHeadSha,
+                "remote_head_sha", remoteHeadSha,
+                "final_remote_head_sha", remoteHeadSha
+        );
+    }
+
+    private record CompletionFixture(
+            UUID runId,
+            UUID gateId,
+            UUID executionId,
+            RunEntity run,
+            GateInstanceEntity gate,
+            NodeExecutionEntity execution,
+            NodeModel node,
+            User user
+    ) {}
 
     private static void assertNoTakeoverSessionMetadata(Map<String, Object> payload) {
         for (String key : List.of(

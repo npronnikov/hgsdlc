@@ -14,6 +14,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
@@ -25,6 +26,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
@@ -354,13 +356,20 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireGateRespond(gateId, user);
+        CompleteTakeoverCommand command = mapper.toCompleteTakeoverCommand(request);
         GateActionResult result = executionCommandUseCase.completeTakeover(
                 gateId,
-                mapper.toCompleteTakeoverCommand(request),
+                command,
                 user
         );
-        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
-        return mapper.toGateActionResponse(result, "on_approve");
+        if (result.run().getStatus() == RunStatus.RUNNING) {
+            executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        }
+        return mapper.toGateActionResponse(
+                result,
+                command.completionMode().approvesGate() ? "on_approve" : null,
+                command.completionMode().apiValue()
+        );
     }
 
     @GetMapping("/gates/{gateId}/changes")
@@ -1274,15 +1283,22 @@ public class RuntimeController {
             @JsonProperty("status") String status,
             @JsonProperty("resource_version") long resourceVersion,
             @JsonProperty("next_run_status") String nextRunStatus,
-            @JsonProperty("transition") String transition
+            @JsonProperty("transition") String transition,
+            @JsonProperty("completion_mode") String completionMode
     ) {
-        static GateActionResponse from(GateInstanceEntity gate, RunEntity run, String transition) {
+        static GateActionResponse from(
+                GateInstanceEntity gate,
+                RunEntity run,
+                String transition,
+                String completionMode
+        ) {
             return new GateActionResponse(
                     gate.getId(),
                     gate.getStatus().name().toLowerCase(),
                     gate.getResourceVersion(),
                     run.getStatus().name().toLowerCase(),
-                    transition
+                    transition,
+                    completionMode
             );
         }
     }

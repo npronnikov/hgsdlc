@@ -35,6 +35,8 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,6 +53,8 @@ import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class HumanTakeoverService {
+    private static final Logger log = LoggerFactory.getLogger(HumanTakeoverService.class);
+
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -208,102 +212,138 @@ public class HumanTakeoverService {
             throw new ConflictException("Run is not in human takeover");
         }
 
+        String actorId = identityPort.resolveActorId(user);
+        String completionMode = command.completionMode().apiValue();
+        TakeoverMetadata metadata;
+        try {
+            metadata = parseTakeoverMetadata(ctx.gate());
+        } catch (ValidationException ex) {
+            TakeoverMetadata fallback = fallbackTakeoverMetadata(ctx.gate());
+            appendContinueRequested(ctx, actorId, completionMode, fallback, command);
+            appendTakeoverFailure(
+                    ctx, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, actorId, completionMode,
+                    fallback, List.of(), command, "takeover_metadata_invalid",
+                    "Takeover repository metadata is invalid", "metadata_validation", repositoryAlias(ex, List.of())
+            );
+            throw ex;
+        }
+        appendContinueRequested(ctx, actorId, completionMode, metadata, command);
+
         String transitionTargetNodeId = null;
         if (command.completionMode().approvesGate()) {
             transitionTargetNodeId = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
-            gateTransitionService.validateTransition(ctx.run(), transitionTargetNodeId, TransitionName.ON_APPROVE);
+            try {
+                gateTransitionService.validateTransition(ctx.run(), transitionTargetNodeId, TransitionName.ON_APPROVE);
+            } catch (RuntimeException ex) {
+                logTakeoverStageFailure("transition_validation", ctx, null, ex);
+                appendTakeoverFailure(
+                        ctx, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, actorId, completionMode,
+                        metadata, List.of(), command, "takeover_transition_invalid",
+                        "Takeover approval transition is invalid", "transition_validation", null
+                );
+                throw sanitizedException(ex, "Takeover approval transition is invalid");
+            }
         }
 
-        TakeoverMetadata metadata = parseTakeoverMetadata(ctx.gate());
-        String actorId = identityPort.resolveActorId(user);
-        auditTxService.appendAudit(
-                ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getId(),
-                AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED,
-                ActorType.HUMAN,
-                actorId,
-                jsonPayloads.mapOf(
-                        "takeover_branch", metadata.branch(),
-                        "takeover_base_head_sha", metadata.baseHeadSha(),
-                        "expected_remote_head_sha", TextUtil.trimToNull(command.expectedRemoteHeadSha()),
-                        "allow_unchanged_takeover", command.allowUnchangedTakeover(),
-                        "comment", TextUtil.trimToNull(command.comment())
-                )
-        );
-
-        String remoteHeadSha = null;
+        List<TakeoverRepositoryCompletion> repositoryCompletions = List.of();
         if (isIdeMode(metadata.takeoverMode())) {
             try {
-                remoteHeadSha = fetchAndResetTakeoverRepositories(ctx.run(), ctx.gate(), metadata, command);
-            } catch (ConflictException ex) {
-                auditTxService.appendAudit(
-                        ctx.run().getId(),
-                        ctx.gate().getNodeExecutionId(),
-                        ctx.gate().getId(),
-                        AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED,
-                        ActorType.HUMAN,
-                        actorId,
-                        jsonPayloads.mapOf(
-                                "takeover_branch", metadata.branch(),
-                                "takeover_base_head_sha", metadata.baseHeadSha(),
-                                "takeover_remote_head_sha", remoteHeadSha,
-                                "allow_unchanged_takeover", command.allowUnchangedTakeover(),
-                                "error_message", ex.getMessage()
-                        )
+                repositoryCompletions = fetchAndResetTakeoverRepositories(ctx.run(), ctx.gate(), metadata, command);
+            } catch (ConflictException | ValidationException ex) {
+                List<TakeoverRepositoryCompletion> collected = collectedCompletions(ex);
+                String failureMessage = safeMessage(ex, "Takeover repository validation failed");
+                appendTakeoverFailure(
+                        ctx, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, actorId, completionMode,
+                        metadata, collected, command,
+                        errorCode(ex, "takeover_repository_validation_failed"),
+                        failureMessage,
+                        "repository_validation", repositoryAlias(ex, List.of())
                 );
-                throw ex;
+                if (!(ex instanceof TakeoverRepositoryException)) {
+                    logTakeoverStageFailure("repository_validation", ctx, repositoryAlias(ex, collected), ex);
+                }
+                throw sanitizedException(ex, failureMessage);
             } catch (RuntimeException ex) {
-                auditTxService.appendAudit(
-                        ctx.run().getId(),
-                        ctx.gate().getNodeExecutionId(),
-                        ctx.gate().getId(),
-                        AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED,
-                        ActorType.HUMAN,
-                        actorId,
-                        jsonPayloads.mapOf(
-                                "takeover_branch", metadata.branch(),
-                                "takeover_base_head_sha", metadata.baseHeadSha(),
-                                "error_message", ex.getMessage()
-                        )
+                List<TakeoverRepositoryCompletion> collected = collectedCompletions(ex);
+                String failureMessage = safeMessage(ex, "Repository fetch failed");
+                appendTakeoverFailure(
+                        ctx, AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED, actorId, completionMode,
+                        metadata, collected, command,
+                        errorCode(ex, "takeover_repository_fetch_failed"),
+                        failureMessage,
+                        "repository_fetch", repositoryAlias(ex, List.of())
                 );
-                throw ex;
+                if (!(ex instanceof TakeoverRepositoryException)) {
+                    logTakeoverStageFailure("repository_fetch", ctx, repositoryAlias(ex, collected), ex);
+                }
+                throw sanitizedException(ex, failureMessage);
             }
         }
 
         boolean approveGate = command.completionMode().approvesGate();
+        String remoteHeadSha = repositoryCompletions.isEmpty()
+                ? null
+                : repositoryCompletions.getFirst().remoteHeadSha();
         Map<String, Object> completedPayload = completedTakeoverPayload(
                 ctx.gate().getPayloadJson(),
                 command.comment(),
                 command.completionMode().apiValue(),
                 actorId,
-                remoteHeadSha
+                remoteHeadSha,
+                repositoryCompletions
         );
         Map<String, Object> completionAuditPayload = jsonPayloads.mapOf(
                 "takeover_branch", metadata.branch(),
                 "takeover_base_head_sha", metadata.baseHeadSha(),
                 "takeover_remote_head_sha", remoteHeadSha,
+                "takeover_completed_repositories", repositoryCompletionPayloads(repositoryCompletions),
+                "completion_mode", completionMode,
+                "gate_status_after", approveGate ? "approved" : "awaiting_decision",
+                "run_status_after", approveGate ? "running" : "waiting_gate",
                 "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                 "comment", TextUtil.trimToNull(command.comment())
         );
         if (!approveGate) {
-            return runStateTxService.returnHumanTakeoverToGate(
-                    ctx.run().getId(),
-                    ctx.gate().getId(),
-                    ctx.gate().getNodeExecutionId(),
-                    command.expectedGateVersion(),
-                    completedPayload,
-                    actorId,
-                    completionAuditPayload
-            );
+            try {
+                return runStateTxService.returnHumanTakeoverToGate(
+                        ctx.run().getId(),
+                        ctx.gate().getId(),
+                        ctx.gate().getNodeExecutionId(),
+                        command.expectedGateVersion(),
+                        completedPayload,
+                        actorId,
+                        completionAuditPayload
+                );
+            } catch (RuntimeException ex) {
+                logTakeoverStageFailure("atomic_completion", ctx, null, ex);
+                appendTakeoverFailure(
+                        ctx, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, actorId, completionMode,
+                        metadata, repositoryCompletions, command, "takeover_completion_validation_failed",
+                        "Takeover completion conflicted with current state", "atomic_completion", null
+                );
+                throw safeCompletionException(ex);
+            }
         }
 
-        List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
-                ctx.run(),
-                ctx.gate(),
-                command.comment(),
-                user == null ? null : user.getUsername()
-        );
+        List<GateApproveCommitService.RepositoryCommitResult> approveCommits;
+        try {
+            approveCommits = gateApproveCommitService.commitApproveRepositories(
+                    ctx.run(),
+                    ctx.gate(),
+                    command.comment(),
+                    user == null ? null : user.getUsername()
+            );
+        } catch (RuntimeException ex) {
+            String repositoryAlias = repositoryAlias(ex, repositoryCompletions);
+            logTakeoverStageFailure("approval_git", ctx, repositoryAlias, ex);
+            appendTakeoverFailure(
+                    ctx, AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED, actorId, completionMode,
+                    metadata, repositoryCompletions, command, "takeover_approval_git_failed",
+                    "Approval repository commit failed", "approval_git",
+                    repositoryAlias
+            );
+            throw new IllegalStateException("Human takeover approval Git operation failed");
+        }
         String approveCommitSha = approveCommits.stream()
                 .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
                 .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
@@ -319,26 +359,36 @@ public class HumanTakeoverService {
                         ))
                         .toList()
         );
-        return runStateTxService.approveHumanTakeover(new RunStateTxService.HumanTakeoverApprovalCommand(
-                ctx.run().getId(),
-                ctx.gate().getId(),
-                ctx.gate().getNodeExecutionId(),
-                command.expectedGateVersion(),
-                completedPayload,
-                actorId,
-                jsonPayloads.mapOf(
-                        "comment", TextUtil.trimToNull(command.comment()),
-                        "reviewed_artifact_version_ids", java.util.List.of()
-                ),
-                approveCommitAuditPayload,
-                completionAuditPayload,
-                jsonPayloads.toJson(gateStepSummaryBuilder.buildGateApproveStepSummary(
-                        ctx.node(),
-                        ctx.execution(),
-                        TextUtil.trimToNull(command.comment())
-                )),
-                transitionTargetNodeId
-        ));
+        try {
+            return runStateTxService.approveHumanTakeover(new RunStateTxService.HumanTakeoverApprovalCommand(
+                    ctx.run().getId(),
+                    ctx.gate().getId(),
+                    ctx.gate().getNodeExecutionId(),
+                    command.expectedGateVersion(),
+                    completedPayload,
+                    actorId,
+                    jsonPayloads.mapOf(
+                            "comment", TextUtil.trimToNull(command.comment()),
+                            "reviewed_artifact_version_ids", java.util.List.of()
+                    ),
+                    approveCommitAuditPayload,
+                    completionAuditPayload,
+                    jsonPayloads.toJson(gateStepSummaryBuilder.buildGateApproveStepSummary(
+                            ctx.node(),
+                            ctx.execution(),
+                            TextUtil.trimToNull(command.comment())
+                    )),
+                    transitionTargetNodeId
+            ));
+        } catch (RuntimeException ex) {
+            logTakeoverStageFailure("atomic_completion", ctx, null, ex);
+            appendTakeoverFailure(
+                    ctx, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, actorId, completionMode,
+                    metadata, repositoryCompletions, command, "takeover_completion_validation_failed",
+                    "Takeover completion conflicted with current state", "atomic_completion", null
+            );
+            throw safeCompletionException(ex);
+        }
     }
 
     private GateContext loadContext(UUID gateId, User user, Long expectedGateVersion, boolean start) {
@@ -355,6 +405,168 @@ public class HumanTakeoverService {
         NodeExecutionEntity execution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
         return new GateContext(gate, run, node, execution);
+    }
+
+    private void appendContinueRequested(
+            GateContext ctx,
+            String actorId,
+            String completionMode,
+            TakeoverMetadata metadata,
+            CompleteTakeoverCommand command
+    ) {
+        auditTxService.appendAudit(
+                ctx.run().getId(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getId(),
+                AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED,
+                ActorType.HUMAN,
+                actorId,
+                jsonPayloads.mapOf(
+                        "takeover_branch", metadata.branch(),
+                        "takeover_base_head_sha", metadata.baseHeadSha(),
+                        "completion_mode", completionMode,
+                        "expected_remote_head_sha", TextUtil.trimToNull(command.expectedRemoteHeadSha()),
+                        "allow_unchanged_takeover", command.allowUnchangedTakeover(),
+                        "comment", TextUtil.trimToNull(command.comment())
+                )
+        );
+    }
+
+    private void appendTakeoverFailure(
+            GateContext ctx,
+            String eventType,
+            String actorId,
+            String completionMode,
+            TakeoverMetadata metadata,
+            List<TakeoverRepositoryCompletion> repositoryCompletions,
+            CompleteTakeoverCommand command,
+            String errorCode,
+            String errorMessage,
+            String errorCategory,
+            String repositoryAlias
+    ) {
+        auditTxService.appendAudit(
+                ctx.run().getId(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getId(),
+                eventType,
+                ActorType.HUMAN,
+                actorId,
+                jsonPayloads.mapOf(
+                        "takeover_branch", metadata.branch(),
+                        "takeover_base_head_sha", metadata.baseHeadSha(),
+                        "takeover_remote_head_sha", repositoryCompletions.isEmpty()
+                                ? null
+                                : repositoryCompletions.getFirst().remoteHeadSha(),
+                        "takeover_completed_repositories", repositoryCompletionPayloads(repositoryCompletions),
+                        "completion_mode", completionMode,
+                        "allow_unchanged_takeover", command.allowUnchangedTakeover(),
+                        "error_code", errorCode,
+                        "error_message", errorMessage,
+                        "error_category", errorCategory,
+                        "repository_alias", repositoryAlias
+                )
+        );
+    }
+
+    private TakeoverMetadata fallbackTakeoverMetadata(GateInstanceEntity gate) {
+        try {
+            Map<String, Object> payload = jsonPayloads.parseMap(gate.getPayloadJson());
+            return new TakeoverMetadata(
+                    asString(payload.get("takeover_branch")),
+                    asString(payload.get("takeover_base_head_sha")),
+                    asString(payload.get("takeover_remote_name")),
+                    normalizeTakeoverMode(asString(payload.get("takeover_mode"))),
+                    List.of()
+            );
+        } catch (RuntimeException ignored) {
+            return new TakeoverMetadata(null, null, null, "ide", List.of());
+        }
+    }
+
+    private String errorCode(RuntimeException error, String fallback) {
+        return error instanceof TakeoverRepositoryException repositoryError
+                ? repositoryError.errorCode()
+                : fallback;
+    }
+
+    private String safeMessage(RuntimeException error, String fallback) {
+        if (error instanceof TakeoverRepositoryException repositoryError) {
+            return repositoryError.safeMessage();
+        }
+        if (error instanceof TakeoverMetadataValidationException) {
+            return error.getMessage();
+        }
+        return fallback;
+    }
+
+    private String repositoryAlias(Throwable error, List<TakeoverRepositoryCompletion> repositoryCompletions) {
+        if (error instanceof TakeoverRepositoryException repositoryError) {
+            return repositoryError.repositoryAlias();
+        }
+        if (error instanceof TakeoverMetadataValidationException metadataError) {
+            return metadataError.repositoryAlias();
+        }
+        return repositoryCompletions.size() == 1 ? repositoryCompletions.getFirst().alias() : null;
+    }
+
+    private List<TakeoverRepositoryCompletion> collectedCompletions(Throwable error) {
+        return error instanceof TakeoverRepositoryException repositoryError
+                ? repositoryError.collectedCompletions()
+                : List.of();
+    }
+
+    private RuntimeException safeCompletionException(RuntimeException error) {
+        if (error instanceof ConflictException) {
+            return sanitizedException(error, "Human takeover completion conflicted with current state");
+        }
+        if (error instanceof ValidationException) {
+            return sanitizedException(error, "Human takeover completion validation failed");
+        }
+        return sanitizedException(error, "Human takeover completion failed");
+    }
+
+    private RuntimeException sanitizedException(RuntimeException error, String safeMessage) {
+        if (error instanceof ConflictException) {
+            return new ConflictException(safeMessage);
+        }
+        if (error instanceof ValidationException) {
+            return new ValidationException(safeMessage);
+        }
+        return new IllegalStateException(safeMessage);
+    }
+
+    private void logTakeoverStageFailure(
+            String stage,
+            GateContext ctx,
+            String repositoryAlias,
+            RuntimeException error
+    ) {
+        log.warn(
+                "human_takeover_stage_failed stage={} run_id={} gate_id={} repository_alias={} error_class={}",
+                stage,
+                ctx.run().getId(),
+                ctx.gate().getId(),
+                repositoryAlias,
+                error.getClass().getSimpleName()
+        );
+    }
+
+    private void logTakeoverRepositoryStageFailure(
+            String stage,
+            RunEntity run,
+            GateInstanceEntity gate,
+            String repositoryAlias,
+            RuntimeException error
+    ) {
+        log.warn(
+                "human_takeover_stage_failed stage={} run_id={} gate_id={} repository_alias={} error_class={}",
+                stage,
+                run.getId(),
+                gate.getId(),
+                repositoryAlias,
+                error.getClass().getSimpleName()
+        );
     }
 
     private Map<String, Object> takeoverPayload(
@@ -497,7 +709,7 @@ public class HumanTakeoverService {
         return states;
     }
 
-    private String fetchAndResetTakeoverRepositories(
+    private List<TakeoverRepositoryCompletion> fetchAndResetTakeoverRepositories(
             RunEntity run,
             GateInstanceEntity gate,
             TakeoverMetadata metadata,
@@ -513,13 +725,17 @@ public class HumanTakeoverService {
         if (repositories.size() > 1) {
             for (RunRepositoryWorkspace repository : repositories) {
                 if (!metadataByAlias.containsKey(repository.alias())) {
-                    throw new ValidationException("Takeover metadata is missing for repository " + repository.alias());
+                    throw new TakeoverMetadataValidationException(
+                            repository.alias(),
+                            "Takeover metadata is missing for repository " + repository.alias()
+                    );
                 }
             }
         }
         String firstRemoteHeadSha = null;
         boolean changed = false;
         List<TakeoverRepositoryReset> pendingResets = new ArrayList<>();
+        List<TakeoverRepositoryCompletion> fetchedCompletions = new ArrayList<>();
         for (RunRepositoryWorkspace repository : repositories) {
             TakeoverRepositoryMetadata repositoryMetadata = metadataByAlias.get(repository.alias());
             if (repositoryMetadata == null) {
@@ -530,48 +746,119 @@ public class HumanTakeoverService {
                         metadata.baseHeadSha()
                 );
             }
-            String remoteHeadSha = runBranchSyncService.fetchBranch(
-                    run,
-                    repository,
+            String remoteHeadSha;
+            try {
+                remoteHeadSha = runBranchSyncService.fetchBranch(
+                        run,
+                        repository,
+                        repositoryMetadata.remoteName(),
+                        repositoryMetadata.branch()
+                );
+            } catch (RuntimeException ex) {
+                logTakeoverRepositoryStageFailure("fetch", run, gate, repository.alias(), ex);
+                throw new TakeoverRepositoryFetchException(
+                        repository.alias(),
+                        "takeover_repository_fetch_failed",
+                        "Repository fetch failed",
+                        fetchedCompletions
+                );
+            }
+            if (TextUtil.trimToNull(remoteHeadSha) == null) {
+                throw new TakeoverRepositoryFetchException(
+                        repository.alias(),
+                        "takeover_remote_head_invalid",
+                        "Fetched repository head is missing",
+                        fetchedCompletions
+                );
+            }
+            fetchedCompletions.add(new TakeoverRepositoryCompletion(
+                    repository.alias(),
+                    repositoryMetadata.branch(),
                     repositoryMetadata.remoteName(),
-                    repositoryMetadata.branch()
-            );
+                    repositoryMetadata.baseHeadSha(),
+                    remoteHeadSha
+            ));
             if (firstRemoteHeadSha == null) {
                 firstRemoteHeadSha = remoteHeadSha;
                 if (command.expectedRemoteHeadSha() != null
                         && !command.expectedRemoteHeadSha().equalsIgnoreCase(remoteHeadSha)) {
-                    throw new ConflictException("expected_remote_head_sha mismatch");
+                    throw new TakeoverRepositoryConflictException(
+                            repository.alias(),
+                            "takeover_expected_remote_head_mismatch",
+                            "expected_remote_head_sha mismatch",
+                            fetchedCompletions
+                    );
                 }
             }
             if (!repositoryMetadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha)) {
                 changed = true;
             }
-            if (!runBranchSyncService.isAncestor(run, repository, repositoryMetadata.baseHeadSha(), remoteHeadSha)) {
-                throw new ConflictException("Takeover branch diverged from the stored baseline head");
+            boolean ancestor;
+            try {
+                ancestor = runBranchSyncService.isAncestor(
+                        run, repository, repositoryMetadata.baseHeadSha(), remoteHeadSha
+                );
+            } catch (RuntimeException ex) {
+                logTakeoverRepositoryStageFailure("ancestry_check", run, gate, repository.alias(), ex);
+                throw new TakeoverRepositoryFetchException(
+                        repository.alias(),
+                        "takeover_ancestry_check_failed",
+                        "Repository ancestry check failed",
+                        fetchedCompletions
+                );
             }
-            pendingResets.add(new TakeoverRepositoryReset(repository, repositoryMetadata.branch(), remoteHeadSha));
+            if (!ancestor) {
+                throw new TakeoverRepositoryConflictException(
+                        repository.alias(),
+                        "takeover_branch_diverged",
+                        "Takeover branch diverged from the stored baseline head",
+                        fetchedCompletions
+                );
+            }
+            pendingResets.add(new TakeoverRepositoryReset(
+                    repository,
+                    repositoryMetadata.branch(),
+                    repositoryMetadata.remoteName(),
+                    repositoryMetadata.baseHeadSha(),
+                    remoteHeadSha
+            ));
         }
         if (!changed && !command.allowUnchangedTakeover()) {
-            throw new ConflictException("Takeover branch has no new commits to continue");
-        }
-        for (TakeoverRepositoryReset reset : pendingResets) {
-            if (command.completionMode().approvesGate()
-                    && gateApproveCommitService.reusableApprovalHeadOnBase(
-                            run,
-                            gate,
-                            reset.repository(),
-                            reset.commitSha()
-                    ).isPresent()) {
-                continue;
-            }
-            runBranchSyncService.resetWorkBranchToCommit(
-                    run,
-                    reset.repository(),
-                    reset.branch(),
-                    reset.commitSha()
+            throw new TakeoverRepositoryConflictException(
+                    null,
+                    "takeover_branch_unchanged",
+                    "Takeover branch has no new commits to continue",
+                    fetchedCompletions
             );
         }
-        return firstRemoteHeadSha;
+        for (TakeoverRepositoryReset reset : pendingResets) {
+            try {
+                if (command.completionMode().approvesGate()
+                        && gateApproveCommitService.reusableApprovalHeadOnBase(
+                                run,
+                                gate,
+                                reset.repository(),
+                                reset.commitSha()
+                        ).isPresent()) {
+                    continue;
+                }
+                runBranchSyncService.resetWorkBranchToCommit(
+                        run,
+                        reset.repository(),
+                        reset.branch(),
+                        reset.commitSha()
+                );
+            } catch (RuntimeException ex) {
+                logTakeoverRepositoryStageFailure("reset", run, gate, reset.repository().alias(), ex);
+                throw new TakeoverRepositoryFetchException(
+                        reset.repository().alias(),
+                        "takeover_repository_reset_failed",
+                        "Repository reset failed",
+                        fetchedCompletions
+                );
+            }
+        }
+        return List.copyOf(fetchedCompletions);
     }
 
     private Map<String, Object> repositoryStatePayload(TakeoverRepositoryState state) {
@@ -589,13 +876,15 @@ public class HumanTakeoverService {
             String comment,
             String completionMode,
             String actorId,
-            String remoteHeadSha
+            String remoteHeadSha,
+            List<TakeoverRepositoryCompletion> repositoryCompletions
     ) {
         Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
         payload.put("takeover_completed_by", actorId);
         payload.put("takeover_completed_at", clockPort.now());
         payload.put("takeover_completion_mode", completionMode);
         payload.put("takeover_remote_head_sha", remoteHeadSha);
+        payload.put("takeover_completed_repositories", repositoryCompletionPayloads(repositoryCompletions));
         if (TextUtil.trimToNull(comment) != null) {
             payload.put("takeover_complete_comment", TextUtil.trimToNull(comment));
         }
@@ -620,6 +909,7 @@ public class HumanTakeoverService {
             return List.of();
         }
         List<TakeoverRepositoryMetadata> parsed = new ArrayList<>();
+        java.util.Set<String> aliases = new java.util.HashSet<>();
         for (Object rawRepository : repositories) {
             if (!(rawRepository instanceof Map<?, ?> repository)) {
                 continue;
@@ -629,10 +919,32 @@ public class HumanTakeoverService {
             String remoteName = asString(repository.get("remote_name"));
             String baseHeadSha = asString(repository.get("base_head_sha"));
             if (alias != null && branch != null && remoteName != null && baseHeadSha != null) {
+                if (!aliases.add(alias)) {
+                    throw new TakeoverMetadataValidationException(
+                            alias,
+                            "Duplicate takeover repository alias: " + alias
+                    );
+                }
                 parsed.add(new TakeoverRepositoryMetadata(alias, branch, remoteName, baseHeadSha));
             }
         }
         return parsed;
+    }
+
+    private List<Map<String, Object>> repositoryCompletionPayloads(
+            List<TakeoverRepositoryCompletion> repositoryCompletions
+    ) {
+        return repositoryCompletions.stream()
+                .map(completion -> jsonPayloads.mapOf(
+                        "alias", completion.alias(),
+                        "branch", completion.branch(),
+                        "remote_name", completion.remoteName(),
+                        "remote_ref", completion.remoteName() + "/" + completion.branch(),
+                        "takeover_base_head_sha", completion.baseHeadSha(),
+                        "remote_head_sha", completion.remoteHeadSha(),
+                        "final_remote_head_sha", completion.remoteHeadSha()
+                ))
+                .toList();
     }
 
     private boolean isIdeMode(String takeoverMode) {
@@ -725,6 +1037,116 @@ public class HumanTakeoverService {
     private record TakeoverRepositoryReset(
             RunRepositoryWorkspace repository,
             String branch,
+            String remoteName,
+            String baseHeadSha,
             String commitSha
     ) {}
+
+    private record TakeoverRepositoryCompletion(
+            String alias,
+            String branch,
+            String remoteName,
+            String baseHeadSha,
+            String remoteHeadSha
+    ) {}
+
+    private interface TakeoverRepositoryException {
+        String repositoryAlias();
+        String errorCode();
+        String safeMessage();
+        List<TakeoverRepositoryCompletion> collectedCompletions();
+    }
+
+    private static final class TakeoverRepositoryFetchException extends IllegalStateException
+            implements TakeoverRepositoryException {
+        private final String repositoryAlias;
+        private final String errorCode;
+        private final String safeMessage;
+        private final List<TakeoverRepositoryCompletion> collectedCompletions;
+
+        private TakeoverRepositoryFetchException(
+                String repositoryAlias,
+                String errorCode,
+                String safeMessage,
+                List<TakeoverRepositoryCompletion> collectedCompletions
+        ) {
+            super(safeMessage);
+            this.repositoryAlias = repositoryAlias;
+            this.errorCode = errorCode;
+            this.safeMessage = safeMessage;
+            this.collectedCompletions = List.copyOf(collectedCompletions);
+        }
+
+        @Override
+        public String repositoryAlias() {
+            return repositoryAlias;
+        }
+
+        @Override
+        public String errorCode() {
+            return errorCode;
+        }
+
+        @Override
+        public String safeMessage() {
+            return safeMessage;
+        }
+
+        @Override
+        public List<TakeoverRepositoryCompletion> collectedCompletions() {
+            return collectedCompletions;
+        }
+    }
+
+    private static final class TakeoverRepositoryConflictException extends ConflictException
+            implements TakeoverRepositoryException {
+        private final String repositoryAlias;
+        private final String errorCode;
+        private final List<TakeoverRepositoryCompletion> collectedCompletions;
+
+        private TakeoverRepositoryConflictException(
+                String repositoryAlias,
+                String errorCode,
+                String safeMessage,
+                List<TakeoverRepositoryCompletion> collectedCompletions
+        ) {
+            super(safeMessage);
+            this.repositoryAlias = repositoryAlias;
+            this.errorCode = errorCode;
+            this.collectedCompletions = List.copyOf(collectedCompletions);
+        }
+
+        @Override
+        public String repositoryAlias() {
+            return repositoryAlias;
+        }
+
+        @Override
+        public String errorCode() {
+            return errorCode;
+        }
+
+        @Override
+        public String safeMessage() {
+            return getMessage();
+        }
+
+        @Override
+        public List<TakeoverRepositoryCompletion> collectedCompletions() {
+            return collectedCompletions;
+        }
+    }
+
+    private static final class TakeoverMetadataValidationException extends ValidationException {
+        private final String repositoryAlias;
+
+        private TakeoverMetadataValidationException(String repositoryAlias, String message) {
+            super(message);
+            this.repositoryAlias = repositoryAlias;
+        }
+
+        private String repositoryAlias() {
+            return repositoryAlias;
+        }
+    }
 }

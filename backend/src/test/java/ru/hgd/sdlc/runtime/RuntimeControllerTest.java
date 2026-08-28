@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -42,11 +43,13 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -84,11 +87,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ServerMetricSampleJpaRepository serverMetricSampleJpaRepository;
 
+    @SpyBean
+    private ExecutionCommandUseCase executionCommandUseCase;
+
+    @Autowired
+    private RuntimeIntegrationTestConfig.ControllableTaskExecutor controllableTaskExecutor;
+
     private String token;
     private Project project;
 
     @BeforeEach
     void setUp() throws Exception {
+        controllableTaskExecutor.acceptSubmissions();
         resetRuntimeData();
         var remoteRepo = initGitRemoteRepo();
         String repoUrl = remoteRepo.toUri().toString();
@@ -810,7 +820,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("takeover_in_progress"));
+                .andExpect(jsonPath("$.data.status").value("takeover_in_progress"))
+                .andExpect(jsonPath("$.data.completion_mode").value(nullValue()));
     }
 
     @Test
@@ -871,6 +882,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "comment", "Continue flow",
                 "expected_remote_head_sha", remoteHeadSha
         ));
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -878,9 +890,76 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.transition").value("on_approve"))
+                .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
+                .dispatchProcessRunStep(runId);
+        JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
+                .findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                .findFirst()
+                .orElseThrow()
+                .getPayloadJson());
+        Assertions.assertEquals("approve_and_continue", completionAuditPayload.path("completion_mode").asText());
+        Assertions.assertEquals("approved", completionAuditPayload.path("gate_status_after").asText());
+        Assertions.assertEquals("running", completionAuditPayload.path("run_status_after").asText());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
+    void continueTakeoverEndpointReturnsCommittedApprovalWhenDispatchSubmissionIsRejected() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-continue-takeover-rejected-dispatch-flow",
+                approvalFlowYaml("ctrl-continue-takeover-rejected-dispatch-flow"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token, project.getId(), flow.getCanonicalName(), "Continue takeover with rejected dispatch"
+        );
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over",
+                "takeover_mode", "ide"
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller rejected dispatch change");
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "Continue flow",
+                "expected_remote_head_sha", remoteHeadSha
+        ));
+        controllableTaskExecutor.rejectSubmissions(
+                "https://alice:super-secret@example.com/repo.git /Users/alice/private/repo"
+        );
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.transition").value("on_approve"))
+                .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
+
+        Assertions.assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        Assertions.assertEquals(
+                1L,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                        .count()
+        );
     }
 
     @Test
@@ -912,6 +991,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "expected_remote_head_sha", remoteHeadSha,
                 "without_approval", true
         ));
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -919,7 +999,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
-                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"));
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.transition").value(nullValue()))
+                .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(runId);
 
         GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());
@@ -971,6 +1056,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "expected_remote_head_sha", remoteHeadSha,
                 "completion_mode", "return_to_gate"
         ));
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -978,7 +1064,21 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
-                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"));
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.transition").value(nullValue()))
+                .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(runId);
+        JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
+                .findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                .findFirst()
+                .orElseThrow()
+                .getPayloadJson());
+        Assertions.assertEquals("return_to_gate", completionAuditPayload.path("completion_mode").asText());
+        Assertions.assertEquals("awaiting_decision", completionAuditPayload.path("gate_status_after").asText());
+        Assertions.assertEquals("waiting_gate", completionAuditPayload.path("run_status_after").asText());
 
         GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());

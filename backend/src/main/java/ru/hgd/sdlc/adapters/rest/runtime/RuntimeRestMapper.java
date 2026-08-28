@@ -282,7 +282,15 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.GateActionResponse toGateActionResponse(GateActionResult result, String transition) {
-        return RuntimeController.GateActionResponse.from(result.gate(), result.run(), transition);
+        return toGateActionResponse(result, transition, null);
+    }
+
+    public RuntimeController.GateActionResponse toGateActionResponse(
+            GateActionResult result,
+            String transition,
+            String completionMode
+    ) {
+        return RuntimeController.GateActionResponse.from(result.gate(), result.run(), transition, completionMode);
     }
 
     public RuntimeController.GateChangesResponse toGateChangesResponse(GateChangesResult result) {
