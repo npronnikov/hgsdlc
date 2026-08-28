@@ -236,8 +236,8 @@ public class HumanTakeoverService {
             }
         }
 
-        // withoutApproval ends the session only: gate back to AWAITING_DECISION, run to WAITING_GATE.
-        boolean approveGate = !command.withoutApproval();
+        // RETURN_TO_GATE ends the session only: gate back to AWAITING_DECISION, run to WAITING_GATE.
+        boolean approveGate = command.completionMode().approvesGate();
         if (approveGate) {
             List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
                     ctx.run(),

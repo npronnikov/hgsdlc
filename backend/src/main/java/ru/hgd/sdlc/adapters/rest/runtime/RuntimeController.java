@@ -1251,6 +1251,7 @@ public class RuntimeController {
             @JsonProperty("comment") String comment,
             @JsonProperty("expected_remote_head_sha") String expectedRemoteHeadSha,
             @JsonProperty("allow_unchanged_takeover") Boolean allowUnchangedTakeover,
+            @JsonProperty("completion_mode") String completionMode,
             @JsonProperty("without_approval") Boolean withoutApproval
     ) {}
 

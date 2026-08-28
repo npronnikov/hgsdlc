@@ -37,6 +37,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
@@ -233,7 +234,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 ConflictException.class,
                 () -> gateDecisionService.completeTakeover(
                         gate.getId(),
-                        new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, false, false),
+                        new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE),
                         flowConfigurator
                 )
         );
@@ -268,7 +269,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         gateDecisionService.completeTakeover(
                 gate.getId(),
-                new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, true, false),
+                new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, true, TakeoverCompletionMode.APPROVE_AND_CONTINUE),
                 flowConfigurator
         );
 

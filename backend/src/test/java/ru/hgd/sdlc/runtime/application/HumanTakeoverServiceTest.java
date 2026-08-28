@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -385,7 +386,7 @@ class HumanTakeoverServiceTest {
 
         Assertions.assertThrows(
                 ConflictException.class,
-                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, false), user)
+                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user)
         );
 
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.eq(runId), Mockito.anyBoolean());
@@ -461,7 +462,7 @@ class HumanTakeoverServiceTest {
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
-                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, false), user)
+                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user)
         );
 
         Assertions.assertTrue(ex.getMessage().contains("front"));
@@ -538,7 +539,7 @@ class HumanTakeoverServiceTest {
         Mockito.when(gateTxService.completeTakeover(Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn(completedGate);
 
-        service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, false), user);
+        service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user);
 
         Mockito.verify(runBranchSyncService, Mockito.never()).fetchBranch(Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runBranchSyncService, Mockito.never()).resetWorkBranchToCommit(Mockito.any(), Mockito.any(), Mockito.any());
@@ -546,7 +547,7 @@ class HumanTakeoverServiceTest {
     }
 
     @Test
-    void completeTakeoverWithoutApprovalReturnsGateToAwaitingDecision() {
+    void completeTakeoverReturnToGateReturnsGateToAwaitingDecision() {
         UUID runId = UUID.randomUUID();
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
@@ -607,7 +608,7 @@ class HumanTakeoverServiceTest {
         Mockito.when(gateTxService.completeTakeover(Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.any(), Mockito.eq(false)))
                 .thenReturn(completedGate);
 
-        GateActionResult result = service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, true), user);
+        GateActionResult result = service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE), user);
 
         Assertions.assertEquals(GateStatus.AWAITING_DECISION, result.gate().getStatus());
         Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
@@ -714,7 +715,7 @@ class HumanTakeoverServiceTest {
         Mockito.when(gateTxService.completeTakeover(Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn(completedGate);
 
-        service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, true, false), user);
+        service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, true, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user);
 
         Mockito.verify(runBranchSyncService).resetWorkBranchToCommit(
                 Mockito.eq(run),
@@ -801,7 +802,7 @@ class HumanTakeoverServiceTest {
         Mockito.when(gateTxService.completeTakeover(Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn(completedGate);
 
-        service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, false), user);
+        service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user);
 
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
         Mockito.verify(auditTxService, Mockito.times(3)).appendAudit(
@@ -891,7 +892,7 @@ class HumanTakeoverServiceTest {
 
         Assertions.assertThrows(
                 ConflictException.class,
-                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, false), user)
+                () -> service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user)
         );
 
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);

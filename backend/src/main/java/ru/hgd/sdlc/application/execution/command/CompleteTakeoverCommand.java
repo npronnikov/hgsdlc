@@ -5,5 +5,11 @@ public record CompleteTakeoverCommand(
         String comment,
         String expectedRemoteHeadSha,
         boolean allowUnchangedTakeover,
-        boolean withoutApproval
-) {}
+        TakeoverCompletionMode completionMode
+) {
+    public CompleteTakeoverCommand {
+        if (completionMode == null) {
+            completionMode = TakeoverCompletionMode.APPROVE_AND_CONTINUE;
+        }
+    }
+}

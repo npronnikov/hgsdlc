@@ -267,12 +267,17 @@ public class RuntimeRestMapper {
     }
 
     public CompleteTakeoverCommand toCompleteTakeoverCommand(RuntimeController.GateTakeoverContinueRequest request) {
+        TakeoverCompletionMode completionMode = request.completionMode() != null
+                ? TakeoverCompletionMode.fromApiValue(request.completionMode())
+                : Boolean.TRUE.equals(request.withoutApproval())
+                        ? TakeoverCompletionMode.RETURN_TO_GATE
+                        : TakeoverCompletionMode.APPROVE_AND_CONTINUE;
         return new CompleteTakeoverCommand(
                 request.expectedGateVersion(),
                 request.comment(),
                 request.expectedRemoteHeadSha(),
                 Boolean.TRUE.equals(request.allowUnchangedTakeover()),
-                Boolean.TRUE.equals(request.withoutApproval())
+                completionMode
         );
     }
 

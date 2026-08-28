@@ -17,7 +17,9 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
+import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
@@ -26,6 +28,64 @@ import java.util.UUID;
 
 class RuntimeRestMapperTest {
     private final RuntimeRestMapper mapper = new RuntimeRestMapper(new ObjectMapper());
+
+    @Test
+    void mapsExplicitReturnToGateCompletionMode() {
+        RuntimeController.GateTakeoverContinueRequest request =
+                new RuntimeController.GateTakeoverContinueRequest(null, null, null, null, "return_to_gate", null);
+
+        var command = mapper.toCompleteTakeoverCommand(request);
+
+        Assertions.assertEquals(TakeoverCompletionMode.RETURN_TO_GATE, command.completionMode());
+    }
+
+    @Test
+    void mapsLegacyWithoutApprovalToReturnToGateCompletionMode() {
+        RuntimeController.GateTakeoverContinueRequest request =
+                new RuntimeController.GateTakeoverContinueRequest(null, null, null, null, null, true);
+
+        var command = mapper.toCompleteTakeoverCommand(request);
+
+        Assertions.assertEquals(TakeoverCompletionMode.RETURN_TO_GATE, command.completionMode());
+    }
+
+    @Test
+    void explicitCompletionModeTakesPrecedenceOverLegacyWithoutApproval() {
+        RuntimeController.GateTakeoverContinueRequest request =
+                new RuntimeController.GateTakeoverContinueRequest(
+                        null, null, null, null, "approve_and_continue", true
+                );
+
+        var command = mapper.toCompleteTakeoverCommand(request);
+
+        Assertions.assertEquals(TakeoverCompletionMode.APPROVE_AND_CONTINUE, command.completionMode());
+    }
+
+    @Test
+    void invalidExplicitCompletionModeDoesNotFallBackToLegacyWithoutApproval() {
+        RuntimeController.GateTakeoverContinueRequest request =
+                new RuntimeController.GateTakeoverContinueRequest(null, null, null, null, "invalid", true);
+
+        ValidationException exception = Assertions.assertThrows(
+                ValidationException.class,
+                () -> mapper.toCompleteTakeoverCommand(request)
+        );
+
+        Assertions.assertEquals(
+                "completion_mode must be one of: approve_and_continue, return_to_gate",
+                exception.getMessage()
+        );
+    }
+
+    @Test
+    void defaultsTakeoverCompletionModeToApproval() {
+        RuntimeController.GateTakeoverContinueRequest request =
+                new RuntimeController.GateTakeoverContinueRequest(null, null, null, null, null, null);
+
+        var command = mapper.toCompleteTakeoverCommand(request);
+
+        Assertions.assertEquals(TakeoverCompletionMode.APPROVE_AND_CONTINUE, command.completionMode());
+    }
 
     @Test
     void mapsRepositorySelectionFieldsIntoCreateRunCommand() {
