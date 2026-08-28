@@ -128,6 +128,7 @@ public class HumanTakeoverService {
                 repositories,
                 currentHeadShas
         );
+        resetTakeoverSessionMetadata(reviewBaselinePayload);
         long takeoverExpectedGateVersion = gateTxService.persistReviewBaseline(
                 ctx.gate().getId(),
                 command.expectedGateVersion(),
@@ -310,7 +311,13 @@ public class HumanTakeoverService {
                 ctx.run().getId(),
                 ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(),
-                completedTakeoverPayload(ctx.gate().getPayloadJson(), command.comment(), actorId, remoteHeadSha),
+                completedTakeoverPayload(
+                        ctx.gate().getPayloadJson(),
+                        command.comment(),
+                        command.completionMode().apiValue(),
+                        actorId,
+                        remoteHeadSha
+                ),
                 approveGate
         );
         if (approveGate) {
@@ -383,6 +390,7 @@ public class HumanTakeoverService {
             List<RunScopeChangeEntry> runScopeBaseline
     ) {
         Map<String, Object> payload = new LinkedHashMap<>(existingPayload);
+        payload.put("takeover_session_id", UUID.randomUUID().toString());
         payload.put("takeover_branch", branch);
         payload.put("takeover_base_head_sha", baseHeadSha);
         payload.put("takeover_remote_name", remoteName);
@@ -402,6 +410,27 @@ public class HumanTakeoverService {
                 .map(this::runScopeChangePayload)
                 .toList());
         return payload;
+    }
+
+    private void resetTakeoverSessionMetadata(Map<String, Object> payload) {
+        payload.remove("takeover_session_id");
+        payload.remove("takeover_branch");
+        payload.remove("takeover_base_head_sha");
+        payload.remove("takeover_repository_base_head_shas");
+        payload.remove("takeover_remote_name");
+        payload.remove("takeover_mode");
+        payload.remove("takeover_started_by");
+        payload.remove("takeover_started_at");
+        payload.remove("takeover_snapshot_commit_sha");
+        payload.remove("takeover_comment");
+        payload.remove("takeover_repositories");
+        payload.remove("takeover_run_scope_baseline");
+        payload.remove("takeover_completed_by");
+        payload.remove("takeover_completed_at");
+        payload.remove("takeover_completion_mode");
+        payload.remove("takeover_remote_head_sha");
+        payload.remove("takeover_completed_repositories");
+        payload.remove("takeover_complete_comment");
     }
 
     private Map<String, String> captureCurrentHeadShas(
@@ -564,10 +593,17 @@ public class HumanTakeoverService {
         );
     }
 
-    private Map<String, Object> completedTakeoverPayload(String existingPayloadJson, String comment, String actorId, String remoteHeadSha) {
+    private Map<String, Object> completedTakeoverPayload(
+            String existingPayloadJson,
+            String comment,
+            String completionMode,
+            String actorId,
+            String remoteHeadSha
+    ) {
         Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
         payload.put("takeover_completed_by", actorId);
         payload.put("takeover_completed_at", clockPort.now());
+        payload.put("takeover_completion_mode", completionMode);
         payload.put("takeover_remote_head_sha", remoteHeadSha);
         if (TextUtil.trimToNull(comment) != null) {
             payload.put("takeover_complete_comment", TextUtil.trimToNull(comment));
