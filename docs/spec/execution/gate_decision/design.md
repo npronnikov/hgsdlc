@@ -19,7 +19,7 @@ last_updated: 2026-05-31
 | `GateDecisionPolicyService` | `resolveReworkPlan()` — определяет целевую ноду, keepChanges, sessionPolicy |
 | `RevisitOrchestrationService` | Откат рабочего пространства + аннулирование downstream checkpoint'ов + `applyTransition()` |
 | `GateTxService` | Атомарные мутации гейта (`openGate`, `approveGate`, `requestRework`, `submitGateInput`, `markGateValidationFailed`) |
-| `GateApproveCommitService` | `git add -A` + `git commit` при одобрении |
+| `GateApproveCommitService` | Идемпотентный `git add -A` + approval commit с operation trailer; безопасный reuse чистого HEAD при retry |
 | `GateSubmissionValidator` | Валидирует и применяет версии артефактов human_input к рабочему пространству |
 | `GateStepSummaryBuilder` | Формирует step summary JSON для выполнений нод гейта |
 | `GateTransitionService` | Вызывает `RunStateTxService.applyTransition()` для возобновления запуска |
@@ -53,8 +53,11 @@ GateDecisionService.approveGate(gateId, ApproveGateCommand, user)
   1. Проверить: статус гейта = AWAITING_DECISION
   2. Проверить: пользователь имеет assigneeRole
   3. GateApproveCommitService.commitApprove():
+       проверить точный trailer `HGSDLC-Approval-Operation`
+       если чистый HEAD относится к той же операции → вернуть существующий SHA
+       иначе:
        git add -A
-       git commit -m "hgdlc(approve): gate=<gateId> run=<runId>"
+       git commit -m "<approval template>\n\nHGSDLC-Approval-Operation: <run>:<gate>:<session|direct>"
        → возвращает commitSha
   4. Аудит: gate_approve_commit_created
   5. GateTxService.approveGate():
@@ -143,8 +146,8 @@ POST /gates/{gateId}/rework  тело: { instruction, keepChanges }
 ## Проектные решения
 
 ### Решение: Одобрение создаёт обычный git-коммит
-**Выбор:** `git add -A` + `git commit` при каждом одобрении.  
-**Обоснование:** Создаёт проверяемую, именованную точку в истории git на границе решения человека. SHA хранится в payload гейта для отслеживаемости. Без этого коммита одобренное состояние существует только в рабочем дереве и было бы неотличимо от незакоммиченной работы.  
+**Выбор:** `git add -A` + `git commit` для каждой новой операции одобрения. Коммит получает точный operation trailer из run/gate/takeover-session; retry с чистым совпадающим HEAD возвращает его фактический SHA вместо второго `--allow-empty` коммита.
+**Обоснование:** Создаёт проверяемую, именованную точку в истории git на границе решения человека и сохраняет её единственность при откате DB aggregate или частичном multirepo-сбое. SHA хранится в аудите для отслеживаемости. Другой trailer, новый базовый commit или новые изменения не переиспользуются. Без approval-коммита одобренное состояние существует только в рабочем дереве и было бы неотличимо от незакоммиченной работы.
 **Альтернативы:** Без коммита при одобрении (коммит только на терминале) — отклонено, так как diff на следующем гейте включал бы изменения всех предыдущих нод, делая ревью неуправляемым.
 
 ### Решение: Маршрутизация инструкции доработки по целевой ноде

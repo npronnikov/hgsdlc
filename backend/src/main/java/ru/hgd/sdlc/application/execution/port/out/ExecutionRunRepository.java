@@ -20,6 +20,8 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> saveAll(List<RunEntity> runs);
 
+    void flush();
+
     List<RunCleanupCandidate> findAllCleanupCandidates();
 
     Optional<RunStatus> findStatusById(UUID id);

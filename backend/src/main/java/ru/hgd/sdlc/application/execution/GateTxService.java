@@ -221,14 +221,14 @@ public class GateTxService {
             UUID runId,
             UUID gateId,
             UUID nodeExecutionId,
-            Map<String, Object> payload,
-            boolean approveGate
+            Map<String, Object> payload
     ) {
         GateInstanceEntity gate = getGate(gateId);
-        gate.setStatus(approveGate ? GateStatus.APPROVED : GateStatus.AWAITING_DECISION);
-        if (approveGate) {
-            gate.setClosedAt(Instant.now());
+        if (gate.getStatus() != GateStatus.TAKEOVER_IN_PROGRESS) {
+            throw new ConflictException("Gate is not in takeover");
         }
+        gate.setStatus(GateStatus.APPROVED);
+        gate.setClosedAt(Instant.now());
         gate.setPayloadJson(jsonPayloads.toJson(payload));
         gateInstanceRepository.save(gate);
         return gate;

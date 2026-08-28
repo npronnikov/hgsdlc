@@ -1,0 +1,480 @@
+package ru.hgd.sdlc.runtime.application;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.GateTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
+import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(RuntimeIntegrationTestConfig.class)
+class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase {
+    @Autowired
+    private RunStateTxService runStateTxService;
+
+    @Autowired
+    private GateTxService gateTxService;
+
+    @Autowired
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
+
+    @Autowired
+    private ExecutionRunScheduleRepository runScheduleRepository;
+
+    private UUID runId;
+    private UUID gateId;
+    private UUID nodeExecutionId;
+    private UUID scheduleId;
+    private Instant initialClosedAt;
+    private long gateVersion;
+
+    @BeforeEach
+    void setUp() {
+        resetRuntimeData();
+        UUID projectId = createProject("file:///unused.git").getId();
+        runId = UUID.randomUUID();
+        gateId = UUID.randomUUID();
+        nodeExecutionId = UUID.randomUUID();
+        scheduleId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-08-29T10:15:30Z");
+        initialClosedAt = now.minusSeconds(60);
+
+        runScheduleRepository.save(RunScheduleEntity.builder()
+                .id(scheduleId)
+                .projectId(projectId)
+                .flowCanonicalName("takeover-atomicity")
+                .targetBranch("main")
+                .featureRequest("Review changes")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL)
+                .gateMode(RunGateMode.REQUIRE_ALL_GATES)
+                .debugMode(false)
+                .cronExpr("0 0 * * * *")
+                .timezone("UTC")
+                .overlapStrategy(RunScheduleOverlapStrategy.SKIP)
+                .status(RunScheduleStatus.ACTIVE)
+                .queueOnePending(false)
+                .lastRunId(runId)
+                .lastRunStatus("human_takeover")
+                .createdBy("test")
+                .createdAt(now)
+                .updatedAt(now)
+                .build());
+
+        runRepository.save(RunEntity.builder()
+                .id(runId)
+                .projectId(projectId)
+                .targetBranch("main")
+                .flowCanonicalName("takeover-atomicity")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.HUMAN_TAKEOVER)
+                .currentNodeId("review")
+                .featureRequest("Review changes")
+                .errorCode("STALE_ERROR")
+                .errorMessage("must be cleared")
+                .scheduleId(scheduleId)
+                .createdBy("test")
+                .createdAt(now)
+                .build());
+        nodeExecutionRepository.save(NodeExecutionEntity.builder()
+                .id(nodeExecutionId)
+                .runId(runId)
+                .nodeId("review")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.WAITING_GATE)
+                .startedAt(now)
+                .build());
+        GateInstanceEntity gate = gateInstanceRepository.save(GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(nodeExecutionId)
+                .nodeId("review")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                .payloadJson("{\"takeover_mode\":\"ide\"}")
+                .openedAt(now)
+                .closedAt(initialClosedAt)
+                .build());
+        gateVersion = gate.getResourceVersion();
+    }
+
+    @Test
+    void returnHumanTakeoverToGateCommitsRunGateAndSingleCompletionAuditAtomically() throws Exception {
+        Map<String, Object> completedPayload = Map.of(
+                "takeover_mode", "ide",
+                "takeover_completion_mode", "return_to_gate"
+        );
+        Map<String, Object> auditPayload = Map.of("comment", "Review again");
+
+        GateActionResult result = runStateTxService.returnHumanTakeoverToGate(
+                runId,
+                gateId,
+                nodeExecutionId,
+                gateVersion,
+                completedPayload,
+                "reviewer",
+                auditPayload
+        );
+
+        RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
+        GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
+        NodeExecutionEntity persistedNode = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        RunScheduleEntity persistedSchedule = runScheduleRepository.findById(scheduleId).orElseThrow();
+        var completionEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                .toList();
+
+        assertEquals(RunStatus.WAITING_GATE, result.run().getStatus());
+        assertEquals(GateStatus.AWAITING_DECISION, result.gate().getStatus());
+        assertEquals(1L, result.gate().getResourceVersion());
+        assertEquals(1L, result.run().getResourceVersion());
+        assertEquals(RunStatus.WAITING_GATE, persistedRun.getStatus());
+        assertNull(persistedRun.getErrorCode());
+        assertNull(persistedRun.getErrorMessage());
+        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertNull(persistedGate.getClosedAt());
+        assertEquals(
+                "return_to_gate",
+                objectMapper.readTree(persistedGate.getPayloadJson()).path("takeover_completion_mode").asText()
+        );
+        assertEquals(NodeExecutionStatus.WAITING_GATE, persistedNode.getStatus());
+        assertEquals(0L, persistedNode.getResourceVersion());
+        assertEquals("waiting_gate", persistedSchedule.getLastRunStatus());
+        assertEquals(1L, persistedSchedule.getResourceVersion());
+        assertEquals(1, completionEvents.size());
+        assertEquals(ActorType.HUMAN, completionEvents.getFirst().getActorType());
+        assertEquals("reviewer", completionEvents.getFirst().getActorId());
+        assertEquals(
+                "Review again",
+                objectMapper.readTree(completionEvents.getFirst().getPayloadJson()).path("comment").asText()
+        );
+    }
+
+    @Test
+    void returnHumanTakeoverToGateRollsBackEverythingWhenGateVersionIsStale() {
+        long auditCountBefore = auditEventRepository.countByRunId(runId);
+
+        assertThrows(
+                ConflictException.class,
+                () -> runStateTxService.returnHumanTakeoverToGate(
+                        runId,
+                        gateId,
+                        nodeExecutionId,
+                        gateVersion + 1,
+                        Map.of("takeover_completion_mode", "return_to_gate"),
+                        "reviewer",
+                        Map.of("comment", "Review again")
+                )
+        );
+
+        RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
+        GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
+        NodeExecutionEntity persistedNode = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        RunScheduleEntity persistedSchedule = runScheduleRepository.findById(scheduleId).orElseThrow();
+
+        assertEquals(RunStatus.HUMAN_TAKEOVER, persistedRun.getStatus());
+        assertEquals("STALE_ERROR", persistedRun.getErrorCode());
+        assertEquals("must be cleared", persistedRun.getErrorMessage());
+        assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, persistedGate.getStatus());
+        assertEquals("{\"takeover_mode\":\"ide\"}", persistedGate.getPayloadJson());
+        assertEquals(initialClosedAt, persistedGate.getClosedAt());
+        assertEquals(NodeExecutionStatus.WAITING_GATE, persistedNode.getStatus());
+        assertEquals(0L, persistedNode.getResourceVersion());
+        assertEquals("human_takeover", persistedSchedule.getLastRunStatus());
+        assertEquals(0L, persistedSchedule.getResourceVersion());
+        assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
+    }
+
+    @Test
+    void approveHumanTakeoverCommitsGateNodeRunTransitionScheduleAndAuditsTogether() throws Exception {
+        GateActionResult result = runStateTxService.approveHumanTakeover(
+                new RunStateTxService.HumanTakeoverApprovalCommand(
+                        runId,
+                        gateId,
+                        nodeExecutionId,
+                        gateVersion,
+                        Map.of("takeover_completion_mode", "approve_and_continue"),
+                        "reviewer",
+                        Map.of("comment", "Approved", "reviewed_artifact_version_ids", java.util.List.of()),
+                        Map.of("commit_sha", "abc123", "repositories", java.util.List.of()),
+                        Map.of("comment", "Approved"),
+                        "{\"result\":\"approved\"}",
+                        "next-step"
+                )
+        );
+
+        RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
+        GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
+        NodeExecutionEntity persistedNode = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        RunScheduleEntity persistedSchedule = runScheduleRepository.findById(scheduleId).orElseThrow();
+        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+
+        assertEquals(GateStatus.APPROVED, result.gate().getStatus());
+        assertEquals(RunStatus.RUNNING, result.run().getStatus());
+        assertEquals(GateStatus.APPROVED, persistedGate.getStatus());
+        assertNotNull(persistedGate.getClosedAt());
+        assertEquals(1L, persistedGate.getResourceVersion());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, persistedNode.getStatus());
+        assertNotNull(persistedNode.getFinishedAt());
+        assertEquals("{\"result\":\"approved\"}", persistedNode.getStepSummaryJson());
+        assertEquals(1L, persistedNode.getResourceVersion());
+        assertEquals(RunStatus.RUNNING, persistedRun.getStatus());
+        assertEquals("next-step", persistedRun.getCurrentNodeId());
+        assertNull(persistedRun.getErrorCode());
+        assertNull(persistedRun.getErrorMessage());
+        assertEquals(1L, persistedRun.getResourceVersion());
+        assertEquals("running", persistedSchedule.getLastRunStatus());
+        assertEquals(1L, persistedSchedule.getResourceVersion());
+        assertEquals(
+                java.util.List.of(
+                        "gate_approve_commit_created",
+                        AuditEvent.GATE_APPROVED,
+                        "node_execution_succeeded",
+                        "transition_applied",
+                        AuditEvent.HUMAN_TAKEOVER_COMPLETED
+                ),
+                events.stream().map(event -> event.getEventType()).toList()
+        );
+        assertEquals(
+                1L,
+                events.stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                        .count()
+        );
+        assertEquals(
+                "next-step",
+                objectMapper.readTree(events.get(3).getPayloadJson()).path("target_node_id").asText()
+        );
+        assertEquals(nodeExecutionId, events.get(2).getNodeExecutionId());
+        assertNull(events.get(2).getGateId());
+        assertNull(events.get(3).getNodeExecutionId());
+        assertEquals(gateId, events.get(3).getGateId());
+    }
+
+    @Test
+    void concurrentApprovalCannotOverwriteSuccessfulReturnToReview() throws Exception {
+        CountDownLatch approvalLoadedGate = new CountDownLatch(1);
+        CountDownLatch releaseApproval = new CountDownLatch(1);
+        Map<String, Object> blockedApprovalPayload = Map.of(
+                "takeover_completion_mode", "approve_and_continue",
+                "coordination", new BlockingJsonValue(approvalLoadedGate, releaseApproval)
+        );
+
+        CompletableFuture<GateActionResult> approval = CompletableFuture.supplyAsync(
+                () -> runStateTxService.approveHumanTakeover(approvalCommand("reviewer", blockedApprovalPayload))
+        );
+        assertTrue(approvalLoadedGate.await(5, TimeUnit.SECONDS));
+
+        GateActionResult returned = runStateTxService.returnHumanTakeoverToGate(
+                runId,
+                gateId,
+                nodeExecutionId,
+                gateVersion,
+                Map.of("takeover_completion_mode", "return_to_gate"),
+                "reviewer",
+                Map.of("comment", "Review again")
+        );
+        releaseApproval.countDown();
+
+        CompletionException loser = assertThrows(CompletionException.class, approval::join);
+        assertInstanceOf(ConflictException.class, loser.getCause());
+        assertEquals(GateStatus.AWAITING_DECISION, returned.gate().getStatus());
+        assertEquals(RunStatus.WAITING_GATE, returned.run().getStatus());
+        assertEquals(GateStatus.AWAITING_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.WAITING_GATE, nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
+        assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
+        assertEquals(
+                1L,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                        .count()
+        );
+    }
+
+    @Test
+    void approvalLatePersistenceFailureRollsBackGateNodeRunTransitionScheduleAndAudits() {
+        long auditCountBefore = auditEventRepository.countByRunId(runId);
+
+        assertThrows(
+                RuntimeException.class,
+                () -> runStateTxService.approveHumanTakeover(
+                        approvalCommand("x".repeat(129), Map.of("takeover_completion_mode", "approve_and_continue"))
+                )
+        );
+
+        RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
+        GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
+        NodeExecutionEntity persistedNode = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        RunScheduleEntity persistedSchedule = runScheduleRepository.findById(scheduleId).orElseThrow();
+
+        assertEquals(RunStatus.HUMAN_TAKEOVER, persistedRun.getStatus());
+        assertEquals("review", persistedRun.getCurrentNodeId());
+        assertEquals(0L, persistedRun.getResourceVersion());
+        assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, persistedGate.getStatus());
+        assertEquals(initialClosedAt, persistedGate.getClosedAt());
+        assertEquals(0L, persistedGate.getResourceVersion());
+        assertEquals(NodeExecutionStatus.WAITING_GATE, persistedNode.getStatus());
+        assertNull(persistedNode.getFinishedAt());
+        assertEquals(0L, persistedNode.getResourceVersion());
+        assertEquals("human_takeover", persistedSchedule.getLastRunStatus());
+        assertEquals(0L, persistedSchedule.getResourceVersion());
+        assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
+    }
+
+    @Test
+    void returnRejectsGateNodeRelationshipMismatchWithoutWrites() {
+        UUID otherExecutionId = UUID.randomUUID();
+        nodeExecutionRepository.save(NodeExecutionEntity.builder()
+                .id(otherExecutionId)
+                .runId(runId)
+                .nodeId("other-review")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.WAITING_GATE)
+                .startedAt(Instant.parse("2026-08-29T10:15:30Z"))
+                .build());
+
+        assertThrows(
+                ConflictException.class,
+                () -> runStateTxService.returnHumanTakeoverToGate(
+                        runId,
+                        gateId,
+                        otherExecutionId,
+                        gateVersion,
+                        Map.of("takeover_completion_mode", "return_to_gate"),
+                        "reviewer",
+                        Map.of()
+                )
+        );
+
+        assertEquals(RunStatus.HUMAN_TAKEOVER, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(0L, auditEventRepository.countByRunId(runId));
+    }
+
+    @Test
+    void approvalRejectsNodeNotWaitingAtGateWithoutWrites() {
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        execution.setStatus(NodeExecutionStatus.RUNNING);
+        nodeExecutionRepository.save(execution);
+
+        assertThrows(
+                ConflictException.class,
+                () -> runStateTxService.approveHumanTakeover(
+                        approvalCommand("reviewer", Map.of("takeover_completion_mode", "approve_and_continue"))
+                )
+        );
+
+        assertEquals(RunStatus.HUMAN_TAKEOVER, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(0L, auditEventRepository.countByRunId(runId));
+    }
+
+    @Test
+    void gateTxApprovalOnlyCompletionRejectsGateNotInTakeover() {
+        GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
+        gate.setStatus(GateStatus.AWAITING_DECISION);
+        gate.setClosedAt(null);
+        gateInstanceRepository.save(gate);
+
+        assertThrows(
+                ConflictException.class,
+                () -> gateTxService.completeTakeover(
+                        runId,
+                        gateId,
+                        nodeExecutionId,
+                        Map.of("takeover_completion_mode", "approve_and_continue")
+                )
+        );
+
+        GateInstanceEntity persisted = gateInstanceRepository.findById(gateId).orElseThrow();
+        assertEquals(GateStatus.AWAITING_DECISION, persisted.getStatus());
+        assertNull(persisted.getClosedAt());
+        assertEquals(0L, auditEventRepository.countByRunId(runId));
+    }
+
+    private RunStateTxService.HumanTakeoverApprovalCommand approvalCommand(
+            String actorId,
+            Map<String, Object> completedPayload
+    ) {
+        return new RunStateTxService.HumanTakeoverApprovalCommand(
+                runId,
+                gateId,
+                nodeExecutionId,
+                gateVersion,
+                completedPayload,
+                actorId,
+                Map.of("comment", "Approved", "reviewed_artifact_version_ids", java.util.List.of()),
+                Map.of("commit_sha", "abc123", "repositories", java.util.List.of()),
+                Map.of("comment", "Approved"),
+                "{\"result\":\"approved\"}",
+                "next-step"
+        );
+    }
+
+    private static final class BlockingJsonValue {
+        private final CountDownLatch reached;
+        private final CountDownLatch release;
+
+        private BlockingJsonValue(CountDownLatch reached, CountDownLatch release) {
+            this.reached = reached;
+            this.release = release;
+        }
+
+        public String getValue() {
+            reached.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting to release coordinated writer");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while coordinating writers", ex);
+            }
+            return "ready";
+        }
+    }
+}

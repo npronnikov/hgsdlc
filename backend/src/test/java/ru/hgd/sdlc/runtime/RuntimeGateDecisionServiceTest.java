@@ -646,9 +646,16 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         String headBody = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%B");
         int blockIndex = headBody.indexOf("Gate-Comment:\n");
         Assertions.assertTrue(blockIndex >= 0, "Gate-Comment block should exist");
-        String commentValue = headBody.substring(blockIndex + "Gate-Comment:\n".length()).trim();
+        String expectedTrailer = "HGSDLC-Approval-Operation: " + runId + ":" + gate.getId() + ":direct";
+        int trailerIndex = headBody.indexOf("\n\n" + expectedTrailer, blockIndex);
+        Assertions.assertTrue(trailerIndex > blockIndex, "approval operation trailer should follow the comment");
+        String commentValue = headBody.substring(
+                blockIndex + "Gate-Comment:\n".length(),
+                trailerIndex
+        ).trim();
         Assertions.assertEquals(400, commentValue.length());
         Assertions.assertEquals("X".repeat(400), commentValue);
+        Assertions.assertTrue(headBody.lines().anyMatch(expectedTrailer::equals));
     }
 
     @Test

@@ -4,7 +4,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -46,6 +45,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class HumanTakeoverService {
@@ -56,7 +58,6 @@ public class HumanTakeoverService {
     private final RunBranchSyncService runBranchSyncService;
     private final RunStateTxService runStateTxService;
     private final GateTxService gateTxService;
-    private final NodeExecutionTxService nodeExecutionTxService;
     private final GateApproveCommitService gateApproveCommitService;
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
     private final GateTransitionService gateTransitionService;
@@ -66,6 +67,7 @@ public class HumanTakeoverService {
     private final RunScopeSnapshotService runScopeSnapshotService;
     private final IdentityPort identityPort;
     private final ClockPort clockPort;
+    private final ConcurrentMap<UUID, CompletionLock> completionLocks = new ConcurrentHashMap<>();
 
     public HumanTakeoverService(
             ExecutionRunRepository runRepository,
@@ -75,7 +77,6 @@ public class HumanTakeoverService {
             RunBranchSyncService runBranchSyncService,
             RunStateTxService runStateTxService,
             GateTxService gateTxService,
-            NodeExecutionTxService nodeExecutionTxService,
             GateApproveCommitService gateApproveCommitService,
             GateStepSummaryBuilder gateStepSummaryBuilder,
             GateTransitionService gateTransitionService,
@@ -93,7 +94,6 @@ public class HumanTakeoverService {
         this.runBranchSyncService = runBranchSyncService;
         this.runStateTxService = runStateTxService;
         this.gateTxService = gateTxService;
-        this.nodeExecutionTxService = nodeExecutionTxService;
         this.gateApproveCommitService = gateApproveCommitService;
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
         this.gateTransitionService = gateTransitionService;
@@ -193,9 +193,25 @@ public class HumanTakeoverService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
+        UUID runId = getGate(gateId).getRunId();
+        CompletionLock completionLock = acquireCompletionLock(runId);
+        try {
+            return completeTakeoverLocked(gateId, command, user);
+        } finally {
+            releaseCompletionLock(runId, completionLock);
+        }
+    }
+
+    private GateActionResult completeTakeoverLocked(UUID gateId, CompleteTakeoverCommand command, User user) {
         GateContext ctx = loadContext(gateId, user, command.expectedGateVersion(), false);
         if (ctx.run().getStatus() != RunStatus.HUMAN_TAKEOVER) {
             throw new ConflictException("Run is not in human takeover");
+        }
+
+        String transitionTargetNodeId = null;
+        if (command.completionMode().approvesGate()) {
+            transitionTargetNodeId = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
+            gateTransitionService.validateTransition(ctx.run(), transitionTargetNodeId, TransitionName.ON_APPROVE);
         }
 
         TakeoverMetadata metadata = parseTakeoverMetadata(ctx.gate());
@@ -219,7 +235,7 @@ public class HumanTakeoverService {
         String remoteHeadSha = null;
         if (isIdeMode(metadata.takeoverMode())) {
             try {
-                remoteHeadSha = fetchAndResetTakeoverRepositories(ctx.run(), metadata, command);
+                remoteHeadSha = fetchAndResetTakeoverRepositories(ctx.run(), ctx.gate(), metadata, command);
             } catch (ConflictException ex) {
                 auditTxService.appendAudit(
                         ctx.run().getId(),
@@ -255,109 +271,74 @@ public class HumanTakeoverService {
             }
         }
 
-        // RETURN_TO_GATE ends the session only: gate back to AWAITING_DECISION, run to WAITING_GATE.
         boolean approveGate = command.completionMode().approvesGate();
-        if (approveGate) {
-            List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
-                    ctx.run(),
-                    ctx.gate(),
-                    command.comment(),
-                    user == null ? null : user.getUsername()
-            );
-            String approveCommitSha = approveCommits.stream()
-                    .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
-                    .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
-                    .findFirst()
-                    .orElse(null);
-            auditTxService.appendAudit(
+        Map<String, Object> completedPayload = completedTakeoverPayload(
+                ctx.gate().getPayloadJson(),
+                command.comment(),
+                command.completionMode().apiValue(),
+                actorId,
+                remoteHeadSha
+        );
+        Map<String, Object> completionAuditPayload = jsonPayloads.mapOf(
+                "takeover_branch", metadata.branch(),
+                "takeover_base_head_sha", metadata.baseHeadSha(),
+                "takeover_remote_head_sha", remoteHeadSha,
+                "allow_unchanged_takeover", command.allowUnchangedTakeover(),
+                "comment", TextUtil.trimToNull(command.comment())
+        );
+        if (!approveGate) {
+            return runStateTxService.returnHumanTakeoverToGate(
                     ctx.run().getId(),
-                    ctx.gate().getNodeExecutionId(),
                     ctx.gate().getId(),
-                    "gate_approve_commit_created",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    jsonPayloads.mapOf(
-                            "commit_sha", approveCommitSha,
-                            "repositories", approveCommits.stream()
-                                    .map(result -> jsonPayloads.mapOf(
-                                            "alias", result.alias(),
-                                            "status", result.status(),
-                                            "commit_sha", result.commitSha()
-                                    ))
-                                    .toList()
-                    )
-            );
-            auditTxService.appendAudit(
-                    ctx.run().getId(),
                     ctx.gate().getNodeExecutionId(),
-                    ctx.gate().getId(),
-                    AuditEvent.GATE_APPROVED,
-                    ActorType.HUMAN,
+                    command.expectedGateVersion(),
+                    completedPayload,
                     actorId,
-                    jsonPayloads.mapOf(
-                            "comment", TextUtil.trimToNull(command.comment()),
-                            "reviewed_artifact_version_ids", java.util.List.of()
-                    )
+                    completionAuditPayload
             );
         }
 
-        // The workspace reset above is destructive but idempotent (reset --hard to the same
-        // remote head), and it runs while the run is still HUMAN_TAKEOVER, so a failure there
-        // leaves the step retryable. Commit the gate close and node success (both independent of
-        // run status) before flipping the run guard status HUMAN_TAKEOVER -> RUNNING, so that a
-        // failure in either of them also keeps the run retryable instead of stranding it RUNNING
-        // with an un-advanced node.
-        GateInstanceEntity updatedGate = gateTxService.completeTakeover(
-                ctx.run().getId(),
-                ctx.gate().getId(),
-                ctx.gate().getNodeExecutionId(),
-                completedTakeoverPayload(
-                        ctx.gate().getPayloadJson(),
-                        command.comment(),
-                        command.completionMode().apiValue(),
-                        actorId,
-                        remoteHeadSha
-                ),
-                approveGate
+        List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
+                ctx.run(),
+                ctx.gate(),
+                command.comment(),
+                user == null ? null : user.getUsername()
         );
-        if (approveGate) {
-            nodeExecutionTxService.markNodeExecutionSucceeded(
-                    ctx.run().getId(),
-                    ctx.gate().getNodeExecutionId(),
-                    ctx.gate().getNodeId(),
-                    jsonPayloads.toJson(gateStepSummaryBuilder.buildGateApproveStepSummary(
-                            ctx.node(),
-                            ctx.execution(),
-                            TextUtil.trimToNull(command.comment())
-                    ))
-            );
-        }
-        runStateTxService.completeHumanTakeover(ctx.run().getId(), approveGate);
-        if (approveGate) {
-            gateTransitionService.applyTransition(
-                    ctx.run(),
-                    null,
-                    updatedGate,
-                    ctx.node().getHandlerTransition(TransitionName.ON_APPROVE),
-                    TransitionName.ON_APPROVE
-            );
-        }
-        auditTxService.appendAudit(
+        String approveCommitSha = approveCommits.stream()
+                .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
+                .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
+                .findFirst()
+                .orElse(null);
+        Map<String, Object> approveCommitAuditPayload = jsonPayloads.mapOf(
+                "commit_sha", approveCommitSha,
+                "repositories", approveCommits.stream()
+                        .map(result -> jsonPayloads.mapOf(
+                                "alias", result.alias(),
+                                "status", result.status(),
+                                "commit_sha", result.commitSha()
+                        ))
+                        .toList()
+        );
+        return runStateTxService.approveHumanTakeover(new RunStateTxService.HumanTakeoverApprovalCommand(
                 ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
                 ctx.gate().getId(),
-                AuditEvent.HUMAN_TAKEOVER_COMPLETED,
-                ActorType.HUMAN,
+                ctx.gate().getNodeExecutionId(),
+                command.expectedGateVersion(),
+                completedPayload,
                 actorId,
                 jsonPayloads.mapOf(
-                        "takeover_branch", metadata.branch(),
-                        "takeover_base_head_sha", metadata.baseHeadSha(),
-                        "takeover_remote_head_sha", remoteHeadSha,
-                        "allow_unchanged_takeover", command.allowUnchangedTakeover(),
-                        "comment", TextUtil.trimToNull(command.comment())
-                )
-        );
-        return new GateActionResult(updatedGate, getRun(ctx.run().getId()));
+                        "comment", TextUtil.trimToNull(command.comment()),
+                        "reviewed_artifact_version_ids", java.util.List.of()
+                ),
+                approveCommitAuditPayload,
+                completionAuditPayload,
+                jsonPayloads.toJson(gateStepSummaryBuilder.buildGateApproveStepSummary(
+                        ctx.node(),
+                        ctx.execution(),
+                        TextUtil.trimToNull(command.comment())
+                )),
+                transitionTargetNodeId
+        ));
     }
 
     private GateContext loadContext(UUID gateId, User user, Long expectedGateVersion, boolean start) {
@@ -518,6 +499,7 @@ public class HumanTakeoverService {
 
     private String fetchAndResetTakeoverRepositories(
             RunEntity run,
+            GateInstanceEntity gate,
             TakeoverMetadata metadata,
             CompleteTakeoverCommand command
     ) {
@@ -573,6 +555,15 @@ public class HumanTakeoverService {
             throw new ConflictException("Takeover branch has no new commits to continue");
         }
         for (TakeoverRepositoryReset reset : pendingResets) {
+            if (command.completionMode().approvesGate()
+                    && gateApproveCommitService.reusableApprovalHeadOnBase(
+                            run,
+                            gate,
+                            reset.repository(),
+                            reset.commitSha()
+                    ).isPresent()) {
+                continue;
+            }
             runBranchSyncService.resetWorkBranchToCommit(
                     run,
                     reset.repository(),
@@ -660,6 +651,32 @@ public class HumanTakeoverService {
         return normalized == null ? null : normalized;
     }
 
+    /**
+     * Completion coordinates Git and DB state in one backend JVM, matching the runtime scope
+     * documented in docs/spec/execution/acp_runtime.md. Multi-instance deployment requires the
+     * future DB lease/distributed lock described there.
+     */
+    private CompletionLock acquireCompletionLock(UUID runId) {
+        CompletionLock holder = completionLocks.compute(runId, (ignored, existing) -> {
+            CompletionLock selected = existing == null ? new CompletionLock() : existing;
+            selected.references++;
+            return selected;
+        });
+        holder.lock.lock();
+        return holder;
+    }
+
+    private void releaseCompletionLock(UUID runId, CompletionLock holder) {
+        holder.lock.unlock();
+        completionLocks.computeIfPresent(runId, (ignored, existing) -> {
+            if (existing != holder) {
+                return existing;
+            }
+            existing.references--;
+            return existing.references == 0 ? null : existing;
+        });
+    }
+
     private GateInstanceEntity getGate(UUID gateId) {
         return gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
@@ -676,6 +693,11 @@ public class HumanTakeoverService {
             NodeModel node,
             NodeExecutionEntity execution
     ) {}
+
+    private static final class CompletionLock {
+        private final ReentrantLock lock = new ReentrantLock();
+        private int references;
+    }
 
     private record TakeoverMetadata(
             String branch,

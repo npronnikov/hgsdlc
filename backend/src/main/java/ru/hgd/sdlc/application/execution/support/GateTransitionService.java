@@ -29,11 +29,7 @@ public class GateTransitionService {
             String targetNodeId,
             String transitionLabel
     ) {
-        if (targetNodeId == null || targetNodeId.isBlank()) {
-            throw new ValidationException("Transition target is missing for " + transitionLabel);
-        }
-        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
-        gateDecisionPolicyService.requireNode(flowModel, targetNodeId);
+        validateTransition(run, targetNodeId, transitionLabel);
         runStateTxService.applyTransition(
                 run.getId(),
                 execution == null ? null : execution.getId(),
@@ -41,5 +37,13 @@ public class GateTransitionService {
                 targetNodeId,
                 transitionLabel
         );
+    }
+
+    public void validateTransition(RunEntity run, String targetNodeId, String transitionLabel) {
+        if (targetNodeId == null || targetNodeId.isBlank()) {
+            throw new ValidationException("Transition target is missing for " + transitionLabel);
+        }
+        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
+        gateDecisionPolicyService.requireNode(flowModel, targetNodeId);
     }
 }

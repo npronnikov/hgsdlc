@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -20,11 +21,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 public class GateApproveCommitService {
     private static final int MAX_GATE_COMMENT_LENGTH = 400;
+    private static final String APPROVAL_OPERATION_TRAILER = "HGSDLC-Approval-Operation";
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -78,12 +81,23 @@ public class GateApproveCommitService {
     }
 
     public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
-        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
-                .resolve(".runtime")
-                .resolve("gate-approve")
-                .resolve(gate.getId().toString());
+        Path operationRoot = operationRoot(run, gate);
         Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
         ensureGitIdentity(run.getId(), workingDirectory, operationRoot);
+
+        String normalizedComment = normalizeGateComment(comment);
+        String operationMarker = approvalOperationMarker(run, gate);
+        Optional<String> reusableSha = reusableApprovalHead(
+                run.getId(),
+                workingDirectory,
+                operationRoot,
+                operationMarker,
+                null,
+                gitStatusCommand(run, workingDirectory)
+        );
+        if (reusableSha.isPresent()) {
+            return reusableSha.get();
+        }
 
         ensureSuccess("git add -A", runGit(
                 run.getId(),
@@ -93,8 +107,7 @@ public class GateApproveCommitService {
                 "approve_add"
         ));
 
-        String normalizedComment = normalizeGateComment(comment);
-        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername);
+        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);
         CommandResult commitResult = runGit(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
@@ -126,27 +139,62 @@ public class GateApproveCommitService {
             String approverUsername
     ) {
         String normalizedComment = normalizeGateComment(comment);
-        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername);
+        String operationMarker = approvalOperationMarker(run, gate);
+        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);
         List<RepositoryCommitResult> results = new java.util.ArrayList<>();
-        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
-                .resolve(".runtime")
-                .resolve("gate-approve")
-                .resolve(gate.getId().toString());
+        Path operationRoot = operationRoot(run, gate);
         List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : repositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             Path workingDirectory = repository.root();
             ensureGitIdentity(run.getId(), workingDirectory, repositoryOperationRoot);
-            String status = TextUtil.trimToNull(runGit(
+            CommandResult statusResult = runGit(
                     run.getId(),
-                    List.of("git", "status", "--porcelain"),
+                    gitStatusCommand(run, workingDirectory),
                     workingDirectory,
                     repositoryOperationRoot,
                     "approve_status"
-            ).stdout());
-            results.add(commitRepository(run, repository, repositoryOperationRoot, message, status == null));
+            );
+            ensureSuccess("git status", statusResult);
+            String status = TextUtil.trimToNull(statusResult.stdout());
+            Optional<String> reusableSha = status == null
+                    ? reusableApprovalHead(
+                            run.getId(),
+                            workingDirectory,
+                            repositoryOperationRoot,
+                            operationMarker,
+                            null,
+                            gitStatusCommand(run, workingDirectory)
+                    )
+                    : Optional.empty();
+            if (reusableSha.isPresent()) {
+                results.add(new RepositoryCommitResult(repository.alias(), "reused", reusableSha.get()));
+            } else {
+                results.add(commitRepository(run, repository, repositoryOperationRoot, message, status == null));
+            }
         }
         return results;
+    }
+
+    public Optional<String> reusableApprovalHeadOnBase(
+            RunEntity run,
+            GateInstanceEntity gate,
+            RunRepositoryWorkspace repository,
+            String baseCommitSha
+    ) {
+        String normalizedBaseSha = TextUtil.trimToNull(baseCommitSha);
+        if (normalizedBaseSha == null) {
+            return Optional.empty();
+        }
+        Path repositoryOperationRoot = operationRoot(run, gate).resolve(repository.alias());
+        return reusableApprovalHead(
+                run.getId(),
+                repository.root(),
+                repositoryOperationRoot,
+                approvalOperationMarker(run, gate),
+                normalizedBaseSha,
+                gitStatusCommand(run, repository.root())
+        );
     }
 
     private RepositoryCommitResult commitRepository(
@@ -205,11 +253,145 @@ public class GateApproveCommitService {
         ));
     }
 
+    private Path operationRoot(RunEntity run, GateInstanceEntity gate) {
+        if (gate.getId() == null) {
+            throw new ValidationException("Gate id is required for approval commit");
+        }
+        return runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("gate-approve")
+                .resolve(gate.getId().toString());
+    }
+
+    private String approvalOperationMarker(RunEntity run, GateInstanceEntity gate) {
+        if (run.getId() == null || gate.getId() == null) {
+            throw new ValidationException("Run and gate ids are required for approval commit");
+        }
+        if (gate.getRunId() == null || !run.getId().equals(gate.getRunId())) {
+            throw new ValidationException("Gate does not belong to approval run");
+        }
+        String sessionComponent = "direct";
+        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
+            Object rawSessionId = parseGatePayload(gate).get("takeover_session_id");
+            String sessionId = rawSessionId == null
+                    ? null
+                    : TextUtil.trimToNull(String.valueOf(rawSessionId));
+            if (sessionId == null) {
+                throw new ValidationException("Gate takeover session id is required for approval commit");
+            }
+            try {
+                sessionComponent = UUID.fromString(sessionId).toString();
+                if (!sessionComponent.equalsIgnoreCase(sessionId)) {
+                    throw new IllegalArgumentException("Non-canonical UUID");
+                }
+            } catch (IllegalArgumentException ex) {
+                throw new ValidationException("Gate takeover session id is invalid");
+            }
+        }
+        return run.getId().toString() + ":" + gate.getId() + ":" + sessionComponent;
+    }
+
+    private Map<String, Object> parseGatePayload(GateInstanceEntity gate) {
+        String payloadJson = TextUtil.trimToNull(gate.getPayloadJson());
+        if (payloadJson == null) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(
+                    payloadJson,
+                    objectMapper.getTypeFactory().constructMapType(Map.class, String.class, Object.class)
+            );
+        } catch (Exception ex) {
+            throw new ValidationException("Failed to parse gate approval payload: " + ex.getMessage());
+        }
+    }
+
+    private Optional<String> reusableApprovalHead(
+            UUID runId,
+            Path workingDirectory,
+            Path operationRoot,
+            String operationMarker,
+            String requiredBaseSha,
+            List<String> statusCommand
+    ) {
+        CommandResult statusResult = runGit(
+                runId,
+                statusCommand,
+                workingDirectory,
+                operationRoot,
+                "approve_reuse_status"
+        );
+        ensureSuccess("git status", statusResult);
+        if (TextUtil.trimToNull(statusResult.stdout()) != null) {
+            return Optional.empty();
+        }
+        CommandResult headResult = runGit(
+                runId,
+                List.of("git", "rev-parse", "--verify", "HEAD"),
+                workingDirectory,
+                operationRoot,
+                "approve_reuse_head"
+        );
+        if (headResult.exitCode() != 0) {
+            return Optional.empty();
+        }
+        String headSha = firstLine(headResult.stdout());
+        if (headSha == null) {
+            return Optional.empty();
+        }
+        CommandResult messageResult = runGit(
+                runId,
+                List.of(
+                        "git",
+                        "show",
+                        "-s",
+                        "--format=%(trailers:key=" + APPROVAL_OPERATION_TRAILER + ",valueonly)",
+                        "HEAD"
+                ),
+                workingDirectory,
+                operationRoot,
+                "approve_reuse_message"
+        );
+        if (messageResult.exitCode() != 0) {
+            return Optional.empty();
+        }
+        boolean exactMarker = messageResult.stdout().lines().anyMatch(operationMarker::equals);
+        if (!exactMarker) {
+            return Optional.empty();
+        }
+        if (requiredBaseSha != null && !headSha.equalsIgnoreCase(requiredBaseSha)) {
+            CommandResult parentResult = runGit(
+                    runId,
+                    List.of("git", "rev-parse", "--verify", "HEAD^"),
+                    workingDirectory,
+                    operationRoot,
+                    "approve_reuse_parent"
+            );
+            if (parentResult.exitCode() != 0
+                    || !requiredBaseSha.equalsIgnoreCase(firstLine(parentResult.stdout()))) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(headSha);
+    }
+
+    private String firstLine(String value) {
+        String normalized = TextUtil.trimToNull(value);
+        return normalized == null ? null : normalized.split("\\R", 2)[0].trim();
+    }
+
     private List<String> gitAddAllCommand(RunEntity run, Path workingDirectory) {
         if (workingDirectory.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
             return List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
         }
         return List.of("git", "add", "-A", "--", ".");
+    }
+
+    private List<String> gitStatusCommand(RunEntity run, Path workingDirectory) {
+        if (workingDirectory.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "status", "--porcelain", "--", ".", ":(top,exclude).hgsdlc/**");
+        }
+        return List.of("git", "status", "--porcelain");
     }
 
     private void ensureGitIdentity(UUID runId, Path workingDirectory, Path operationRoot) {
@@ -269,7 +451,8 @@ public class GateApproveCommitService {
             RunEntity run,
             GateInstanceEntity gate,
             String normalizedComment,
-            String approverUsername
+            String approverUsername,
+            String operationMarker
     ) {
         String template = projectPublicationTemplateService
                 .resolveEffectiveTemplates(run.getProjectId())
@@ -283,7 +466,7 @@ public class GateApproveCommitService {
             if (rendered.isBlank()) {
                 throw new ValidationException("Human approval commit message template rendered an empty message");
             }
-            return rendered;
+            return rendered + "\n\n" + APPROVAL_OPERATION_TRAILER + ": " + operationMarker;
         } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
             throw new ValidationException("Human approval commit message template failed: " + ex.getMessage());
         }
