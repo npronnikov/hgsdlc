@@ -153,6 +153,12 @@ public class GatePayloadBuilder {
             String nodeKind,
             NodeExecutionEntity execution
     ) {
+        Map<String, String> reviewBaseHeadShas = gitReviewService.captureReviewBaseHeadShas(run);
+        payload.put("review_base_head_shas", reviewBaseHeadShas);
+        String primaryReviewBaseHeadSha = reviewBaseHeadShas.get(gitReviewService.primaryRepositoryAlias(run));
+        if (primaryReviewBaseHeadSha != null) {
+            payload.put("review_base_head_sha", primaryReviewBaseHeadSha);
+        }
         List<GitChangeEntry> changes = gitReviewService.listGitChanges(run);
         int addedLines = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removedLines = changes.stream().mapToInt(GitChangeEntry::removed).sum();

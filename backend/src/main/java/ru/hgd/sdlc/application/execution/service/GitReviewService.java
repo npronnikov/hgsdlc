@@ -418,6 +418,18 @@ public class GitReviewService {
         return flattenRepositoryChanges(collectRepositoryChanges(run, new RunGitReviewCore.WorkingTreeBase("HEAD")));
     }
 
+    public Map<String, String> captureReviewBaseHeadShas(RunEntity run) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+            result.put(repository.alias(), runBranchSyncService.resolveHead(run, repository));
+        }
+        return result;
+    }
+
+    public String primaryRepositoryAlias(RunEntity run) {
+        return repositoriesForRun(run).getFirst().alias();
+    }
+
     private List<RepositoryChangesResult> collectRepositoryChanges(RunEntity run, RunGitReviewCore.DiffBase base) {
         return collectRepositoryChanges(run, ignored -> base);
     }

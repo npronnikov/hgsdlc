@@ -42,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -114,15 +115,31 @@ public class HumanTakeoverService {
         String takeoverMode = normalizeTakeoverMode(command.takeoverMode());
         String actorId = identityPort.resolveActorId(user);
         Instant now = clockPort.now();
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(ctx.run());
+        if (repositories.isEmpty()) {
+            throw new ValidationException("Run has no repository workspaces");
+        }
+        for (RunRepositoryWorkspace repository : repositories) {
+            runBranchSyncService.ensureOnWorkBranch(ctx.run(), repository);
+        }
+        Map<String, String> currentHeadShas = captureCurrentHeadShas(ctx.run(), repositories);
+        Map<String, Object> reviewBaselinePayload = reviewBaselinePayload(
+                ctx.gate().getPayloadJson(),
+                repositories,
+                currentHeadShas
+        );
+        long takeoverExpectedGateVersion = gateTxService.persistReviewBaseline(
+                ctx.gate().getId(),
+                command.expectedGateVersion(),
+                reviewBaselinePayload
+        );
         List<TakeoverRepositoryState> repositoryStates = startRepositoryTakeover(
                 ctx,
                 command,
                 user,
-                takeoverMode
+                takeoverMode,
+                repositories
         );
-        if (repositoryStates.isEmpty()) {
-            throw new ValidationException("Run has no repository workspaces");
-        }
         TakeoverRepositoryState primaryState = repositoryStates.getFirst();
         List<RunScopeChangeEntry> runScopeBaseline = runScopeSnapshotService.listRunScopeChanges(ctx.run());
 
@@ -135,8 +152,9 @@ public class HumanTakeoverService {
                 ctx.run().getId(),
                 ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(),
+                takeoverExpectedGateVersion,
                 takeoverPayload(
-                        ctx.gate().getPayloadJson(),
+                        reviewBaselinePayload,
                         ctx.run().getWorkBranch(),
                         primaryState.baseHeadSha(),
                         "origin",
@@ -352,7 +370,7 @@ public class HumanTakeoverService {
     }
 
     private Map<String, Object> takeoverPayload(
-            String existingPayloadJson,
+            Map<String, Object> existingPayload,
             String branch,
             String baseHeadSha,
             String remoteName,
@@ -364,7 +382,7 @@ public class HumanTakeoverService {
             List<TakeoverRepositoryState> repositoryStates,
             List<RunScopeChangeEntry> runScopeBaseline
     ) {
-        Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
+        Map<String, Object> payload = new LinkedHashMap<>(existingPayload);
         payload.put("takeover_branch", branch);
         payload.put("takeover_base_head_sha", baseHeadSha);
         payload.put("takeover_remote_name", remoteName);
@@ -386,6 +404,52 @@ public class HumanTakeoverService {
         return payload;
     }
 
+    private Map<String, String> captureCurrentHeadShas(
+            RunEntity run,
+            List<RunRepositoryWorkspace> repositories
+    ) {
+        Map<String, String> currentHeadShas = new LinkedHashMap<>();
+        for (RunRepositoryWorkspace repository : repositories) {
+            currentHeadShas.put(repository.alias(), runBranchSyncService.resolveHead(run, repository));
+        }
+        return currentHeadShas;
+    }
+
+    private Map<String, Object> reviewBaselinePayload(
+            String existingPayloadJson,
+            List<RunRepositoryWorkspace> repositories,
+            Map<String, String> currentHeadShas
+    ) {
+        Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
+        Map<String, String> reviewBaseHeadShas = new LinkedHashMap<>();
+        Object existingReviewBaseHeadShas = payload.get("review_base_head_shas");
+        if (existingReviewBaseHeadShas instanceof Map<?, ?> existingValues) {
+            existingValues.forEach((alias, headSha) -> {
+                String normalizedAlias = alias instanceof String value ? TextUtil.trimToNull(value) : null;
+                String normalizedHeadSha = headSha instanceof String value ? TextUtil.trimToNull(value) : null;
+                if (normalizedAlias != null && normalizedHeadSha != null) {
+                    reviewBaseHeadShas.put(normalizedAlias, normalizedHeadSha);
+                }
+            });
+        }
+        String primaryAlias = repositories.isEmpty() ? null : repositories.getFirst().alias();
+        String existingPrimaryHeadSha = payload.get("review_base_head_sha") instanceof String value
+                ? TextUtil.trimToNull(value)
+                : null;
+        if (primaryAlias != null && existingPrimaryHeadSha != null) {
+            reviewBaseHeadShas.putIfAbsent(primaryAlias, existingPrimaryHeadSha);
+        }
+        currentHeadShas.forEach(reviewBaseHeadShas::putIfAbsent);
+        payload.put("review_base_head_shas", reviewBaseHeadShas);
+        String primaryReviewBaseHeadSha = primaryAlias == null ? null : reviewBaseHeadShas.get(primaryAlias);
+        if (primaryReviewBaseHeadSha == null) {
+            payload.remove("review_base_head_sha");
+        } else {
+            payload.put("review_base_head_sha", primaryReviewBaseHeadSha);
+        }
+        return payload;
+    }
+
     private Map<String, Object> runScopeChangePayload(RunScopeChangeEntry entry) {
         return jsonPayloads.mapOf(
                 "path", entry.path(),
@@ -399,11 +463,11 @@ public class HumanTakeoverService {
             GateContext ctx,
             StartTakeoverCommand command,
             User user,
-            String takeoverMode
+            String takeoverMode,
+            List<RunRepositoryWorkspace> repositories
     ) {
         List<TakeoverRepositoryState> states = new ArrayList<>();
-        for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(ctx.run())) {
-            runBranchSyncService.ensureOnWorkBranch(ctx.run(), repository);
+        for (RunRepositoryWorkspace repository : repositories) {
             runBranchSyncService.configureLocalGitIdentity(ctx.run(), repository);
             String snapshotCommitSha = runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
                     ctx.run(), repository, ctx.gate(), command.comment(), user == null ? null : user.getUsername()

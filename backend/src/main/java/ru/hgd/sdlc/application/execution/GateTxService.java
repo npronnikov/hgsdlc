@@ -20,6 +20,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -28,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -175,13 +177,39 @@ public class GateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public long persistReviewBaseline(
+            UUID gateId,
+            long expectedResourceVersion,
+            Map<String, Object> payload
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        if (gate.getResourceVersion() != expectedResourceVersion) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+        String payloadJson = jsonPayloads.toJson(payload);
+        if (Objects.equals(gate.getPayloadJson(), payloadJson)) {
+            return expectedResourceVersion;
+        }
+        gate.setPayloadJson(payloadJson);
+        gateInstanceRepository.save(gate);
+        return expectedResourceVersion + 1;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public GateInstanceEntity startTakeover(
             UUID runId,
             UUID gateId,
             UUID nodeExecutionId,
+            long expectedResourceVersion,
             Map<String, Object> payload
     ) {
         GateInstanceEntity gate = getGate(gateId);
+        if (gate.getResourceVersion() != expectedResourceVersion) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            throw new ConflictException("Gate is not awaiting decision");
+        }
         gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
         gate.setPayloadJson(jsonPayloads.toJson(payload));
         gateInstanceRepository.save(gate);
