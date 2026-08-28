@@ -264,12 +264,9 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
     fireEvent.click(await screen.findByText('End and approve'));
-    const drawerEndTakeoverButtons = await waitFor(() => {
-      const buttons = screen.getAllByRole('button', { name: /^End Takeover$/i });
-      expect(buttons.length).toBeGreaterThan(1);
-      return buttons;
-    });
-    clickLast(drawerEndTakeoverButtons);
+    expect(await screen.findByText('End takeover and approve')).toBeInTheDocument();
+    expect(screen.getByText('Flow will continue')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'End and approve' }));
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
     expect(state.takeoverContinueCalls?.[0]).toEqual({
@@ -315,12 +312,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
     fireEvent.click(await screen.findByText('End and approve'));
-    const drawerEndTakeoverButtons = await waitFor(() => {
-      const buttons = screen.getAllByRole('button', { name: /^End Takeover$/i });
-      expect(buttons.length).toBeGreaterThan(1);
-      return buttons;
-    });
-    clickLast(drawerEndTakeoverButtons);
+    fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
 
     // Первый вызов бросает конфликт -> компонент должен вызвать Modal.confirm вместо message.error.
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
@@ -360,13 +352,9 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     // Пункт "End without approval" в выпадашке End Takeover открывает ту же панель.
     fireEvent.click(screen.getByTestId('gate-takeover-end'));
     fireEvent.click(await screen.findByText('End without approval'));
-
-    const drawerEndTakeoverButtons = await waitFor(() => {
-      const buttons = screen.getAllByRole('button', { name: /^End Takeover$/i });
-      expect(buttons.length).toBeGreaterThan(1);
-      return buttons;
-    });
-    clickLast(drawerEndTakeoverButtons);
+    expect(await screen.findByText('End takeover without approval')).toBeInTheDocument();
+    expect(screen.getByText('Gate will remain open')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to review' }));
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
     expect(state.takeoverContinueCalls?.[0]).toEqual({

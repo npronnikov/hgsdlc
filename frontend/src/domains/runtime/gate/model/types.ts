@@ -133,16 +133,44 @@ export interface ChatSessionOption {
 export type EditBufferEntry = Record<string, string>;
 
 /** Takeover-конфигурация drawer'а (start/continue). */
-export interface TakeoverPanelConfig {
+export type TakeoverPanelConfigKind = 'start' | 'continueApprove' | 'continueReturn';
+export type TakeoverContinuePanelConfigKind = Exclude<TakeoverPanelConfigKind, 'start'>;
+export type TakeoverSubmitAction = 'takeover-start' | 'takeover-continue';
+
+interface TakeoverPanelConfigBase {
   drawerTitle: string;
   kicker: string;
   title: string;
   description?: string | null;
-  followUp?: string | null;
   submitText: string;
-  submitAction: string;
-  showExpectedRemoteHeadSha: boolean;
+  submitAction: TakeoverSubmitAction;
 }
+
+export type TakeoverPanelConfig =
+  | (TakeoverPanelConfigBase & {
+      mode: 'start';
+      followUp?: null;
+      submitAction: 'takeover-start';
+      showExpectedRemoteHeadSha: false;
+    })
+  | (TakeoverPanelConfigBase & {
+      mode: 'continue';
+      completionMode: 'approve_and_continue';
+      followUp?: null;
+      outcomeColor: 'success';
+      outcomeLabel: 'gate.flowWillContinue';
+      submitAction: 'takeover-continue';
+      showExpectedRemoteHeadSha: true;
+    })
+  | (TakeoverPanelConfigBase & {
+      mode: 'continue';
+      completionMode: 'return_to_gate';
+      followUp: { text: string; tone: 'warning' };
+      outcomeColor: 'warning';
+      outcomeLabel: 'gate.gateRemainsOpen';
+      submitAction: 'takeover-continue';
+      showExpectedRemoteHeadSha: true;
+    });
 
 /** Структура rework-запроса (файл / выделение). */
 export interface ReworkRequest {

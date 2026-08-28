@@ -1,11 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { i18n } from '@shared/i18n/index';
 import { GateTakeoverPanel, GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { TAKEOVER_PANEL_CONFIG } from '../model/gateUtils';
 
 const base = {
-  mode: 'start' as const,
-  config: TAKEOVER_PANEL_CONFIG.start,
+  panelConfig: TAKEOVER_PANEL_CONFIG.start,
   payload: { takeover_mode: 'local' } as Record<string, unknown>,
   takeoverReview: { baseHeadSha: '', headSha: '' },
   comment: '', onCommentChange: vi.fn(),
@@ -14,6 +14,10 @@ const base = {
   takeoverMode: 'local',
   getContainer: document.body as unknown as false | HTMLElement,
 };
+
+afterEach(async () => {
+  await i18n.changeLanguage('en');
+});
 
 describe('GateTakeoverEmptyDiff', () => {
   it('показывает кликабельную подсказку про Code-вкладку и зовёт onOpenCodeTab', () => {
@@ -41,10 +45,106 @@ describe('GateTakeoverPanel', () => {
     expect(onSubmit).toHaveBeenCalled();
   });
 
-  it('continue-режим показывает поле expected remote HEAD SHA', () => {
-    render(<GateTakeoverPanel {...base} mode="continue" config={TAKEOVER_PANEL_CONFIG.continue} />);
-    expect(screen.getByText(/Expected remote HEAD SHA/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /End Takeover/i })).toBeInTheDocument();
+  it('gives the SHA input and comment textarea programmatic accessible names', () => {
+    render(
+      <GateTakeoverPanel
+        {...base}
+        panelConfig={TAKEOVER_PANEL_CONFIG.continueApprove}
+      />,
+    );
+
+    expect(
+      screen.getByRole('textbox', { name: 'Expected remote HEAD SHA' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toBeInTheDocument();
+  });
+
+  it('approve-and-continue показывает approval outcome до завершения takeover', () => {
+    render(
+      <GateTakeoverPanel
+        {...base}
+        panelConfig={TAKEOVER_PANEL_CONFIG.continueApprove}
+      />,
+    );
+    expect(screen.getByText('End takeover and approve')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Import the latest takeover changes and approve this gate. An approval commit will be created.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Flow will continue')).toHaveClass('ant-tag-success');
+    expect(screen.getByRole('button', { name: 'End and approve' })).toBeInTheDocument();
+  });
+
+  it('return-to-gate показывает open-gate outcome до завершения takeover', () => {
+    render(
+      <GateTakeoverPanel
+        {...base}
+        panelConfig={TAKEOVER_PANEL_CONFIG.continueReturn}
+      />,
+    );
+    expect(screen.getByText('End takeover without approval')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Import the latest takeover changes for review. The changes will remain unapproved.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Gate will remain open')).toHaveClass('ant-tag-warning');
+    expect(screen.getByText('No approval commit will be created.')).toHaveClass(
+      'human-gate-drawer-alert',
+      'is-warning',
+    );
+    expect(screen.getByRole('button', { name: 'Return to review' })).toBeInTheDocument();
+  });
+
+  it('long takeover branch is truncated without widening the drawer', () => {
+    const branch = 'takeover/feature-with-a-very-long-name-that-must-not-expand-the-drawer';
+    render(
+      <GateTakeoverPanel
+        {...base}
+        payload={{ takeover_mode: 'local', takeover_branch: branch }}
+      />,
+    );
+
+    expect(screen.getByText(branch)).toHaveAttribute('title', branch);
+    expect(screen.getByText(branch)).toHaveStyle({
+      maxWidth: '100%',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    });
+  });
+
+  it('return-to-gate uses concise Russian gate glossary copy', async () => {
+    await i18n.changeLanguage('ru');
+    render(
+      <GateTakeoverPanel
+        {...base}
+        panelConfig={TAKEOVER_PANEL_CONFIG.continueReturn}
+      />,
+    );
+
+    expect(
+      screen.getByText('Изменения из перехвата будут импортированы и останутся без одобрения.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Gate останется открытым')).toBeInTheDocument();
+    expect(screen.getByText('Коммит одобрения не будет создан.')).toBeInTheDocument();
+  });
+
+  it('approve-and-continue uses concise Russian flow glossary copy', async () => {
+    await i18n.changeLanguage('ru');
+    render(
+      <GateTakeoverPanel
+        {...base}
+        panelConfig={TAKEOVER_PANEL_CONFIG.continueApprove}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        'Изменения из перехвата будут импортированы и одобрены. Будет создан коммит одобрения.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Flow продолжится')).toBeInTheDocument();
   });
 
   it('start-режим НЕ показывает expected remote HEAD SHA', () => {

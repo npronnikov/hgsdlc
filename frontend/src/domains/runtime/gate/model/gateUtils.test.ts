@@ -11,6 +11,7 @@ import {
   resolveDiscardUnavailableReason,
   resolveReworkDiscardBlockedReason,
   resolvePortalContainer,
+  resolveTakeoverPanelConfig,
   TAKEOVER_PANEL_CONFIG,
   DISCARD_DESTRUCTIVE_WARNING,
   EMPTY_REQUEST_DRAFT,
@@ -139,10 +140,38 @@ describe('gateUtils', () => {
     expect(result === document.body || result === document.fullscreenElement).toBe(true);
   });
 
-  it('TAKEOVER_PANEL_CONFIG has start/continue entries with expected shape', () => {
-    expect(TAKEOVER_PANEL_CONFIG.start.submitAction).toBe('takeover-start');
-    expect(TAKEOVER_PANEL_CONFIG.continue.submitAction).toBe('takeover-continue');
-    expect(TAKEOVER_PANEL_CONFIG.continue.showExpectedRemoteHeadSha).toBe(true);
+  it('TAKEOVER_PANEL_CONFIG has start and outcome-specific continue entries', () => {
+    expect(TAKEOVER_PANEL_CONFIG.start).toMatchObject({
+      mode: 'start',
+      submitAction: 'takeover-start',
+      showExpectedRemoteHeadSha: false,
+    });
+    expect(TAKEOVER_PANEL_CONFIG.continueApprove).toMatchObject({
+      mode: 'continue',
+      completionMode: 'approve_and_continue',
+      outcomeColor: 'success',
+      outcomeLabel: 'gate.flowWillContinue',
+      submitAction: 'takeover-continue',
+      showExpectedRemoteHeadSha: true,
+    });
+    expect(TAKEOVER_PANEL_CONFIG.continueReturn).toMatchObject({
+      mode: 'continue',
+      completionMode: 'return_to_gate',
+      outcomeColor: 'warning',
+      outcomeLabel: 'gate.gateRemainsOpen',
+      submitAction: 'takeover-continue',
+      showExpectedRemoteHeadSha: true,
+    });
+    expect(resolveTakeoverPanelConfig(null, 'approve_and_continue')).toBeNull();
+    expect(resolveTakeoverPanelConfig('start', 'return_to_gate')).toBe(
+      TAKEOVER_PANEL_CONFIG.start,
+    );
+    expect(resolveTakeoverPanelConfig('continue', 'approve_and_continue')).toBe(
+      TAKEOVER_PANEL_CONFIG.continueApprove,
+    );
+    expect(resolveTakeoverPanelConfig('continue', 'return_to_gate')).toBe(
+      TAKEOVER_PANEL_CONFIG.continueReturn,
+    );
   });
 
   it('DISCARD_DESTRUCTIVE_WARNING and EMPTY_REQUEST_DRAFT are stable constants', () => {

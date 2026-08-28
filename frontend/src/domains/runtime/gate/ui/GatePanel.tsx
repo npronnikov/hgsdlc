@@ -8,7 +8,11 @@ import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { RequestReworkModal } from './GateReworkPanel';
 import GateActionRail from './GateActionRail';
 import { useGate } from '../hooks/useGate';
-import { EMPTY_REQUEST_DRAFT, resolvePortalContainer, TAKEOVER_PANEL_CONFIG } from '../model/gateUtils';
+import {
+  EMPTY_REQUEST_DRAFT,
+  resolvePortalContainer,
+  resolveTakeoverPanelConfig,
+} from '../model/gateUtils';
 import type { TakeoverCompletionMode, TakeoverStartMode } from '../model/types';
 
 const { Title } = Typography;
@@ -121,8 +125,10 @@ export function GatePanel({
     };
   }, []);
 
-  const takeoverPanelConfig =
-    takeoverPanelMode ? TAKEOVER_PANEL_CONFIG[takeoverPanelMode] || null : null;
+  const takeoverPanelConfig = resolveTakeoverPanelConfig(
+    takeoverPanelMode,
+    takeoverCompletionMode,
+  );
 
   return (
     <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
@@ -276,8 +282,7 @@ export function GatePanel({
         />
 
         <GateTakeoverPanel
-          mode={takeoverPanelMode}
-          config={takeoverPanelConfig}
+          panelConfig={takeoverPanelConfig}
           payload={takeoverPayload}
           takeoverMode={takeoverPanelMode === 'start' ? takeoverStartMode : activeTakeoverMode}
           takeoverReview={takeoverReview}

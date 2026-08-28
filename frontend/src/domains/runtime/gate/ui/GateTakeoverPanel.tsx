@@ -1,8 +1,12 @@
+import { useId } from 'react';
 import { Button, Drawer, Empty, Input, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { shortSha, takeoverModeLabel } from '../model/gateUtils';
-import type { SubmittingKind, TakeoverPanelConfig } from '../model/types';
+import type {
+  SubmittingKind,
+  TakeoverPanelConfig,
+} from '../model/types';
 
 const { Text } = Typography;
 
@@ -12,8 +16,7 @@ const TAKEOVER_MODE_WARNING: Record<string, string[]> = {
 };
 
 export interface GateTakeoverPanelProps {
-  mode: 'start' | 'continue' | null;
-  config: TakeoverPanelConfig | null;
+  panelConfig: TakeoverPanelConfig | null;
   payload: Record<string, unknown>;
   takeoverMode: string;
   takeoverReview: { baseHeadSha: string; headSha: string };
@@ -27,10 +30,9 @@ export interface GateTakeoverPanelProps {
   getContainer: false | HTMLElement;
 }
 
-// Takeover Drawer (start/continue) — вынесено 1:1 из HumanGatePanel.jsx.
+// Takeover drawer for a single typed start/continue configuration.
 export function GateTakeoverPanel({
-  mode,
-  config,
+  panelConfig,
   payload,
   takeoverMode,
   takeoverReview,
@@ -44,38 +46,59 @@ export function GateTakeoverPanel({
   getContainer,
 }: GateTakeoverPanelProps): JSX.Element {
   const { t } = useTranslation();
+  const expectedRemoteHeadShaLabelId = useId();
+  const expectedRemoteHeadShaHintId = useId();
+  const commentLabelId = useId();
   const effectiveTakeoverMode = takeoverMode || (payload?.takeover_mode as string) || '';
   const modeWarning = TAKEOVER_MODE_WARNING[effectiveTakeoverMode] || null;
+  const takeoverBranch = String(payload.takeover_branch || '');
   return (
     <Drawer
-      title={t(config?.drawerTitle || 'gate.humanTakeover')}
+      title={t(panelConfig?.drawerTitle || 'gate.humanTakeover')}
       placement="right"
       width={460}
       getContainer={getContainer}
-      open={mode !== null}
+      open={panelConfig !== null}
       onClose={onClose}
     >
       <div className="human-gate-drawer-content">
         <div className="human-gate-drawer-body">
           <div className="human-gate-drawer-hero">
             <Text className="human-gate-drawer-kicker">
-              {t(config?.kicker || 'gate.currentAction')}
+              {t(panelConfig?.kicker || 'gate.currentAction')}
             </Text>
             <Text className="human-gate-drawer-title">
-              {t(config?.title || 'gate.humanTakeoverAction')}
+              {t(panelConfig?.title || 'gate.humanTakeoverAction')}
             </Text>
-            {config?.description && (
-              <Text className="human-gate-drawer-copy">{t(config.description)}</Text>
+            {panelConfig?.description && (
+              <Text className="human-gate-drawer-copy">{t(panelConfig.description)}</Text>
             )}
-            {config?.followUp && <Text className="human-gate-drawer-copy">{t(config.followUp)}</Text>}
+            {panelConfig?.followUp && (
+              <Text
+                className={`human-gate-drawer-alert is-${panelConfig.followUp.tone}`}
+              >
+                {t(panelConfig.followUp.text)}
+              </Text>
+            )}
           </div>
 
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            {payload.takeover_branch ? (
+            {takeoverBranch ? (
               <>
                 <Text className="muted">{t('gate.takeoverBranch')}</Text>
-                <Tag className="mono" style={{ width: 'fit-content' }}>
-                  {String(payload.takeover_branch)}
+                <Tag
+                  className="mono"
+                  title={takeoverBranch}
+                  style={{
+                    display: 'block',
+                    maxWidth: '100%',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    width: 'fit-content',
+                  }}
+                >
+                  {takeoverBranch}
                 </Tag>
               </>
             ) : null}
@@ -109,20 +132,38 @@ export function GateTakeoverPanel({
               </>
             )}
 
-            {config?.showExpectedRemoteHeadSha && (
+            {panelConfig?.mode === 'continue' && (
               <>
-                <Text className="muted">{t('gate.expectedRemoteHeadSha')}</Text>
+                <Text className="muted">{t('gate.outcome')}</Text>
+                <Tag color={panelConfig.outcomeColor} style={{ width: 'fit-content' }}>
+                  {t(panelConfig.outcomeLabel)}
+                </Tag>
+              </>
+            )}
+
+            {panelConfig?.showExpectedRemoteHeadSha && (
+              <>
+                <Text id={expectedRemoteHeadShaLabelId} className="muted">
+                  {t('gate.expectedRemoteHeadSha')}
+                </Text>
                 <Input
+                  aria-labelledby={expectedRemoteHeadShaLabelId}
+                  aria-describedby={expectedRemoteHeadShaHintId}
                   value={expectedRemoteHeadSha}
                   onChange={(event) => onExpectedRemoteHeadShaChange(event.target.value)}
                   placeholder={takeoverReview.headSha || t('gate.optionalVerificationSha')}
                 />
-                <Text type="secondary">{t('gate.expectedShaHint')}</Text>
+                <Text id={expectedRemoteHeadShaHintId} type="secondary">
+                  {t('gate.expectedShaHint')}
+                </Text>
               </>
             )}
 
-            <Text className="muted">{t('gate.comment')}</Text>
+            <Text id={commentLabelId} className="muted">
+              {t('gate.comment')}
+            </Text>
             <Input.TextArea
+              aria-labelledby={commentLabelId}
               value={comment}
               onChange={(event) => onCommentChange(event.target.value)}
               placeholder={t('gate.takeoverCommentPlaceholder')}
@@ -142,9 +183,9 @@ export function GateTakeoverPanel({
               }
               onClose();
             }}
-            loading={submitting === config?.submitAction}
+            loading={submitting === panelConfig?.submitAction}
           >
-            {t(config?.submitText || 'common.confirm')}
+            {t(panelConfig?.submitText || 'common.confirm')}
           </Button>
         </div>
       </div>
