@@ -18,6 +18,7 @@ import {
 } from '../api/gateApi';
 import { composeReworkInstruction, isNoNewTakeoverCommitsConflict } from '../model/gateUtils';
 import type {
+  ContinueTakeoverOptions,
   ReworkRequest,
   StartTakeoverResult,
   SubmittingKind,
@@ -76,7 +77,7 @@ export interface UseGateActionsResult {
   approve: () => Promise<boolean>;
   requestRework: () => Promise<boolean>;
   startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
-  continueTakeover: (allowUnchangedTakeover?: boolean, withoutApproval?: boolean) => Promise<boolean>;
+  continueTakeover: (options: ContinueTakeoverOptions) => Promise<boolean>;
   submitInput: () => Promise<void>;
 }
 
@@ -199,7 +200,8 @@ export function useGateActions({
   );
 
   const continueTakeover = useCallback(
-    async (allowUnchangedTakeover = false, withoutApproval = false): Promise<boolean> => {
+    async (options: ContinueTakeoverOptions): Promise<boolean> => {
+      const { allowUnchangedTakeover = false, completionMode } = options;
       if (!gateId || gateExpectedVersion === undefined) return false;
       setSubmitting('takeover-continue');
       try {
@@ -208,14 +210,16 @@ export function useGateActions({
           comment: takeoverComment || null,
           expectedRemoteHeadSha: takeoverExpectedRemoteHeadSha.trim() || null,
           allowUnchangedTakeover,
-          withoutApproval,
+          completionMode,
         });
         message.success(
-          withoutApproval ? t('gate.takeoverEndedWithoutApproval') : t('gate.takeoverChangesAccepted'),
+          completionMode === 'return_to_gate'
+            ? t('gate.takeoverEndedWithoutApproval')
+            : t('gate.takeoverChangesAccepted'),
         );
         setTakeoverPanelMode(null);
         // Без апрува гейт остаётся открытым — остаёмся на панели (refresh), не уходим через onResolved.
-        if (!withoutApproval && onResolved) {
+        if (completionMode === 'approve_and_continue' && onResolved) {
           await onResolved();
         } else {
           await refresh();
@@ -228,7 +232,7 @@ export function useGateActions({
             content: t('gate.noNewRemoteCommitsContent'),
             okText: t('gate.continueAnyway'),
             cancelText: t('common.cancel'),
-            onOk: () => void continueTakeover(true, withoutApproval),
+            onOk: () => void continueTakeover({ ...options, allowUnchangedTakeover: true }),
           });
           return false;
         }

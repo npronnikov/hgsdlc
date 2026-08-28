@@ -77,6 +77,8 @@ export type {
   ActionPanelKind,
   TakeoverPanelMode,
   TakeoverStartMode,
+  TakeoverCompletionMode,
+  ContinueTakeoverOptions,
   SubmittingKind,
 } from './model/types';
 

@@ -188,6 +188,15 @@ export type TakeoverPanelMode = 'start' | 'continue' | null;
 /** Режим начала takeover. */
 export type TakeoverStartMode = 'local' | 'ide';
 
+/** Результат завершения takeover. */
+export type TakeoverCompletionMode = 'approve_and_continue' | 'return_to_gate';
+
+/** Параметры завершения takeover. */
+export interface ContinueTakeoverOptions {
+  allowUnchangedTakeover?: boolean;
+  completionMode: TakeoverCompletionMode;
+}
+
 /** Результат команды запуска takeover. */
 export type StartTakeoverResult =
   | { status: 'started'; mode: TakeoverStartMode }

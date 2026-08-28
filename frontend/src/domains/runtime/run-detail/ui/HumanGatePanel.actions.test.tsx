@@ -89,7 +89,7 @@ interface MockState {
   approve?: { expected_gate_version: number; comment: string; reviewed_artifact_version_ids: string[] };
   rework?: { keep_changes: boolean; session_policy: string; instruction: string; comment: string };
   takeoverStart?: { expected_gate_version: number; comment: string | null; takeover_mode: string };
-  takeoverContinueCalls?: Array<{ expected_gate_version: number; comment: string | null; expected_remote_head_sha: string | null; allow_unchanged_takeover: boolean; without_approval: boolean }>;
+  takeoverContinueCalls?: Array<{ expected_gate_version: number; comment: string | null; expected_remote_head_sha: string | null; allow_unchanged_takeover: boolean; completion_mode: 'approve_and_continue' | 'return_to_gate' }>;
 }
 
 interface MockOptions {
@@ -277,7 +277,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       comment: null,
       expected_remote_head_sha: null,
       allow_unchanged_takeover: false,
-      without_approval: false,
+      completion_mode: 'approve_and_continue',
     });
     // Legacy-направление форка: обычный конец уходит через onResolved.
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
@@ -334,10 +334,13 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await confirmArgs.onOk();
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(2));
-    expect(state.takeoverContinueCalls?.[1]).toMatchObject({ allow_unchanged_takeover: true, without_approval: false });
+    expect(state.takeoverContinueCalls?.[1]).toMatchObject({
+      allow_unchanged_takeover: true,
+      completion_mode: 'approve_and_continue',
+    });
   });
 
-  it('End without approval (dropdown) шлёт without_approval: true и сохраняет флаг в retry', async () => {
+  it('End without approval (dropdown) шлёт return_to_gate и сохраняет mode в retry', async () => {
     const state = mockGateApi({
       gate: baseGate({ status: 'takeover_in_progress' }),
       run: baseRun({ status: 'human_takeover' }),
@@ -371,11 +374,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       comment: null,
       expected_remote_head_sha: null,
       allow_unchanged_takeover: false,
-      without_approval: true,
+      completion_mode: 'return_to_gate',
     });
 
-    // Конфликт "no new commits" -> Continue anyway повторяет с ОБЕИМИ флагами
-    // (потеря флага молча вернула бы legacy-апрув).
+    // Конфликт "no new commits" -> Continue anyway повторяет с тем же completion mode.
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
     const confirmArgs = confirmSpy.mock.calls[0]?.[0] as { onOk: () => Promise<void> };
     const runLoadsBefore = state.calls.filter(([path]) => path === '/runs/run-1').length;
@@ -384,7 +386,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(2));
     expect(state.takeoverContinueCalls?.[1]).toMatchObject({
       allow_unchanged_takeover: true,
-      without_approval: true,
+      completion_mode: 'return_to_gate',
     });
 
     // Гейт остаётся открытым: обновляем панель (GET run), НЕ уходим через onResolved.

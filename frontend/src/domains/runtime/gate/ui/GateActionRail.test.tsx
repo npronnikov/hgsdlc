@@ -53,6 +53,26 @@ describe('GateActionRail', () => {
     expect(screen.getByRole('button', { name: /Pull Diff/i })).toBeInTheDocument();
   });
 
+  it.each([
+    ['End and approve', 'approve_and_continue'],
+    ['End without approval', 'return_to_gate'],
+  ] as const)('End Takeover: %s передаёт явный completion mode %s', async (label, completionMode) => {
+    const onTakeoverEnd = vi.fn();
+    render(
+      <GateActionRail
+        {...base}
+        canStartTakeover={false}
+        canContinueTakeover
+        onTakeoverEnd={onTakeoverEnd}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
+    fireEvent.click(await screen.findByText(label));
+
+    expect(onTakeoverEnd).toHaveBeenCalledWith(completionMode);
+  });
+
   it('approve-Drawer открыт → кнопка Approve внутри зовёт onApprove', () => {
     const onApprove = vi.fn();
     render(<GateActionRail {...base} activeActionPanel="approve" onApprove={onApprove} />);

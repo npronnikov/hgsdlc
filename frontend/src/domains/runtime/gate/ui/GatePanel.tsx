@@ -9,7 +9,7 @@ import { RequestReworkModal } from './GateReworkPanel';
 import GateActionRail from './GateActionRail';
 import { useGate } from '../hooks/useGate';
 import { EMPTY_REQUEST_DRAFT, resolvePortalContainer, TAKEOVER_PANEL_CONFIG } from '../model/gateUtils';
-import type { TakeoverStartMode } from '../model/types';
+import type { TakeoverCompletionMode, TakeoverStartMode } from '../model/types';
 
 const { Title } = Typography;
 
@@ -109,7 +109,8 @@ export function GatePanel({
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(() =>
     resolvePortalContainer(),
   );
-  const [endTakeoverWithoutApproval, setEndTakeoverWithoutApproval] = useState(false);
+  const [takeoverCompletionMode, setTakeoverCompletionMode] =
+    useState<TakeoverCompletionMode>('approve_and_continue');
 
   useEffect(() => {
     const handleFullscreenChange = () => setPortalContainer(resolvePortalContainer());
@@ -169,8 +170,8 @@ export function GatePanel({
             setTakeoverStartMode(mode);
             setTakeoverPanelMode('start');
           }}
-          onTakeoverEnd={(withoutApproval) => {
-            setEndTakeoverWithoutApproval(withoutApproval);
+          onTakeoverEnd={(completionMode) => {
+            setTakeoverCompletionMode(completionMode);
             setTakeoverPanelMode('continue');
           }}
           activeActionPanel={activeActionPanel}
@@ -288,7 +289,7 @@ export function GatePanel({
           onClose={() => setTakeoverPanelMode(null)}
           onSubmit={async () => {
             if (takeoverPanelMode === 'continue') {
-              await continueTakeover(false, endTakeoverWithoutApproval);
+              await continueTakeover({ completionMode: takeoverCompletionMode });
               return;
             }
             const result = await startTakeover(takeoverStartMode);
