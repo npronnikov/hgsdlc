@@ -40,8 +40,11 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -49,6 +52,7 @@ public class GitReviewService {
     private static final long MAX_RUN_SCOPE_GATE_FILE_BYTES = 512_000L;
     private static final int BINARY_PROBE_BYTES = 8000;
     private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
+    private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
@@ -147,6 +151,10 @@ public class GitReviewService {
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return collectTakeoverGateChanges(gate, run);
         }
+        Optional<GateReviewMetadata> reviewMetadata = returnedGateReviewMetadata(gate, run);
+        if (reviewMetadata.isPresent()) {
+            return collectReturnedTakeoverGateChanges(gate, run, reviewMetadata.get());
+        }
         List<RepositoryChangesResult> repositories = collectRepositoryChanges(
                 run,
                 new RunGitReviewCore.WorkingTreeBase("HEAD")
@@ -175,6 +183,48 @@ public class GitReviewService {
                 removed,
                 focusFilePath,
                 null,
+                null
+        );
+    }
+
+    private GateChangesResult collectReturnedTakeoverGateChanges(
+            GateInstanceEntity gate,
+            RunEntity run,
+            GateReviewMetadata metadata
+    ) {
+        List<RepositoryChangesResult> repositories = collectRepositoryChanges(
+                run,
+                repository -> new RunGitReviewCore.WorkingTreeBase(
+                        reviewBaseHeadSha(metadata, repository))
+        );
+        repositories = excludeGateAskRuntimePaths(repositories);
+        List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
+            repositories = RepositoryChangesResult.groupByRepository(changes);
+        }
+        String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
+        int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
+        int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
+        String focusFilePath = resolveFocusFilePath(gate, run, changes);
+        String primaryReviewBaseHeadSha = reviewBaseHeadSha(
+                metadata,
+                repositoriesForRun(run).getFirst()
+        );
+        return new GateChangesResult(
+                gate.getId(),
+                run.getId(),
+                gate.getGateKind().name().toLowerCase(Locale.ROOT),
+                gate.getStatus().name().toLowerCase(Locale.ROOT),
+                statusLabel,
+                changes,
+                repositories,
+                extractRunScopeChanges(gate.getPayloadJson()),
+                changes.size(),
+                added,
+                removed,
+                focusFilePath,
+                primaryReviewBaseHeadSha,
                 null
         );
     }
@@ -346,6 +396,27 @@ public class GitReviewService {
         }
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
+        }
+        Optional<GateReviewMetadata> reviewMetadata = returnedGateReviewMetadata(gate, run);
+        if (reviewMetadata.isPresent()) {
+            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
+            RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
+                    run,
+                    repositoryPath.repository(),
+                    new RunGitReviewCore.WorkingTreeBase(reviewBaseHeadSha(
+                            reviewMetadata.get(),
+                            repositoryPath.repository()
+                    )),
+                    repositoryPath.repoRelativePath()
+            );
+            return new GateDiffResult(
+                    gate.getId(),
+                    run.getId(),
+                    fileDiff.path(),
+                    fileDiff.patch(),
+                    fileDiff.originalContent(),
+                    fileDiff.modifiedContent()
+            );
         }
         RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
         RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
@@ -904,6 +975,149 @@ public class GitReviewService {
         return repositoryBranch == null ? metadata.branch() : repositoryBranch;
     }
 
+    private Optional<GateReviewMetadata> returnedGateReviewMetadata(GateInstanceEntity gate, RunEntity run) {
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            return Optional.empty();
+        }
+        Optional<JsonNode> candidatePayload = returnedGateCandidatePayload(gate);
+        if (candidatePayload.isEmpty()) {
+            return Optional.empty();
+        }
+        GateReviewMetadata metadata = parseGateReviewMetadata(candidatePayload.get());
+        if (!metadata.takeoverCompleted()) {
+            throw new ValidationException("Takeover completion timestamp is invalid");
+        }
+        if (!metadata.reviewBaseHeadShasValid()) {
+            throw new ValidationException("Review baseline map is invalid");
+        }
+        if (metadata.completionModePresent() && !metadata.completionModeValid()) {
+            throw new ValidationException("Takeover completion mode is invalid");
+        }
+        if (metadata.primaryReviewBaseHeadShaPresent() && !metadata.primaryReviewBaseHeadShaValid()) {
+            throw new ValidationException("Primary review baseline is invalid");
+        }
+
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        if (repositories.isEmpty()) {
+            throw new ValidationException("Run has no repository workspaces");
+        }
+        RunRepositoryWorkspace primaryRepository = repositories.getFirst();
+        String primaryMapReviewBaseHeadSha = metadata.reviewBaseHeadShas().get(primaryRepository.alias());
+        if (metadata.primaryReviewBaseHeadSha() != null
+                && primaryMapReviewBaseHeadSha != null
+                && !metadata.primaryReviewBaseHeadSha().equalsIgnoreCase(primaryMapReviewBaseHeadSha)) {
+            throw new ValidationException("Primary review baseline conflicts with repository baseline");
+        }
+        for (RunRepositoryWorkspace repository : repositories) {
+            String reviewBaseHeadSha = metadata.reviewBaseHeadShas().get(repository.alias());
+            if (reviewBaseHeadSha == null) {
+                throw new ValidationException("Review baseline is missing for repository " + repository.alias());
+            }
+            if (!runBranchSyncService.isCommitObjectId(run, repository, reviewBaseHeadSha)) {
+                throw new ValidationException("Review baseline is not a commit for repository " + repository.alias());
+            }
+        }
+        return Optional.of(metadata);
+    }
+
+    private Optional<JsonNode> returnedGateCandidatePayload(GateInstanceEntity gate) {
+        String payloadJson = TextUtil.trimToNull(gate.getPayloadJson());
+        if (payloadJson == null) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(payloadJson);
+            if (payload == null
+                    || !payload.isObject()
+                    || !payload.has("review_base_head_shas")
+                    || !payload.has("takeover_completed_at")) {
+                return Optional.empty();
+            }
+            return Optional.of(payload);
+        } catch (JsonProcessingException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private GateReviewMetadata parseGateReviewMetadata(JsonNode payload) {
+        Map<String, String> reviewBaseHeadShas = new LinkedHashMap<>();
+        JsonNode reviewBases = payload.get("review_base_head_shas");
+        boolean reviewBaseHeadShasPresent = payload.has("review_base_head_shas");
+        boolean reviewBaseHeadShasValid = reviewBaseHeadShasPresent && reviewBases.isObject();
+        if (reviewBaseHeadShasValid) {
+            reviewBases.fields().forEachRemaining(entry -> {
+                String alias = TextUtil.trimToNull(entry.getKey());
+                String sha = entry.getValue().isTextual()
+                        ? TextUtil.trimToNull(entry.getValue().textValue())
+                        : null;
+                if (alias != null && isFullObjectId(sha)) {
+                    reviewBaseHeadShas.put(alias, sha);
+                }
+            });
+            reviewBaseHeadShasValid = !reviewBaseHeadShas.isEmpty()
+                    && reviewBaseHeadShas.size() == reviewBases.size();
+        }
+        boolean primaryReviewBaseHeadShaPresent = payload.has("review_base_head_sha");
+        String primaryReviewBaseHeadSha = primaryReviewBaseHeadShaPresent
+                ? textualPayloadValue(payload, "review_base_head_sha")
+                : null;
+        boolean primaryReviewBaseHeadShaValid = primaryReviewBaseHeadShaPresent
+                && isFullObjectId(primaryReviewBaseHeadSha);
+        boolean completionModePresent = payload.has("takeover_completion_mode");
+        String completionMode = completionModePresent
+                ? textualPayloadValue(payload, "takeover_completion_mode")
+                : null;
+        boolean completionModeValid = completionModePresent && "return_to_gate".equals(completionMode);
+        boolean takeoverCompletedAtPresent = payload.has("takeover_completed_at");
+        boolean takeoverCompleted = takeoverCompletedAtPresent
+                && isInstant(textualPayloadValue(payload, "takeover_completed_at"));
+        return new GateReviewMetadata(
+                reviewBaseHeadShas.isEmpty() ? Map.of() : Map.copyOf(reviewBaseHeadShas),
+                reviewBaseHeadShasPresent,
+                reviewBaseHeadShasValid,
+                primaryReviewBaseHeadSha,
+                primaryReviewBaseHeadShaPresent,
+                primaryReviewBaseHeadShaValid,
+                completionMode,
+                completionModePresent,
+                completionModeValid,
+                takeoverCompletedAtPresent,
+                takeoverCompleted
+        );
+    }
+
+    private boolean isFullObjectId(String value) {
+        return value != null && FULL_OBJECT_ID_PATTERN.matcher(value).matches();
+    }
+
+    private boolean isInstant(String value) {
+        if (value == null) {
+            return false;
+        }
+        try {
+            Instant.parse(value);
+            return true;
+        } catch (DateTimeParseException ex) {
+            return false;
+        }
+    }
+
+    private String textualPayloadValue(JsonNode payload, String fieldName) {
+        JsonNode value = payload.get(fieldName);
+        return value != null && value.isTextual() ? TextUtil.trimToNull(value.textValue()) : null;
+    }
+
+    private String reviewBaseHeadSha(
+            GateReviewMetadata metadata,
+            RunRepositoryWorkspace repository
+    ) {
+        String repositoryReviewBaseHeadSha = metadata.reviewBaseHeadShas().get(repository.alias());
+        if (repositoryReviewBaseHeadSha != null) {
+            return repositoryReviewBaseHeadSha;
+        }
+        throw new ValidationException("Review baseline is missing for repository " + repository.alias());
+    }
+
     private TakeoverMetadata parseTakeoverMetadata(GateInstanceEntity gate) {
         String payloadJson = TextUtil.trimToNull(gate.getPayloadJson());
         if (payloadJson == null) {
@@ -961,6 +1175,20 @@ public class GitReviewService {
             String remoteName,
             boolean localMode,
             Map<String, String> repositoryBaseHeadShas
+    ) {}
+
+    private record GateReviewMetadata(
+            Map<String, String> reviewBaseHeadShas,
+            boolean reviewBaseHeadShasPresent,
+            boolean reviewBaseHeadShasValid,
+            String primaryReviewBaseHeadSha,
+            boolean primaryReviewBaseHeadShaPresent,
+            boolean primaryReviewBaseHeadShaValid,
+            String completionMode,
+            boolean completionModePresent,
+            boolean completionModeValid,
+            boolean takeoverCompletedAtPresent,
+            boolean takeoverCompleted
     ) {}
 
     private record TakeoverReviewState(

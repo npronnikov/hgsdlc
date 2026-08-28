@@ -19,10 +19,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class RunBranchSyncService {
+    private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
+
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
@@ -169,6 +172,24 @@ public class RunBranchSyncService {
 
     public String resolveHead(RunEntity run, RunRepositoryWorkspace repository) {
         return resolveRevision(run, repository, "HEAD");
+    }
+
+    public boolean isCommitObjectId(RunEntity run, RunRepositoryWorkspace repository, String objectId) {
+        String normalizedObjectId = TextUtil.trimToNull(objectId);
+        if (normalizedObjectId == null || !FULL_OBJECT_ID_PATTERN.matcher(normalizedObjectId).matches()) {
+            return false;
+        }
+        CommandResult result = runGit(
+                run,
+                repository.root(),
+                "verify_commit_object",
+                List.of(
+                        "git", "-C", repository.root().toString(),
+                        "rev-parse", "--verify", normalizedObjectId + "^{commit}"
+                )
+        );
+        String resolvedObjectId = result.exitCode() == 0 ? trimStdout(result) : null;
+        return normalizedObjectId.equalsIgnoreCase(resolvedObjectId);
     }
 
     public String fetchBranch(RunEntity run, String remoteName, String branch) {
