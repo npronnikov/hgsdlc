@@ -80,6 +80,10 @@ dependencyManagement {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    maxHeapSize = "1g"
+    // The full suite creates many distinct Spring contexts. Keep the cache bounded so
+    // evicted contexts close their HTTP clients instead of exhausting the test worker.
+    systemProperty("spring.test.context.cache.maxSize", "8")
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
 }
 
