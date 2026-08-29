@@ -9,7 +9,7 @@
  * Раньше — god-file 1346 строк (frontend/src/hooks/useFlowEditor.js).
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -86,6 +86,10 @@ export interface UseFlowEditorResult {
   nodes: FlowGraphNode[];
   setNodes: ReturnType<typeof useFlowNodes>['setNodes'];
   onNodesChange: ReturnType<typeof useFlowNodes>['onNodesChange'];
+  onNodeDragStop: ReturnType<typeof useFlowNodes>['onNodeDragStop'];
+  layoutPending: boolean;
+  layoutRevision: number;
+  hasLayoutForCurrentNodes: boolean;
   edges: ReturnType<typeof useFlowNodes>['edges'];
   nodeIdOptions: SelectOption[];
   selectedNodeId: string | null;
@@ -163,6 +167,19 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [graphDirection, setGraphDirection] = useState<EdgeDirection>('TB');
   const [retryableNodeErrorCodes, setRetryableNodeErrorCodes] = useState<string[]>([]);
+  const loadRequestRef = useRef(0);
+  const editorOwner = `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const editorOwnerRef = useRef(editorOwner);
+  const editorMountedRef = useRef(true);
+  editorOwnerRef.current = editorOwner;
+
+  useEffect(() => {
+    editorMountedRef.current = true;
+    return () => {
+      editorMountedRef.current = false;
+      loadRequestRef.current += 1;
+    };
+  }, []);
 
   const setFlowMeta = (updater: (prev: FlowMetadata) => FlowMetadata): void => {
     setFlowMetaState(updater);
@@ -281,26 +298,46 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     if (!flowIdToLoad) {
       return false;
     }
+    const requestId = ++loadRequestRef.current;
+    const requestOwner = editorOwner;
+    const shouldApply = (): boolean => (
+      editorMountedRef.current
+      && requestId === loadRequestRef.current
+      && requestOwner === editorOwnerRef.current
+    );
     try {
       const data = await loadFlowApi(flowIdToLoad);
+      if (!shouldApply()) {
+        return false;
+      }
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '', graphDirection);
-      yamlSlice.setRawFlowYaml(data.flow_yaml || '');
-      setFlowMetaState((prev) => flowResponseToMetaPatch(data, prev));
-      versionsSlice.setFlowVersion(data.version || '0.1');
-      versionsSlice.setBaseVersion(data.version || '0.1');
+      if (!shouldApply()) {
+        return false;
+      }
+      yamlSlice.setRawFlowYaml(data.flow_yaml ?? '');
+      setFlowMetaState(() => flowResponseToMetaPatch(data, emptyFlow));
+      if (Object.prototype.hasOwnProperty.call(data, 'version')) {
+        const responseVersion = String(data.version ?? '');
+        versionsSlice.setFlowVersion(responseVersion);
+        versionsSlice.setBaseVersion(responseVersion);
+      }
       versionsSlice.setCurrentStatus(data.status || '');
       versionsSlice.setResourceVersion(data.resource_version ?? 0);
       nodesSlice.setNodes(() => parsedNodes);
       nodesSlice.setSelectedNodeId(parsedNodes[0]?.id ?? null);
       return true;
     } catch (err) {
+      if (!shouldApply()) {
+        return false;
+      }
       message.errorFrom(err, t('flowEditor.toastFailedLoadFlow'));
       return false;
     }
-  }, [graphDirection, nodesSlice, versionsSlice, yamlSlice, t]);
+  }, [editorOwner, graphDirection, nodesSlice, versionsSlice, yamlSlice, t]);
 
   // ---- loadFlow on flowId/create-mode change ----
   useEffect(() => {
+    loadRequestRef.current += 1;
     if (isCreateMode) {
       setFlowMetaState(emptyFlow);
       nodesSlice.setNodes(() => []);
@@ -317,8 +354,15 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     if (!flowId) {
       return;
     }
+    setFlowMetaState(emptyFlow);
     nodesSlice.setNodes(() => []);
     nodesSlice.setSelectedNodeId(null);
+    yamlSlice.setRawFlowYaml('');
+    versionsSlice.setFlowVersion('0.1');
+    versionsSlice.setBaseVersion('0.1');
+    versionsSlice.setCurrentStatus('');
+    versionsSlice.setResourceVersion(0);
+    versionsSlice.setVersionOptions(() => []);
     setIsEditing(false);
     void loadFlow(flowId);
     void versionsSlice.loadFlowVersions(flowId);
@@ -407,6 +451,10 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     nodes: nodesSlice.nodes,
     setNodes: nodesSlice.setNodes,
     onNodesChange: nodesSlice.onNodesChange,
+    onNodeDragStop: nodesSlice.onNodeDragStop,
+    layoutPending: nodesSlice.layoutPending,
+    layoutRevision: nodesSlice.layoutRevision,
+    hasLayoutForCurrentNodes: nodesSlice.hasLayoutForCurrentNodes,
     edges: nodesSlice.edges,
     nodeIdOptions: nodesSlice.nodeIdOptions,
     selectedNodeId: nodesSlice.selectedNodeId,

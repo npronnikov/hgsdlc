@@ -4928,8 +4928,8 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 8px 10px;
-  /* Fixed width keeps nodes uniform and matches the dagre layout reservation
-     (NODE_WIDTH in flowLayout.js) so neighbours never overlap regardless of title length. */
+  /* Fixed width and minimum height keep nodes uniform and align with ELK's
+     300x104 layout reservation, so neighbours never overlap regardless of title length. */
   width: 300px;
   min-height: 104px;
   box-sizing: border-box;
@@ -5017,8 +5017,50 @@ body {
 .flow-node-header {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 8px;
+}
+
+.flow-node-drag-handle {
+  align-items: center;
+  align-self: flex-start;
+  background: color-mix(in srgb, var(--text-muted) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--text-muted) 20%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  display: flex;
+  flex: 0 0 18px;
+  height: 28px;
+  justify-content: center;
+  position: relative;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  z-index: 3;
+}
+
+.flow-node-drag-handle::before {
+  background-image: radial-gradient(circle, currentColor 1.25px, transparent 1.5px);
+  background-size: 4px 6px;
+  content: '';
+  height: 13px;
+  width: 8px;
+}
+
+.react-flow__node.draggable .flow-node-drag-handle {
+  cursor: grab;
+}
+
+.react-flow__node.draggable .flow-node-drag-handle:hover {
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--primary) 38%, transparent);
+  color: var(--primary);
+}
+
+.react-flow__node.dragging .flow-node-drag-handle {
+  cursor: grabbing;
+}
+
+.flow-node-heading {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .flow-node-title {
@@ -5153,6 +5195,17 @@ body {
   background: var(--primary);
 }
 
+.flow-node .react-flow__handle.flow-node-easy-connect-handle {
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  z-index: 2;
+}
+
+.flow-node .react-flow__handle.flow-node-easy-connect-handle.connectionindicator {
+  cursor: crosshair;
+}
+
 .flow-node .react-flow__handle.react-flow__handle-left {
   left: -5px;
 }
@@ -5164,6 +5217,10 @@ body {
 .flow-node .react-flow__handle.flow-node-side-handle {
   width: 9px;
   height: 9px;
+}
+
+.flow-node .react-flow__handle.flow-node-handle-unused {
+  opacity: 0;
 }
 
 .flow-node .react-flow__handle.flow-node-handle-connection-candidate {

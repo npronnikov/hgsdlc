@@ -73,6 +73,7 @@ export type {
   FlowNodeData,
   FlowGraphNode,
   FlowGraphEdge,
+  FlowEdgeData,
   FlowMetadata,
   FlowVersionOption,
   SelectOption,
@@ -84,6 +85,50 @@ export type {
 } from './types';
 
 export {
+  extractSemanticEdges,
+  normalizeTransitionSemantic,
+  calculateWorkflowRanks,
+  selectRankForwardEdges,
+  classifyWorkflowGraph,
+  allocateReusableLane,
+  laneHasConflict,
+  calculateGraphBounds,
+  expandBounds,
+  getNodeBounds,
+  pointsToSvgPath,
+  routeIntersectsNodes,
+  segmentIntersectsBounds,
+  simplifyOrthogonalPoints,
+  DEFAULT_ROUTING_CONFIG,
+  routeFeedbackEdges,
+  buildWorkflowLayoutSignature,
+  buildWorkflowRoutingInputSignature,
+  buildWorkflowRoutingSignature,
+  routeWorkflowGraph,
+  isWorkflowLayoutDebugEnabled,
+  logWorkflowLayoutDebug,
+} from './workflow-layout';
+
+export type {
+  FeedbackSide,
+  ClassifiedWorkflowEdge,
+  LayoutEdgeKind,
+  Point,
+  RoutedEdgeGeometry,
+  RankedWorkflowGraph,
+  RoutingKind,
+  SemanticEdge,
+  TransitionMetadata,
+  TransitionSemantic,
+  LaneReservation,
+  RouteInterval,
+  GraphBounds,
+  NodeBounds,
+  RoutingConfig,
+  RoutedWorkflowGraph,
+} from './workflow-layout';
+
+export {
   DEFAULT_REWORK,
   DEFAULT_AI_ROUTING_TYPE,
   buildEdges,
@@ -91,7 +136,6 @@ export {
   addParallelEdgeMetadata,
   addLoopBackEdgeMetadata,
   toNodeData,
-  relayoutEditorNodes,
   parseFlowYaml,
   parseFlowYamlWithMeta,
   findFlowYamlNodeIdAtOffset,
@@ -104,7 +148,22 @@ export {
   validateFlow,
 } from './flowValidator';
 
-export { buildFlowLayout } from './flowLayout';
+export { buildFlowGraphSeed } from './flowLayout';
+
+export {
+  buildFlowStructureSignature,
+  buildFlowLayoutSignature,
+  buildElkLayoutEdges,
+  buildElkLayoutGraph,
+  runFlowGraphElkLayout,
+  finalizeFlowGraphLayout,
+  layoutFlowGraphWithElk,
+} from './flowElkLayout';
+
+export {
+  resolveNodeCollisions,
+  type ResolveNodeCollisionsOptions,
+} from './nodeCollisions';
 
 export {
   extractFlowRepositoryAliases,

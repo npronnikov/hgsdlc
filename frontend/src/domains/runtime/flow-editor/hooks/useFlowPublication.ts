@@ -8,7 +8,7 @@
  * Срез из useFlowEditor.js (lines 906-1046, 1161-1206, 1266-1196).
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
@@ -50,7 +50,7 @@ export interface UseFlowPublicationDeps {
   setCurrentStatus: (value: string) => void;
   buildFlowYaml: () => string;
   setRawFlowYaml: (value: string) => void;
-  loadFlowVersions: (id: string) => Promise<void>;
+  loadFlowVersions: (id: string, options?: { shouldApply?: () => boolean }) => Promise<void>;
   canDeleteDraft: boolean;
 }
 
@@ -66,6 +66,14 @@ export interface UseFlowPublicationResult {
     /** Опубликовать YAML прямо из текстового редактора, минуя buildFlowYaml().
      *  Порт flowYamlOverride из frontend/src/hooks/useFlowEditor.js:954,968,1067. */
     flowYamlOverride?: string;
+    /** Apply response-driven UI state only while the initiating editor context owns it. */
+    shouldApplyResult?: () => boolean;
+    /** Finalize draft fields and UI only if the saved snapshot is still the current draft. */
+    shouldFinalizeResult?: () => boolean;
+    /** Keep the post-save versions refresh owned for the current route lifetime. */
+    shouldApplyVersionsResult?: () => boolean;
+    /** Optional owner-controlled boundary for committing response state atomically. */
+    applyResultState?: (apply: () => void) => void;
   }) => Promise<boolean>;
   confirmPublish: () => Promise<void>;
   openPublishDialog: () => void;
@@ -77,6 +85,10 @@ interface SaveFlowArgs {
   release?: boolean;
   replacementConfirmed?: boolean;
   flowYamlOverride?: string;
+  shouldApplyResult?: () => boolean;
+  shouldFinalizeResult?: () => boolean;
+  shouldApplyVersionsResult?: () => boolean;
+  applyResultState?: (apply: () => void) => void;
 }
 
 export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublicationResult {
@@ -92,9 +104,58 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   const { t } = useTranslation();
   const [publishDialogOpen, setPublishDialogOpen] = useState<boolean>(false);
   const [publishVariant, setPublishVariant] = useState<'minor' | 'major'>('minor');
+  const publicationOwner = `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const publicationOwnerRef = useRef(publicationOwner);
+  const publicationMountedRef = useRef(true);
+  const publishRequestRef = useRef(0);
+  const deleteRequestRef = useRef(0);
+  const deleteConfirmationRef = useRef<{ destroy?: () => void } | null>(null);
+  const logicalFlowId = flowMeta.flowId.trim();
+  const logicalFlowIdRef = useRef(logicalFlowId);
+  publicationOwnerRef.current = publicationOwner;
+  logicalFlowIdRef.current = logicalFlowId;
+
+  useEffect(() => {
+    publicationMountedRef.current = true;
+    return () => {
+      publicationMountedRef.current = false;
+      publishRequestRef.current += 1;
+      deleteRequestRef.current += 1;
+      deleteConfirmationRef.current?.destroy?.();
+      deleteConfirmationRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    publishRequestRef.current += 1;
+    deleteRequestRef.current += 1;
+    setPublishDialogOpen(false);
+    deleteConfirmationRef.current?.destroy?.();
+    deleteConfirmationRef.current = null;
+  }, [publicationOwner]);
 
   const saveFlow = useCallback(async (opts: SaveFlowArgs): Promise<boolean> => {
-    const { publish, release = false, replacementConfirmed = false, flowYamlOverride } = opts;
+    const {
+      publish,
+      release = false,
+      replacementConfirmed = false,
+      flowYamlOverride,
+      shouldApplyResult,
+      shouldFinalizeResult,
+      shouldApplyVersionsResult,
+      applyResultState,
+    } = opts;
+    const requestOwner = publicationOwner;
+    const requestLogicalFlowId = logicalFlowId;
+    const ownsSave = (): boolean => (
+      publicationMountedRef.current
+      && publicationOwnerRef.current === requestOwner
+      && logicalFlowIdRef.current === requestLogicalFlowId
+      && (shouldApplyResult?.() ?? true)
+    );
+    if (!ownsSave()) {
+      return false;
+    }
     if (!canManageCatalog) {
       message.error(t('flowEditor.toastOnlyAdminCanEdit'));
       return false;
@@ -126,28 +187,67 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       message.error(t('flowEditor.toastCodingAgentRequired'));
       return false;
     }
-    const normalizedFlowId = flowMeta.flowId.trim();
+    const normalizedFlowId = requestLogicalFlowId;
     if (shouldCheckOrganizationConflictOnPublish({ publish, scope: flowMeta.scope, replacementConfirmed })) {
+      let hasOrganizationConflict = false;
       try {
         const versions = await fetchVersions(normalizedFlowId);
-        if (hasPublishedOrganizationConflict(versions)) {
-          const confirmed = await new Promise<boolean>((resolve) => {
-            Modal.confirm({
-              title: t('flowEditor.modalReplaceOrgTitle'),
-              content: buildOrganizationReplacementConfirmText('flow', normalizedFlowId),
-              okText: t('flowEditor.modalPublishAnyway'),
-              cancelText: t('common.cancel'),
-              onOk: () => resolve(true),
-              onCancel: () => resolve(false),
-            });
-          });
-          if (!confirmed) {
-            return false;
-          }
-          return saveFlow({ publish, release, replacementConfirmed: true, flowYamlOverride });
+        if (!ownsSave()) {
+          return false;
         }
+        hasOrganizationConflict = hasPublishedOrganizationConflict(versions);
       } catch {
+        if (!ownsSave()) {
+          return false;
+        }
         // Save path below handles creation when no versions exist yet.
+      }
+      if (hasOrganizationConflict) {
+        if (!ownsSave()) {
+          return false;
+        }
+        const confirmed = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          let ownershipTimer: ReturnType<typeof setInterval> | undefined;
+          const settle = (value: boolean): void => {
+            if (settled) return;
+            settled = true;
+            if (ownershipTimer !== undefined) {
+              clearInterval(ownershipTimer);
+            }
+            resolve(value);
+          };
+          const confirmation = Modal.confirm({
+            title: t('flowEditor.modalReplaceOrgTitle'),
+            content: buildOrganizationReplacementConfirmText('flow', normalizedFlowId),
+            okText: t('flowEditor.modalPublishAnyway'),
+            cancelText: t('common.cancel'),
+            onOk: () => settle(true),
+            onCancel: () => settle(false),
+          });
+          const destroyConfirmation = confirmation?.destroy;
+          if (!settled) {
+            ownershipTimer = setInterval(() => {
+              if (!ownsSave()) {
+                destroyConfirmation?.();
+                settle(false);
+              }
+            }, 50);
+          }
+        });
+        if (!ownsSave() || !confirmed) {
+          return false;
+        }
+        return saveFlow({
+          publish,
+          release,
+          replacementConfirmed: true,
+          flowYamlOverride,
+          shouldApplyResult,
+          shouldFinalizeResult,
+          shouldApplyVersionsResult,
+          applyResultState,
+        });
       }
     }
     const normalizedRouteFlowId = (flowId || '').trim();
@@ -155,6 +255,9 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     if (effectiveVersion === 0 && normalizedFlowId) {
       try {
         const versions = await fetchVersions(normalizedFlowId);
+        if (!ownsSave()) {
+          return false;
+        }
         const baseMajor = parseMajorMinor(baseVersion || flowVersion || DEFAULT_VERSION).major;
         const matchingDraft = versions.find((item) => {
           if (item.status !== 'draft') return false;
@@ -165,11 +268,20 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
           effectiveVersion = matchingDraft.resource_version ?? 0;
         }
       } catch {
+        if (!ownsSave()) {
+          return false;
+        }
         // If flow does not exist yet, keep resource_version = 0 for first save.
       }
     }
+    if (!ownsSave()) {
+      return false;
+    }
     const flowYaml = flowYamlOverride !== undefined ? flowYamlOverride : buildFlowYaml();
     try {
+      if (!ownsSave()) {
+        return false;
+      }
       const response = await saveFlowApi(normalizedFlowId, {
         flow_id: normalizedFlowId,
         coding_agent: flowMeta.codingAgent,
@@ -187,18 +299,44 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
         base_version: baseVersion || undefined,
         resource_version: effectiveVersion,
       });
-      setFlowMeta((prev) => flowResponseToMetaPatch(response, prev));
-      setFlowVersion(response.version || flowVersion);
-      setCurrentStatus(response.status || currentStatus);
-      setBaseVersion(response.version || baseVersion);
-      setResourceVersion(response.resource_version ?? effectiveVersion);
-      setRawFlowYaml(flowYaml);
+      if (!ownsSave()) {
+        return false;
+      }
+      const shouldFinalize = shouldFinalizeResult?.() ?? true;
+      const applyResponseState = (): void => {
+        const hasResponseField = (key: keyof typeof response): boolean => (
+          Object.prototype.hasOwnProperty.call(response, key)
+        );
+        const responseVersion = hasResponseField('version') ? String(response.version ?? '') : flowVersion;
+        const responseStatus = hasResponseField('status') ? String(response.status ?? '') : currentStatus;
+        const responseResourceVersion = hasResponseField('resource_version')
+          ? (Number.isFinite(Number(response.resource_version)) ? Number(response.resource_version) : 0)
+          : effectiveVersion;
+        setFlowVersion(responseVersion);
+        setCurrentStatus(responseStatus);
+        setBaseVersion(hasResponseField('version') ? responseVersion : baseVersion);
+        setResourceVersion(responseResourceVersion);
+        setRawFlowYaml(flowYaml);
+        if (shouldFinalize) {
+          setFlowMeta((prev) => flowResponseToMetaPatch(response, prev));
+        }
+      };
+      if (applyResultState) {
+        applyResultState(applyResponseState);
+      } else {
+        applyResponseState();
+      }
+      if (!shouldFinalize) {
+        return true;
+      }
       message.success(publish
         ? (response.scope === 'team' ? t('flowEditor.toastPublished') : t('flowEditor.toastPublicationRequested'))
         : t('flowEditor.toastDraftSaved'));
       const savedFlowId = response.flow_id || normalizedFlowId;
       if (savedFlowId) {
-        void loadFlowVersions(savedFlowId);
+        void loadFlowVersions(savedFlowId, {
+          shouldApply: shouldApplyVersionsResult ?? shouldApplyResult,
+        });
       }
       // First-save in create-mode: переход на канонический URL.
       if (isCreateMode && savedFlowId) {
@@ -206,6 +344,9 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       }
       return true;
     } catch (err) {
+      if (!ownsSave()) {
+        return false;
+      }
       // Бэкенд отдаёт все ошибки графа списком (error.details.errors) — errorFrom
       // рендерит и локализует их разом; единственная ошибка — прежний тост.
       const apiErrors = err instanceof ApiRequestError ? err.errors : [];
@@ -221,7 +362,16 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     baseVersion, flowVersion, buildFlowYaml, setFlowMeta, setFlowVersion,
     setCurrentStatus, currentStatus, setBaseVersion, setResourceVersion,
     setRawFlowYaml, loadFlowVersions, navigate, t,
+    publicationOwner,
+    logicalFlowId,
   ]);
+
+  const updatePublishDialogOpen = useCallback((open: boolean): void => {
+    if (!open) {
+      publishRequestRef.current += 1;
+    }
+    setPublishDialogOpen(open);
+  }, []);
 
   const openPublishDialog = useCallback((): void => {
     setPublishVariant('minor');
@@ -229,41 +379,67 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   }, []);
 
   const confirmPublish = useCallback(async (): Promise<void> => {
+    const requestId = ++publishRequestRef.current;
+    const requestOwner = publicationOwner;
+    const ownsPublish = (): boolean => (
+      publicationMountedRef.current
+      && publicationOwnerRef.current === requestOwner
+      && publishRequestRef.current === requestId
+    );
     const ok = await saveFlow({
       publish: true,
       release: publishVariant === 'major',
+      shouldApplyResult: ownsPublish,
+      shouldApplyVersionsResult: ownsPublish,
     });
-    if (ok) {
+    if (ok && ownsPublish()) {
       setPublishDialogOpen(false);
     }
-  }, [saveFlow, publishVariant]);
+  }, [publicationOwner, saveFlow, publishVariant]);
 
   const deleteCurrentDraft = useCallback(async (): Promise<void> => {
     if (!deps.canDeleteDraft) {
       return;
     }
-    Modal.confirm({
+    const requestId = ++deleteRequestRef.current;
+    const requestOwner = publicationOwner;
+    const ownsDelete = (): boolean => (
+      publicationMountedRef.current
+      && publicationOwnerRef.current === requestOwner
+      && deleteRequestRef.current === requestId
+    );
+    deleteConfirmationRef.current?.destroy?.();
+    deleteConfirmationRef.current = Modal.confirm({
       title: t('flowEditor.modalDeleteDraftTitle'),
       content: t('flowEditor.modalDeleteDraftContent', { flowId: flowMeta.flowId, version: flowVersion }),
       okText: t('common.delete'),
       okButtonProps: { danger: true },
       cancelText: t('common.cancel'),
       onOk: async () => {
+        if (!ownsDelete()) {
+          return;
+        }
         const currentFlowId = flowMeta.flowId;
         try {
           await deleteDraftApi(currentFlowId, flowVersion);
+          if (!ownsDelete()) {
+            return;
+          }
           message.success(t('flowEditor.toastDraftDeleted'));
           navigate('/flows');
         } catch (err) {
+          if (!ownsDelete()) {
+            return;
+          }
           message.error(toRussianError((err as { message?: string })?.message, t('flowEditor.toastFailedDeleteDraft')));
         }
       },
     });
-  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, t]);
+  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, publicationOwner, t]);
 
   return {
     publishDialogOpen,
-    setPublishDialogOpen,
+    setPublishDialogOpen: updatePublishDialogOpen,
     publishVariant,
     setPublishVariant,
     saveFlow,

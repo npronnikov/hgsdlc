@@ -7,7 +7,7 @@
  * nodeExecutions. Авто-fit + авто-центрирование на активной ноде.
  *
  * graph-компоненты (FlowNode/FlowEdge/FlowDirectionToggle) — intra-graph (./);
- * lib/buildFlowLayout — через витрину @domains/runtime/lib. DOM/className контракт 1:1 с v1.
+ * lib/shared ELK layout — через витрину @domains/runtime/lib. DOM/className контракт 1:1 с v1.
  *
  * LiveGraph — flow-graph рендерер, лежит в runtime/flow-graph; потребители
  * (benchmark/lab, runtime/run-launch, runtime/flow-debug) тянут его через витрину
@@ -19,15 +19,36 @@
  * что отражено во внутреннем NodeExecutionLikeInternal.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, ReactFlow, ReactFlowProvider, useReactFlow } from 'reactflow';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Background,
+  Controls,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from 'reactflow';
 import 'reactflow/dist/style.css';
 
 import { FlowDirectionToggle } from './FlowDirectionToggle';
 import { nodeTypes } from './FlowNode';
 import { edgeTypes } from './FlowEdge';
 import {
-  buildFlowLayout,
+  buildFlowGraphSeed,
+  buildFlowLayoutSignature,
+  buildFlowStructureSignature,
+  finalizeFlowGraphLayout,
+  runFlowGraphElkLayout,
+  logWorkflowLayoutDebug,
+  type FlowGraphEdge,
   type FlowGraphNode,
   type FlowSnapshot,
 } from '@domains/runtime/lib';
@@ -42,6 +63,7 @@ export interface LiveGraphProps {
     error_code?: string | null;
   }> | null;
   activeNodeId?: string | null;
+  selectedNodeId?: string | null;
   isActive?: boolean;
   onNodeClick?: (node: { id: string; data?: Record<string, unknown> }) => void;
   initialDirection?: 'LR' | 'TB';
@@ -87,23 +109,165 @@ function enrichNodesWithStatus(
   });
 }
 
+function mergeSeedDataIntoCompletedLayout(
+  seedNodes: FlowGraphNode[],
+  completedNodes: FlowGraphNode[],
+): FlowGraphNode[] {
+  const completedNodesById = new Map(completedNodes.map((node) => [node.id, node]));
+  return seedNodes.map((seedNode) => {
+    const completedNode = completedNodesById.get(seedNode.id);
+    if (!completedNode) {
+      return seedNode;
+    }
+    return {
+      ...seedNode,
+      position: { ...completedNode.position },
+      data: {
+        ...seedNode.data,
+        edgeDirection: completedNode.data?.edgeDirection ?? seedNode.data?.edgeDirection,
+        handleRouteTypes: completedNode.data?.handleRouteTypes ?? seedNode.data?.handleRouteTypes,
+        workflowRank: completedNode.data?.workflowRank ?? seedNode.data?.workflowRank,
+      },
+    };
+  });
+}
+
 type LiveGraphDirection = 'LR' | 'TB';
 
 function LiveGraphCanvas({
   flowSnapshot,
   nodeExecutions,
   activeNodeId,
+  selectedNodeId,
   isActive,
   onNodeClick,
   direction,
 }: LiveGraphProps & { direction: LiveGraphDirection }): JSX.Element {
   const { fitView, setCenter } = useReactFlow();
-  const prevActiveRef = useRef<string | null>(null);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const centeredActiveLayoutKeyRef = useRef('');
+  const layoutRequestRef = useRef(0);
+  const currentLayoutKeyRef = useRef('');
+  const routingFinalizeTokenRef = useRef('');
+  const [layout, setLayout] = useState<{
+    nodes: FlowGraphNode[];
+    edges: FlowGraphEdge[];
+    layoutKey: string;
+    routingSignature: string;
+    revision: number;
+  }>({ nodes: [], edges: [], layoutKey: '', routingSignature: '', revision: 0 });
 
-  const { nodes: baseNodes, edges } = useMemo(
-    () => buildFlowLayout(flowSnapshot as FlowSnapshot | null | undefined, direction),
+  const snapshotNodes = useMemo(
+    () => buildFlowGraphSeed(flowSnapshot as FlowSnapshot | null | undefined, direction),
     [flowSnapshot, direction],
   );
+  const routingSignature = buildFlowStructureSignature(snapshotNodes);
+  // A cloned polling payload may contain the same graph. Keep the topology
+  // nodes stable so routing and handle annotation do not run again; current
+  // presentation data is merged from snapshotNodes below.
+  const seedNodesCacheRef = useRef<{
+    direction: LiveGraphDirection;
+    routingSignature: string;
+    nodes: FlowGraphNode[];
+  }>();
+  const cachedSeed = seedNodesCacheRef.current;
+  const seedNodes = cachedSeed?.direction === direction
+    && cachedSeed.routingSignature === routingSignature
+    ? cachedSeed.nodes
+    : snapshotNodes;
+  useLayoutEffect(() => {
+    seedNodesCacheRef.current = { direction, routingSignature, nodes: seedNodes };
+  }, [direction, routingSignature, seedNodes]);
+  const layoutKey = useMemo(
+    () => `${direction}\u0000${buildFlowLayoutSignature(seedNodes)}`,
+    [direction, seedNodes],
+  );
+  const currentRoutingSeedRef = useRef<{
+    layoutKey: string;
+    routingSignature: string;
+    nodes: FlowGraphNode[];
+  }>({ layoutKey, routingSignature, nodes: seedNodes });
+  useLayoutEffect(() => {
+    currentLayoutKeyRef.current = layoutKey;
+    currentRoutingSeedRef.current = { layoutKey, routingSignature, nodes: seedNodes };
+  }, [layoutKey, routingSignature, seedNodes]);
+
+  useEffect(() => {
+    const requestId = ++layoutRequestRef.current;
+    const requestLayoutKey = layoutKey;
+
+    if (seedNodes.length === 0) {
+      setLayout((previousLayout) => {
+        if (previousLayout.nodes.length === 0 && previousLayout.edges.length === 0) {
+          return previousLayout;
+        }
+        return {
+          ...previousLayout,
+          nodes: [],
+          edges: [],
+          layoutKey,
+          routingSignature,
+        };
+      });
+      return;
+    }
+
+    void runFlowGraphElkLayout(seedNodes, direction)
+      .then((rawLayout) => {
+        if (requestId !== layoutRequestRef.current || requestLayoutKey !== currentLayoutKeyRef.current) {
+          return;
+        }
+        const latestRoutingSeed = currentRoutingSeedRef.current;
+        if (latestRoutingSeed.layoutKey !== requestLayoutKey) {
+          return;
+        }
+        const finalized = finalizeFlowGraphLayout({
+          nodes: mergeSeedDataIntoCompletedLayout(latestRoutingSeed.nodes, rawLayout.nodes),
+        });
+        setLayout((previousLayout) => ({
+          nodes: finalized.nodes,
+          edges: finalized.edges,
+          layoutKey: requestLayoutKey,
+          routingSignature: latestRoutingSeed.routingSignature,
+          revision: previousLayout.revision + 1,
+        }));
+      })
+      .catch((error: unknown) => {
+        if (requestId !== layoutRequestRef.current || requestLayoutKey !== currentLayoutKeyRef.current) {
+          return;
+        }
+        const latestRoutingSeed = currentRoutingSeedRef.current;
+        if (latestRoutingSeed.layoutKey !== requestLayoutKey) {
+          return;
+        }
+        const previousById = new Map(layout.nodes.map((node) => [node.id, node]));
+        const fallbackNodes = latestRoutingSeed.nodes.map((seedNode) => ({
+          ...seedNode,
+          position: {
+            ...(previousById.get(seedNode.id)?.position ?? seedNode.position),
+          },
+          data: {
+            ...seedNode.data,
+            workflowRank: previousById.get(seedNode.id)?.data?.workflowRank,
+          },
+        }));
+        const finalized = finalizeFlowGraphLayout({ nodes: fallbackNodes });
+        setLayout((previousLayout) => ({
+          nodes: finalized.nodes,
+          edges: finalized.edges,
+          layoutKey: requestLayoutKey,
+          routingSignature: latestRoutingSeed.routingSignature,
+          revision: previousLayout.revision + 1,
+        }));
+        console.error('Failed to arrange flow nodes with ELK', error);
+      });
+  // layoutKey intentionally excludes status and feedback-only snapshot changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutKey]);
+
+  useEffect(() => () => {
+    layoutRequestRef.current += 1;
+  }, []);
 
   const latestStatusByNodeId = useMemo(
     () => buildLatestStatusByNodeId(nodeExecutions as NodeExecutionLikeInternal[] | null | undefined),
@@ -121,33 +285,107 @@ function LiveGraphCanvas({
     [latestStatusByNodeId],
   );
 
-  const nodes = useMemo<FlowGraphNode[]>(
-    () => enrichNodesWithStatus(baseNodes, latestStatusByNodeId),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [baseNodes, statusSignature],
+  const completedRoutingNodes = useMemo(
+    () => mergeSeedDataIntoCompletedLayout(seedNodes, layout.nodes),
+    [seedNodes, layout.nodes],
   );
 
   useEffect(() => {
-    if (activeNodeId && activeNodeId !== prevActiveRef.current) {
-      prevActiveRef.current = activeNodeId;
-      const node = nodes.find((n) => n.id === activeNodeId);
-      if (node) {
-        const timer = setTimeout(() => {
-          setCenter(node.position.x + 110, node.position.y + 45, { zoom: 1.2, duration: 400 });
-        }, 50);
-        return () => clearTimeout(timer);
-      }
+    if (
+      layout.layoutKey !== layoutKey
+      || layout.routingSignature === routingSignature
+      || completedRoutingNodes.length === 0
+    ) {
+      return;
     }
-    return undefined;
-  }, [activeNodeId, nodes, setCenter]);
+    const finalizeToken = `${layout.layoutKey}\u0000${layout.revision}\u0000${routingSignature}`;
+    if (routingFinalizeTokenRef.current === finalizeToken) {
+      return;
+    }
+    routingFinalizeTokenRef.current = finalizeToken;
+    const finalized = finalizeFlowGraphLayout({ nodes: completedRoutingNodes });
+    setLayout((previousLayout) => ({
+      nodes: finalized.nodes,
+      edges: finalized.edges,
+      layoutKey,
+      routingSignature,
+      revision: previousLayout.revision + 1,
+    }));
+  }, [completedRoutingNodes, layout.layoutKey, layout.revision, layout.routingSignature,
+    layoutKey, routingSignature]);
+
+  const routedGraph = useMemo(() => {
+    if (layout.layoutKey !== layoutKey || layout.routingSignature !== routingSignature) {
+      return { nodes: completedRoutingNodes, edges: [] as FlowGraphEdge[] };
+    }
+    return { nodes: layout.nodes, edges: layout.edges };
+  }, [completedRoutingNodes, layout, layoutKey, routingSignature]);
+
+  const edges = routedGraph.edges;
+
+  const edgesForCanvas = useMemo<FlowGraphEdge[]>(() => {
+    if (!selectedNodeId) {
+      return edges;
+    }
+    return edges.map((edge) => edge.source === selectedNodeId
+      ? {
+          ...edge,
+          className: [edge.className, 'is-existing-connection-highlighted']
+            .filter(Boolean)
+            .join(' '),
+        }
+      : edge);
+  }, [edges, selectedNodeId]);
+
+  const routedNodes = routedGraph.nodes;
+
+  const currentNodes = useMemo(
+    () => mergeSeedDataIntoCompletedLayout(snapshotNodes, routedNodes),
+    [snapshotNodes, routedNodes],
+  );
+
+  const nodes = useMemo<FlowGraphNode[]>(
+    () => enrichNodesWithStatus(currentNodes, latestStatusByNodeId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentNodes, statusSignature],
+  );
 
   useEffect(() => {
-    if (!isActive && nodes.length > 0) {
+    if (
+      routedNodes.length > 0
+      && routedNodes.every((node) => node.data?.edgeDirection === direction)
+    ) {
+      updateNodeInternals(routedNodes.map((node) => node.id));
+    }
+  }, [direction, routedNodes, updateNodeInternals]);
+
+  useEffect(() => {
+    logWorkflowLayoutDebug(routedNodes, edges);
+  }, [routedNodes, edges]);
+
+  useEffect(() => {
+    const activeLayoutKey = `${activeNodeId ?? ''}\u0000${layout.revision}`;
+    if (!activeNodeId || layout.revision === 0 || activeLayoutKey === centeredActiveLayoutKeyRef.current) {
+      return undefined;
+    }
+    const node = nodes.find((n) => n.id === activeNodeId);
+    if (node) {
+      const timer = setTimeout(() => {
+        centeredActiveLayoutKeyRef.current = activeLayoutKey;
+        setCenter(node.position.x + 110, node.position.y + 45, { zoom: 1.2, duration: 400 });
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [activeNodeId, layout.revision, nodes, setCenter]);
+
+  useEffect(() => {
+    if (!isActive && layout.revision > 0 && layout.nodes.length > 0) {
       const timer = setTimeout(() => fitView({ duration: 400, padding: 0.15 }), 100);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [isActive, fitView, nodes.length]);
+  }, [isActive, fitView, layout.nodes, layout.revision]);
 
   const handleNodeClick = useCallback(
     (_event: unknown, node: { id: string; data?: Record<string, unknown> }) => {
@@ -159,7 +397,7 @@ function LiveGraphCanvas({
   return (
     <ReactFlow
       nodes={nodes}
-      edges={edges}
+      edges={edgesForCanvas}
       edgeTypes={edgeTypes}
       nodeTypes={nodeTypes}
       onNodeClick={handleNodeClick}
@@ -179,15 +417,16 @@ function LiveGraphImpl({
   flowSnapshot,
   nodeExecutions,
   activeNodeId,
+  selectedNodeId,
   isActive,
   onNodeClick,
-  initialDirection = 'LR',
+  initialDirection = 'TB',
   allowDirectionToggle = true,
 }: LiveGraphProps): JSX.Element {
-  const [direction, setDirection] = useState<LiveGraphDirection>(initialDirection ?? 'LR');
+  const [direction, setDirection] = useState<LiveGraphDirection>(initialDirection ?? 'TB');
 
   useEffect(() => {
-    setDirection(initialDirection ?? 'LR');
+    setDirection(initialDirection ?? 'TB');
   }, [initialDirection]);
 
   return (
@@ -202,6 +441,7 @@ function LiveGraphImpl({
           flowSnapshot={flowSnapshot}
           nodeExecutions={nodeExecutions}
           activeNodeId={activeNodeId}
+          selectedNodeId={selectedNodeId}
           isActive={isActive}
           onNodeClick={onNodeClick}
           direction={direction}

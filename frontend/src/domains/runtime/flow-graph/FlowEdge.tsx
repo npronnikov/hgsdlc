@@ -11,6 +11,9 @@ import {
   type EdgeProps,
 } from 'reactflow';
 
+import { pointsToSvgPath, simplifyOrthogonalPoints } from '../lib/workflow-layout/geometry';
+import type { Point, RoutedEdgeGeometry } from '../lib/workflow-layout/types';
+
 interface BuildLoopBackPathArgs {
   sourceX: number;
   sourceY: number;
@@ -20,119 +23,74 @@ interface BuildLoopBackPathArgs {
   parallelEdgeIndex?: number;
 }
 
-interface NodeBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-interface BuildReworkAvoidancePathArgs extends BuildLoopBackPathArgs {
-  nodeBounds?: NodeBounds[];
-  reworkSide?: 'left' | 'right' | 'top' | 'bottom';
-}
-
 const LOOP_SPAN_MIN = 88;
 const LOOP_SPAN_MAX = 164;
 const LOOP_DISTANCE_FACTOR = 0.18;
 const LOOP_APPROACH_OFFSET = 28;
 const LOOP_PARALLEL_GAP = 32;
 const VERTICAL_LOOP_EXTRA_OUTSET = 72;
-const REWORK_CORRIDOR_GAP = 64;
-const REWORK_LANE_PARALLEL_GAP = 36;
 
 function toMarkerId(edgeId: string): string {
   return `flow-edge-marker-${edgeId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 }
 
-function getGraphBounds(nodeBounds: NodeBounds[] | undefined): {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-} | null {
-  if (!nodeBounds || nodeBounds.length === 0) {
-    return null;
+function snapGeometryToHandles(
+  points: Point[],
+  source: Point,
+  target: Point,
+  sourcePosition: Position,
+  targetPosition: Position,
+): Point[] {
+  if (points.length < 2) {
+    return points;
+  }
+  if (points.length === 2) {
+    const vertical = sourcePosition === Position.Top || sourcePosition === Position.Bottom;
+    const middle = vertical
+      ? (source.y + target.y) / 2
+      : (source.x + target.x) / 2;
+    return simplifyOrthogonalPoints(vertical
+      ? [source, { x: source.x, y: middle }, { x: target.x, y: middle }, target]
+      : [source, { x: middle, y: source.y }, { x: middle, y: target.y }, target]);
   }
 
-  return nodeBounds.reduce(
-    (acc, node) => ({
-      minX: Math.min(acc.minX, node.x),
-      minY: Math.min(acc.minY, node.y),
-      maxX: Math.max(acc.maxX, node.x + node.width),
-      maxY: Math.max(acc.maxY, node.y + node.height),
-    }),
-    {
-      minX: Number.POSITIVE_INFINITY,
-      minY: Number.POSITIVE_INFINITY,
-      maxX: Number.NEGATIVE_INFINITY,
-      maxY: Number.NEGATIVE_INFINITY,
-    },
-  );
+  const snapped = points.map((point) => ({ ...point }));
+  snapped[0] = source;
+  snapped[snapped.length - 1] = target;
+  const second = snapped[1]!;
+  snapped[1] = sourcePosition === Position.Top || sourcePosition === Position.Bottom
+    ? { ...second, x: source.x }
+    : { ...second, y: source.y };
+  const penultimateIndex = snapped.length - 2;
+  const penultimate = snapped[penultimateIndex]!;
+  snapped[penultimateIndex] = targetPosition === Position.Top || targetPosition === Position.Bottom
+    ? { ...penultimate, x: target.x }
+    : { ...penultimate, y: target.y };
+  return simplifyOrthogonalPoints(snapped);
 }
 
-function rangesIntersect(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
-  return aStart <= bEnd && bStart <= aEnd;
-}
-
-function getVerticalCorridorLeftBound(
-  nodeBounds: NodeBounds[],
-  sourceY: number,
-  targetY: number,
-  fallbackLeft: number,
-): number {
-  const minY = Math.min(sourceY, targetY) - LOOP_APPROACH_OFFSET;
-  const maxY = Math.max(sourceY, targetY) + LOOP_APPROACH_OFFSET;
-  const relevantBounds = nodeBounds.filter((node) => rangesIntersect(node.y, node.y + node.height, minY, maxY));
-  if (relevantBounds.length === 0) {
-    return fallbackLeft;
+function geometryLabelPosition(points: Point[]): Point | undefined {
+  const segments = points.slice(1).map((end, index) => {
+    const start = points[index]!;
+    return {
+      start,
+      end,
+      horizontal: start.y === end.y,
+      length: Math.abs(end.x - start.x) + Math.abs(end.y - start.y),
+      order: index,
+    };
+  });
+  const segment = segments.sort((left, right) => (
+    Number(right.horizontal) - Number(left.horizontal)
+    || right.length - left.length
+    || left.order - right.order
+  ))[0];
+  if (!segment) {
+    return undefined;
   }
-  return Math.min(...relevantBounds.map((node) => node.x));
-}
-
-function getVerticalCorridorRightBound(
-  nodeBounds: NodeBounds[],
-  sourceY: number,
-  targetY: number,
-  fallbackRight: number,
-): number {
-  const minY = Math.min(sourceY, targetY) - LOOP_APPROACH_OFFSET;
-  const maxY = Math.max(sourceY, targetY) + LOOP_APPROACH_OFFSET;
-  const relevantBounds = nodeBounds.filter((node) => rangesIntersect(node.y, node.y + node.height, minY, maxY));
-  if (relevantBounds.length === 0) {
-    return fallbackRight;
-  }
-  return Math.max(...relevantBounds.map((node) => node.x + node.width));
-}
-
-function getHorizontalCorridorTopBound(
-  nodeBounds: NodeBounds[],
-  sourceX: number,
-  targetX: number,
-  fallbackTop: number,
-): number {
-  const minX = Math.min(sourceX, targetX) - LOOP_APPROACH_OFFSET;
-  const maxX = Math.max(sourceX, targetX) + LOOP_APPROACH_OFFSET;
-  const relevantBounds = nodeBounds.filter((node) => rangesIntersect(node.x, node.x + node.width, minX, maxX));
-  if (relevantBounds.length === 0) {
-    return fallbackTop;
-  }
-  return Math.min(...relevantBounds.map((node) => node.y));
-}
-
-function getHorizontalCorridorBottomBound(
-  nodeBounds: NodeBounds[],
-  sourceX: number,
-  targetX: number,
-  fallbackBottom: number,
-): number {
-  const minX = Math.min(sourceX, targetX) - LOOP_APPROACH_OFFSET;
-  const maxX = Math.max(sourceX, targetX) + LOOP_APPROACH_OFFSET;
-  const relevantBounds = nodeBounds.filter((node) => rangesIntersect(node.x, node.x + node.width, minX, maxX));
-  if (relevantBounds.length === 0) {
-    return fallbackBottom;
-  }
-  return Math.max(...relevantBounds.map((node) => node.y + node.height));
+  return segment.horizontal
+    ? { x: (segment.start.x + segment.end.x) / 2, y: segment.start.y - 14 }
+    : { x: segment.start.x + 14, y: (segment.start.y + segment.end.y) / 2 };
 }
 
 export function buildLoopBackPath({
@@ -172,59 +130,6 @@ export function buildLoopBackPath({
   };
 }
 
-export function buildReworkAvoidancePath({
-  sourceX,
-  sourceY,
-  targetX,
-  targetY,
-  isVerticalFlow,
-  parallelEdgeIndex = 0,
-  nodeBounds,
-  reworkSide,
-}: BuildReworkAvoidancePathArgs): { path: string; labelX: number; labelY: number } {
-  const bounds = getGraphBounds(nodeBounds);
-  if (!bounds) {
-    return buildLoopBackPath({
-      sourceX,
-      sourceY,
-      targetX,
-      targetY,
-      isVerticalFlow,
-      parallelEdgeIndex,
-    });
-  }
-
-  const parallelOffset = Math.max(0, parallelEdgeIndex) * REWORK_LANE_PARALLEL_GAP;
-
-  if (isVerticalFlow) {
-    const side = reworkSide === 'right' ? 'right' : 'left';
-    const corridorEdge = side === 'right'
-      ? getVerticalCorridorRightBound(nodeBounds ?? [], sourceY, targetY, Math.max(sourceX, targetX))
-      : getVerticalCorridorLeftBound(nodeBounds ?? [], sourceY, targetY, Math.min(sourceX, targetX));
-    const outerX = side === 'right'
-      ? corridorEdge + REWORK_CORRIDOR_GAP + parallelOffset
-      : corridorEdge - REWORK_CORRIDOR_GAP - parallelOffset;
-    return {
-      path: `M ${sourceX},${sourceY} L ${outerX},${sourceY} L ${outerX},${targetY} L ${targetX},${targetY}`,
-      labelX: side === 'right' ? outerX + 14 : outerX - 14,
-      labelY: (sourceY + targetY) / 2,
-    };
-  }
-
-  const side = reworkSide === 'top' ? 'top' : 'bottom';
-  const corridorEdge = side === 'top'
-    ? getHorizontalCorridorTopBound(nodeBounds ?? [], sourceX, targetX, bounds.minY)
-    : getHorizontalCorridorBottomBound(nodeBounds ?? [], sourceX, targetX, bounds.maxY);
-  const outerY = side === 'top'
-    ? corridorEdge - REWORK_CORRIDOR_GAP - parallelOffset
-    : corridorEdge + REWORK_CORRIDOR_GAP + parallelOffset;
-  return {
-    path: `M ${sourceX},${sourceY} L ${sourceX},${outerY} L ${targetX},${outerY} L ${targetX},${targetY}`,
-    labelX: (sourceX + targetX) / 2,
-    labelY: outerY,
-  };
-}
-
 export function FlowEdge({
   data,
   id,
@@ -239,44 +144,71 @@ export function FlowEdge({
   targetY,
 }: EdgeProps): JSX.Element {
   const edgeData = (data ?? {}) as {
-    avoidNodeOverlap?: boolean;
     existingConnectionTooltip?: string;
+    edgeDirection?: 'LR' | 'TB';
+    geometry?: RoutedEdgeGeometry;
+    isBackward?: boolean;
     label?: string;
     loopBackEdgeIndex?: number;
-    nodeBounds?: NodeBounds[];
     parallelEdgeIndex?: number;
-    reworkLaneIndex?: number;
     routeType?: string;
+    routingKind?: string;
   };
-  const shouldAvoidReworkNodes = (
-    edgeData.routeType === 'rework'
-    || edgeData.routeType === 'custom'
-  ) && edgeData.avoidNodeOverlap;
   const isReworkEdge = edgeData.routeType === 'rework';
-  const isVerticalFlow = shouldAvoidReworkNodes
-    ? (
-      (sourcePosition === Position.Right && targetPosition === Position.Right)
-      || (sourcePosition === Position.Left && targetPosition === Position.Left)
-    )
-    : sourcePosition === Position.Bottom && targetPosition === Position.Top;
-  const isBackwardEdge = isVerticalFlow ? sourceY > targetY : sourceX > targetX;
+  const usesSameVerticalSide = (
+    (sourcePosition === Position.Right && targetPosition === Position.Right)
+    || (sourcePosition === Position.Left && targetPosition === Position.Left)
+  );
+  const usesSameHorizontalSide = (
+    (sourcePosition === Position.Top && targetPosition === Position.Top)
+    || (sourcePosition === Position.Bottom && targetPosition === Position.Bottom)
+  );
+  const isVerticalFlow = edgeData.edgeDirection
+    ? edgeData.edgeDirection !== 'LR'
+    : usesSameVerticalSide
+      ? true
+      : usesSameHorizontalSide
+        ? false
+        : sourcePosition === Position.Bottom && targetPosition === Position.Top;
+  const isBackwardEdge = edgeData.isBackward
+    ?? (isVerticalFlow ? sourceY > targetY : sourceX > targetX);
   const loopBackEdgeIndex = edgeData.loopBackEdgeIndex ?? edgeData.parallelEdgeIndex;
-  const reworkLaneIndex = edgeData.reworkLaneIndex ?? edgeData.parallelEdgeIndex;
-  const reworkSide = isVerticalFlow
-    ? (sourcePosition === Position.Right && targetPosition === Position.Right ? 'right' : 'left')
-    : (sourcePosition === Position.Top && targetPosition === Position.Top ? 'top' : 'bottom');
-  const edgeGeometry = shouldAvoidReworkNodes
-    ? buildReworkAvoidancePath({
-      sourceX,
-      sourceY,
-      targetX,
-      targetY,
-      isVerticalFlow,
-      parallelEdgeIndex: reworkLaneIndex,
-      nodeBounds: edgeData.nodeBounds,
-      reworkSide,
-    })
-    : isBackwardEdge
+  const firstGeometryPoint = edgeData.geometry?.points[0];
+  const secondGeometryPoint = edgeData.geometry?.points[1];
+  const lastGeometryPoint = edgeData.geometry?.points.at(-1);
+  const geometryWithinEndpointTolerance = firstGeometryPoint && lastGeometryPoint
+    && Math.abs(firstGeometryPoint.x - sourceX) <= 1
+    && Math.abs(firstGeometryPoint.y - sourceY) <= 1
+    && Math.abs(lastGeometryPoint.x - targetX) <= 1
+    && Math.abs(lastGeometryPoint.y - targetY) <= 1;
+  const snappedGeometryPoints = firstGeometryPoint && secondGeometryPoint
+    && lastGeometryPoint
+    ? snapGeometryToHandles(
+        edgeData.geometry!.points,
+        { x: sourceX, y: sourceY },
+        { x: targetX, y: targetY },
+        sourcePosition,
+        targetPosition,
+      )
+    : undefined;
+  const renderedGeometryPoints = snappedGeometryPoints;
+  const snappedLabelPosition = snappedGeometryPoints
+    ? geometryLabelPosition(snappedGeometryPoints)
+    : undefined;
+  const precomputedGeometry = renderedGeometryPoints && renderedGeometryPoints.length >= 2
+    ? {
+      path: pointsToSvgPath(renderedGeometryPoints),
+      labelX: (geometryWithinEndpointTolerance
+        ? edgeData.geometry?.labelPosition?.x
+        : snappedLabelPosition?.x)
+        ?? (renderedGeometryPoints[0]!.x + renderedGeometryPoints[1]!.x) / 2,
+      labelY: (geometryWithinEndpointTolerance
+        ? edgeData.geometry?.labelPosition?.y
+        : snappedLabelPosition?.y)
+        ?? (renderedGeometryPoints[0]!.y + renderedGeometryPoints[1]!.y) / 2,
+    }
+    : null;
+  const edgeGeometry = precomputedGeometry ?? (isBackwardEdge
     ? buildLoopBackPath({
       sourceX,
       sourceY,
@@ -297,7 +229,7 @@ export function FlowEdge({
         offset: 24,
       });
       return { path, labelX: labelPosX, labelY: labelPosY };
-    })();
+      })());
   const edgeLabel = edgeData.label ?? label ?? '';
   const existingConnectionTooltip = typeof edgeData.existingConnectionTooltip === 'string'
     ? edgeData.existingConnectionTooltip

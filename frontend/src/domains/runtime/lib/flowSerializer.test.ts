@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildFlowLayout } from './flowLayout';
-import { buildEdges, parseFlowYaml } from './flowSerializer';
+import { buildFlowGraphSeed } from './flowLayout';
+import { buildEdges, parseFlowYaml, parseFlowYamlWithMeta } from './flowSerializer';
 import type { FlowGraphNode } from './types';
 
 const BRANCHING_FLOW_YAML = `
@@ -204,20 +204,18 @@ nodes:
 `;
 
 describe('flowSerializer layout', () => {
-  it('keeps same-rank branch nodes on separate lanes in top-bottom layout', () => {
+  it('returns deterministic synchronous top-bottom YAML seeds', () => {
     const nodes = parseFlowYaml(BRANCHING_FLOW_YAML, 'start', 'TB');
 
-    const build = nodes.find((node) => node.id === 'build');
-    const review = nodes.find((node) => node.id === 'review');
-
-    expect(build).toBeDefined();
-    expect(review).toBeDefined();
-    expect(build?.position.y).toBe(review?.position.y);
-    expect(build?.position.x).not.toBe(review?.position.x);
+    expect(nodes).not.toBeInstanceOf(Promise);
+    expect(nodes.map((node) => node.position)).toEqual([
+      { x: 0, y: 0 }, { x: 0, y: 164 }, { x: 0, y: 328 }, { x: 0, y: 492 },
+    ]);
+    expect(nodes.every((node) => node.data.edgeDirection === 'TB')).toBe(true);
   });
 
-  it('keeps same-rank branch nodes on separate lanes in live snapshot layout', () => {
-    const { nodes } = buildFlowLayout(
+  it('uses the same synchronous deterministic seed contract for live snapshots', () => {
+    const nodes = buildFlowGraphSeed(
       {
         start_node_id: 'start',
         nodes: [
@@ -236,115 +234,50 @@ describe('flowSerializer layout', () => {
       'TB',
     );
 
-    const build = nodes.find((node) => node.id === 'build');
-    const review = nodes.find((node) => node.id === 'review');
-
-    expect(build).toBeDefined();
-    expect(review).toBeDefined();
-    expect(build?.position.y).toBe(review?.position.y);
-    expect(build?.position.x).not.toBe(review?.position.x);
+    expect(nodes).not.toBeInstanceOf(Promise);
+    expect(nodes.map((node) => node.position)).toEqual([
+      { x: 0, y: 0 }, { x: 0, y: 164 }, { x: 0, y: 328 }, { x: 0, y: 492 },
+    ]);
+    expect(nodes.every((node) => node.data.edgeDirection === 'TB')).toBe(true);
   });
 
-  it('uses laid-out live snapshot positions for rework edge avoidance data', () => {
-    const { nodes, edges } = buildFlowLayout(
-      {
-        start_node_id: 'start',
-        nodes: [
-          { id: 'start', title: 'Start', type: 'ai', on_success: { transition: 'review' } },
-          {
-            id: 'review',
-            title: 'Review',
-            type: 'human_approval',
-            on_rework: { transition: 'start' },
-          },
-        ],
-      },
-      'TB',
-    );
+  it('keeps parsing synchronous and carries left-right metadata through parse-with-meta', () => {
+    const parsed = parseFlowYamlWithMeta(BRANCHING_FLOW_YAML, 'LR');
 
-    const reworkEdge = edges.find((edge) => edge.data?.label === 'on_rework');
-    const reviewNode = nodes.find((node) => node.id === 'review');
-    const reviewBounds = reworkEdge?.data?.nodeBounds?.find((bounds) => bounds.y === reviewNode?.position.y);
-
-    expect(reviewBounds).toEqual({
-      x: reviewNode?.position.x,
-      y: reviewNode?.position.y,
-      width: 300,
-      height: 104,
-    });
+    expect(parsed).not.toBeInstanceOf(Promise);
+    expect(parsed?.nodes.map((node) => node.position)).toEqual([
+      { x: 0, y: 0 }, { x: 360, y: 0 }, { x: 720, y: 0 }, { x: 1080, y: 0 },
+    ]);
+    expect(parsed?.nodes.every((node) => node.data.edgeDirection === 'LR')).toBe(true);
   });
 
-  it('keeps the main approval node aligned when rework opens a side branch', () => {
+  it('gives rework-containing YAML deterministic top-bottom seeds', () => {
     const nodes = parseFlowYaml(REWORK_BRANCH_FLOW_YAML, 'gate-check', 'TB');
 
-    const gateCheck = nodes.find((node) => node.id === 'gate-check');
-    const approveReadiness = nodes.find((node) => node.id === 'approve-readiness');
-    const sprintPlanning = nodes.find((node) => node.id === 'sprint-planning');
-    const correctCourse = nodes.find((node) => node.id === 'prepare-correct-course');
-    const approveChangeProposal = nodes.find((node) => node.id === 'approve-change-proposal');
-    const applyChangeProposal = nodes.find((node) => node.id === 'apply-change-proposal');
-
-    expect(gateCheck).toBeDefined();
-    expect(approveReadiness).toBeDefined();
-    expect(sprintPlanning).toBeDefined();
-    expect(correctCourse).toBeDefined();
-    expect(approveChangeProposal).toBeDefined();
-    expect(applyChangeProposal).toBeDefined();
-    expect(approveReadiness?.position.x).toBe(sprintPlanning?.position.x);
-    expect(correctCourse?.position.x).toBeLessThan(approveReadiness?.position.x ?? Number.NEGATIVE_INFINITY);
-    expect(correctCourse?.position.y).toBeGreaterThan(approveReadiness?.position.y ?? Number.POSITIVE_INFINITY);
-    expect(applyChangeProposal?.position.x).toBe(approveChangeProposal?.position.x);
-    expect(applyChangeProposal?.position.x).toBeLessThan(gateCheck?.position.x ?? Number.NEGATIVE_INFINITY);
+    expect(nodes.every((node, index) => (
+      node.position.x === 0 && node.position.y === index * 164 && node.data.edgeDirection === 'TB'
+    ))).toBe(true);
   });
 
-  it('keeps a verification node aligned with its upstream main node when rework loops backward', () => {
+  it('does not perform graph layout while parsing backward rework YAML', () => {
     const nodes = parseFlowYaml(BACKWARD_REWORK_FLOW_YAML, 'approve-plan', 'TB');
 
-    const executingPlans = nodes.find((node) => node.id === 'executing-plans');
-    const verifyBeforeCompletion = nodes.find((node) => node.id === 'verify-before-completion');
-    const approveFinalCode = nodes.find((node) => node.id === 'approve-final-code');
-    const terminalComplete = nodes.find((node) => node.id === 'terminal-complete');
-
-    expect(executingPlans).toBeDefined();
-    expect(verifyBeforeCompletion).toBeDefined();
-    expect(approveFinalCode).toBeDefined();
-    expect(terminalComplete).toBeDefined();
-    expect(verifyBeforeCompletion?.position.x).toBe(executingPlans?.position.x);
-    expect(terminalComplete?.position.x).toBe(approveFinalCode?.position.x);
+    expect(nodes.map((node) => node.position)).toEqual(nodes.map((_, index) => ({ x: 0, y: index * 164 })));
   });
 
-  it('keeps a dynamic custom-route node aligned with its incoming main path', () => {
+  it('does not perform graph layout while parsing dynamic-route YAML', () => {
     const nodes = parseFlowYaml(DYNAMIC_ROUTE_FLOW_YAML, 'ai-plan', 'TB');
 
-    const approveReview = nodes.find((node) => node.id === 'human-approve-review');
-    const routeRework = nodes.find((node) => node.id === 'ai-route-rework');
-    const present = nodes.find((node) => node.id === 'ai-present');
-    const terminalComplete = nodes.find((node) => node.id === 'terminal-complete');
-
-    expect(approveReview).toBeDefined();
-    expect(routeRework).toBeDefined();
-    expect(present).toBeDefined();
-    expect(terminalComplete).toBeDefined();
-    expect(routeRework?.position.x).toBe(approveReview?.position.x);
-    expect(present?.position.x).toBe(routeRework?.position.x);
-    expect(terminalComplete?.position.x).toBe(routeRework?.position.x);
+    expect(nodes.map((node) => node.position)).toEqual(nodes.map((_, index) => ({ x: 0, y: index * 164 })));
   });
 
-  it('keeps the verifier aligned between apply and a rework approval gate', () => {
+  it('does not perform graph layout while parsing verification/rework YAML', () => {
     const nodes = parseFlowYaml(VERIFY_BEFORE_REWORK_GATE_FLOW_YAML, 'os-apply', 'TB');
 
-    const applyNode = nodes.find((node) => node.id === 'os-apply');
-    const verifyNode = nodes.find((node) => node.id === 'os-verify');
-    const approveFinalNode = nodes.find((node) => node.id === 'os-approve-final');
-
-    expect(applyNode).toBeDefined();
-    expect(verifyNode).toBeDefined();
-    expect(approveFinalNode).toBeDefined();
-    expect(verifyNode?.position.x).toBe(applyNode?.position.x);
-    expect(verifyNode?.position.x).toBe(approveFinalNode?.position.x);
+    expect(nodes.map((node) => node.position)).toEqual(nodes.map((_, index) => ({ x: 0, y: index * 164 })));
   });
 
-  it('adds node-avoidance routing data only to rework edges', () => {
+  it('precomputes routing geometry and stable handles for every edge', () => {
     const nodes: FlowGraphNode[] = [
       {
         id: 'start',
@@ -370,22 +303,26 @@ describe('flowSerializer layout', () => {
     const successEdge = edges.find((edge) => edge.data?.label === 'on_success');
     const reworkEdge = edges.find((edge) => edge.data?.label === 'on_rework');
 
-    expect(successEdge?.data?.avoidNodeOverlap).toBeUndefined();
-    expect(successEdge?.data?.nodeBounds).toBeUndefined();
+    expect(successEdge?.data?.geometry?.points.length).toBeGreaterThan(1);
     expect(successEdge?.sourceHandle).toBe('main-source');
     expect(successEdge?.targetHandle).toBe('main-target');
     expect(successEdge?.markerEnd).toEqual({ type: 'arrowclosed', color: 'var(--primary)' });
-    expect(reworkEdge?.data?.avoidNodeOverlap).toBe(true);
+    // A self-transition uses the dedicated second pair of side handles so its
+    // source/target ports do not collapse onto the same point.
     expect(reworkEdge?.sourceHandle).toBe('loop-source');
     expect(reworkEdge?.targetHandle).toBe('loop-target');
     expect(reworkEdge?.markerEnd).toEqual({ type: 'arrowclosed', color: 'var(--danger)' });
-    expect(reworkEdge?.data?.nodeBounds).toEqual([
-      { x: 0, y: 0, width: 300, height: 104 },
-      { x: 0, y: 180, width: 300, height: 104 },
-    ]);
+    expect(reworkEdge?.data).toMatchObject({
+      semantic: 'rework',
+      layoutKind: 'feedback',
+      routingKind: 'feedback-local',
+    });
+    expect(reworkEdge?.data?.feedbackSide).toBeUndefined();
+    expect(reworkEdge?.data?.feedbackLane).toBeUndefined();
+    expect(reworkEdge?.data?.geometry?.points.length).toBeGreaterThan(1);
   });
 
-  it('routes backward main edges through side loop handles', () => {
+  it('keeps an acyclic success transition forward regardless of seed positions', () => {
     const nodes: FlowGraphNode[] = [
       {
         id: 'gate-check',
@@ -410,9 +347,176 @@ describe('flowSerializer layout', () => {
     const edges = buildEdges(nodes);
     const backwardSuccessEdge = edges.find((edge) => edge.data?.label === 'on_success');
 
-    expect(backwardSuccessEdge?.sourceHandle).toBe('loop-source');
-    expect(backwardSuccessEdge?.targetHandle).toBe('loop-target');
-    expect(backwardSuccessEdge?.data?.loopBackEdgeIndex).toBe(0);
+    expect(backwardSuccessEdge?.sourceHandle).toBe('main-source');
+    expect(backwardSuccessEdge?.targetHandle).toBe('main-target');
+    expect(backwardSuccessEdge?.data).toMatchObject({
+      layoutKind: 'forward',
+      routingKind: 'forward',
+    });
+    // Rendering must not fall back to React Flow's guessed path, even while
+    // seed positions temporarily disagree with the semantic forward rank.
+    expect(backwardSuccessEdge?.data?.geometry?.points.length).toBeGreaterThan(1);
+    expect(backwardSuccessEdge?.data?.geometry?.points.every((point, index, points) => (
+      index === 0 || point.x === points[index - 1]?.x || point.y === points[index - 1]?.y
+    ))).toBe(true);
+  });
+
+  it('does not classify a top-bottom on_success from temporary positions', () => {
+    const nodes: FlowGraphNode[] = [
+      {
+        id: 'start',
+        type: 'flowNode',
+        position: { x: 380, y: 0 },
+        data: { id: 'start', title: 'Start', nodeKind: 'ai', edgeDirection: 'TB' },
+      },
+      {
+        id: 'review',
+        type: 'flowNode',
+        position: { x: 380, y: 244 },
+        data: {
+          id: 'review',
+          title: 'Review',
+          nodeKind: 'ai',
+          edgeDirection: 'TB',
+          onSuccess: 'start',
+        },
+      },
+      {
+        id: 'right-side-neighbor',
+        type: 'flowNode',
+        position: { x: 760, y: 100 },
+        data: {
+          id: 'right-side-neighbor',
+          title: 'Right Side Neighbor',
+          nodeKind: 'ai',
+          edgeDirection: 'TB',
+        },
+      },
+    ];
+
+    const successEdge = buildEdges(nodes).find((edge) => edge.data?.label === 'on_success');
+
+    expect(successEdge?.sourceHandle).toBe('main-source');
+    expect(successEdge?.targetHandle).toBe('main-target');
+  });
+
+  it('does not classify a left-right on_success from temporary positions', () => {
+    const nodes: FlowGraphNode[] = [
+      {
+        id: 'start',
+        type: 'flowNode',
+        position: { x: 0, y: 260 },
+        data: { id: 'start', title: 'Start', nodeKind: 'ai', edgeDirection: 'LR' },
+      },
+      {
+        id: 'review',
+        type: 'flowNode',
+        position: { x: 500, y: 300 },
+        data: {
+          id: 'review',
+          title: 'Review',
+          nodeKind: 'ai',
+          edgeDirection: 'LR',
+          onSuccess: 'start',
+        },
+      },
+      {
+        id: 'top-side-neighbor',
+        type: 'flowNode',
+        position: { x: 300, y: 100 },
+        data: {
+          id: 'top-side-neighbor',
+          title: 'Top Side Neighbor',
+          nodeKind: 'ai',
+          edgeDirection: 'LR',
+        },
+      },
+    ];
+
+    const successEdge = buildEdges(nodes).find((edge) => edge.data?.label === 'on_success');
+
+    expect(successEdge?.sourceHandle).toBe('main-source');
+    expect(successEdge?.targetHandle).toBe('main-target');
+    expect(successEdge?.data?.loopBackEdgeIndex).toBeUndefined();
+  });
+
+  it('does not allocate feedback lanes to acyclic success transitions', () => {
+    const nodes: FlowGraphNode[] = [
+      {
+        id: 'first-target',
+        type: 'flowNode',
+        position: { x: 380, y: 0 },
+        data: { id: 'first-target', title: 'First target', nodeKind: 'ai', edgeDirection: 'TB' },
+      },
+      {
+        id: 'first-source',
+        type: 'flowNode',
+        position: { x: 380, y: 244 },
+        data: {
+          id: 'first-source',
+          title: 'First source',
+          nodeKind: 'ai',
+          edgeDirection: 'TB',
+          onSuccess: 'first-target',
+        },
+      },
+      {
+        id: 'second-target',
+        type: 'flowNode',
+        position: { x: 380, y: 1000 },
+        data: { id: 'second-target', title: 'Second target', nodeKind: 'ai', edgeDirection: 'TB' },
+      },
+      {
+        id: 'second-source',
+        type: 'flowNode',
+        position: { x: 380, y: 1244 },
+        data: {
+          id: 'second-source',
+          title: 'Second source',
+          nodeKind: 'ai',
+          edgeDirection: 'TB',
+          onSuccess: 'second-target',
+        },
+      },
+    ];
+
+    const successEdges = buildEdges(nodes).filter((edge) => edge.data?.label === 'on_success');
+
+    expect(successEdges.map((edge) => edge.data?.reworkLaneIndex)).toEqual([undefined, undefined]);
+  });
+
+  it('routes a backward on_success opposite an overlapping on_rework line', () => {
+    const nodes: FlowGraphNode[] = [
+      {
+        id: 'start',
+        type: 'flowNode',
+        position: { x: 380, y: 0 },
+        data: { id: 'start', title: 'Start', nodeKind: 'ai', edgeDirection: 'TB' },
+      },
+      {
+        id: 'review',
+        type: 'flowNode',
+        position: { x: 380, y: 244 },
+        data: {
+          id: 'review',
+          title: 'Review',
+          nodeKind: 'human_approval',
+          edgeDirection: 'TB',
+          onSuccess: 'start',
+          onRework: { transition: 'start', maxLoopCount: null, keepChanges: null, sessionPolicy: '' },
+        },
+      },
+    ];
+
+    const edges = buildEdges(nodes);
+    const successEdge = edges.find((edge) => edge.data?.label === 'on_success');
+    const reworkEdge = edges.find((edge) => edge.data?.label === 'on_rework');
+
+    expect(reworkEdge?.data?.feedbackSide).toBe('right');
+    expect(reworkEdge?.sourceHandle).toBe('loop-source');
+    expect(reworkEdge?.targetHandle).toBe('loop-target');
+    expect(successEdge?.sourceHandle).toBe('main-source');
+    expect(successEdge?.targetHandle).toBe('main-target');
   });
 
   it('separates rework lanes only when their vertical ranges overlap', () => {
@@ -557,7 +661,7 @@ describe('flowSerializer layout', () => {
     expect(reworkEdge?.data?.reworkLaneIndex).toBe(0);
   });
 
-  it('routes custom dynamic edges through grey side lanes with node avoidance', () => {
+  it('keeps acyclic custom progression grey without treating it as feedback', () => {
     const nodes: FlowGraphNode[] = [
       {
         id: 'plan',
@@ -593,15 +697,15 @@ describe('flowSerializer layout', () => {
     const badIntentEdge = edges.find((edge) => edge.data?.label === 'on_bad_intent');
     const badSpecEdge = edges.find((edge) => edge.data?.label === 'on_bad_spec');
 
-    expect(badIntentEdge?.sourceHandle).toBe('loop-source');
-    expect(badIntentEdge?.targetHandle).toBe('loop-target');
-    expect(badSpecEdge?.sourceHandle).toBe('loop-source');
-    expect(badSpecEdge?.targetHandle).toBe('loop-target');
-    expect(badIntentEdge?.data?.avoidNodeOverlap).toBe(true);
-    expect(badSpecEdge?.data?.avoidNodeOverlap).toBe(true);
+    expect(badIntentEdge?.sourceHandle).toBe('main-source');
+    expect(badIntentEdge?.targetHandle).toBe('main-target');
+    expect(badSpecEdge?.sourceHandle).toBe('main-source');
+    expect(badSpecEdge?.targetHandle).toBe('main-target');
+    expect(badIntentEdge?.data?.routingKind).toBe('forward');
+    expect(badSpecEdge?.data?.routingKind).toBe('forward');
     expect(badIntentEdge?.markerEnd).toEqual({ type: 'arrowclosed', color: 'var(--text-muted)' });
     expect(badSpecEdge?.markerEnd).toEqual({ type: 'arrowclosed', color: 'var(--text-muted)' });
-    expect(badIntentEdge?.data?.reworkLaneIndex).toBe(0);
-    expect(badSpecEdge?.data?.reworkLaneIndex).toBe(1);
+    expect(badIntentEdge?.data?.reworkLaneIndex).toBeUndefined();
+    expect(badSpecEdge?.data?.reworkLaneIndex).toBeUndefined();
   });
 });

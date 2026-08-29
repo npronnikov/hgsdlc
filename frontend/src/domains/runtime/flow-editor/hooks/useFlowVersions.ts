@@ -9,7 +9,7 @@
  * Срез из useFlowEditor.js (lines 109-150, 558-681, 1134-1164, 131-150).
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
@@ -17,6 +17,7 @@ import { parseMajorMinor, DEFAULT_VERSION } from '@domains/catalog/lib';
 
 import { fetchVersions, fetchFlowVersion, type FlowVersionApiEntry } from '../api';
 import {
+  emptyFlow,
   getLatestVersion,
   getMaxPublishedMajor,
   getMaxPublishedMinorForMajor,
@@ -70,10 +71,14 @@ export interface UseFlowVersionsResult {
   canDeleteDraft: boolean;
   hasPublicationRequest: boolean;
   // handlers
-  handleVersionSelect: (value: string, opts?: { keepEditing?: boolean }) => Promise<boolean>;
+  handleVersionSelect: (value: string, opts?: { keepEditing?: boolean; shouldApply?: () => boolean }) => Promise<boolean>;
   startDraftFromPublished: () => Promise<void>;
   beginEditDraft: () => Promise<void>;
-  loadFlowVersions: (id: string) => Promise<void>;
+  loadFlowVersions: (id: string, options?: LoadFlowVersionsOptions) => Promise<void>;
+}
+
+export interface LoadFlowVersionsOptions {
+  shouldApply?: () => boolean;
 }
 
 function toVersionEntries(options: ReadonlyArray<FlowVersionOption>): VersionEntry[] {
@@ -88,7 +93,7 @@ function toVersionEntries(options: ReadonlyArray<FlowVersionOption>): VersionEnt
 
 export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResult {
   const {
-    isCreateMode, canManageCatalog, graphDirection,
+    flowId, isCreateMode, canManageCatalog, graphDirection,
     flowMeta, setFlowMeta, setNodes, setSelectedNodeId,
     setIsEditing,
   } = deps;
@@ -99,6 +104,21 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
   const [baseVersion, setBaseVersion] = useState<string>('');
   const [currentStatus, setCurrentStatus] = useState<string>(isCreateMode ? 'draft' : '');
   const [resourceVersion, setResourceVersion] = useState<number>(0);
+  const versionsRequestRef = useRef(0);
+  const versionSelectionRequestRef = useRef(0);
+  const versionSelectionOwner = `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const versionSelectionOwnerRef = useRef(versionSelectionOwner);
+  const mountedRef = useRef(true);
+  versionSelectionOwnerRef.current = versionSelectionOwner;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      versionsRequestRef.current += 1;
+      versionSelectionRequestRef.current += 1;
+    };
+  }, []);
 
   const setVersionOptions = (updater: (prev: FlowVersionOption[]) => FlowVersionOption[]): void => {
     setVersionOptionsState(updater);
@@ -136,9 +156,30 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     && currentStatus === 'draft'
     && !hasPublicationRequest;
 
-  const loadFlowVersions = useCallback(async (id: string): Promise<void> => {
+  const loadFlowVersions = useCallback(async (
+    id: string,
+    options: LoadFlowVersionsOptions = {},
+  ): Promise<void> => {
+    const requestOwner = versionSelectionOwner;
+    if (
+      !mountedRef.current
+      || versionSelectionOwnerRef.current !== requestOwner
+      || !(options.shouldApply?.() ?? true)
+    ) {
+      return;
+    }
+    const requestId = ++versionsRequestRef.current;
+    const shouldApply = (): boolean => (
+      mountedRef.current
+      && requestId === versionsRequestRef.current
+      && versionSelectionOwnerRef.current === requestOwner
+      && (options.shouldApply?.() ?? true)
+    );
     try {
       const versions = await fetchVersions(id);
+      if (!shouldApply()) {
+        return;
+      }
       const mapped: FlowVersionOption[] = versions.map((item: FlowVersionApiEntry) => ({
         label: `v${item.version} · ${item.status}`,
         value: item.version,
@@ -149,14 +190,41 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       }));
       setVersionOptionsState(mapped);
     } catch (err) {
+      if (!shouldApply()) {
+        return;
+      }
       message.errorFrom(err, t('flowEditor.toastFailedLoadVersions'));
     }
-  }, [t]);
+  }, [t, versionSelectionOwner]);
+
+  useEffect(() => {
+    versionsRequestRef.current += 1;
+    versionSelectionRequestRef.current += 1;
+    return () => {
+      versionsRequestRef.current += 1;
+      versionSelectionRequestRef.current += 1;
+    };
+  }, [flowId, isCreateMode]);
 
   const handleVersionSelect = useCallback(async (
     value: string,
-    opts: { keepEditing?: boolean } = {},
+    opts: { keepEditing?: boolean; shouldApply?: () => boolean } = {},
   ): Promise<boolean> => {
+    if (
+      !mountedRef.current
+      || versionSelectionOwnerRef.current !== versionSelectionOwner
+      || !(opts.shouldApply?.() ?? true)
+    ) {
+      return false;
+    }
+    const requestId = ++versionSelectionRequestRef.current;
+    const requestOwner = versionSelectionOwner;
+    const shouldApply = (): boolean => (
+      mountedRef.current
+      && requestId === versionSelectionRequestRef.current
+      && requestOwner === versionSelectionOwnerRef.current
+      && (opts.shouldApply?.() ?? true)
+    );
     const selected = versionOptions.find((option) => option.value === value);
     const targetFlowId = selected?.flowId || flowMeta.flowId;
     if (!targetFlowId) {
@@ -164,10 +232,19 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     }
     try {
       const data = await fetchFlowVersion(targetFlowId, value);
+      if (!shouldApply()) {
+        return false;
+      }
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '', graphDirection);
-      setFlowMeta((prev) => flowResponseToMetaPatch(data, prev));
-      setFlowVersion(data.version || value);
-      setBaseVersion(data.version || value);
+      if (!shouldApply()) {
+        return false;
+      }
+      setFlowMeta(() => flowResponseToMetaPatch(data, emptyFlow));
+      if (Object.prototype.hasOwnProperty.call(data, 'version')) {
+        const responseVersion = String(data.version ?? '');
+        setFlowVersion(responseVersion);
+        setBaseVersion(responseVersion);
+      }
       setCurrentStatus(data.status || '');
       setResourceVersion(data.resource_version ?? 0);
       setNodes(() => parsedNodes);
@@ -175,10 +252,16 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       setIsEditing(Boolean(opts.keepEditing));
       return true;
     } catch (err) {
+      if (!shouldApply()) {
+        return false;
+      }
       message.errorFrom(err, t('flowEditor.toastFailedLoadVersion'));
       return false;
     }
-  }, [versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setNodes, setSelectedNodeId, setIsEditing, t]);
+  }, [
+    versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setNodes,
+    setSelectedNodeId, setIsEditing, t, versionSelectionOwner,
+  ]);
 
   const startDraftFromPublished = useCallback(async (): Promise<void> => {
     if (!canManageCatalog) {

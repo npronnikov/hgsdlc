@@ -123,7 +123,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
     readStoredInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY),
   );
-  const notificationPermissionRequestedRef = useRef(false);
+  const notificationPermissionPromiseRef = useRef<Promise<NotificationPermission> | null>(null);
+  const notificationOwnerRef = useRef(0);
   const centerColumnRef = useRef<HTMLDivElement>(null);
   const graphPanelRef = useRef<HTMLDivElement>(null);
   const infoPanelRef = useRef<HTMLDivElement>(null);
@@ -149,8 +150,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     await reload({ silent: true });
   }, [reload]);
 
+  const notificationGateId = run?.current_gate?.gate_id;
   useEffect(() => {
-    notificationPermissionRequestedRef.current = false;
     setSelectedNodeId(null);
     setSelectedNodeExecutionId(null);
     setInfoScope('flow');
@@ -163,14 +164,21 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   }, [visiblePanels]);
 
   useEffect(() => {
+    const notificationRequestId = ++notificationOwnerRef.current;
+    const isCurrentNotification = (): boolean => notificationOwnerRef.current === notificationRequestId;
+    const invalidateNotification = (): void => {
+      if (notificationOwnerRef.current === notificationRequestId) {
+        notificationOwnerRef.current += 1;
+      }
+    };
     const gate = run?.current_gate;
     const gateId = gate?.gate_id;
     if (!runId || !gateId) {
-      return;
+      return invalidateNotification;
     }
     const gateNotificationKey = `${runId}:${gateId}`;
     if (hasGateBeenNotified(gateNotificationKey)) {
-      return;
+      return invalidateNotification;
     }
     markGateNotified(gateNotificationKey);
     const title = gate.gate_kind === 'human_input' ? t('runConsole.gateInputOpened') : t('runConsole.gateApprovalOpened');
@@ -183,7 +191,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       duration: 6,
     });
     if (typeof window === 'undefined' || !('Notification' in window)) {
-      return;
+      return invalidateNotification;
     }
     const notify = (): void => {
       try {
@@ -193,20 +201,35 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       }
     };
     if (window.Notification.permission === 'granted') {
-      notify();
-      return;
+      if (isCurrentNotification()) {
+        notify();
+      }
+      return invalidateNotification;
     }
-    if (window.Notification.permission === 'default' && !notificationPermissionRequestedRef.current) {
-      notificationPermissionRequestedRef.current = true;
-      window.Notification.requestPermission()
+    if (window.Notification.permission === 'default') {
+      const permissionRequest = notificationPermissionPromiseRef.current
+        ?? window.Notification.requestPermission();
+      notificationPermissionPromiseRef.current = permissionRequest;
+      permissionRequest
         .then((permission) => {
-          if (permission === 'granted') {
+          if (permission === 'granted' && isCurrentNotification()) {
             notify();
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (notificationPermissionPromiseRef.current === permissionRequest) {
+            notificationPermissionPromiseRef.current = null;
+          }
+        });
     }
-  }, [run?.current_gate, runId, t]);
+    return invalidateNotification;
+    // Ownership is the logical run/gate pair. Polling commonly replaces the run and
+    // current_gate objects even while the same gate remains open; depending on object
+    // identity here would cancel an in-flight permission request without giving the
+    // already-marked gate another chance to notify.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notificationGateId, runId]);
 
   const prevGateIdRef = useRef<string | null>(null);
   // Срабатывает только при смене gate_id — сравниваем с предыдущим значением через реф.
@@ -554,6 +577,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           flowSnapshot={run.flow_snapshot}
                           nodeExecutions={nodes}
                           activeNodeId={run.current_node_id}
+                          selectedNodeId={selectedNodeId}
                           isActive={canStopRun}
                           onNodeClick={handleNodeClick}
                           initialDirection="TB"
