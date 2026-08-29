@@ -1359,7 +1359,8 @@ public class RuntimeController {
             @JsonProperty("original_content") String originalContent,
             @JsonProperty("modified_content") String modifiedContent,
             @JsonProperty("is_binary") boolean binary,
-            @JsonProperty("too_large") boolean tooLarge
+            @JsonProperty("too_large") boolean tooLarge,
+            @JsonProperty("is_deleted") boolean deleted
     ) {}
 
     public record RunTreeResponse(

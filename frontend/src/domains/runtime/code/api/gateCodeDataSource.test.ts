@@ -192,6 +192,20 @@ describe('createGateCodeDataSource', () => {
     expect(res.isForm).toBe(true);
   });
 
+  it('loadFile preserves the explicit deleted placeholder returned by the gate diff API', async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      patch: '',
+      original_content: '',
+      modified_content: '',
+      is_deleted: true,
+    });
+    const ds = createGateCodeDataSource('gate-1');
+
+    const res = await ds.loadFile('.hgsdlc/nodes/review/attempt-1/removed.md');
+
+    expect(res).toMatchObject({ content: '', deleted: true });
+  });
+
   it('submitBuffer шлёт submit-input с base64 и expected_gate_version', async () => {
     vi.mocked(apiRequest).mockResolvedValueOnce({});
     const ds = createGateCodeDataSource('gate-1');

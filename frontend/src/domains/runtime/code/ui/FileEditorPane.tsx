@@ -446,6 +446,7 @@ export default function FileEditorPane({
               onChange={editable ? onEdit : undefined}
               binary={!!viewData?.is_binary}
               tooLarge={!!viewData?.too_large}
+              deleted={!!viewData?.deleted}
               decorations={decorations}
               onContextMenu={
                 contextMenu
@@ -485,6 +486,7 @@ export default function FileEditorPane({
               modifiedContent={editable && isDirty ? editedContent ?? '' : viewData?.modified_content}
               binary={!!viewData?.is_binary}
               tooLarge={!!viewData?.too_large}
+              deleted={!!viewData?.deleted}
               decorations={decorations}
               onContextMenu={
                 contextMenu

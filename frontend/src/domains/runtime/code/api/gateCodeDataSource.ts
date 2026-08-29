@@ -119,6 +119,7 @@ export function createGateCodeDataSource(
           modified_content: modified,
           is_binary: !!data.is_binary,
           too_large: !!data.too_large,
+          deleted: !!data.is_deleted,
           language: detectLanguage(path),
           // human-form артефакт распознаётся той же логикой, что и HumanFormViewer (isHumanForm),
           // чтобы FileEditorPane (при forms=true) отрисовал FormArtifactEditor вместо Monaco.
@@ -134,6 +135,7 @@ export function createGateCodeDataSource(
         language: diff.language,
         is_binary: diff.is_binary,
         too_large: diff.too_large,
+        deleted: diff.deleted,
         isForm: diff.isForm,
       }));
     },

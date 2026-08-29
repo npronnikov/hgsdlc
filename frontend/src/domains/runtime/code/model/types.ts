@@ -44,6 +44,7 @@ export interface DiffResult {
   modified_content?: string;
   is_binary?: boolean;
   too_large?: boolean;
+  deleted?: boolean;
   language?: string;
   /** Распознан как human-form артефакт (FileEditorPane → FormArtifactEditor). */
   isForm?: boolean;
@@ -56,6 +57,7 @@ export interface FileData {
   language?: string;
   is_binary?: boolean;
   too_large?: boolean;
+  deleted?: boolean;
   isForm?: boolean;
   modified_content?: string;
   [key: string]: unknown;

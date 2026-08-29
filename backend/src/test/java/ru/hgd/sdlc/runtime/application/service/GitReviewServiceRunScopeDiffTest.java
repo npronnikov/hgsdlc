@@ -31,6 +31,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -249,7 +250,7 @@ class GitReviewServiceRunScopeDiffTest {
                 "path", "nodes/review-node/attempt-1/report.md",
                 "status", "present",
                 "size_bytes", 6L,
-                "checksum", "same-checksum"
+                "checksum", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         );
         GateInstanceEntity gate = GateInstanceEntity.builder()
                 .id(gateId)
@@ -279,7 +280,7 @@ class GitReviewServiceRunScopeDiffTest {
                 "nodes/review-node/attempt-1/report.md",
                 "present",
                 6L,
-                "same-checksum"
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         );
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
@@ -356,13 +357,13 @@ class GitReviewServiceRunScopeDiffTest {
                 "path", "nodes/older-gate/attempt-1/artifact.md",
                 "status", "present",
                 "size_bytes", 8L,
-                "checksum", "unchanged-older-gate"
+                "checksum", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         );
         Map<String, Object> takeoverOnlyBaseline = Map.of(
                 "path", "nodes/review-node/attempt-1/takeover-only.md",
                 "status", "present",
                 "size_bytes", 14L,
-                "checksum", "takeover-only-before"
+                "checksum", "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         );
         Map<String, Object> duplicateBaselineFirst = Map.of(
                 "path", ".hgsdlc\\nodes\\review-node\\attempt-1\\baseline-duplicate.md",
@@ -380,7 +381,7 @@ class GitReviewServiceRunScopeDiffTest {
                 "path", "nodes/review-node/attempt-1/current-order.md",
                 "status", "present",
                 "size_bytes", 11L,
-                "checksum", "current-order-stable"
+                "checksum", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         );
         GateInstanceEntity gate = GateInstanceEntity.builder()
                 .id(gateId)
@@ -431,13 +432,13 @@ class GitReviewServiceRunScopeDiffTest {
                         "nodes/older-gate/attempt-1/artifact.md",
                         "present",
                         8L,
-                        "unchanged-older-gate"
+                        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                 ),
                 new RunScopeChangeEntry(
                         ".hgsdlc\\nodes\\review-node\\attempt-1\\takeover-only.md",
                         "present",
                         14L,
-                        "takeover-only-before"
+                        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
                 ),
                 new RunScopeChangeEntry(
                         "nodes/review-node/attempt-1/takeover-only.md",
@@ -461,7 +462,7 @@ class GitReviewServiceRunScopeDiffTest {
                         ".hgsdlc\\nodes\\review-node\\attempt-1\\current-order.md",
                         "present",
                         11L,
-                        "current-order-stable"
+                        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
                 ),
                 new RunScopeChangeEntry("../escape.md", "present", 1L, "invalid-traversal"),
                 new RunScopeChangeEntry(" ", "present", 1L, "invalid-empty"),
@@ -656,6 +657,77 @@ class GitReviewServiceRunScopeDiffTest {
         Assertions.assertTrue(result.repositories().isEmpty());
         Assertions.assertEquals(fixture.reviewBaseHeadSha, result.reviewBaseHeadSha());
         Assertions.assertNull(result.reviewHeadSha());
+    }
+
+    @Test
+    void buildGateDiffReturnsExplicitDeletedPlaceholderForCumulativeRunScopeDeletion() throws Exception {
+        Map<String, Object> removed = runScopeEntry("nodes/review/attempt-1/removed.md", 10L, "before");
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(removed),
+                "takeover_run_scope_baseline", List.of(removed),
+                "takeover_completion_mode", "return_to_gate",
+                "takeover_completed_at", "2026-08-28T12:00:00Z"
+        ));
+
+        GateDiffResult result = fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/nodes/review/attempt-1/removed.md",
+                null,
+                fixture.admin
+        );
+
+        Assertions.assertEquals("", result.originalContent());
+        Assertions.assertEquals("", result.modifiedContent());
+        Assertions.assertTrue(new ObjectMapper().valueToTree(result).path("deleted").asBoolean());
+    }
+
+    @Test
+    void buildGateDiffKeepsUnknownAbsentRunScopePathAsNotFound() throws Exception {
+        Map<String, Object> removed = runScopeEntry("nodes/review/attempt-1/removed.md", 10L, "before");
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(removed),
+                "takeover_run_scope_baseline", List.of(removed),
+                "takeover_completion_mode", "return_to_gate",
+                "takeover_completed_at", "2026-08-28T12:00:00Z"
+        ));
+
+        Assertions.assertThrows(NotFoundException.class, () -> fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/nodes/review/attempt-1/not-reviewed.md",
+                null,
+                fixture.admin
+        ));
+    }
+
+    @Test
+    void returnedTakeoverTreatsPersistedLegacyInvalidUtf8ChecksumAsUnchanged() throws Exception {
+        String legacyDecodedUtf8Checksum =
+                "83d544ccc223c057d2bf80d3f2a32982c32c3c0db8e2674820da5064783fb097";
+        String currentVersionedChecksum =
+                "sha256-bytes-v1:ae3f4619b0413d70d3004b9131c3752153074e45725be13b9a148978895e359e"
+                        + ":sha256-utf8-v0:" + legacyDecodedUtf8Checksum;
+        Map<String, Object> persisted = runScopeEntry(
+                "nodes/review/attempt-1/invalid.bin",
+                1L,
+                legacyDecodedUtf8Checksum
+        );
+        ReviewRunScopeFixture fixture = reviewRunScopeFixture(
+                Map.of(
+                        "run_scope_changes", List.of(),
+                        "takeover_run_scope_baseline", List.of(persisted)
+                ),
+                List.of(new RunScopeChangeEntry(
+                        "nodes/review/attempt-1/invalid.bin",
+                        "present",
+                        1L,
+                        currentVersionedChecksum
+                )),
+                true
+        );
+
+        GateChangesResult result = fixture.service.collectGateChanges(fixture.gateId, admin());
+
+        Assertions.assertTrue(result.runScopeChanges().isEmpty());
     }
 
     @Test

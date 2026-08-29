@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -462,6 +463,9 @@ public class GitReviewService {
             throw new ValidationException("path escapes run scope root");
         }
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+            if (isDeletedRunScopeReviewPath(gate, run, relative)) {
+                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, false, true);
+            }
             throw new NotFoundException("File not found: " + path);
         }
         try {
@@ -476,6 +480,35 @@ public class GitReviewService {
             return new GateDiffResult(gate.getId(), run.getId(), path, "", "", content);
         } catch (IOException ex) {
             throw new ValidationException("Failed to read run-scope file: " + path);
+        }
+    }
+
+    private boolean isDeletedRunScopeReviewPath(GateInstanceEntity gate, RunEntity run, String relativePath) {
+        List<RunScopeChangeEntry> reviewEntries;
+        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
+            reviewEntries = currentRunScopeChanges(gate, run);
+        } else if (hasCompletedTakeoverRunScopePayload(gate.getPayloadJson())) {
+            reviewEntries = cumulativeReturnedRunScopeChanges(gate, run);
+        } else {
+            reviewEntries = extractRunScopeChanges(gate.getPayloadJson());
+        }
+        return reviewEntries.stream().anyMatch(entry -> relativePath.equals(entry.path())
+                && "deleted".equalsIgnoreCase(TextUtil.trimToNull(entry.status())));
+    }
+
+    private boolean hasCompletedTakeoverRunScopePayload(String payloadJson) {
+        String normalizedPayload = TextUtil.trimToNull(payloadJson);
+        if (normalizedPayload == null) {
+            return false;
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(normalizedPayload);
+            return payload != null
+                    && payload.isObject()
+                    && payload.has("takeover_completed_at")
+                    && payload.has("takeover_run_scope_baseline");
+        } catch (JsonProcessingException ex) {
+            return false;
         }
     }
 
@@ -916,7 +949,10 @@ public class GitReviewService {
     private boolean sameRunScopeFile(RunScopeChangeEntry baseline, RunScopeChangeEntry current) {
         return Objects.equals(TextUtil.trimToNull(baseline.status()), TextUtil.trimToNull(current.status()))
                 && baseline.sizeBytes() == current.sizeBytes()
-                && Objects.equals(TextUtil.trimToNull(baseline.checksum()), TextUtil.trimToNull(current.checksum()));
+                && WorkspaceFs.runScopeChecksumsMatch(
+                        TextUtil.trimToNull(baseline.checksum()),
+                        TextUtil.trimToNull(current.checksum())
+                );
     }
 
     private static Optional<String> canonicalRunScopePath(String path) {

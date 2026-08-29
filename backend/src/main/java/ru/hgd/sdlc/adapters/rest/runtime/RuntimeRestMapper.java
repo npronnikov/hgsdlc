@@ -354,7 +354,8 @@ public class RuntimeRestMapper {
                 result.originalContent(),
                 result.modifiedContent(),
                 result.binary(),
-                result.tooLarge()
+                result.tooLarge(),
+                result.deleted()
         );
     }
 

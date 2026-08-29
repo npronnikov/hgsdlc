@@ -10,7 +10,8 @@ public record GateDiffResult(
         String originalContent,
         String modifiedContent,
         boolean binary,
-        boolean tooLarge
+        boolean tooLarge,
+        boolean deleted
 ) {
     public GateDiffResult(
             UUID gateId,
@@ -20,6 +21,19 @@ public record GateDiffResult(
             String originalContent,
             String modifiedContent
     ) {
-        this(gateId, runId, path, patch, originalContent, modifiedContent, false, false);
+        this(gateId, runId, path, patch, originalContent, modifiedContent, false, false, false);
+    }
+
+    public GateDiffResult(
+            UUID gateId,
+            UUID runId,
+            String path,
+            String patch,
+            String originalContent,
+            String modifiedContent,
+            boolean binary,
+            boolean tooLarge
+    ) {
+        this(gateId, runId, path, patch, originalContent, modifiedContent, binary, tooLarge, false);
     }
 }

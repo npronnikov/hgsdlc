@@ -2407,6 +2407,7 @@
     "selectFileToView": "Select a file to view",
     "binaryNoPreview": "Binary file — preview not available",
     "fileTooLarge": "File is too large to display",
+    "fileDeletedNoHistory": "This run file was deleted. Historical content is not available.",
     "noTextualDiff": "No textual diff for this file",
     "noChangesInFile": "No changes in this file",
     "selectFileToViewChanges": "Select a file to view its changes",

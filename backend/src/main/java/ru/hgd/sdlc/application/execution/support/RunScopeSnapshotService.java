@@ -128,7 +128,7 @@ public class RunScopeSnapshotService {
                 relative,
                 "present",
                 workspaceFs.fileSize(path),
-                workspaceFs.fileChecksumOrNull(path)
+                workspaceFs.runScopeChecksumOrNull(path)
         );
     }
 

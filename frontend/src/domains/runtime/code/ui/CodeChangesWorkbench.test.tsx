@@ -240,6 +240,35 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     expect(screen.getByText('Changes (0)')).toBeInTheDocument();
   });
 
+  it('human_approval: clicking a deleted run-scope entry shows an explicit deletion placeholder', async () => {
+    const deletedPath = '.hgsdlc/nodes/ai/attempt-1/removed.md';
+    const runDs: DataSourceAdapter = {
+      fullTree: false,
+      loadChanges: vi.fn().mockResolvedValue({
+        changes: [],
+        run_changes: [
+          { path: deletedPath, status: 'deleted', is_run_scope: true },
+        ],
+        files_changed: 1,
+        added: 0,
+        removed: 0,
+        diff_base: 'HEAD',
+        truncated: false,
+      }),
+      loadDiff: vi.fn().mockResolvedValue({
+        patch: '', original_content: '', modified_content: '', deleted: true,
+      }),
+      loadFile: vi.fn().mockResolvedValue({ content: '', deleted: true }),
+    } as DataSourceAdapter;
+
+    render(<CodeChangesWorkbench dataSource={runDs} runScopeTab defaultPanel="run" />);
+
+    fireEvent.click(await screen.findByText(deletedPath));
+    await waitFor(() => expect(runDs.loadDiff).toHaveBeenCalledWith(deletedPath));
+    expect(await screen.findByText('This run file was deleted. Historical content is not available.'))
+      .toBeInTheDocument();
+  });
+
   it('human_approval: Changes counter ignores run-scope-only files', async () => {
     const runDs: DataSourceAdapter = {
       fullTree: false,
