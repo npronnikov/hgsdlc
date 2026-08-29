@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { Modal } from 'antd';
 import { HumanGatePanel } from './HumanGatePanel';
 import { apiRequest } from '@shared/api/request';
+import { message } from '@shared/index';
 
 // Характеризация пробелов, отмеченных ревью Фазы 4: approve / ask-chat / takeover
 // (start + continue + no-new-commits conflict + empty-diff) / rework keep-vs-discard +
@@ -179,14 +180,20 @@ describe('HumanGatePanel — approve (characterization)', () => {
 
 describe('HumanGatePanel — takeover (characterization)', () => {
   let confirmSpy: ReturnType<typeof vi.spyOn>;
+  let errorFromSpy: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     authState.user = { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] };
     vi.mocked(apiRequest).mockReset();
     // antd Modal.confirm типизирован своей ModalFunc; приводим к общей MockInstance.
     confirmSpy = vi.spyOn(Modal, 'confirm') as unknown as ReturnType<typeof vi.spyOn>;
     confirmSpy.mockImplementation(() => null as never);
+    errorFromSpy = vi.spyOn(message, 'errorFrom').mockImplementation(() => {});
   });
-  afterEach(() => { confirmSpy.mockRestore(); vi.clearAllMocks(); });
+  afterEach(() => {
+    confirmSpy.mockRestore();
+    errorFromSpy.mockRestore();
+    vi.clearAllMocks();
+  });
 
   it('canStartTakeover (awaiting_decision + waiting_gate): Human Takeover -> Start takeover шлёт POST /takeover/start', async () => {
     const state = mockGateApi({
@@ -318,11 +325,19 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
     expect(state.takeoverContinueCalls?.[0]?.allow_unchanged_takeover).toBe(false);
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
-    const confirmArgs = confirmSpy.mock.calls[0]?.[0] as { title: string; okText: string; onOk: () => Promise<void> };
+    const confirmArgs = confirmSpy.mock.calls[0]?.[0] as {
+      title: string;
+      content: string;
+      okText: string;
+      onOk: () => Promise<void>;
+    };
     expect(confirmArgs.title).toBe('No new remote commits found');
-    expect(confirmArgs.okText).toBe('Continue anyway');
+    expect(confirmArgs.content).toBe(
+      'The takeover branch has no new remote commits since takeover started. Continue and approve anyway?',
+    );
+    expect(confirmArgs.okText).toBe('Continue and approve anyway');
 
-    // Симулируем клик по "Continue anyway", вызывая переданный onOk (как это сделал бы antd).
+    // Симулируем клик по явному подтверждению, вызывая переданный onOk (как это сделал бы antd).
     await confirmArgs.onOk();
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(2));
@@ -365,9 +380,17 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       completion_mode: 'return_to_gate',
     });
 
-    // Конфликт "no new commits" -> Continue anyway повторяет с тем же completion mode.
+    // Конфликт "no new commits" -> явное подтверждение возврата повторяет тот же completion mode.
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
-    const confirmArgs = confirmSpy.mock.calls[0]?.[0] as { onOk: () => Promise<void> };
+    const confirmArgs = confirmSpy.mock.calls[0]?.[0] as {
+      content: string;
+      okText: string;
+      onOk: () => Promise<void>;
+    };
+    expect(confirmArgs.content).toBe(
+      'The takeover branch has no new remote commits since takeover started. End takeover and return to review anyway?',
+    );
+    expect(confirmArgs.okText).toBe('End takeover anyway');
     const runLoadsBefore = state.calls.filter(([path]) => path === '/runs/run-1').length;
     await confirmArgs.onOk();
 
@@ -382,6 +405,28 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       expect(state.calls.filter(([path]) => path === '/runs/run-1').length).toBeGreaterThan(runLoadsBefore),
     );
     expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it('failed return-to-review completion displays the explicit end-takeover error', async () => {
+    const failure = new Error('takeover completion failed');
+    const state = mockGateApi({
+      gate: baseGate({ status: 'takeover_in_progress' }),
+      run: baseRun({ status: 'human_takeover' }),
+      extra: {
+        continueBehavior: () => {
+          throw failure;
+        },
+      },
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByText('src/a.js');
+
+    fireEvent.click(screen.getByTestId('gate-takeover-end'));
+    fireEvent.click(await screen.findByText('End without approval'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Return to review' }));
+
+    await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
+    expect(errorFromSpy).toHaveBeenCalledWith(failure, 'Failed to end takeover');
   });
 
   it('empty-diff во время takeover показывает Empty-состояние вместо workbench', async () => {

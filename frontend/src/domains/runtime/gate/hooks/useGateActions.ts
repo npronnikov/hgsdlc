@@ -227,16 +227,23 @@ export function useGateActions({
         return true;
       } catch (err) {
         if (!allowUnchangedTakeover && isNoNewTakeoverCommitsConflict(err)) {
+          const returnsToGate = completionMode === 'return_to_gate';
+          const contentKey = returnsToGate
+            ? 'gate.noNewRemoteCommitsReturnContent'
+            : 'gate.noNewRemoteCommitsApproveContent';
+          const okKey = returnsToGate
+            ? 'gate.endTakeoverAnyway'
+            : 'gate.continueAndApproveAnyway';
           Modal.confirm({
             title: t('gate.noNewRemoteCommitsTitle'),
-            content: t('gate.noNewRemoteCommitsContent'),
-            okText: t('gate.continueAnyway'),
+            content: t(contentKey),
+            okText: t(okKey),
             cancelText: t('common.cancel'),
             onOk: () => void continueTakeover({ ...options, allowUnchangedTakeover: true }),
           });
           return false;
         }
-        message.errorFrom(err, t('gate.continueFlowFailed'));
+        message.errorFrom(err, t('gate.endTakeoverFailed'));
         await refresh();
         return false;
       } finally {
