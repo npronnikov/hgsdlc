@@ -36,6 +36,7 @@ import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -153,7 +154,8 @@ class HumanTakeoverServiceTest {
                 runRepositoryWorkspaceService,
                 runScopeSnapshotService,
                 identityPort,
-                clockPort
+                clockPort,
+                new RunWorkflowLockService()
         );
     }
 

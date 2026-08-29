@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -46,9 +47,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class HumanTakeoverService {
@@ -69,7 +67,7 @@ public class HumanTakeoverService {
     private final RunScopeSnapshotService runScopeSnapshotService;
     private final IdentityPort identityPort;
     private final ClockPort clockPort;
-    private final ConcurrentMap<UUID, CompletionLock> completionLocks = new ConcurrentHashMap<>();
+    private final RunWorkflowLockService runWorkflowLockService;
 
     public HumanTakeoverService(
             ExecutionRunRepository runRepository,
@@ -86,7 +84,8 @@ public class HumanTakeoverService {
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             RunScopeSnapshotService runScopeSnapshotService,
             IdentityPort identityPort,
-            ClockPort clockPort
+            ClockPort clockPort,
+            RunWorkflowLockService runWorkflowLockService
     ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
@@ -103,6 +102,7 @@ public class HumanTakeoverService {
         this.runScopeSnapshotService = runScopeSnapshotService;
         this.identityPort = identityPort;
         this.clockPort = clockPort;
+        this.runWorkflowLockService = runWorkflowLockService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -188,12 +188,7 @@ public class HumanTakeoverService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
         UUID runId = getGate(gateId).getRunId();
-        CompletionLock completionLock = acquireCompletionLock(runId);
-        try {
-            return completeTakeoverLocked(gateId, command, user);
-        } finally {
-            releaseCompletionLock(runId, completionLock);
-        }
+        return runWorkflowLockService.withLock(runId, () -> completeTakeoverLocked(gateId, command, user));
     }
 
     private GateActionResult completeTakeoverLocked(UUID gateId, CompleteTakeoverCommand command, User user) {
@@ -953,32 +948,6 @@ public class HumanTakeoverService {
         return normalized == null ? null : normalized;
     }
 
-    /**
-     * Completion coordinates Git and DB state in one backend JVM, matching the runtime scope
-     * documented in docs/spec/execution/acp_runtime.md. Multi-instance deployment requires the
-     * future DB lease/distributed lock described there.
-     */
-    private CompletionLock acquireCompletionLock(UUID runId) {
-        CompletionLock holder = completionLocks.compute(runId, (ignored, existing) -> {
-            CompletionLock selected = existing == null ? new CompletionLock() : existing;
-            selected.references++;
-            return selected;
-        });
-        holder.lock.lock();
-        return holder;
-    }
-
-    private void releaseCompletionLock(UUID runId, CompletionLock holder) {
-        holder.lock.unlock();
-        completionLocks.computeIfPresent(runId, (ignored, existing) -> {
-            if (existing != holder) {
-                return existing;
-            }
-            existing.references--;
-            return existing.references == 0 ? null : existing;
-        });
-    }
-
     private GateInstanceEntity getGate(UUID gateId) {
         return gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
@@ -995,11 +964,6 @@ public class HumanTakeoverService {
             NodeModel node,
             NodeExecutionEntity execution
     ) {}
-
-    private static final class CompletionLock {
-        private final ReentrantLock lock = new ReentrantLock();
-        private int references;
-    }
 
     private record TakeoverMetadata(
             String branch,

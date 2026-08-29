@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -148,7 +149,8 @@ class GateDecisionServiceBenchmarkGuardTest {
                 gateApproveCommitService,
                 gateTransitionService,
                 revisitOrchestrationService,
-                humanTakeoverService
+                humanTakeoverService,
+                new RunWorkflowLockService()
         );
     }
 

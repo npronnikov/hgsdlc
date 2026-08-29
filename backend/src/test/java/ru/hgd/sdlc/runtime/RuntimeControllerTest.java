@@ -27,6 +27,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +52,7 @@ import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
@@ -98,6 +103,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @SpyBean
     private RunStateTxService runStateTxService;
 
+    @SpyBean
+    private GateApproveCommitService gateApproveCommitService;
+
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
@@ -136,6 +144,110 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void concurrentApproveWithSameVersionCommitsDecisionExactlyOnce() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-concurrent-gate-approve",
+                approvalFlowYaml("ctrl-concurrent-gate-approve"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Approve once under concurrent requests"
+        );
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        CountDownLatch firstAtGit = new CountDownLatch(1);
+        CountDownLatch releaseFirstGit = new CountDownLatch(1);
+        CountDownLatch secondAtGit = new CountDownLatch(1);
+        CountDownLatch releaseSecondGit = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            int call = calls.incrementAndGet();
+            if (call == 1) {
+                firstAtGit.countDown();
+                Assertions.assertTrue(releaseFirstGit.await(10, TimeUnit.SECONDS));
+            } else if (call == 2) {
+                secondAtGit.countDown();
+                Assertions.assertTrue(releaseSecondGit.await(10, TimeUnit.SECONDS));
+            }
+            return invocation.callRealMethod();
+        }).when(gateApproveCommitService).commitApproveRepositories(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+
+        String requestJson = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Approve concurrently"
+        ));
+        CompletableFuture<MvcResult> first = CompletableFuture.supplyAsync(
+                () -> approveGateRequest(gate.getId(), requestJson)
+        );
+        Assertions.assertTrue(firstAtGit.await(10, TimeUnit.SECONDS));
+        CompletableFuture<MvcResult> second = CompletableFuture.supplyAsync(
+                () -> approveGateRequest(gate.getId(), requestJson)
+        );
+
+        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(750, TimeUnit.MILLISECONDS);
+        releaseFirstGit.countDown();
+        MvcResult firstResult = first.get(10, TimeUnit.SECONDS);
+        releaseSecondGit.countDown();
+        MvcResult secondResult = second.get(10, TimeUnit.SECONDS);
+
+        Assertions.assertFalse(
+                secondReachedGitWhileFirstHeld,
+                "same-run approval must be serialized before read-side validation and Git"
+        );
+        Assertions.assertEquals(200, firstResult.getResponse().getStatus());
+        Assertions.assertEquals(409, secondResult.getResponse().getStatus());
+        org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.times(1))
+                .commitApproveRepositories(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any()
+                );
+
+        List<AuditEventEntity> auditEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "gate_approve_commit_created".equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "transition_applied".equals(event.getEventType()))
+                .filter(event -> {
+                    try {
+                        return "on_approve".equals(objectMapper.readTree(event.getPayloadJson())
+                                .path("transition").asText());
+                    } catch (Exception ex) {
+                        throw new AssertionError(ex);
+                    }
+                })
+                .count());
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
+                .dispatchProcessRunStep(runId);
+
+        String approvalOperationMarkers = runCommand(
+                Path.of(run.getWorkspaceRoot()).resolve("main"),
+                "git",
+                "log",
+                "--format=%(trailers:key=HGSDLC-Approval-Operation,valueonly)"
+        );
+        Assertions.assertEquals(
+                1L,
+                approvalOperationMarkers.lines().filter(line -> !line.isBlank()).count()
+        );
     }
 
     @Test
@@ -2299,6 +2411,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private MvcResult approveGateRequest(UUID gateId, String requestJson) {
+        try {
+            return mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(requestJson))
+                    .andReturn();
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private String approvalFlowYaml(String flowId) {

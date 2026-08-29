@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -62,6 +63,7 @@ public class GateDecisionService {
     private final GateTransitionService gateTransitionService;
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final HumanTakeoverService humanTakeoverService;
+    private final RunWorkflowLockService runWorkflowLockService;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
@@ -78,7 +80,8 @@ public class GateDecisionService {
             GateApproveCommitService gateApproveCommitService,
             GateTransitionService gateTransitionService,
             RevisitOrchestrationService revisitOrchestrationService,
-            HumanTakeoverService humanTakeoverService
+            HumanTakeoverService humanTakeoverService,
+            RunWorkflowLockService runWorkflowLockService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -95,6 +98,7 @@ public class GateDecisionService {
         this.gateTransitionService = gateTransitionService;
         this.revisitOrchestrationService = revisitOrchestrationService;
         this.humanTakeoverService = humanTakeoverService;
+        this.runWorkflowLockService = runWorkflowLockService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -130,6 +134,11 @@ public class GateDecisionService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user) {
         gateDecisionPolicyService.validateApproveCommand(command);
+        UUID runId = getGateEntity(gateId).getRunId();
+        return runWorkflowLockService.withLock(runId, () -> approveGateLocked(gateId, command, user));
+    }
+
+    private GateActionResult approveGateLocked(UUID gateId, ApproveGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
@@ -164,9 +173,17 @@ public class GateDecisionService {
                                 .toList()
                 )
         );
-        GateInstanceEntity updatedGate = gateTxService.approveGate(ctx.run().getId(), ctx.gate().getId(),
-                ctx.gate().getNodeExecutionId(), identityPort.resolveActorId(user),
-                TextUtil.trimToNull(command.comment()), command.reviewedArtifactVersionIds());
+        GateInstanceEntity updatedGate = gateTxService.approveGate(new GateTxService.GateApprovalCommand(
+                ctx.run().getId(),
+                ctx.gate().getId(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getNodeId(),
+                command.expectedGateVersion(),
+                ctx.gate().getStatus(),
+                identityPort.resolveActorId(user),
+                TextUtil.trimToNull(command.comment()),
+                command.reviewedArtifactVersionIds()
+        ));
         var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
                 ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
         return finalizeGateDecision(ctx, updatedGate, summary,
