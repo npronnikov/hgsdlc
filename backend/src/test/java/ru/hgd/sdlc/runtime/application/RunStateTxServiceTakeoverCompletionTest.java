@@ -14,12 +14,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
@@ -29,6 +31,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -46,6 +49,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
@@ -68,6 +72,9 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     @SpyBean
     private ExecutionRunRepository spiedRunRepository;
 
+    @MockBean
+    private HookDispatchService hookDispatchService;
+
     private UUID runId;
     private UUID gateId;
     private UUID nodeExecutionId;
@@ -78,6 +85,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     @BeforeEach
     void setUp() {
         resetRuntimeData();
+        org.mockito.Mockito.reset(hookDispatchService);
         UUID projectId = createProject("file:///unused.git").getId();
         runId = UUID.randomUUID();
         gateId = UUID.randomUUID();
@@ -423,6 +431,22 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
     @Test
     void approveHumanTakeoverCommitsGateNodeRunTransitionScheduleAndAuditsTogether() throws Exception {
+        AtomicReference<String> statusObservedByWebhook = new AtomicReference<>();
+        AtomicReference<String> gateStatusObservedByWebhook = new AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            statusObservedByWebhook.set(jdbcTemplate.queryForObject(
+                    "SELECT status FROM runs WHERE id = ?",
+                    String.class,
+                    runId
+            ));
+            gateStatusObservedByWebhook.set(jdbcTemplate.queryForObject(
+                    "SELECT status FROM gate_instances WHERE id = ?",
+                    String.class,
+                    gateId
+            ));
+            return null;
+        }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_DECIDED);
+
         GateActionResult result = runStateTxService.approveHumanTakeover(
                 new RunStateTxService.HumanTakeoverApprovalCommand(
                         runId,
@@ -485,6 +509,10 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertNull(events.get(2).getGateId());
         assertNull(events.get(3).getNodeExecutionId());
         assertEquals(gateId, events.get(3).getGateId());
+        assertEquals("RUNNING", statusObservedByWebhook.get());
+        assertEquals("APPROVED", gateStatusObservedByWebhook.get());
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.times(1))
+                .dispatch(runId, WebhookEvent.GATE_DECIDED);
     }
 
     @Test
@@ -556,6 +584,26 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertEquals("human_takeover", persistedSchedule.getLastRunStatus());
         assertEquals(0L, persistedSchedule.getResourceVersion());
         assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.never())
+                .dispatch(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void webhookFailureAfterApprovalCommitDoesNotChangeCommittedAggregate() {
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated webhook failure"))
+                .when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_DECIDED);
+
+        GateActionResult result = runStateTxService.approveHumanTakeover(
+                approvalCommand("reviewer", Map.of("takeover_completion_mode", "approve_and_continue"))
+        );
+
+        assertEquals(RunStatus.RUNNING, result.run().getStatus());
+        assertEquals(GateStatus.APPROVED, result.gate().getStatus());
+        assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.SUCCEEDED,
+                nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
+        assertEquals(5L, auditEventRepository.countByRunId(runId));
     }
 
     @Test

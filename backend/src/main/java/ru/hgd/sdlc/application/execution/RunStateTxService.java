@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -65,7 +65,7 @@ public class RunStateTxService {
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
-    private final HookDispatchService hookDispatchService;
+    private final AfterCommitHookDispatcher hookDispatcher;
 
     public RunStateTxService(
             ExecutionRunRepository runRepository,
@@ -75,7 +75,7 @@ public class RunStateTxService {
             ExecutionAuditEventRepository auditEventRepository,
             JsonPayloads jsonPayloads,
             ClockPort clockPort,
-            HookDispatchService hookDispatchService
+            AfterCommitHookDispatcher hookDispatcher
     ) {
         this.runRepository = runRepository;
         this.runScheduleRepository = runScheduleRepository;
@@ -84,7 +84,7 @@ public class RunStateTxService {
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
         this.clockPort = clockPort;
-        this.hookDispatchService = hookDispatchService;
+        this.hookDispatcher = hookDispatcher;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1120,16 +1120,7 @@ public class RunStateTxService {
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
         WebhookEvent.fromAuditEvent(eventType)
-                .ifPresent(webhookEvent -> {
-                    try {
-                        hookDispatchService.dispatch(runId, webhookEvent);
-                    } catch (RuntimeException ex) {
-                        // Hook dispatch runs in its own REQUIRES_NEW transaction and is
-                        // best-effort: its failure must never abort the run-state transition.
-                        log.error("Webhook dispatch failed for run {} event {}: {}",
-                                runId, webhookEvent, ex.getMessage(), ex);
-                    }
-                });
+                .ifPresent(webhookEvent -> hookDispatcher.dispatch(runId, webhookEvent));
         return saved;
     }
 

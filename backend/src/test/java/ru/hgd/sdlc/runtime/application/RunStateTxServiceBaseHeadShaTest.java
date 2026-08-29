@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.Optional;
@@ -37,7 +37,7 @@ class RunStateTxServiceBaseHeadShaTest {
                 Mockito.mock(ExecutionAuditEventRepository.class),
                 Mockito.mock(JsonPayloads.class),
                 Mockito.mock(ClockPort.class),
-                Mockito.mock(HookDispatchService.class)
+                Mockito.mock(AfterCommitHookDispatcher.class)
         );
     }
 
