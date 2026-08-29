@@ -33,14 +33,21 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -448,52 +455,62 @@ public class GitReviewService {
 
     private boolean isRunScopeReviewPath(String path) {
         String normalized = TextUtil.trimToNull(path);
-        return normalized != null && normalized.startsWith(".hgsdlc/");
+        return normalized != null && normalized.replace('\\', '/').startsWith(".hgsdlc/");
     }
 
     private GateDiffResult buildRunScopeGateFile(GateInstanceEntity gate, RunEntity run, String path) {
-        String relative = path.substring(".hgsdlc/".length());
-        if (relative.isBlank() || Path.of(relative).isAbsolute()) {
-            throw new ValidationException("Invalid run-scope path: " + path);
-        }
+        String relative = canonicalRunScopePath(path)
+                .orElseThrow(() -> new ValidationException("Invalid run-scope path"));
+        RunScopeChangeEntry reviewEntry = applicableRunScopeReviewEntries(gate, run).stream()
+                .filter(Objects::nonNull)
+                .filter(entry -> relative.equals(canonicalRunScopePath(entry.path()).orElse(null)))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("File not found: " + path));
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
+        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot).toAbsolutePath().normalize();
         Path resolved = runScopeRoot.resolve(relative).normalize();
         if (!resolved.startsWith(runScopeRoot)) {
             throw new ValidationException("path escapes run scope root");
         }
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
-            if (isDeletedRunScopeReviewPath(gate, run, relative)) {
+            if ("deleted".equalsIgnoreCase(TextUtil.trimToNull(reviewEntry.status()))) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, false, true);
             }
             throw new NotFoundException("File not found: " + path);
         }
         try {
-            long size = workspacePort.size(resolved);
-            if (size > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
+            Path trustedRunRoot = runRoot.toAbsolutePath().normalize();
+            if (!runScopeRoot.startsWith(trustedRunRoot)) {
+                throw new ValidationException("path escapes run scope root");
+            }
+            SecureRunScopeFile file = readRunScopeFileSecurely(trustedRunRoot, resolved);
+            if (file.size() > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, true);
             }
-            if (isBinary(resolved, size)) {
+            if (isBinary(file.content())) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", true, false);
             }
-            String content = workspacePort.readString(resolved, StandardCharsets.UTF_8);
-            return new GateDiffResult(gate.getId(), run.getId(), path, "", "", content);
+            return new GateDiffResult(
+                    gate.getId(),
+                    run.getId(),
+                    path,
+                    "",
+                    "",
+                    new String(file.content(), StandardCharsets.UTF_8)
+            );
         } catch (IOException ex) {
             throw new ValidationException("Failed to read run-scope file: " + path);
         }
     }
 
-    private boolean isDeletedRunScopeReviewPath(GateInstanceEntity gate, RunEntity run, String relativePath) {
-        List<RunScopeChangeEntry> reviewEntries;
+    private List<RunScopeChangeEntry> applicableRunScopeReviewEntries(GateInstanceEntity gate, RunEntity run) {
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
-            reviewEntries = currentRunScopeChanges(gate, run);
-        } else if (hasCompletedTakeoverRunScopePayload(gate.getPayloadJson())) {
-            reviewEntries = cumulativeReturnedRunScopeChanges(gate, run);
-        } else {
-            reviewEntries = extractRunScopeChanges(gate.getPayloadJson());
+            return currentRunScopeChanges(gate, run);
         }
-        return reviewEntries.stream().anyMatch(entry -> relativePath.equals(entry.path())
-                && "deleted".equalsIgnoreCase(TextUtil.trimToNull(entry.status())));
+        if (hasCompletedTakeoverRunScopePayload(gate.getPayloadJson())) {
+            return cumulativeReturnedRunScopeChanges(gate, run);
+        }
+        return extractRunScopeChanges(gate.getPayloadJson());
     }
 
     private boolean hasCompletedTakeoverRunScopePayload(String payloadJson) {
@@ -512,15 +529,65 @@ public class GitReviewService {
         }
     }
 
-    private boolean isBinary(Path path, long size) throws IOException {
-        int probe = (int) Math.min(size, BINARY_PROBE_BYTES);
-        if (probe <= 0) {
-            return false;
+    private byte[] readRunScopeContent(SeekableByteChannel channel, long size) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate((int) size);
+        while (buffer.hasRemaining()) {
+            int read = channel.read(buffer);
+            if (read < 0) {
+                break;
+            }
+            if (read == 0) {
+                break;
+            }
         }
-        WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(path, 0, probe);
-        byte[] data = chunk.data();
-        for (int i = 0; i < chunk.bytesRead(); i++) {
-            if (data[i] == 0) {
+        return Arrays.copyOf(buffer.array(), buffer.position());
+    }
+
+    private SecureRunScopeFile readRunScopeFileSecurely(Path trustedRunRoot, Path resolved) throws IOException {
+        Path relative = trustedRunRoot.relativize(resolved);
+        if (relative.getNameCount() == 0 || relative.startsWith("..")) {
+            throw new ValidationException("path escapes run scope root");
+        }
+        try (var rootStream = Files.newDirectoryStream(trustedRunRoot)) {
+            if (!(rootStream instanceof SecureDirectoryStream<?>)) {
+                throw new ValidationException("Secure run-scope file access is unavailable");
+            }
+            @SuppressWarnings("unchecked")
+            SecureDirectoryStream<Path> secureRoot = (SecureDirectoryStream<Path>) rootStream;
+            return readRunScopeFileSecurely(secureRoot, relative, 0);
+        }
+    }
+
+    private SecureRunScopeFile readRunScopeFileSecurely(
+            SecureDirectoryStream<Path> directory,
+            Path relative,
+            int segmentIndex
+    ) throws IOException {
+        Path segment = relative.getName(segmentIndex);
+        if (segmentIndex < relative.getNameCount() - 1) {
+            try (SecureDirectoryStream<Path> child = directory.newDirectoryStream(
+                    segment,
+                    LinkOption.NOFOLLOW_LINKS
+            )) {
+                return readRunScopeFileSecurely(child, relative, segmentIndex + 1);
+            }
+        }
+        try (SeekableByteChannel channel = directory.newByteChannel(
+                segment,
+                Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+        )) {
+            long size = channel.size();
+            byte[] content = size > MAX_RUN_SCOPE_GATE_FILE_BYTES
+                    ? new byte[0]
+                    : readRunScopeContent(channel, size);
+            return new SecureRunScopeFile(size, content);
+        }
+    }
+
+    private boolean isBinary(byte[] content) {
+        int probe = Math.min(content.length, BINARY_PROBE_BYTES);
+        for (int i = 0; i < probe; i++) {
+            if (content[i] == 0) {
                 return true;
             }
         }
@@ -1115,19 +1182,27 @@ public class GitReviewService {
     ) {
         TakeoverMetadata metadata = parseTakeoverMetadata(gate);
         String defaultRepositoryAlias = defaultRepositoryAlias(run);
-        String resolvedReviewHeadSha = TextUtil.trimToNull(reviewHeadSha);
-        if (!repository.alias().equals(defaultRepositoryAlias)) {
-            resolvedReviewHeadSha = null;
+        String submittedReviewHeadSha = repository.alias().equals(defaultRepositoryAlias)
+                ? TextUtil.trimToNull(reviewHeadSha)
+                : null;
+        String branchName = repository.alias().equals(defaultRepositoryAlias)
+                ? metadata.branch()
+                : takeoverBranchName(metadata, repository);
+        String fetchedReviewHeadSha = TextUtil.trimToNull(
+                runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName)
+        );
+        if (!isFullObjectId(fetchedReviewHeadSha)) {
+            throw new ValidationException("Fetched takeover branch head is invalid");
         }
-        if (resolvedReviewHeadSha == null) {
-            String branchName = repository.alias().equals(defaultRepositoryAlias)
-                    ? metadata.branch()
-                    : takeoverBranchName(metadata, repository);
-            resolvedReviewHeadSha = runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName);
+        if (submittedReviewHeadSha != null && !isFullObjectId(submittedReviewHeadSha)) {
+            throw new ValidationException("review_head_sha must be a full object ID");
+        }
+        if (submittedReviewHeadSha != null && !submittedReviewHeadSha.equalsIgnoreCase(fetchedReviewHeadSha)) {
+            throw new ConflictException("review_head_sha does not match the current takeover branch head");
         }
         return new TakeoverReviewState(
                 takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
-                resolvedReviewHeadSha
+                fetchedReviewHeadSha
         );
     }
 
@@ -1374,6 +1449,11 @@ public class GitReviewService {
     private record TakeoverReviewState(
             String baseHeadSha,
             String reviewHeadSha
+    ) {}
+
+    private record SecureRunScopeFile(
+            long size,
+            byte[] content
     ) {}
 
     private record RepositoryPath(

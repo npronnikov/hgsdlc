@@ -37,6 +37,7 @@ import java.util.UUID;
 class GitReviewServiceMultirepoTest {
     private static final String MAIN_REVIEW_SHA = "1111111111111111111111111111111111111111";
     private static final String FRONT_REVIEW_SHA = "2222222222222222222222222222222222222222";
+    private static final String BACK_TAKEOVER_HEAD_SHA = "3333333333333333333333333333333333333333";
 
     @Test
     void gateChangesAreGroupedByRepositoryAlias() throws Exception {
@@ -887,11 +888,11 @@ class GitReviewServiceMultirepoTest {
                         "missing /main"
                 ));
         Mockito.when(runBranchSyncService.fetchBranch(run, back, "origin", "run/" + runId))
-                .thenReturn("back-review-head");
+                .thenReturn(BACK_TAKEOVER_HEAD_SHA);
         Mockito.when(gitReviewCore.buildFileDiff(
                 Mockito.eq(run),
                 Mockito.eq(back),
-                Mockito.eq(new RunGitReviewCore.RangeBase("main-takeover-base", "back-review-head")),
+                Mockito.eq(new RunGitReviewCore.RangeBase("main-takeover-base", BACK_TAKEOVER_HEAD_SHA)),
                 Mockito.eq("docs/plan.md")
         )).thenReturn(new RunGitReviewCore.FileDiff("docs/plan.md", "patch", "old", "new"));
 

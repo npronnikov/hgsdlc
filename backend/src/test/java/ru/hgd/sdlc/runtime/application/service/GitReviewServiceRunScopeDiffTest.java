@@ -2,8 +2,11 @@ package ru.hgd.sdlc.runtime.application.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
@@ -35,6 +38,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -87,6 +91,7 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "report body");
+        assumeSecureRunScopeReads(runRoot);
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot(runRoot.toString())
@@ -100,6 +105,11 @@ class GitReviewServiceRunScopeDiffTest {
                 .nodeId("review-node")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.AWAITING_DECISION)
+                .payloadJson(objectMapper.writeValueAsString(Map.of(
+                        "run_scope_changes", List.of(runScopeEntry(
+                                "nodes/ai/attempt-1/report.md", 11L, "listed"
+                        ))
+                )))
                 .openedAt(Instant.now())
                 .build();
         User admin = User.builder()
@@ -840,10 +850,13 @@ class GitReviewServiceRunScopeDiffTest {
                 "takeover_base_head_sha", "base-sha",
                 "takeover_remote_name", "origin",
                 "takeover_mode", "local"
-        ), GateStatus.TAKEOVER_IN_PROGRESS);
+        ), GateStatus.TAKEOVER_IN_PROGRESS, List.of(new RunScopeChangeEntry(
+                "nodes/ai/attempt-1/report.md", "new", 22L, "takeover"
+        )));
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "edited during takeover");
+        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -861,12 +874,17 @@ class GitReviewServiceRunScopeDiffTest {
 
     @Test
     void buildGateDiffMarksLargeRunScopeArtifactWithoutReadingContent() throws Exception {
-        TestFixture fixture = fixture();
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/large.md", 512_001L, "large"
+                ))
+        ));
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/large.md");
         Files.createDirectories(report.getParent());
         byte[] bytes = new byte[512_001];
         Arrays.fill(bytes, (byte) 'a');
         Files.write(report, bytes);
+        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -883,10 +901,15 @@ class GitReviewServiceRunScopeDiffTest {
 
     @Test
     void buildGateDiffMarksBinaryRunScopeArtifactWithoutReadingText() throws Exception {
-        TestFixture fixture = fixture();
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/blob.bin", 4L, "binary"
+                ))
+        ));
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/blob.bin");
         Files.createDirectories(report.getParent());
         Files.write(report, new byte[] {1, 2, 0, 3});
+        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -902,7 +925,7 @@ class GitReviewServiceRunScopeDiffTest {
     }
 
     @Test
-    void buildGateDiffDoesNotRequireRunScopeFileToBeListedInCurrentGatePayload() throws Exception {
+    void buildGateDiffRejectsExistingRunScopeFileNotListedInCurrentGatePayloadBeforeFilesystemLookup() throws Exception {
         TestFixture fixture = fixture(Map.of(
                 "run_scope_changes", List.of(Map.of(
                         "path", "nodes/ai/attempt-1/allowed.md",
@@ -917,17 +940,199 @@ class GitReviewServiceRunScopeDiffTest {
         Files.writeString(allowed, "allowed");
         Files.writeString(hidden, "hidden");
 
-        GateDiffResult result = fixture.service.buildGateDiff(
+        Assertions.assertThrows(NotFoundException.class, () -> fixture.service.buildGateDiff(
                 fixture.gateId,
                 ".hgsdlc/nodes/ai/attempt-1/hidden.md",
                 null,
                 fixture.admin
+        ));
+
+        Mockito.verify(fixture.workspacePort, Mockito.never()).exists(Mockito.any());
+        Mockito.verify(fixture.workspacePort, Mockito.never()).readString(Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(fixture.processExecutionPort);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "nodes/ai/attempt-1/prompt.md",
+            "nodes/ai/attempt-0/report.md"
+    })
+    void buildGateDiffRejectsNoisyAndOlderAttemptFilesOutsideApplicableReviewEntries(String relativePath)
+            throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/report.md", 7L, "allowed"
+                ))
+        ));
+        Path file = fixture.runRoot.resolve(".hgsdlc").resolve(relativePath);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "private runtime data");
+
+        Assertions.assertThrows(NotFoundException.class, () -> fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/" + relativePath,
+                null,
+                fixture.admin
+        ));
+
+        Mockito.verify(fixture.workspacePort, Mockito.never()).exists(Mockito.any());
+        Mockito.verify(fixture.workspacePort, Mockito.never()).readString(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void buildGateDiffRejectsTraversalEvenWhenNormalizedTargetIsListed() throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/secret.md", 6L, "secret"
+                ))
+        ));
+        Path secret = fixture.runRoot.resolve(".hgsdlc/nodes/ai/secret.md");
+        Files.createDirectories(secret.getParent());
+        Files.writeString(secret, "secret");
+
+        Assertions.assertThrows(ValidationException.class, () -> fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/nodes/ai/attempt-1/../secret.md",
+                null,
+                fixture.admin
+        ));
+
+        Mockito.verify(fixture.workspacePort, Mockito.never()).exists(Mockito.any());
+        Mockito.verify(fixture.workspacePort, Mockito.never()).readString(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void buildGateDiffRejectsListedSymlinkInsteadOfReadingItsTarget() throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/link.md", 14L, "link"
+                ))
+        ));
+        Path outside = tempDir.resolve("outside-secret.md");
+        Files.writeString(outside, "outside secret");
+        Path link = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/link.md");
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, outside);
+
+        Assertions.assertThrows(ValidationException.class, () -> fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/nodes/ai/attempt-1/link.md",
+                null,
+                fixture.admin
+        ));
+
+        Mockito.verify(fixture.workspacePort, Mockito.never()).readString(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void buildGateDiffDoesNotFollowParentDirectoryReplacedBySymlinkAfterValidation() throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/report.md", 6L, "report"
+                ))
+        ));
+        Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Path attemptDir = report.getParent();
+        Path movedAttemptDir = attemptDir.resolveSibling("attempt-1-original");
+        Path outsideDir = tempDir.resolve("race-outside");
+        Path outside = outsideDir.resolve("report.md");
+        Files.createDirectories(report.getParent());
+        Files.createDirectories(outsideDir);
+        Files.writeString(report, "inside");
+        Files.writeString(outside, "outside secret");
+        assumeSecureRunScopeReads(fixture.runRoot);
+        Mockito.doAnswer(invocation -> {
+            Files.move(attemptDir, movedAttemptDir);
+            Files.createSymbolicLink(attemptDir, outsideDir);
+            return Files.size(outside);
+        }).when(fixture.workspacePort).size(report.toAbsolutePath().normalize());
+
+        GateDiffResult result = fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/nodes/ai/attempt-1/report.md",
+                null,
+                fixture.admin
         );
 
-        Assertions.assertEquals("hidden", result.modifiedContent());
-        Assertions.assertFalse(result.binary());
-        Assertions.assertFalse(result.tooLarge());
+        Assertions.assertEquals("inside", result.modifiedContent());
+        Mockito.verify(fixture.workspacePort, Mockito.never()).size(Mockito.any());
+        Mockito.verify(fixture.workspacePort, Mockito.never()).readString(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void buildGateDiffCanonicalizesBackslashRunScopePathBeforeRouting() throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/report.md", 6L, "report"
+                ))
+        ));
+        Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(report.getParent());
+        Files.writeString(report, "inside");
+        assumeSecureRunScopeReads(fixture.runRoot);
+
+        GateDiffResult result = fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc\\nodes\\ai\\attempt-1\\report.md",
+                null,
+                fixture.admin
+        );
+
+        Assertions.assertEquals("inside", result.modifiedContent());
         Mockito.verifyNoInteractions(fixture.processExecutionPort);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"new", "modified"})
+    void buildGateDiffReadsAuthorizedNewOrModifiedRunScopeFile(String status) throws Exception {
+        String relativePath = "nodes/ai/attempt-1/" + status + ".md";
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(Map.of(
+                        "path", relativePath,
+                        "status", status,
+                        "size_bytes", 7L,
+                        "checksum", status
+                ))
+        ));
+        Path file = fixture.runRoot.resolve(".hgsdlc").resolve(relativePath);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, status);
+        assumeSecureRunScopeReads(fixture.runRoot);
+
+        GateDiffResult result = fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/" + relativePath,
+                null,
+                fixture.admin
+        );
+
+        Assertions.assertEquals(status, result.modifiedContent());
+        Assertions.assertFalse(result.deleted());
+    }
+
+    @Test
+    void buildGateDiffFailsClosedWhenSecureDirectoryTraversalIsUnavailable() throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "run_scope_changes", List.of(runScopeEntry(
+                        "nodes/ai/attempt-1/report.md", 6L, "report"
+                ))
+        ));
+        Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(report.getParent());
+        Files.writeString(report, "inside");
+        Assumptions.assumeFalse(supportsSecureDirectoryStream(fixture.runRoot));
+
+        ValidationException error = Assertions.assertThrows(
+                ValidationException.class,
+                () -> fixture.service.buildGateDiff(
+                        fixture.gateId,
+                        ".hgsdlc/nodes/ai/attempt-1/report.md",
+                        null,
+                        fixture.admin
+                )
+        );
+
+        Assertions.assertEquals("Secure run-scope file access is unavailable", error.getMessage());
     }
 
     private User admin() {
@@ -940,6 +1145,16 @@ class GitReviewServiceRunScopeDiffTest {
                 .enabled(true)
                 .createdAt(Instant.now())
                 .build();
+    }
+
+    private void assumeSecureRunScopeReads(Path runRoot) throws Exception {
+        Assumptions.assumeTrue(supportsSecureDirectoryStream(runRoot));
+    }
+
+    private boolean supportsSecureDirectoryStream(Path directory) throws Exception {
+        try (var stream = Files.newDirectoryStream(directory)) {
+            return stream instanceof SecureDirectoryStream<?>;
+        }
     }
 
     private Map<String, Object> runScopeEntry(String path, long sizeBytes, String checksum) {
@@ -1053,6 +1268,14 @@ class GitReviewServiceRunScopeDiffTest {
     }
 
     private TestFixture fixture(Map<String, Object> gatePayload, GateStatus gateStatus) throws Exception {
+        return fixture(gatePayload, gateStatus, List.of());
+    }
+
+    private TestFixture fixture(
+            Map<String, Object> gatePayload,
+            GateStatus gateStatus,
+            List<RunScopeChangeEntry> currentRunScopeChanges
+    ) throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         ObjectMapper objectMapper = new ObjectMapper();
@@ -1064,6 +1287,7 @@ class GitReviewServiceRunScopeDiffTest {
         WorkspacePort workspacePort = Mockito.spy(new DefaultWorkspaceAdapter());
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         ProducedArtifactPaths producedArtifactPaths = Mockito.mock(ProducedArtifactPaths.class);
+        RunScopeSnapshotService runScopeSnapshotService = Mockito.mock(RunScopeSnapshotService.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
         RunGitReviewCore core = new RunGitReviewCore(
@@ -1082,7 +1306,9 @@ class GitReviewServiceRunScopeDiffTest {
                 Mockito.mock(RunBranchSyncService.class),
                 artifactRepository,
                 core,
-                workspacePort
+                workspacePort,
+                null,
+                runScopeSnapshotService
         );
         Path runRoot = tempDir.resolve("run-" + runId);
         RunEntity run = RunEntity.builder()
@@ -1112,6 +1338,7 @@ class GitReviewServiceRunScopeDiffTest {
                 .build();
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(currentRunScopeChanges);
         return new TestFixture(gateId, runRoot, service, processExecutionPort, workspacePort, admin);
     }
 
