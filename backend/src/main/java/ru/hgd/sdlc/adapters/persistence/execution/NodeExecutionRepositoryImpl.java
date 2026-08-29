@@ -31,6 +31,10 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
         return repository.save(execution);
     }
     @Override
+    public boolean incrementResourceVersion(UUID executionId, long expectedResourceVersion) {
+        return repository.incrementResourceVersion(executionId, expectedResourceVersion) == 1;
+    }
+    @Override
     public List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions) {
         return repository.saveAll(executions);
     }

@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -61,7 +60,6 @@ public class HumanTakeoverService {
     private final GateDecisionPolicyService gateDecisionPolicyService;
     private final RunBranchSyncService runBranchSyncService;
     private final RunStateTxService runStateTxService;
-    private final GateTxService gateTxService;
     private final GateApproveCommitService gateApproveCommitService;
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
     private final GateTransitionService gateTransitionService;
@@ -80,7 +78,6 @@ public class HumanTakeoverService {
             GateDecisionPolicyService gateDecisionPolicyService,
             RunBranchSyncService runBranchSyncService,
             RunStateTxService runStateTxService,
-            GateTxService gateTxService,
             GateApproveCommitService gateApproveCommitService,
             GateStepSummaryBuilder gateStepSummaryBuilder,
             GateTransitionService gateTransitionService,
@@ -97,7 +94,6 @@ public class HumanTakeoverService {
         this.gateDecisionPolicyService = gateDecisionPolicyService;
         this.runBranchSyncService = runBranchSyncService;
         this.runStateTxService = runStateTxService;
-        this.gateTxService = gateTxService;
         this.gateApproveCommitService = gateApproveCommitService;
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
         this.gateTransitionService = gateTransitionService;
@@ -133,11 +129,6 @@ public class HumanTakeoverService {
                 currentHeadShas
         );
         resetTakeoverSessionMetadata(reviewBaselinePayload);
-        long takeoverExpectedGateVersion = gateTxService.persistReviewBaseline(
-                ctx.gate().getId(),
-                command.expectedGateVersion(),
-                reviewBaselinePayload
-        );
         List<TakeoverRepositoryState> repositoryStates = startRepositoryTakeover(
                 ctx,
                 command,
@@ -148,31 +139,30 @@ public class HumanTakeoverService {
         TakeoverRepositoryState primaryState = repositoryStates.getFirst();
         List<RunScopeChangeEntry> runScopeBaseline = runScopeSnapshotService.listRunScopeChanges(ctx.run());
 
-        // Flip the run guard status (WAITING_GATE -> HUMAN_TAKEOVER) only after the gate is
-        // recorded: each Tx step commits independently (REQUIRES_NEW), so keeping the guard flip
-        // last means a failure in gate persistence leaves the run in WAITING_GATE and the whole
-        // step stays cleanly retryable. The git side-effects above are idempotent for the same
-        // reason (handoff snapshot is created only "if needed", push is idempotent).
-        GateInstanceEntity updatedGate = gateTxService.startTakeover(
-                ctx.run().getId(),
-                ctx.gate().getId(),
-                ctx.gate().getNodeExecutionId(),
-                takeoverExpectedGateVersion,
-                takeoverPayload(
-                        reviewBaselinePayload,
-                        ctx.run().getWorkBranch(),
-                        primaryState.baseHeadSha(),
-                        "origin",
-                        actorId,
-                        now,
-                        primaryState.snapshotCommitSha(),
-                        command.comment(),
-                        takeoverMode,
-                        repositoryStates,
-                        runScopeBaseline
+        // Git cannot participate in the database transaction. Keep the prior gate payload intact
+        // until all idempotent snapshot/push work succeeds, then atomically transition the run and
+        // gate and replace the previous takeover-session metadata.
+        GateActionResult started = runStateTxService.startHumanTakeover(
+                new RunStateTxService.HumanTakeoverStartCommand(
+                        ctx.run().getId(),
+                        ctx.gate().getId(),
+                        ctx.gate().getNodeExecutionId(),
+                        command.expectedGateVersion(),
+                        takeoverPayload(
+                                reviewBaselinePayload,
+                                ctx.run().getWorkBranch(),
+                                primaryState.baseHeadSha(),
+                                "origin",
+                                actorId,
+                                now,
+                                primaryState.snapshotCommitSha(),
+                                command.comment(),
+                                takeoverMode,
+                                repositoryStates,
+                                runScopeBaseline
+                        )
                 )
         );
-        runStateTxService.startHumanTakeover(ctx.run().getId());
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -192,7 +182,7 @@ public class HumanTakeoverService {
                         "comment", TextUtil.trimToNull(command.comment())
                 )
         );
-        return new GateActionResult(updatedGate, getRun(ctx.run().getId()));
+        return started;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

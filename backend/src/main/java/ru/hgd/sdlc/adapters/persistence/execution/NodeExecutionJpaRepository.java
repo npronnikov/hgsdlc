@@ -2,6 +2,9 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 
@@ -11,6 +14,18 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionEntity, UUID> {
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update NodeExecutionEntity execution
+            set execution.resourceVersion = execution.resourceVersion + 1
+            where execution.id = :executionId
+              and execution.resourceVersion = :expectedResourceVersion
+            """)
+    int incrementResourceVersion(
+            @Param("executionId") UUID executionId,
+            @Param("expectedResourceVersion") long expectedResourceVersion
+    );
+
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
 
     List<NodeExecutionEntity> findByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);

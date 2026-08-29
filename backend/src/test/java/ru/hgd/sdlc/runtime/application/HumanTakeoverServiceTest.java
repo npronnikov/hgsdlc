@@ -17,7 +17,6 @@ import ru.hgd.sdlc.adapters.rest.GlobalExceptionHandler;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -73,7 +72,6 @@ class HumanTakeoverServiceTest {
     private GateDecisionPolicyService gateDecisionPolicyService;
     private RunBranchSyncService runBranchSyncService;
     private RunStateTxService runStateTxService;
-    private GateTxService gateTxService;
     private GateApproveCommitService gateApproveCommitService;
     private GateStepSummaryBuilder gateStepSummaryBuilder;
     private GateTransitionService gateTransitionService;
@@ -92,9 +90,24 @@ class HumanTakeoverServiceTest {
         gateDecisionPolicyService = Mockito.mock(GateDecisionPolicyService.class);
         runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         runStateTxService = Mockito.mock(RunStateTxService.class);
-        gateTxService = Mockito.mock(GateTxService.class);
-        Mockito.when(gateTxService.persistReviewBaseline(Mockito.any(), Mockito.anyLong(), Mockito.any()))
-                .thenAnswer(invocation -> invocation.<Long>getArgument(1) + 1L);
+        Mockito.when(runStateTxService.startHumanTakeover(Mockito.any()))
+                .thenAnswer(invocation -> {
+                    RunStateTxService.HumanTakeoverStartCommand command = invocation.getArgument(0);
+                    return new GateActionResult(
+                            GateInstanceEntity.builder()
+                                    .id(command.gateId())
+                                    .runId(command.runId())
+                                    .nodeExecutionId(command.nodeExecutionId())
+                                    .gateKind(GateKind.HUMAN_APPROVAL)
+                                    .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                                    .resourceVersion(command.expectedGateVersion() + 1L)
+                                    .build(),
+                            RunEntity.builder()
+                                    .id(command.runId())
+                                    .status(RunStatus.HUMAN_TAKEOVER)
+                                    .build()
+                    );
+                });
         gateApproveCommitService = Mockito.mock(GateApproveCommitService.class);
         gateStepSummaryBuilder = Mockito.mock(GateStepSummaryBuilder.class);
         gateTransitionService = Mockito.mock(GateTransitionService.class);
@@ -132,7 +145,6 @@ class HumanTakeoverServiceTest {
                 gateDecisionPolicyService,
                 runBranchSyncService,
                 runStateTxService,
-                gateTxService,
                 gateApproveCommitService,
                 gateStepSummaryBuilder,
                 gateTransitionService,
@@ -215,30 +227,17 @@ class HumanTakeoverServiceTest {
         Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of(
                 new RunScopeChangeEntry("nodes/review-change/attempt-1/report.md", "present", 12L, "checksum-before")
         ));
-        GateInstanceEntity takeoverGate = GateInstanceEntity.builder()
-                .id(gateId)
-                .runId(runId)
-                .nodeExecutionId(executionId)
-                .nodeId("review-change")
-                .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .resourceVersion(4L)
-                .openedAt(gate.getOpenedAt())
-                .build();
-        Mockito.when(gateTxService.startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.anyLong(), Mockito.any()
-        ))
-                .thenReturn(takeoverGate);
-
         GateActionResult result = service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user);
 
         Assertions.assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, result.gate().getStatus());
-        Mockito.verify(runStateTxService).startHumanTakeover(runId);
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
-        Mockito.verify(gateTxService).startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.eq(4L), payloadCaptor.capture()
-        );
-        Map<String, Object> payload = payloadCaptor.getValue();
+        ArgumentCaptor<RunStateTxService.HumanTakeoverStartCommand> commandCaptor =
+                ArgumentCaptor.forClass(RunStateTxService.HumanTakeoverStartCommand.class);
+        Mockito.verify(runStateTxService).startHumanTakeover(commandCaptor.capture());
+        Assertions.assertEquals(runId, commandCaptor.getValue().runId());
+        Assertions.assertEquals(gateId, commandCaptor.getValue().gateId());
+        Assertions.assertEquals(executionId, commandCaptor.getValue().nodeExecutionId());
+        Assertions.assertEquals(3L, commandCaptor.getValue().expectedGateVersion());
+        Map<String, Object> payload = commandCaptor.getValue().takeoverPayload();
         Assertions.assertEquals(run.getWorkBranch(), payload.get("takeover_branch"));
         Assertions.assertEquals("def456", payload.get("takeover_base_head_sha"));
         Assertions.assertEquals("origin", payload.get("takeover_remote_name"));
@@ -334,22 +333,24 @@ class HumanTakeoverServiceTest {
                 run, repository, gate, "   ", "flow-configurator"
         )).thenReturn(null);
         List<Map<String, Object>> startedPayloads = new java.util.ArrayList<>();
-        Mockito.when(gateTxService.startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.anyLong(), Mockito.any()
-        ))
-                .thenAnswer(invocation -> {
-                    startedPayloads.add(invocation.getArgument(4));
-                    return GateInstanceEntity.builder()
-                        .id(gateId)
-                        .runId(runId)
-                        .nodeExecutionId(executionId)
-                        .nodeId("review-change")
-                        .gateKind(GateKind.HUMAN_APPROVAL)
-                        .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                        .resourceVersion(invocation.<Long>getArgument(3) + 1L)
-                        .openedAt(gate.getOpenedAt())
-                        .build();
-                });
+        Mockito.doAnswer(invocation -> {
+                    RunStateTxService.HumanTakeoverStartCommand startCommand = invocation.getArgument(0);
+                    startedPayloads.add(startCommand.takeoverPayload());
+                    return new GateActionResult(
+                            GateInstanceEntity.builder()
+                                    .id(gateId)
+                                    .runId(runId)
+                                    .nodeExecutionId(executionId)
+                                    .nodeId("review-change")
+                                    .gateKind(GateKind.HUMAN_APPROVAL)
+                                    .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                                    .resourceVersion(startCommand.expectedGateVersion() + 1L)
+                                    .openedAt(gate.getOpenedAt())
+                                    .build(),
+                            RunEntity.builder().id(runId).status(RunStatus.HUMAN_TAKEOVER).build()
+                    );
+                })
+                .when(runStateTxService).startHumanTakeover(Mockito.any());
 
         service.startTakeover(gateId, new StartTakeoverCommand(3L, "First takeover", "local"), user);
 
@@ -410,7 +411,7 @@ class HumanTakeoverServiceTest {
     }
 
     @Test
-    void startTakeoverFailureKeepsCleanedReviewBaselinePayloadRetryable() {
+    void startTakeoverGitFailurePreservesPriorCompletionMetadataAndRetriesSameVersion() {
         UUID runId = UUID.randomUUID();
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
@@ -496,35 +497,8 @@ class HumanTakeoverServiceTest {
                 .thenReturn("original", "snapshot", "snapshot", "snapshot");
         Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
                 run, repository, gate, "Take over", "flow-configurator"
-        )).thenReturn("snapshot");
+        )).thenThrow(new RuntimeException("simulated snapshot failure")).thenReturn("snapshot");
         JsonPayloads payloads = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper());
-        Mockito.doAnswer(invocation -> {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> persistedPayload = invocation.getArgument(2);
-            String persistedPayloadJson = payloads.toJson(persistedPayload);
-            if (!persistedPayloadJson.equals(gate.getPayloadJson())) {
-                gate.setPayloadJson(persistedPayloadJson);
-                gate.setResourceVersion(gate.getResourceVersion() + 1);
-            }
-            return gate.getResourceVersion();
-        }).when(gateTxService).persistReviewBaseline(
-                Mockito.eq(gateId), Mockito.anyLong(), Mockito.any()
-        );
-        Mockito.when(gateTxService.startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.anyLong(), Mockito.any()
-        ))
-                .thenThrow(new RuntimeException("simulated persistence failure"))
-                .thenReturn(GateInstanceEntity.builder()
-                        .id(gateId)
-                        .runId(runId)
-                        .nodeExecutionId(executionId)
-                        .nodeId("review-change")
-                        .gateKind(GateKind.HUMAN_APPROVAL)
-                        .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                        .resourceVersion(4L)
-                        .openedAt(gate.getOpenedAt())
-                        .build());
-
         Assertions.assertThrows(
                 RuntimeException.class,
                 () -> service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user)
@@ -536,30 +510,32 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals("original", persistedReviewBaseHeadShas.get("main"));
         Assertions.assertEquals("original", persistedPayload.get("review_base_head_sha"));
         Assertions.assertEquals("preserved", persistedPayload.get("unrelated_gate_field"));
-        assertNoTakeoverSessionMetadata(persistedPayload);
+        Assertions.assertEquals(99, persistedPayload.get("takeover_session_id"));
+        Assertions.assertEquals("previous-actor", ((Map<?, ?>) persistedPayload.get("takeover_started_by")).get("username"));
+        Assertions.assertEquals(1720000000, persistedPayload.get("takeover_completed_at"));
+        Assertions.assertEquals(
+                "return_to_gate",
+                ((Map<?, ?>) persistedPayload.get("takeover_completion_mode")).get("legacy")
+        );
         Assertions.assertEquals(GateStatus.AWAITING_DECISION, gate.getStatus());
         Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
-        org.mockito.InOrder boundaryOrder = Mockito.inOrder(gateTxService, runBranchSyncService);
-        boundaryOrder.verify(gateTxService).persistReviewBaseline(Mockito.eq(gateId), Mockito.eq(3L), Mockito.any());
-        boundaryOrder.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
+        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
                 run, repository, gate, "Take over", "flow-configurator"
         );
-        boundaryOrder.verify(gateTxService).startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.eq(4L), Mockito.any()
-        );
+        Mockito.verifyNoInteractions(runStateTxService, auditTxService);
 
-        service.startTakeover(gateId, new StartTakeoverCommand(4L, "Take over", "local"), user);
+        service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
-        Mockito.verify(gateTxService, Mockito.times(2)).startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.eq(4L), payloadCaptor.capture()
-        );
+        ArgumentCaptor<RunStateTxService.HumanTakeoverStartCommand> commandCaptor =
+                ArgumentCaptor.forClass(RunStateTxService.HumanTakeoverStartCommand.class);
+        Mockito.verify(runStateTxService).startHumanTakeover(commandCaptor.capture());
+        Map<String, Object> retryPayload = commandCaptor.getValue().takeoverPayload();
+        Assertions.assertEquals(3L, commandCaptor.getValue().expectedGateVersion());
         @SuppressWarnings("unchecked")
         Map<String, String> retryReviewBaseHeadShas =
-                (Map<String, String>) payloadCaptor.getAllValues().get(1).get("review_base_head_shas");
+                (Map<String, String>) retryPayload.get("review_base_head_shas");
         Assertions.assertEquals("original", retryReviewBaseHeadShas.get("main"));
-        Mockito.verify(gateTxService).persistReviewBaseline(Mockito.eq(gateId), Mockito.eq(4L), Mockito.any());
+        assertNoTakeoverCompletionMetadata(retryPayload);
     }
 
     @Test
@@ -631,20 +607,6 @@ class HumanTakeoverServiceTest {
                 .thenReturn("back-snapshot");
         Mockito.when(runBranchSyncService.resolveHead(run, back)).thenReturn("back-review", "back-takeover");
         Mockito.when(runBranchSyncService.resolveHead(run, front)).thenReturn("front-review", "front-takeover");
-        Mockito.when(gateTxService.startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.anyLong(), Mockito.any()
-        ))
-                .thenReturn(GateInstanceEntity.builder()
-                        .id(gateId)
-                        .runId(runId)
-                        .nodeExecutionId(executionId)
-                        .nodeId("review-change")
-                        .gateKind(GateKind.HUMAN_APPROVAL)
-                        .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                        .resourceVersion(4L)
-                        .openedAt(gate.getOpenedAt())
-                        .build());
-
         service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user);
 
         Mockito.verify(runBranchSyncService).ensureOnWorkBranch(run, back);
@@ -654,27 +616,25 @@ class HumanTakeoverServiceTest {
         Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(run, back, gate, "Take over", "flow-configurator");
         Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(run, front, gate, "Take over", "flow-configurator");
         Mockito.verify(runBranchSyncService, Mockito.never()).ensureOnWorkBranch(run);
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
-        Mockito.verify(gateTxService).startTakeover(
-                Mockito.eq(runId), Mockito.eq(gateId), Mockito.eq(executionId), Mockito.eq(4L), payloadCaptor.capture()
-        );
+        ArgumentCaptor<RunStateTxService.HumanTakeoverStartCommand> commandCaptor =
+                ArgumentCaptor.forClass(RunStateTxService.HumanTakeoverStartCommand.class);
+        Mockito.verify(runStateTxService).startHumanTakeover(commandCaptor.capture());
+        Map<String, Object> takeoverPayload = commandCaptor.getValue().takeoverPayload();
         @SuppressWarnings("unchecked")
         Map<String, String> reviewBaseHeadShas =
-                (Map<String, String>) payloadCaptor.getValue().get("review_base_head_shas");
+                (Map<String, String>) takeoverPayload.get("review_base_head_shas");
         Assertions.assertEquals(Map.of("back", "back-review", "front", "front-review"), reviewBaseHeadShas);
-        Assertions.assertEquals("back-review", payloadCaptor.getValue().get("review_base_head_sha"));
+        Assertions.assertEquals("back-review", takeoverPayload.get("review_base_head_sha"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> takeoverRepositories =
-                (List<Map<String, Object>>) payloadCaptor.getValue().get("takeover_repositories");
+                (List<Map<String, Object>>) takeoverPayload.get("takeover_repositories");
         Assertions.assertEquals("back-takeover", takeoverRepositories.get(0).get("base_head_sha"));
         Assertions.assertEquals("front-takeover", takeoverRepositories.get(1).get("base_head_sha"));
-        org.mockito.InOrder takeoverOrder = Mockito.inOrder(runBranchSyncService, gateTxService);
+        org.mockito.InOrder takeoverOrder = Mockito.inOrder(runBranchSyncService, runStateTxService);
         takeoverOrder.verify(runBranchSyncService).ensureOnWorkBranch(run, back);
         takeoverOrder.verify(runBranchSyncService).ensureOnWorkBranch(run, front);
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, back);
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, front);
-        takeoverOrder.verify(gateTxService).persistReviewBaseline(Mockito.eq(gateId), Mockito.eq(3L), Mockito.any());
         takeoverOrder.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
                 run, back, gate, "Take over", "flow-configurator"
         );
@@ -683,6 +643,7 @@ class HumanTakeoverServiceTest {
                 run, front, gate, "Take over", "flow-configurator"
         );
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, front);
+        takeoverOrder.verify(runStateTxService).startHumanTakeover(Mockito.any());
     }
 
     @Test
@@ -752,7 +713,6 @@ class HumanTakeoverServiceTest {
         );
 
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.eq(runId), Mockito.anyBoolean());
-        Mockito.verify(gateTxService, Mockito.never()).completeTakeover(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     @Test
@@ -834,7 +794,6 @@ class HumanTakeoverServiceTest {
                 Mockito.anyString(),
                 Mockito.anyString()
         );
-        Mockito.verify(gateTxService, Mockito.never()).completeTakeover(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     @Test
@@ -915,7 +874,6 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals("{\"result\":\"approved\"}", commandCaptor.getValue().stepSummaryJson());
         Mockito.verify(runBranchSyncService, Mockito.never()).fetchBranch(Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runBranchSyncService, Mockito.never()).resetWorkBranchToCommit(Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(gateTxService, Mockito.never()).completeTakeover(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.any(), Mockito.anyBoolean());
         Mockito.verify(gateTransitionService, Mockito.never()).applyTransition(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
@@ -1015,7 +973,6 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals("awaiting_decision", auditPayloadCaptor.getValue().get("gate_status_after"));
         Assertions.assertEquals("waiting_gate", auditPayloadCaptor.getValue().get("run_status_after"));
         Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(gateTxService, Mockito.never()).completeTakeover(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(gateTransitionService, Mockito.never()).applyTransition(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.any(), Mockito.anyBoolean());
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
@@ -1129,7 +1086,6 @@ class HumanTakeoverServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runStateTxService).approveHumanTakeover(Mockito.any());
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.any(), Mockito.anyBoolean());
-        Mockito.verify(gateTxService, Mockito.never()).completeTakeover(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     @Test
@@ -2031,6 +1987,19 @@ class HumanTakeoverServiceTest {
                 "takeover_complete_comment"
         )) {
             Assertions.assertFalse(payload.containsKey(key), () -> "stale takeover key: " + key);
+        }
+    }
+
+    private static void assertNoTakeoverCompletionMetadata(Map<String, Object> payload) {
+        for (String key : List.of(
+                "takeover_completed_by",
+                "takeover_completed_at",
+                "takeover_completion_mode",
+                "takeover_remote_head_sha",
+                "takeover_completed_repositories",
+                "takeover_complete_comment"
+        )) {
+            Assertions.assertFalse(payload.containsKey(key), () -> "stale takeover completion key: " + key);
         }
     }
 }

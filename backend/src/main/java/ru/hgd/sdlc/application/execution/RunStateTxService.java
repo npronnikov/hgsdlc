@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
@@ -747,15 +748,65 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity startHumanTakeover(UUID runId) {
-        RunEntity run = getRun(runId);
+    public GateActionResult startHumanTakeover(HumanTakeoverStartCommand command) {
+        RunEntity run = getRun(command.runId());
+        GateInstanceEntity gate = getGate(command.gateId());
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(command.nodeExecutionId())
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + command.nodeExecutionId()));
         if (run.getStatus() != RunStatus.WAITING_GATE) {
             throw new ConflictException("Human takeover is allowed only for waiting-gate runs");
         }
-        run.setStatus(RunStatus.HUMAN_TAKEOVER);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        return run;
+        if (!Objects.equals(gate.getRunId(), command.runId())) {
+            throw new ConflictException("Gate does not belong to run");
+        }
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            throw new ConflictException("Gate is not human approval");
+        }
+        if (gate.getResourceVersion() != command.expectedGateVersion()) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            throw new ConflictException("Gate is not awaiting decision");
+        }
+        if (!Objects.equals(gate.getNodeExecutionId(), command.nodeExecutionId())) {
+            throw new ConflictException("Gate does not belong to node execution");
+        }
+        if (!Objects.equals(execution.getRunId(), command.runId())) {
+            throw new ConflictException("Node execution does not belong to run");
+        }
+        if (!Objects.equals(gate.getNodeId(), execution.getNodeId())) {
+            throw new ConflictException("Gate and node execution node mismatch");
+        }
+        if (!Objects.equals(run.getCurrentNodeId(), gate.getNodeId())) {
+            throw new ConflictException("Run is not waiting at the gate node");
+        }
+        if (!NodeKind.HUMAN_APPROVAL.equals(execution.getNodeKind())) {
+            throw new ConflictException("Node execution is not human approval");
+        }
+        if (execution.getStatus() != NodeExecutionStatus.WAITING_GATE) {
+            throw new ConflictException("Node execution is not waiting at gate");
+        }
+
+        try {
+            String takeoverPayloadJson = jsonPayloads.toJson(command.takeoverPayload());
+            if (!nodeExecutionRepository.incrementResourceVersion(
+                    execution.getId(),
+                    execution.getResourceVersion()
+            )) {
+                throw new ConflictException("Node execution changed during human takeover start");
+            }
+            gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
+            gate.setPayloadJson(takeoverPayloadJson);
+            gateInstanceRepository.save(gate);
+
+            run.setStatus(RunStatus.HUMAN_TAKEOVER);
+            runRepository.save(run);
+            syncScheduleLastRunStatus(run);
+            runRepository.flush();
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("Human takeover start conflicted with another update");
+        }
+        return new GateActionResult(gate, run);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1168,6 +1219,15 @@ public class RunStateTxService {
             Map<String, Object> completionAuditPayload,
             String stepSummaryJson,
             String transitionTargetNodeId
+    ) {
+    }
+
+    public record HumanTakeoverStartCommand(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            long expectedGateVersion,
+            Map<String, Object> takeoverPayload
     ) {
     }
 }

@@ -45,6 +45,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -93,6 +94,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @SpyBean
     private ExecutionCommandUseCase executionCommandUseCase;
+
+    @SpyBean
+    private RunStateTxService runStateTxService;
 
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -1185,6 +1189,50 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.modified_content").value("human file2 C\n"));
 
         GateInstanceEntity firstReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        JsonNode firstReturnedPayload = objectMapper.readTree(firstReturnedGate.getPayloadJson());
+        long startsBeforeFailedAttempt = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                .count();
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated aggregate transition failure"))
+                .when(runStateTxService).startHumanTakeover(org.mockito.ArgumentMatchers.argThat(
+                        command -> runId.equals(command.runId())
+                ));
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", firstReturnedGate.getResourceVersion(),
+                                "comment", "Failed second IDE session",
+                                "takeover_mode", "ide"
+                        ))))
+                .andExpect(status().isInternalServerError());
+
+        GateInstanceEntity gateAfterFailedStart = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfterFailedStart.getStatus());
+        Assertions.assertEquals(firstReturnedGate.getResourceVersion(), gateAfterFailedStart.getResourceVersion());
+        Assertions.assertEquals(firstReturnedPayload, objectMapper.readTree(gateAfterFailedStart.getPayloadJson()));
+        Assertions.assertEquals(
+                RunStatus.WAITING_GATE,
+                runRepository.findById(runId).orElseThrow().getStatus()
+        );
+        Assertions.assertEquals(
+                startsBeforeFailedAttempt,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                        .count()
+        );
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(acceptedHeadA))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(3)))
+                .andExpect(jsonPath("$.data.git_changes[*].path", containsInAnyOrder(
+                        "file1.txt", "file2.txt", "file3.txt"
+                )));
+
+        org.mockito.Mockito.doCallRealMethod().when(runStateTxService).startHumanTakeover(
+                org.mockito.ArgumentMatchers.argThat(command -> runId.equals(command.runId()))
+        );
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1194,6 +1242,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                                 "takeover_mode", "ide"
                         ))))
                 .andExpect(status().isOk());
+        Assertions.assertEquals(
+                startsBeforeFailedAttempt + 1,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                        .count()
+        );
 
         GateInstanceEntity secondActiveGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         JsonNode secondActivePayload = objectMapper.readTree(secondActiveGate.getPayloadJson());
