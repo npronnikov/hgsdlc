@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -37,7 +37,7 @@ public class PublishPipelineTxService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
-    private final HookDispatchService hookDispatchService;
+    private final AfterCommitHookDispatcher hookDispatcher;
 
     public PublishPipelineTxService(
             ExecutionRunRepository runRepository,
@@ -45,14 +45,14 @@ public class PublishPipelineTxService {
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionAuditEventRepository auditEventRepository,
             JsonPayloads jsonPayloads,
-            HookDispatchService hookDispatchService
+            AfterCommitHookDispatcher hookDispatcher
     ) {
         this.runRepository = runRepository;
         this.runScheduleRepository = runScheduleRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
-        this.hookDispatchService = hookDispatchService;
+        this.hookDispatcher = hookDispatcher;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -224,7 +224,7 @@ public class PublishPipelineTxService {
         run.setFinishedAt(Instant.now());
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        hookDispatchService.dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
+        hookDispatcher.dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
         appendAuditInternal(runId, null, null, AuditEvent.RUN_COMPLETED, ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("terminal_status", RunStatus.COMPLETED.name().toLowerCase(Locale.ROOT)));
         return run;
@@ -293,7 +293,7 @@ public class PublishPipelineTxService {
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
         WebhookEvent.fromAuditEvent(eventType)
-                .ifPresent(webhookEvent -> hookDispatchService.dispatch(runId, webhookEvent));
+                .ifPresent(webhookEvent -> hookDispatcher.dispatch(runId, webhookEvent));
         return saved;
     }
 
