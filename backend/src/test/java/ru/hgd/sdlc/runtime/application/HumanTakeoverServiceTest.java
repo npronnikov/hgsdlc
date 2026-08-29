@@ -257,6 +257,105 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals("nodes/review-change/attempt-1/report.md", baseline.getFirst().get("path"));
         Assertions.assertEquals("checksum-before", baseline.getFirst().get("checksum"));
         Mockito.verify(runBranchSyncService, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any());
+        Mockito.verify(auditTxService, Mockito.never()).appendAudit(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        );
+    }
+
+    @Test
+    void concurrentStartsAreSerializedBeforeDecisionContextAndGit() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .currentNodeId("review-change")
+                .workBranch("run/" + runId)
+                .flowSnapshotJson("{}")
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(executionId)
+                .nodeId("review-change")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.AWAITING_DECISION)
+                .payloadJson("{}")
+                .resourceVersion(3L)
+                .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("review-change")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.WAITING_GATE)
+                .startedAt(Instant.parse("2026-06-27T09:00:00Z"))
+                .build();
+        NodeModel node = NodeModel.builder().id("review-change").build();
+        User user = User.builder().id(UUID.randomUUID()).username("reviewer").build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId,
+                "main",
+                java.nio.file.Path.of("/tmp/run/main"),
+                "https://example.com/main.git",
+                "main",
+                run.getWorkBranch(),
+                null
+        );
+        CountDownLatch firstAtGit = new CountDownLatch(1);
+        CountDownLatch releaseFirstGit = new CountDownLatch(1);
+        CountDownLatch secondAtGit = new CountDownLatch(1);
+        AtomicInteger gitCalls = new AtomicInteger();
+
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findById(executionId)).thenReturn(Optional.of(execution));
+        Mockito.when(gateDecisionPolicyService.parseFlowSnapshot(run)).thenReturn(FlowModel.builder().build());
+        Mockito.when(gateDecisionPolicyService.requireNode(Mockito.any(), Mockito.eq("review-change"))).thenReturn(node);
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(repository));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("reviewer");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-06-27T10:15:00Z"));
+        Mockito.when(runBranchSyncService.resolveHead(run, repository)).thenReturn("base", "head");
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of());
+        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
+                        run, repository, gate, "Take over", "reviewer"
+                ))
+                .thenAnswer(invocation -> {
+                    int call = gitCalls.incrementAndGet();
+                    if (call == 1) {
+                        firstAtGit.countDown();
+                        Assertions.assertTrue(releaseFirstGit.await(10, TimeUnit.SECONDS));
+                    } else {
+                        secondAtGit.countDown();
+                    }
+                    return "snapshot";
+                });
+        Mockito.doAnswer(invocation -> {
+                    run.setStatus(RunStatus.HUMAN_TAKEOVER);
+                    gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
+                    return new GateActionResult(gate, run);
+                })
+                .when(runStateTxService).startHumanTakeover(Mockito.any());
+
+        CompletableFuture<GateActionResult> first = CompletableFuture.supplyAsync(
+                () -> service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user)
+        );
+        Assertions.assertTrue(firstAtGit.await(10, TimeUnit.SECONDS));
+        CompletableFuture<GateActionResult> second = CompletableFuture.supplyAsync(
+                () -> service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user)
+        );
+
+        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(750, TimeUnit.MILLISECONDS);
+        releaseFirstGit.countDown();
+        first.get(10, TimeUnit.SECONDS);
+        CompletionException loser = Assertions.assertThrows(CompletionException.class, second::join);
+
+        Assertions.assertFalse(secondReachedGitWhileFirstHeld);
+        Assertions.assertInstanceOf(ConflictException.class, loser.getCause());
+        Mockito.verify(runStateTxService, Mockito.times(1)).startHumanTakeover(Mockito.any());
     }
 
     @Test

@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -139,6 +140,7 @@ class GateDecisionServiceBenchmarkGuardTest {
                 nodeExecutionRepository,
                 gateRepository,
                 gateTxService,
+                Mockito.mock(RunStateTxService.class),
                 nodeExecutionTxService,
                 auditTxService,
                 identityPort,

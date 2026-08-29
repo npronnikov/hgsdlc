@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
@@ -41,6 +42,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -52,6 +54,7 @@ public class GateDecisionService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final GateTxService gateTxService;
+    private final RunStateTxService runStateTxService;
     private final NodeExecutionTxService nodeExecutionTxService;
     private final AuditTxService auditTxService;
     private final IdentityPort identityPort;
@@ -70,6 +73,7 @@ public class GateDecisionService {
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             GateTxService gateTxService,
+            RunStateTxService runStateTxService,
             NodeExecutionTxService nodeExecutionTxService,
             AuditTxService auditTxService,
             IdentityPort identityPort,
@@ -87,6 +91,7 @@ public class GateDecisionService {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.gateTxService = gateTxService;
+        this.runStateTxService = runStateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.auditTxService = auditTxService;
         this.identityPort = identityPort;
@@ -144,6 +149,8 @@ public class GateDecisionService {
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
+        String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
+        gateTransitionService.validateTransition(ctx.run(), transitionTarget, TransitionName.ON_APPROVE);
         List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
                 ctx.run(),
                 ctx.gate(),
@@ -155,44 +162,46 @@ public class GateDecisionService {
                 .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
                 .findFirst()
                 .orElse(null);
-        auditTxService.appendAudit(
-                ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getId(),
-                "gate_approve_commit_created",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf(
-                        "commit_sha", approveCommitSha,
-                        "repositories", approveCommits.stream()
-                                .map(result -> jsonPayloads.mapOf(
-                                        "alias", result.alias(),
-                                        "status", result.status(),
-                                        "commit_sha", result.commitSha()
-                                ))
-                                .toList()
-                )
+        Map<String, Object> approveCommitAuditPayload = jsonPayloads.mapOf(
+                "commit_sha", approveCommitSha,
+                "repositories", approveCommits.stream()
+                        .map(result -> jsonPayloads.mapOf(
+                                "alias", result.alias(),
+                                "status", result.status(),
+                                "commit_sha", result.commitSha()
+                        ))
+                        .toList()
         );
-        GateInstanceEntity updatedGate = gateTxService.approveGate(new GateTxService.GateApprovalCommand(
+        var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
+                ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
+        return runStateTxService.approveGateDecision(new RunStateTxService.GateApprovalTransitionCommand(
                 ctx.run().getId(),
                 ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(),
                 ctx.gate().getNodeId(),
                 command.expectedGateVersion(),
                 ctx.gate().getStatus(),
+                ctx.gate().getGateKind(),
+                ctx.run().getResourceVersion(),
+                gateExecution.getResourceVersion(),
+                gateExecution.getNodeKind(),
                 identityPort.resolveActorId(user),
                 TextUtil.trimToNull(command.comment()),
-                command.reviewedArtifactVersionIds()
+                command.reviewedArtifactVersionIds(),
+                approveCommitAuditPayload,
+                jsonPayloads.toJson(summary),
+                transitionTarget
         ));
-        var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
-                ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
-        return finalizeGateDecision(ctx, updatedGate, summary,
-                ctx.node().getHandlerTransition(TransitionName.ON_APPROVE), TransitionName.ON_APPROVE);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult requestRework(UUID gateId, ReworkGateCommand command, User user) {
         gateDecisionPolicyService.validateReworkCommand(command);
+        UUID runId = getGateEntity(gateId).getRunId();
+        return runWorkflowLockService.withLock(runId, () -> requestReworkLocked(gateId, command, user));
+    }
+
+    private GateActionResult requestReworkLocked(UUID gateId, ReworkGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
@@ -227,7 +236,13 @@ public class GateDecisionService {
                 reworkPlan.effectiveMode(),
                 reworkPlan.sessionPolicyRequested(),
                 command.reviewedArtifactVersionIds(),
-                jsonPayloads.toJson(summary)
+                jsonPayloads.toJson(summary),
+                command.expectedGateVersion(),
+                ctx.gate().getStatus(),
+                ctx.gate().getGateKind(),
+                ctx.run().getResourceVersion(),
+                gateExecution.getResourceVersion(),
+                gateExecution.getNodeKind()
         );
         return new GateActionResult(getGateEntity(ctx.gate().getId()), getRunEntity(ctx.run().getId()));
     }

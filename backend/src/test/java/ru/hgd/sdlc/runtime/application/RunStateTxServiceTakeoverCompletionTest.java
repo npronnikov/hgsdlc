@@ -343,6 +343,48 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     }
 
     @Test
+    void ordinaryApprovalRejectsChangedNodeVersionBeforeAggregateWrites() {
+        prepareStartState();
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+
+        assertThrows(
+                ConflictException.class,
+                () -> runStateTxService.approveGateDecision(ordinaryApprovalCommand(
+                        execution.getResourceVersion() + 1
+                ))
+        );
+
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.AWAITING_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.WAITING_GATE,
+                nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
+        assertEquals(0L, auditEventRepository.countByRunId(runId));
+    }
+
+    @Test
+    void ordinaryApprovalNormalizesOptimisticConflictAndRollsBackAggregate() {
+        prepareStartState();
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        org.mockito.Mockito.doThrow(new OptimisticLockingFailureException("simulated ordinary approval conflict") {})
+                .when(spiedRunRepository).flush();
+
+        ConflictException conflict = assertThrows(
+                ConflictException.class,
+                () -> runStateTxService.approveGateDecision(ordinaryApprovalCommand(
+                        execution.getResourceVersion()
+                ))
+        );
+
+        assertEquals("Gate approval conflicted with another update", conflict.getMessage());
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.AWAITING_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.WAITING_GATE,
+                nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
+        assertEquals(0L, auditEventRepository.countByRunId(runId));
+        assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
+    }
+
+    @Test
     void returnHumanTakeoverToGateCommitsRunGateAndSingleCompletionAuditAtomically() throws Exception {
         Map<String, Object> completedPayload = Map.of(
                 "takeover_mode", "ide",
@@ -697,6 +739,31 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
     }
 
+    private RunStateTxService.GateApprovalTransitionCommand ordinaryApprovalCommand(
+            long expectedNodeExecutionVersion
+    ) {
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
+        return new RunStateTxService.GateApprovalTransitionCommand(
+                runId,
+                gateId,
+                nodeExecutionId,
+                "review",
+                gate.getResourceVersion(),
+                GateStatus.AWAITING_DECISION,
+                GateKind.HUMAN_APPROVAL,
+                run.getResourceVersion(),
+                expectedNodeExecutionVersion,
+                "human_approval",
+                "reviewer",
+                "Approved",
+                java.util.List.of(),
+                Map.of("commit_sha", "abc123", "repositories", java.util.List.of()),
+                "{\"result\":\"approved\"}",
+                "next-step"
+        );
+    }
+
     private String prepareStartState() {
         RunEntity run = runRepository.findById(runId).orElseThrow();
         run.setStatus(RunStatus.WAITING_GATE);
@@ -731,7 +798,11 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 gateId,
                 nodeExecutionId,
                 expectedVersion,
-                takeoverPayload
+                runRepository.findById(runId).orElseThrow().getResourceVersion(),
+                nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getResourceVersion(),
+                takeoverPayload,
+                "reviewer",
+                Map.of("comment", "Take over")
         );
     }
 

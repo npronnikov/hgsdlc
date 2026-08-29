@@ -107,6 +107,11 @@ public class HumanTakeoverService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user) {
+        UUID runId = getGate(gateId).getRunId();
+        return runWorkflowLockService.withLock(runId, () -> startTakeoverLocked(gateId, command, user));
+    }
+
+    private GateActionResult startTakeoverLocked(UUID gateId, StartTakeoverCommand command, User user) {
         GateContext ctx = loadContext(gateId, user, command.expectedGateVersion(), true);
         if (ctx.run().getStatus() != RunStatus.WAITING_GATE) {
             throw new ConflictException("Run is not waiting at a gate");
@@ -138,6 +143,17 @@ public class HumanTakeoverService {
         );
         TakeoverRepositoryState primaryState = repositoryStates.getFirst();
         List<RunScopeChangeEntry> runScopeBaseline = runScopeSnapshotService.listRunScopeChanges(ctx.run());
+        Map<String, Object> startedAuditPayload = jsonPayloads.mapOf(
+                "takeover_branch", ctx.run().getWorkBranch(),
+                "takeover_base_head_sha", primaryState.baseHeadSha(),
+                "takeover_remote_name", "origin",
+                "takeover_mode", takeoverMode,
+                "takeover_snapshot_commit_sha", primaryState.snapshotCommitSha(),
+                "takeover_repositories", repositoryStates.stream()
+                        .map(this::repositoryStatePayload)
+                        .toList(),
+                "comment", TextUtil.trimToNull(command.comment())
+        );
 
         // Git cannot participate in the database transaction. Keep the prior gate payload intact
         // until all idempotent snapshot/push work succeeds, then atomically transition the run and
@@ -148,6 +164,8 @@ public class HumanTakeoverService {
                         ctx.gate().getId(),
                         ctx.gate().getNodeExecutionId(),
                         command.expectedGateVersion(),
+                        ctx.run().getResourceVersion(),
+                        ctx.execution().getResourceVersion(),
                         takeoverPayload(
                                 reviewBaselinePayload,
                                 ctx.run().getWorkBranch(),
@@ -160,26 +178,9 @@ public class HumanTakeoverService {
                                 takeoverMode,
                                 repositoryStates,
                                 runScopeBaseline
-                        )
-                )
-        );
-        auditTxService.appendAudit(
-                ctx.run().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getId(),
-                AuditEvent.HUMAN_TAKEOVER_STARTED,
-                ActorType.HUMAN,
-                actorId,
-                jsonPayloads.mapOf(
-                        "takeover_branch", ctx.run().getWorkBranch(),
-                        "takeover_base_head_sha", primaryState.baseHeadSha(),
-                        "takeover_remote_name", "origin",
-                        "takeover_mode", takeoverMode,
-                        "takeover_snapshot_commit_sha", primaryState.snapshotCommitSha(),
-                        "takeover_repositories", repositoryStates.stream()
-                                .map(this::repositoryStatePayload)
-                                .toList(),
-                        "comment", TextUtil.trimToNull(command.comment())
+                        ),
+                        actorId,
+                        startedAuditPayload
                 )
         );
         return started;
