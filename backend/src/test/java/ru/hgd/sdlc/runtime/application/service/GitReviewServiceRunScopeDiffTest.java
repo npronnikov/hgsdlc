@@ -38,7 +38,6 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SecureDirectoryStream;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -1113,7 +1112,7 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "inside");
-        Assumptions.assumeFalse(supportsSecureDirectoryStream(fixture.runRoot) || supportsNativeOpenAt());
+        Assumptions.assumeFalse(supportsNativeOpenAt());
 
         ValidationException error = Assertions.assertThrows(
                 ValidationException.class,
@@ -1138,12 +1137,6 @@ class GitReviewServiceRunScopeDiffTest {
                 .enabled(true)
                 .createdAt(Instant.now())
                 .build();
-    }
-
-    private boolean supportsSecureDirectoryStream(Path directory) throws Exception {
-        try (var stream = Files.newDirectoryStream(directory)) {
-            return stream instanceof SecureDirectoryStream<?>;
-        }
     }
 
     private boolean supportsNativeOpenAt() {

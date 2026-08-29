@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -98,12 +100,12 @@ class DefaultWorkspaceAdapterTest {
     }
 
     @Test
-    void secureReadFailsClosedWhenProviderLacksSecureDirectoryStream() throws Exception {
+    void secureReadFailsClosedWhenNativeOpenAtIsUnavailable() throws Exception {
         DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
         Path target = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(target.getParent());
         Files.writeString(target, "inside", StandardCharsets.UTF_8);
-        Assumptions.assumeFalse(supportsSecureDirectoryStream(tempDir) || supportsNativeOpenAt());
+        Assumptions.assumeFalse(supportsNativeOpenAt());
 
         Assertions.assertThrows(
                 WorkspacePort.SecureFileAccessUnavailableException.class,
@@ -122,24 +124,80 @@ class DefaultWorkspaceAdapterTest {
     }
 
     @Test
-    void nativeOpenAtFallbackReadsRepeatedlyWithoutLeakingDescriptors() throws Exception {
-        Assumptions.assumeFalse(supportsSecureDirectoryStream(tempDir));
+    void secureReadRejectsFifoWithoutBlocking() throws Exception {
+        Assumptions.assumeTrue(supportsNativeOpenAt());
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path fifo = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.pipe");
+        Files.createDirectories(fifo.getParent());
+        createFifo(fifo);
+        CountDownLatch completed = new CountDownLatch(1);
+        AtomicReference<Throwable> outcome = new AtomicReference<>();
+        Thread reader = Thread.ofPlatform().daemon().start(() -> {
+            try {
+                adapter.readFileSecurely(tempDir, fifo, 512_000L);
+            } catch (Throwable ex) {
+                outcome.set(ex);
+            } finally {
+                completed.countDown();
+            }
+        });
+
+        boolean completedWithoutWriter = completed.await(1, TimeUnit.SECONDS);
+        if (!completedWithoutWriter) {
+            try (var writer = Files.newOutputStream(fifo)) {
+                writer.write(1);
+            }
+            Assertions.assertTrue(completed.await(2, TimeUnit.SECONDS), "FIFO reader could not be released");
+        }
+        reader.join(2_000L);
+
+        Assertions.assertTrue(completedWithoutWriter, "secure read blocked opening a FIFO");
+        Assertions.assertInstanceOf(IOException.class, outcome.get());
+    }
+
+    @Test
+    void secureReadRejectsDirectoryAsNonRegularFinalTarget() throws Exception {
+        Assumptions.assumeTrue(supportsNativeOpenAt());
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path directory = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(directory);
+
+        Assertions.assertThrows(
+                IOException.class,
+                () -> adapter.readFileSecurely(tempDir, directory, 512_000L)
+        );
+    }
+
+    @Test
+    void nativeOpenAtReadsAndRejectsFifosRepeatedlyWithoutLeakingDescriptors() throws Exception {
         Assumptions.assumeTrue(supportsNativeOpenAt());
         DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
         Path target = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Path fifo = target.resolveSibling("report.pipe");
         Files.createDirectories(target.getParent());
         Files.writeString(target, "inside", StandardCharsets.UTF_8);
+        createFifo(fifo);
 
         for (int attempt = 0; attempt < 600; attempt++) {
             WorkspacePort.SecureReadResult result = adapter.readFileSecurely(tempDir, target, 512_000L);
             Assertions.assertArrayEquals("inside".getBytes(StandardCharsets.UTF_8), result.content());
+            Assertions.assertThrows(
+                    IOException.class,
+                    () -> adapter.readFileSecurely(tempDir, fifo, 512_000L)
+            );
         }
     }
 
-    private boolean supportsSecureDirectoryStream(Path directory) throws Exception {
-        try (var stream = Files.newDirectoryStream(directory)) {
-            return stream instanceof SecureDirectoryStream<?>;
-        }
+    private void createFifo(Path fifo) throws Exception {
+        Process process = new ProcessBuilder("mkfifo", fifo.toString())
+                .redirectErrorStream(true)
+                .start();
+        byte[] output = process.getInputStream().readAllBytes();
+        Assertions.assertEquals(
+                0,
+                process.waitFor(),
+                () -> "mkfifo failed: " + new String(output, StandardCharsets.UTF_8)
+        );
     }
 
     private boolean supportsNativeOpenAt() {

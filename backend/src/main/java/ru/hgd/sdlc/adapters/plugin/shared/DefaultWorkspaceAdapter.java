@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import com.sun.jna.Library;
+import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Platform;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -9,16 +10,15 @@ import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.Charset;
 import java.nio.file.*;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
+
 public class DefaultWorkspaceAdapter implements WorkspacePort {
     private static final int EINTR = 4;
+    private static final int FILE_TYPE_MASK = 0170000;
+    private static final int REGULAR_FILE_TYPE = 0100000;
     private static final int READ_CHUNK_BYTES = 8192;
 
     @Override
@@ -127,51 +127,7 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         if (relative.getNameCount() == 0 || relative.startsWith("..")) {
             throw new IOException("Path escapes trusted root");
         }
-        try (DirectoryStream<Path> rootStream = Files.newDirectoryStream(normalizedRoot)) {
-            if (rootStream instanceof SecureDirectoryStream<?>) {
-                @SuppressWarnings("unchecked")
-                SecureDirectoryStream<Path> secureRoot = (SecureDirectoryStream<Path>) rootStream;
-                return readFileSecurely(secureRoot, relative, 0, maxBytes);
-            }
-        }
         return readFileSecurelyNative(normalizedRoot, relative, maxBytes);
-    }
-
-    private SecureReadResult readFileSecurely(
-            SecureDirectoryStream<Path> directory,
-            Path relative,
-            int segmentIndex,
-            long maxBytes
-    ) throws IOException {
-        Path segment = relative.getName(segmentIndex);
-        if (segmentIndex < relative.getNameCount() - 1) {
-            try (SecureDirectoryStream<Path> child = directory.newDirectoryStream(
-                    segment,
-                    LinkOption.NOFOLLOW_LINKS
-            )) {
-                return readFileSecurely(child, relative, segmentIndex + 1, maxBytes);
-            }
-        }
-        try (SeekableByteChannel channel = directory.newByteChannel(
-                segment,
-                Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-        )) {
-            long size = channel.size();
-            long contentLimit = Math.min(Math.max(maxBytes, 0L), Integer.MAX_VALUE);
-            byte[] content = size > contentLimit ? new byte[0] : readContent(channel, (int) size);
-            return new SecureReadResult(size, content);
-        }
-    }
-
-    private byte[] readContent(SeekableByteChannel channel, int size) throws IOException {
-        ByteBuffer buffer = ByteBuffer.allocate(size);
-        while (buffer.hasRemaining()) {
-            int read = channel.read(buffer);
-            if (read <= 0) {
-                break;
-            }
-        }
-        return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
     private SecureReadResult readFileSecurelyNative(Path trustedRoot, Path relative, long maxBytes) throws IOException {
@@ -194,10 +150,31 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
                     flags.fileFlags()
             );
             descriptors.add(fileFd);
+            requireRegularFile(fileFd, flags);
             return readNative(fileFd, maxBytes);
         } finally {
             for (int index = descriptors.size() - 1; index >= 0; index--) {
                 LibC.INSTANCE.close(descriptors.get(index));
+            }
+        }
+    }
+
+    private void requireRegularFile(int descriptor, NativeOpenFlags flags) throws IOException {
+        try (Memory fileStatus = new Memory(flags.statBufferBytes())) {
+            while (true) {
+                int result = LibC.INSTANCE.fstat(descriptor, fileStatus);
+                if (result == 0) {
+                    break;
+                }
+                if (Native.getLastError() != EINTR) {
+                    throw secureReadFailure();
+                }
+            }
+            long mode = flags.statModeWidth() == Integer.BYTES
+                    ? Integer.toUnsignedLong(fileStatus.getInt(flags.statModeOffset()))
+                    : Short.toUnsignedLong(fileStatus.getShort(flags.statModeOffset()));
+            if ((mode & FILE_TYPE_MASK) != REGULAR_FILE_TYPE) {
+                throw secureReadFailure();
             }
         }
     }
@@ -257,14 +234,29 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
     private NativeOpenFlags nativeOpenFlags() throws SecureFileAccessUnavailableException {
         if (Platform.isMac()) {
             return new NativeOpenFlags(
-                    0x0000 | 0x00000100 | 0x01000000,
-                    0x0000 | 0x00000100 | 0x00100000 | 0x01000000
+                    0x0000 | 0x00000004 | 0x00000100 | 0x01000000,
+                    0x0000 | 0x00000100 | 0x00100000 | 0x01000000,
+                    4L,
+                    Short.BYTES,
+                    512L
             );
         }
-        if (Platform.isLinux()) {
+        if (Platform.isLinux() && Platform.isARM() && Platform.is64Bit()) {
             return new NativeOpenFlags(
-                    0x0000 | 0x00020000 | 0x00080000,
-                    0x0000 | 0x00020000 | 0x00010000 | 0x00080000
+                    0x0000 | 0x00000800 | 0x00020000 | 0x00080000,
+                    0x0000 | 0x00020000 | 0x00010000 | 0x00080000,
+                    16L,
+                    Integer.BYTES,
+                    512L
+            );
+        }
+        if (Platform.isLinux() && Platform.isIntel() && Platform.is64Bit()) {
+            return new NativeOpenFlags(
+                    0x0000 | 0x00000800 | 0x00020000 | 0x00080000,
+                    0x0000 | 0x00020000 | 0x00010000 | 0x00080000,
+                    24L,
+                    Integer.BYTES,
+                    512L
             );
         }
         throw new SecureFileAccessUnavailableException();
@@ -281,6 +273,8 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
 
         int openat(int directoryDescriptor, String path, int flags);
 
+        int fstat(int descriptor, Memory fileStatus);
+
         long read(int descriptor, byte[] buffer, long count);
 
         int close(int descriptor);
@@ -288,6 +282,9 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
 
     private record NativeOpenFlags(
             int fileFlags,
-            int directoryFlags
+            int directoryFlags,
+            long statModeOffset,
+            int statModeWidth,
+            long statBufferBytes
     ) {}
 }
