@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -44,6 +46,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepos
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
@@ -53,6 +56,7 @@ import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -89,6 +93,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @SpyBean
     private ExecutionCommandUseCase executionCommandUseCase;
+
+    @Autowired
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
     @Autowired
     private RuntimeIntegrationTestConfig.ControllableTaskExecutor controllableTaskExecutor;
@@ -1098,6 +1105,257 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void takeoverReturnWorkflowKeepsCumulativeReviewAcrossRepeatedIdeSessionsAndApprovesOnce() throws Exception {
+        String acceptedHeadA = pushWorkflowCommit(
+                "main",
+                "Accepted baseline A",
+                Map.of(
+                        "file1.txt", "original file1 A\n",
+                        "file2.txt", "original file2 A\n"
+                )
+        );
+        var flow = createPublishedFlow(
+                "ctrl-cumulative-takeover-review-flow",
+                cumulativeTakeoverReviewFlowYaml("ctrl-cumulative-takeover-review-flow"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Review cumulative takeover changes"
+        );
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        JsonNode openedPayload = objectMapper.readTree(gate.getPayloadJson());
+        Assertions.assertEquals(acceptedHeadA, openedPayload.path("review_base_head_sha").asText());
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", gate.getResourceVersion(),
+                                "comment", "First IDE session",
+                                "takeover_mode", "ide"
+                        ))))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity firstActiveGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        JsonNode firstActivePayload = objectMapper.readTree(firstActiveGate.getPayloadJson());
+        String firstSessionId = firstActivePayload.path("takeover_session_id").asText();
+        String handoffHeadB = firstActivePayload.path("takeover_base_head_sha").asText();
+        Path repositoryRoot = Path.of(run.getWorkspaceRoot()).resolve("main");
+        Assertions.assertFalse(firstSessionId.isBlank());
+        Assertions.assertNotEquals(acceptedHeadA, handoffHeadB);
+        Assertions.assertEquals(acceptedHeadA, firstActivePayload.path("review_base_head_sha").asText());
+        Assertions.assertEquals("AI file1 B", runCommand(
+                repositoryRoot, "git", "show", handoffHeadB + ":file1.txt"
+        ));
+        Assertions.assertEquals("AI file2 B", runCommand(
+                repositoryRoot, "git", "show", handoffHeadB + ":file2.txt"
+        ));
+
+        String humanHeadC = pushWorkflowCommit(
+                run.getWorkBranch(),
+                "Human result C",
+                Map.of(
+                        "file2.txt", "human file2 C\n",
+                        "file3.txt", "human file3 C\n"
+                )
+        );
+        returnTakeoverToGate(gate.getId(), firstActiveGate.getResourceVersion(), humanHeadC, "Return C for review");
+        Assertions.assertEquals(humanHeadC, runCommand(repositoryRoot, "git", "rev-parse", "HEAD"));
+        Assertions.assertEquals(handoffHeadB, runCommand(repositoryRoot, "git", "rev-parse", humanHeadC + "^"));
+
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(acceptedHeadA))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(3)))
+                .andExpect(jsonPath("$.data.git_changes[*].path", containsInAnyOrder(
+                        "file1.txt", "file2.txt", "file3.txt"
+                )));
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .param("path", "file2.txt")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.original_content").value("original file2 A\n"))
+                .andExpect(jsonPath("$.data.modified_content").value("human file2 C\n"));
+
+        GateInstanceEntity firstReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", firstReturnedGate.getResourceVersion(),
+                                "comment", "Second IDE session",
+                                "takeover_mode", "ide"
+                        ))))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity secondActiveGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        JsonNode secondActivePayload = objectMapper.readTree(secondActiveGate.getPayloadJson());
+        String secondSessionId = secondActivePayload.path("takeover_session_id").asText();
+        Assertions.assertNotEquals(firstSessionId, secondSessionId);
+        Assertions.assertEquals(humanHeadC, secondActivePayload.path("takeover_base_head_sha").asText());
+        Assertions.assertEquals(acceptedHeadA, secondActivePayload.path("review_base_head_sha").asText());
+        for (String staleField : List.of(
+                "takeover_completed_by",
+                "takeover_completed_at",
+                "takeover_completion_mode",
+                "takeover_remote_head_sha",
+                "takeover_completed_repositories",
+                "takeover_complete_comment"
+        )) {
+            Assertions.assertFalse(secondActivePayload.has(staleField), staleField);
+        }
+
+        String humanHeadD = pushWorkflowCommit(
+                run.getWorkBranch(),
+                "Human result D",
+                Map.of("file3.txt", "human file3 D\n")
+        );
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(humanHeadC))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(1)))
+                .andExpect(jsonPath("$.data.git_changes[0].path").value("file3.txt"));
+
+        returnTakeoverToGate(
+                gate.getId(),
+                secondActiveGate.getResourceVersion(),
+                humanHeadD,
+                "Return D for cumulative review"
+        );
+        Assertions.assertEquals(humanHeadD, runCommand(repositoryRoot, "git", "rev-parse", "HEAD"));
+        Assertions.assertEquals(humanHeadC, runCommand(repositoryRoot, "git", "rev-parse", humanHeadD + "^"));
+
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(acceptedHeadA))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(3)))
+                .andExpect(jsonPath("$.data.git_changes[*].path", containsInAnyOrder(
+                        "file1.txt", "file2.txt", "file3.txt"
+                )));
+
+        GateInstanceEntity secondReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", secondReturnedGate.getResourceVersion(),
+                                "comment", "Approve cumulative A to D review"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.transition").value("on_approve"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
+                .dispatchProcessRunStep(runId);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+        String approvalOperationMarkers = runCommand(
+                repositoryRoot,
+                "git",
+                "log",
+                "--format=%(trailers:key=HGSDLC-Approval-Operation,valueonly)",
+                humanHeadD + "..HEAD"
+        );
+        Assertions.assertEquals(
+                1L,
+                approvalOperationMarkers.lines().filter(line -> !line.isBlank()).count()
+        );
+        List<AuditEventEntity> auditEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "gate_approve_commit_created".equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "transition_applied".equals(event.getEventType()))
+                .filter(event -> {
+                    try {
+                        return "on_approve".equals(objectMapper.readTree(event.getPayloadJson())
+                                .path("transition").asText());
+                    } catch (Exception ex) {
+                        throw new AssertionError(ex);
+                    }
+                })
+                .count());
+        Assertions.assertEquals(
+                NodeExecutionStatus.SUCCEEDED,
+                nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus()
+        );
+    }
+
+    @Test
+    void localTakeoverReturnKeepsUncommittedWorkspaceEditInReview() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-local-return-review-flow",
+                approvalFlowYaml("ctrl-local-return-review-flow"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Return local working tree edit"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", gate.getResourceVersion(),
+                                "takeover_mode", "local"
+                        ))))
+                .andExpect(status().isOk());
+
+        MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+        mockMvc.perform(put("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "content", "# Runtime integration test\nctrl test\nlocal uncommitted return\n",
+                                "base_hash", baseHash
+                        ))))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity activeGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        returnTakeoverToGate(gate.getId(), activeGate.getResourceVersion(), null, "Return local edit");
+
+        RunEntity returnedRun = runRepository.findById(runId).orElseThrow();
+        Assertions.assertTrue(runCommand(
+                Path.of(returnedRun.getWorkspaceRoot()).resolve("main"),
+                "git",
+                "status",
+                "--porcelain",
+                "README.md"
+        ).contains("README.md"));
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.modified_content", containsString("local uncommitted return")));
+    }
+
+    @Test
     void continueTakeoverLocalModeAcceptsWorkspaceEditsWithoutRemoteCommit() throws Exception {
         var flow = createPublishedFlow("ctrl-continue-local-takeover-flow", approvalFlowYaml("ctrl-continue-local-takeover-flow"), "implement-change");
 
@@ -1911,6 +2169,49 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         return runCommand(cloneDir, "git", "rev-parse", "--verify", "HEAD");
     }
 
+    private String pushWorkflowCommit(String branch, String message, Map<String, String> files) throws Exception {
+        Path cloneDir = tempDir.resolve("workflow-commit-" + UUID.randomUUID());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), cloneDir.toString());
+        runCommand(cloneDir, "git", "checkout", branch);
+        runCommand(cloneDir, "git", "config", "user.email", "workflow-review@example.com");
+        runCommand(cloneDir, "git", "config", "user.name", "Workflow Review");
+        for (Map.Entry<String, String> file : files.entrySet()) {
+            Path path = cloneDir.resolve(file.getKey());
+            if (path.getParent() != null) {
+                Files.createDirectories(path.getParent());
+            }
+            Files.writeString(path, file.getValue());
+        }
+        runCommand(cloneDir, "git", "add", ".");
+        runCommand(cloneDir, "git", "commit", "-m", message);
+        runCommand(cloneDir, "git", "push", "origin", branch);
+        return runCommand(cloneDir, "git", "rev-parse", "--verify", "HEAD");
+    }
+
+    private void returnTakeoverToGate(
+            UUID gateId,
+            long expectedGateVersion,
+            String expectedRemoteHeadSha,
+            String comment
+    ) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("expected_gate_version", expectedGateVersion);
+        body.put("comment", comment);
+        if (expectedRemoteHeadSha != null) {
+            body.put("expected_remote_head_sha", expectedRemoteHeadSha);
+        }
+        body.put("completion_mode", "return_to_gate");
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.transition").value(nullValue()))
+                .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
+    }
+
     private String runCommand(Path workingDir, String... command) throws Exception {
         Process process = new ProcessBuilder(command)
                 .directory(workingDir.toFile())
@@ -1982,6 +2283,64 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     instruction: |
                       Review changes.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: implement-change
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String cumulativeTakeoverReviewFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Cumulative Takeover Review Flow
+                description: Controller workflow regression for cumulative takeover review
+                status: published
+                start_node_id: implement-change
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: implement-change
+                    title: AI changes file1 and file2
+                    type: command
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      printf 'AI file1 B\\n' > main/file1.txt
+                      printf 'AI file2 B\\n' > main/file2.txt
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: file1.txt
+                        required: true
+                      - scope: project
+                        path: file2.txt
+                        required: true
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
+
+                  - id: review-change
+                    title: Review cumulative changes
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review cumulative changes.
                     produced_artifacts: []
                     expected_mutations: []
                     on_approve:
