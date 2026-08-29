@@ -2,10 +2,13 @@ package ru.hgd.sdlc.runtime.infrastructure.fs;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -58,5 +61,89 @@ class DefaultWorkspaceAdapterTest {
 
         Assertions.assertEquals(List.of(target), adapter.glob(tempDir, "openspec/changes/*/tasks.md"));
     }
-}
 
+    @Test
+    void secureReadUsesDescriptorRelativeTraversalAndHonorsContentLimit() throws Exception {
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path target = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "inside", StandardCharsets.UTF_8);
+
+        WorkspacePort.SecureReadResult full = adapter.readFileSecurely(tempDir, target, 6L);
+        WorkspacePort.SecureReadResult limited = adapter.readFileSecurely(tempDir, target, 5L);
+
+        Assertions.assertEquals(6L, full.size());
+        Assertions.assertArrayEquals("inside".getBytes(StandardCharsets.UTF_8), full.content());
+        Assertions.assertEquals(6L, limited.size());
+        Assertions.assertArrayEquals(new byte[0], limited.content());
+    }
+
+    @Test
+    void secureReadRejectsSymlinkedIntermediateDirectory() throws Exception {
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path outside = tempDir.resolve("outside");
+        Path outsideTarget = outside.resolve("nodes/ai/attempt-1/report.md");
+        Files.createDirectories(outsideTarget.getParent());
+        Files.writeString(outsideTarget, "outside", StandardCharsets.UTF_8);
+        Files.createSymbolicLink(tempDir.resolve(".hgsdlc"), outside);
+
+        Assertions.assertThrows(
+                IOException.class,
+                () -> adapter.readFileSecurely(
+                        tempDir,
+                        tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md"),
+                        512_000L
+                )
+        );
+    }
+
+    @Test
+    void secureReadFailsClosedWhenProviderLacksSecureDirectoryStream() throws Exception {
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path target = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "inside", StandardCharsets.UTF_8);
+        Assumptions.assumeFalse(supportsSecureDirectoryStream(tempDir) || supportsNativeOpenAt());
+
+        Assertions.assertThrows(
+                WorkspacePort.SecureFileAccessUnavailableException.class,
+                () -> adapter.readFileSecurely(tempDir, target, 512_000L)
+        );
+    }
+
+    @Test
+    void secureReadRejectsPathOutsideTrustedRootBeforeFilesystemAccess() {
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+
+        Assertions.assertThrows(
+                IOException.class,
+                () -> adapter.readFileSecurely(tempDir, tempDir.resolveSibling("outside.txt"), 512_000L)
+        );
+    }
+
+    @Test
+    void nativeOpenAtFallbackReadsRepeatedlyWithoutLeakingDescriptors() throws Exception {
+        Assumptions.assumeFalse(supportsSecureDirectoryStream(tempDir));
+        Assumptions.assumeTrue(supportsNativeOpenAt());
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path target = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "inside", StandardCharsets.UTF_8);
+
+        for (int attempt = 0; attempt < 600; attempt++) {
+            WorkspacePort.SecureReadResult result = adapter.readFileSecurely(tempDir, target, 512_000L);
+            Assertions.assertArrayEquals("inside".getBytes(StandardCharsets.UTF_8), result.content());
+        }
+    }
+
+    private boolean supportsSecureDirectoryStream(Path directory) throws Exception {
+        try (var stream = Files.newDirectoryStream(directory)) {
+            return stream instanceof SecureDirectoryStream<?>;
+        }
+    }
+
+    private boolean supportsNativeOpenAt() {
+        String osName = System.getProperty("os.name", "").toLowerCase();
+        return osName.contains("mac") || osName.contains("linux");
+    }
+}

@@ -40,14 +40,8 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SecureDirectoryStream;
-import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -483,7 +477,11 @@ public class GitReviewService {
             if (!runScopeRoot.startsWith(trustedRunRoot)) {
                 throw new ValidationException("path escapes run scope root");
             }
-            SecureRunScopeFile file = readRunScopeFileSecurely(trustedRunRoot, resolved);
+            WorkspacePort.SecureReadResult file = workspacePort.readFileSecurely(
+                    trustedRunRoot,
+                    resolved,
+                    MAX_RUN_SCOPE_GATE_FILE_BYTES
+            );
             if (file.size() > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, true);
             }
@@ -498,6 +496,8 @@ public class GitReviewService {
                     "",
                     new String(file.content(), StandardCharsets.UTF_8)
             );
+        } catch (WorkspacePort.SecureFileAccessUnavailableException ex) {
+            throw new ValidationException("Secure run-scope file access is unavailable");
         } catch (IOException ex) {
             throw new ValidationException("Failed to read run-scope file: " + path);
         }
@@ -526,61 +526,6 @@ public class GitReviewService {
                     && payload.has("takeover_run_scope_baseline");
         } catch (JsonProcessingException ex) {
             return false;
-        }
-    }
-
-    private byte[] readRunScopeContent(SeekableByteChannel channel, long size) throws IOException {
-        ByteBuffer buffer = ByteBuffer.allocate((int) size);
-        while (buffer.hasRemaining()) {
-            int read = channel.read(buffer);
-            if (read < 0) {
-                break;
-            }
-            if (read == 0) {
-                break;
-            }
-        }
-        return Arrays.copyOf(buffer.array(), buffer.position());
-    }
-
-    private SecureRunScopeFile readRunScopeFileSecurely(Path trustedRunRoot, Path resolved) throws IOException {
-        Path relative = trustedRunRoot.relativize(resolved);
-        if (relative.getNameCount() == 0 || relative.startsWith("..")) {
-            throw new ValidationException("path escapes run scope root");
-        }
-        try (var rootStream = Files.newDirectoryStream(trustedRunRoot)) {
-            if (!(rootStream instanceof SecureDirectoryStream<?>)) {
-                throw new ValidationException("Secure run-scope file access is unavailable");
-            }
-            @SuppressWarnings("unchecked")
-            SecureDirectoryStream<Path> secureRoot = (SecureDirectoryStream<Path>) rootStream;
-            return readRunScopeFileSecurely(secureRoot, relative, 0);
-        }
-    }
-
-    private SecureRunScopeFile readRunScopeFileSecurely(
-            SecureDirectoryStream<Path> directory,
-            Path relative,
-            int segmentIndex
-    ) throws IOException {
-        Path segment = relative.getName(segmentIndex);
-        if (segmentIndex < relative.getNameCount() - 1) {
-            try (SecureDirectoryStream<Path> child = directory.newDirectoryStream(
-                    segment,
-                    LinkOption.NOFOLLOW_LINKS
-            )) {
-                return readRunScopeFileSecurely(child, relative, segmentIndex + 1);
-            }
-        }
-        try (SeekableByteChannel channel = directory.newByteChannel(
-                segment,
-                Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-        )) {
-            long size = channel.size();
-            byte[] content = size > MAX_RUN_SCOPE_GATE_FILE_BYTES
-                    ? new byte[0]
-                    : readRunScopeContent(channel, size);
-            return new SecureRunScopeFile(size, content);
         }
     }
 
@@ -1449,11 +1394,6 @@ public class GitReviewService {
     private record TakeoverReviewState(
             String baseHeadSha,
             String reviewHeadSha
-    ) {}
-
-    private record SecureRunScopeFile(
-            long size,
-            byte[] content
     ) {}
 
     private record RepositoryPath(

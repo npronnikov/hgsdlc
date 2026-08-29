@@ -1,15 +1,26 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import com.sun.jna.Library;
+import com.sun.jna.Native;
+import com.sun.jna.Platform;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.Charset;
 import java.nio.file.*;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 public class DefaultWorkspaceAdapter implements WorkspacePort {
+    private static final int EINTR = 4;
+    private static final int READ_CHUNK_BYTES = 8192;
+
     @Override
     public boolean exists(Path path) {
         return path != null && Files.exists(path);
@@ -104,4 +115,179 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
             return new ReadChunkResult(normalizedOffset, fileLength, buffer, read);
         }
     }
+
+    @Override
+    public SecureReadResult readFileSecurely(Path trustedRoot, Path path, long maxBytes) throws IOException {
+        Path normalizedRoot = trustedRoot.toAbsolutePath().normalize();
+        Path normalizedPath = path.toAbsolutePath().normalize();
+        if (!normalizedPath.startsWith(normalizedRoot)) {
+            throw new IOException("Path escapes trusted root");
+        }
+        Path relative = normalizedRoot.relativize(normalizedPath);
+        if (relative.getNameCount() == 0 || relative.startsWith("..")) {
+            throw new IOException("Path escapes trusted root");
+        }
+        try (DirectoryStream<Path> rootStream = Files.newDirectoryStream(normalizedRoot)) {
+            if (rootStream instanceof SecureDirectoryStream<?>) {
+                @SuppressWarnings("unchecked")
+                SecureDirectoryStream<Path> secureRoot = (SecureDirectoryStream<Path>) rootStream;
+                return readFileSecurely(secureRoot, relative, 0, maxBytes);
+            }
+        }
+        return readFileSecurelyNative(normalizedRoot, relative, maxBytes);
+    }
+
+    private SecureReadResult readFileSecurely(
+            SecureDirectoryStream<Path> directory,
+            Path relative,
+            int segmentIndex,
+            long maxBytes
+    ) throws IOException {
+        Path segment = relative.getName(segmentIndex);
+        if (segmentIndex < relative.getNameCount() - 1) {
+            try (SecureDirectoryStream<Path> child = directory.newDirectoryStream(
+                    segment,
+                    LinkOption.NOFOLLOW_LINKS
+            )) {
+                return readFileSecurely(child, relative, segmentIndex + 1, maxBytes);
+            }
+        }
+        try (SeekableByteChannel channel = directory.newByteChannel(
+                segment,
+                Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+        )) {
+            long size = channel.size();
+            long contentLimit = Math.min(Math.max(maxBytes, 0L), Integer.MAX_VALUE);
+            byte[] content = size > contentLimit ? new byte[0] : readContent(channel, (int) size);
+            return new SecureReadResult(size, content);
+        }
+    }
+
+    private byte[] readContent(SeekableByteChannel channel, int size) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate(size);
+        while (buffer.hasRemaining()) {
+            int read = channel.read(buffer);
+            if (read <= 0) {
+                break;
+            }
+        }
+        return Arrays.copyOf(buffer.array(), buffer.position());
+    }
+
+    private SecureReadResult readFileSecurelyNative(Path trustedRoot, Path relative, long maxBytes) throws IOException {
+        NativeOpenFlags flags = nativeOpenFlags();
+        List<Integer> descriptors = new java.util.ArrayList<>();
+        try {
+            int directoryFd = openNative(trustedRoot.toString(), flags.directoryFlags());
+            descriptors.add(directoryFd);
+            for (int index = 0; index < relative.getNameCount() - 1; index++) {
+                directoryFd = openAtNative(
+                        directoryFd,
+                        relative.getName(index).toString(),
+                        flags.directoryFlags()
+                );
+                descriptors.add(directoryFd);
+            }
+            int fileFd = openAtNative(
+                    directoryFd,
+                    relative.getFileName().toString(),
+                    flags.fileFlags()
+            );
+            descriptors.add(fileFd);
+            return readNative(fileFd, maxBytes);
+        } finally {
+            for (int index = descriptors.size() - 1; index >= 0; index--) {
+                LibC.INSTANCE.close(descriptors.get(index));
+            }
+        }
+    }
+
+    private int openNative(String path, int flags) throws IOException {
+        while (true) {
+            int descriptor = LibC.INSTANCE.open(path, flags);
+            if (descriptor >= 0) {
+                return descriptor;
+            }
+            if (Native.getLastError() != EINTR) {
+                throw secureReadFailure();
+            }
+        }
+    }
+
+    private int openAtNative(int parentDescriptor, String name, int flags) throws IOException {
+        while (true) {
+            int descriptor = LibC.INSTANCE.openat(parentDescriptor, name, flags);
+            if (descriptor >= 0) {
+                return descriptor;
+            }
+            if (Native.getLastError() != EINTR) {
+                throw secureReadFailure();
+            }
+        }
+    }
+
+    private SecureReadResult readNative(int descriptor, long maxBytes) throws IOException {
+        int limit = (int) Math.min(Math.max(maxBytes, 0L), Integer.MAX_VALUE - 1L);
+        int remaining = limit + 1;
+        ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(remaining, READ_CHUNK_BYTES));
+        byte[] buffer = new byte[Math.min(remaining, READ_CHUNK_BYTES)];
+        while (remaining > 0) {
+            int requested = Math.min(buffer.length, remaining);
+            long read = LibC.INSTANCE.read(descriptor, buffer, requested);
+            if (read == 0L) {
+                break;
+            }
+            if (read < 0L) {
+                if (Native.getLastError() == EINTR) {
+                    continue;
+                }
+                throw secureReadFailure();
+            }
+            int bytesRead = Math.toIntExact(read);
+            output.write(buffer, 0, bytesRead);
+            remaining -= bytesRead;
+        }
+        byte[] readBytes = output.toByteArray();
+        return new SecureReadResult(
+                readBytes.length,
+                readBytes.length > limit ? new byte[0] : readBytes
+        );
+    }
+
+    private NativeOpenFlags nativeOpenFlags() throws SecureFileAccessUnavailableException {
+        if (Platform.isMac()) {
+            return new NativeOpenFlags(
+                    0x0000 | 0x00000100 | 0x01000000,
+                    0x0000 | 0x00000100 | 0x00100000 | 0x01000000
+            );
+        }
+        if (Platform.isLinux()) {
+            return new NativeOpenFlags(
+                    0x0000 | 0x00020000 | 0x00080000,
+                    0x0000 | 0x00020000 | 0x00010000 | 0x00080000
+            );
+        }
+        throw new SecureFileAccessUnavailableException();
+    }
+
+    private IOException secureReadFailure() {
+        return new IOException("Secure file access failed");
+    }
+
+    private interface LibC extends Library {
+        LibC INSTANCE = Native.load(Platform.C_LIBRARY_NAME, LibC.class);
+
+        int open(String path, int flags);
+
+        int openat(int directoryDescriptor, String path, int flags);
+
+        long read(int descriptor, byte[] buffer, long count);
+
+        int close(int descriptor);
+    }
+
+    private record NativeOpenFlags(
+            int fileFlags,
+            int directoryFlags
+    ) {}
 }

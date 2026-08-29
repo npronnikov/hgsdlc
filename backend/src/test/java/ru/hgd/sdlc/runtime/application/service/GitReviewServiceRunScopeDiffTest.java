@@ -91,7 +91,6 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "report body");
-        assumeSecureRunScopeReads(runRoot);
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot(runRoot.toString())
@@ -856,7 +855,6 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "edited during takeover");
-        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -884,7 +882,6 @@ class GitReviewServiceRunScopeDiffTest {
         byte[] bytes = new byte[512_001];
         Arrays.fill(bytes, (byte) 'a');
         Files.write(report, bytes);
-        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -909,7 +906,6 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/blob.bin");
         Files.createDirectories(report.getParent());
         Files.write(report, new byte[] {1, 2, 0, 3});
-        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -1040,7 +1036,6 @@ class GitReviewServiceRunScopeDiffTest {
         Files.createDirectories(outsideDir);
         Files.writeString(report, "inside");
         Files.writeString(outside, "outside secret");
-        assumeSecureRunScopeReads(fixture.runRoot);
         Mockito.doAnswer(invocation -> {
             Files.move(attemptDir, movedAttemptDir);
             Files.createSymbolicLink(attemptDir, outsideDir);
@@ -1069,7 +1064,6 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "inside");
-        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -1097,7 +1091,6 @@ class GitReviewServiceRunScopeDiffTest {
         Path file = fixture.runRoot.resolve(".hgsdlc").resolve(relativePath);
         Files.createDirectories(file.getParent());
         Files.writeString(file, status);
-        assumeSecureRunScopeReads(fixture.runRoot);
 
         GateDiffResult result = fixture.service.buildGateDiff(
                 fixture.gateId,
@@ -1120,7 +1113,7 @@ class GitReviewServiceRunScopeDiffTest {
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "inside");
-        Assumptions.assumeFalse(supportsSecureDirectoryStream(fixture.runRoot));
+        Assumptions.assumeFalse(supportsSecureDirectoryStream(fixture.runRoot) || supportsNativeOpenAt());
 
         ValidationException error = Assertions.assertThrows(
                 ValidationException.class,
@@ -1147,14 +1140,15 @@ class GitReviewServiceRunScopeDiffTest {
                 .build();
     }
 
-    private void assumeSecureRunScopeReads(Path runRoot) throws Exception {
-        Assumptions.assumeTrue(supportsSecureDirectoryStream(runRoot));
-    }
-
     private boolean supportsSecureDirectoryStream(Path directory) throws Exception {
         try (var stream = Files.newDirectoryStream(directory)) {
             return stream instanceof SecureDirectoryStream<?>;
         }
+    }
+
+    private boolean supportsNativeOpenAt() {
+        String osName = System.getProperty("os.name", "").toLowerCase();
+        return osName.contains("mac") || osName.contains("linux");
     }
 
     private Map<String, Object> runScopeEntry(String path, long sizeBytes, String checksum) {

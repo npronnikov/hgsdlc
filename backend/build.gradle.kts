@@ -38,6 +38,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-aop")
     implementation("org.apache.httpcomponents.core5:httpcore5")
+    implementation("net.java.dev.jna:jna:5.13.0")
 
     // Database
     runtimeOnly("org.postgresql:postgresql")
