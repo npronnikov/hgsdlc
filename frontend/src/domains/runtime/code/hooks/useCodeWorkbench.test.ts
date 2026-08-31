@@ -152,4 +152,41 @@ describe('useCodeWorkbench', () => {
     expect(result.current.editedContent).toBe('hello MODIFIED');
     expect(result.current.isDirty).toBe(false);
   });
+
+  it('marks a selected diff as loading until the current request resolves', async () => {
+    let resolveDiff!: (value: {
+      patch: string;
+      original_content: string;
+      modified_content: string;
+    }) => void;
+    vi.mocked(ds.loadDiff).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDiff = resolve; }),
+    );
+    const { result } = renderHook(() => useCodeWorkbench({ dataSource: ds }));
+
+    act(() => result.current.openDiff('README.md'));
+
+    expect(result.current.viewLoading).toBe(true);
+    expect(result.current.viewData).toBeNull();
+
+    await act(async () => {
+      resolveDiff({ patch: '@@', original_content: 'old', modified_content: 'new' });
+    });
+    expect(result.current.viewLoading).toBe(false);
+    expect(result.current.viewData?.patch).toBe('@@');
+  });
+
+  it('exposes a load error separately from an empty diff', async () => {
+    vi.mocked(ds.loadDiff).mockRejectedValueOnce(new Error('network down'));
+    const { result } = renderHook(() => useCodeWorkbench({ dataSource: ds }));
+
+    await act(async () => {
+      result.current.openDiff('README.md');
+      await Promise.resolve();
+    });
+
+    expect(result.current.viewLoading).toBe(false);
+    expect(result.current.viewData).toBeNull();
+    expect(result.current.viewError).toBe('network down');
+  });
 });
