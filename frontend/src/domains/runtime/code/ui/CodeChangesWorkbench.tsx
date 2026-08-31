@@ -439,6 +439,8 @@ export function CodeChangesWorkbench({
         selectedPath={wb.selectedPath}
         viewMode={wb.viewMode}
         viewData={wb.viewData}
+        viewLoading={wb.viewLoading}
+        viewError={wb.viewError}
         diffMode={diffMode}
         onDiffModeChange={setDiffMode}
         editMode={editMode}
