@@ -21,7 +21,12 @@ export type {
   WorkbenchSummary,
 } from './hooks/useCodeWorkbench';
 
-export { createRunCodeDataSource, createGateCodeDataSource, encodeBase64 } from './api';
+export {
+  createRunCodeDataSource,
+  createGateCodeDataSource,
+  encodeBase64,
+  normalizeFocusFilePath,
+} from './api';
 export type {
   CodeChange,
   CodeChangesData,

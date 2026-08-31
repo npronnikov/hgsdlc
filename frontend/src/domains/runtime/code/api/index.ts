@@ -4,6 +4,7 @@ export {
   type CreateGateCodeDataSourceOptions,
 } from './gateCodeDataSource';
 export { encodeBase64 } from './base64';
+export { normalizeFocusFilePath } from './codeChangeNormalize';
 export type {
   CodeChange,
   CodeChangesData,

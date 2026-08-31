@@ -125,6 +125,26 @@ describe('createGateCodeDataSource', () => {
     });
   });
 
+  it('normalizes repo-relative focus_file_path to the matching workspace path', async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      git_changes: [
+        {
+          repo_alias: 'repo',
+          path: 'README.md',
+          workspace_path: 'repo/README.md',
+          status: 'modified',
+        },
+      ],
+      git_summary: { files_changed: 1, added_lines: 1, removed_lines: 1 },
+      focus_file_path: 'README.md',
+    });
+
+    const result = await createGateCodeDataSource('gate-1').loadChanges();
+
+    expect(result.changes?.[0]?.path).toBe('repo/README.md');
+    expect(result.focusFilePath).toBe('repo/README.md');
+  });
+
   it('loadChanges добавляет editable artifacts отдельно от git_changes', async () => {
     vi.mocked(apiRequest).mockResolvedValueOnce({
       git_changes: [{ path: 'src/a.js', status: 'modified', added: 1, removed: 0, is_binary: false }],

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isPlatformOperator, message, useAuth, type AuthUser } from '@shared/index';
-import { matchesAnyEditablePath } from '@domains/runtime/code';
+import { matchesAnyEditablePath, normalizeFocusFilePath } from '@domains/runtime/code';
 import { loadRun, loadGateChanges } from '../api/gateApi';
 import {
   artifactEditablePath,
@@ -229,7 +229,9 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
         baseHeadSha: changesData.review_base_head_sha || '',
         headSha: changesData.review_head_sha || '',
       });
-      setFocusFilePath(changesData.focus_file_path || '');
+      setFocusFilePath(
+        normalizeFocusFilePath(changesData.focus_file_path, changesData.git_changes || []),
+      );
       // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {

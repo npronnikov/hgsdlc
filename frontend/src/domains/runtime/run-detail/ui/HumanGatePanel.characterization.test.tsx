@@ -276,6 +276,81 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     expect(editor.value).not.toBe('');
   });
 
+  it('IDE takeover auto-focuses a repo-prefixed modified file in Diff', async () => {
+    const run = {
+      run_id: 'run-1',
+      status: 'human_takeover',
+      ai_session_mode: 'shared_run_session',
+      current_gate: {
+        gate_id: 'gate-1',
+        run_id: 'run-1',
+        node_id: 'review',
+        gate_kind: 'human_approval',
+        status: 'takeover_in_progress',
+        assignee_role: '',
+        resource_version: 1,
+        payload: { takeover_mode: 'ide', user_instructions: 'Review.' },
+      },
+    };
+    const changes = {
+      git_changes: [{
+        repo_alias: 'repo',
+        path: 'README.md',
+        workspace_path: 'repo/README.md',
+        status: 'modified',
+        added: 1,
+        removed: 1,
+        is_binary: false,
+      }],
+      repositories: [{
+        alias: 'repo',
+        changes: [{
+          repo_alias: 'repo',
+          path: 'README.md',
+          workspace_path: 'repo/README.md',
+          status: 'modified',
+          added: 1,
+          removed: 1,
+        }],
+        files_changed: 1,
+        added_lines: 1,
+        removed_lines: 1,
+      }],
+      git_summary: { files_changed: 1, added_lines: 1, removed_lines: 1 },
+      focus_file_path: 'README.md',
+      review_base_head_sha: 'base',
+      review_head_sha: 'head',
+    };
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return run;
+      if (path === '/gates/gate-1/changes') return changes;
+      if (String(path).startsWith('/gates/gate-1/diff?')) {
+        return { patch: '@@', original_content: '# Old', modified_content: '# New' };
+      }
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+
+    await screen.findByText('README.md');
+    await waitFor(() => {
+      expect(
+        vi.mocked(apiRequest).mock.calls.some(([path]) =>
+          String(path).startsWith('/gates/gate-1/diff?'),
+        ),
+      ).toBe(true);
+    });
+    await waitFor(
+      () => expect(screen.queryByTestId('monaco-diff-editor')).toBeInTheDocument(),
+      { timeout: 1000 },
+    );
+    expect(
+      vi.mocked(apiRequest).mock.calls.some(([path]) =>
+        String(path).includes('path=repo%2FREADME.md'),
+      ),
+    ).toBe(true);
+  });
+
   it('human_approval: untracked focus_file_path открывается сразу в Source, а не в Diff', async () => {
     const run = {
       run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
