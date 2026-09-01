@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from 'antd';
 import { message } from '@shared/index';
@@ -30,52 +30,114 @@ export function useRunDetailActions({
   onAfterMutation,
 }: UseRunDetailActionsArgs): UseRunDetailActionsResult {
   const { t } = useTranslation();
-  const [recovering, setRecovering] = useState(false);
+  const [recoveringOwner, setRecoveringOwner] = useState<string | null>(null);
+  const actionOwnerRef = useRef(runId);
+  const actionRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+  const retryConfirmationRef = useRef<{ destroy?: () => void } | null>(null);
+  actionOwnerRef.current = runId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionRequestRef.current += 1;
+      retryConfirmationRef.current?.destroy?.();
+      retryConfirmationRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    actionRequestRef.current += 1;
+    setRecoveringOwner(null);
+    retryConfirmationRef.current?.destroy?.();
+    retryConfirmationRef.current = null;
+  }, [runId]);
+
+  const startAction = (): { owns: () => boolean; owner: string } | null => {
+    if (!mountedRef.current || actionOwnerRef.current !== runId) {
+      return null;
+    }
+    const requestId = ++actionRequestRef.current;
+    const owner = runId;
+    setRecoveringOwner(null);
+    return {
+      owner,
+      owns: () => (
+        mountedRef.current
+        && actionOwnerRef.current === owner
+        && actionRequestRef.current === requestId
+      ),
+    };
+  };
 
   const cancelRunAction = async (): Promise<void> => {
+    const action = startAction();
+    if (!action) return;
     try {
-      await cancelRun(runId);
+      await cancelRun(action.owner);
+      if (!action.owns()) return;
       await onAfterMutation();
     } catch (err) {
+      if (!action.owns()) return;
       message.errorFrom(err, t('runConsole.cancelRunFailed'));
     }
   };
 
   const retryPublishAction = async (): Promise<void> => {
+    const action = startAction();
+    if (!action) return;
     try {
-      await retryPublish(runId);
-      message.success(t('runConsole.publishRetryRequested'));
+      await retryPublish(action.owner);
+      if (!action.owns()) return;
       await onAfterMutation();
+      if (!action.owns()) return;
+      message.success(t('runConsole.publishRetryRequested'));
     } catch (err) {
+      if (!action.owns()) return;
       message.errorFrom(err, t('runConsole.retryPublishFailed'));
     }
   };
 
   const recoverRunAction = async (): Promise<void> => {
+    const action = startAction();
+    if (!action) return;
     try {
-      setRecovering(true);
-      await recoverRun(runId);
-      message.success(t('runConsole.runRecoveryRequested'));
+      setRecoveringOwner(action.owner);
+      await recoverRun(action.owner);
+      if (!action.owns()) return;
       await onAfterMutation();
+      if (!action.owns()) return;
+      message.success(t('runConsole.runRecoveryRequested'));
     } catch (err) {
+      if (!action.owns()) return;
       message.errorFrom(err, t('runConsole.recoverRunFailed'));
     } finally {
-      setRecovering(false);
+      if (action.owns()) {
+        setRecoveringOwner(null);
+      }
     }
   };
 
   const retryNodeAction = (): void => {
-    Modal.confirm({
+    const action = startAction();
+    if (!action) return;
+    retryConfirmationRef.current?.destroy?.();
+    retryConfirmationRef.current = Modal.confirm({
       title: t('runConsole.retryNodeTitle'),
       content: t('runConsole.retryNodeContent'),
       okText: t('common.retry'),
       cancelText: t('common.cancel'),
       onOk: async (): Promise<void> => {
+        if (!action.owns()) return;
         try {
-          await retryRun(runId);
-          message.success(t('runConsole.retryRequested'));
+          await retryRun(action.owner);
+          if (!action.owns()) return;
           await onAfterMutation();
+          if (!action.owns()) return;
+          message.success(t('runConsole.retryRequested'));
         } catch (err) {
+          if (!action.owns()) return;
           message.errorFrom(err, t('runConsole.retryFailed'));
         }
       },
@@ -83,7 +145,7 @@ export function useRunDetailActions({
   };
 
   return {
-    recovering,
+    recovering: recoveringOwner === runId,
     cancelRunAction,
     retryPublishAction,
     recoverRunAction,

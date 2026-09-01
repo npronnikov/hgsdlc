@@ -17,7 +17,7 @@ import { message } from '@shared/index';
 import {
   DEFAULT_AI_ROUTING_TYPE,
   parseFlowYamlWithMeta,
-  buildEdges,
+  extractSemanticEdges,
 } from '../../lib';
 import { AI_DYNAMIC_RESERVED_HANDLERS } from '../../lib/flowValidator';
 import type {
@@ -65,16 +65,14 @@ export interface UseFlowYamlResult {
  * Сигнатура структуры графа (id+kind нод + рёбра) для сравнения «изменилась ли
  * структура при правке YAML». Порт 1:1 из frontend/src/hooks/useFlowEditor.js:43-53.
  */
-function computeGraphStructureSignature(nodes: FlowGraphNode[]): string {
+export function computeGraphStructureSignature(nodes: FlowGraphNode[]): string {
   const nodeSignature = nodes
-    .map((node) => `${node.id}:${node.data?.nodeKind || node.data?.type || ''}`)
-    .sort()
-    .join('|');
-  const edgeSignature = buildEdges(nodes)
-    .map((edge) => `${edge.source}>${edge.target}:${edge.label || ''}`)
-    .sort()
-    .join('|');
-  return `${nodeSignature}##${edgeSignature}`;
+    .map((node) => [node.id, node.data?.nodeKind || node.data?.type || ''])
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  const edgeSignature = extractSemanticEdges(nodes)
+    .map((edge) => [edge.source, edge.target, edge.label])
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  return JSON.stringify({ nodes: nodeSignature, edges: edgeSignature });
 }
 
 /**
@@ -373,7 +371,7 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
         && computeGraphStructureSignature(parsedNodes) === computeGraphStructureSignature(nodes)
       ) {
         // Only node text fields (title/description/instruction/...) changed — keep the
-        // current, possibly hand-arranged positions instead of the fresh dagre relayout
+        // current, possibly hand-arranged positions instead of the fresh layout
         // parseFlowYamlWithMeta always computes, while still applying the text edits.
         const positionById = new Map(nodes.map((node) => [node.id, node.position]));
         importedNodes = parsedNodes.map((node) => (

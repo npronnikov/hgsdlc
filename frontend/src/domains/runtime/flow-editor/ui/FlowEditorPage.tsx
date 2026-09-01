@@ -9,7 +9,8 @@
  * Использует useFlowEditor (композитор 5 под-хуков) и под-компоненты graph/editor/ui.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Background, ConnectionMode, Controls, ReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
@@ -84,8 +85,6 @@ const YAML_VIEW_OPTIONS: Record<string, unknown> = {
 
 // Дебаунс silent auto-apply YAML→граф при правке текста (порт FlowEditor.jsx:55).
 const YAML_AUTO_APPLY_DELAY_MS = 900;
-const GRAPH_DIRECTION_FIT_VIEW_DELAY_MS = 100;
-const GRAPH_DIRECTION_FIT_VIEW_PADDING = 0.15;
 const FLOW_EDITOR_MIN_ZOOM = 0.25;
 
 type MonacoYamlEditor = {
@@ -98,6 +97,16 @@ type MonacoNs = {
   KeyMod: { CtrlCmd: number };
   KeyCode: { KeyS: number };
 };
+
+type SaveContextToken = object;
+
+interface DraftSaveCoordinator {
+  token: SaveContextToken;
+  routeToken: SaveContextToken;
+  latestContent: string;
+  queuedContent: string | null;
+  completion: Promise<boolean>;
+}
 
 interface FlowWorkspacePanelProps {
   title: string;
@@ -169,7 +178,8 @@ export function FlowEditorPage(): JSX.Element {
   useFlowEditProposal(editor, flowId, isCreateMode);
 
   const {
-    flowMeta, nodes, edges, onNodesChange,
+    flowMeta, nodes, edges, onNodesChange, onNodeDragStop,
+    layoutPending, layoutRevision, hasLayoutForCurrentNodes,
     showYaml, setShowYaml,
     rawFlowYaml,
     selectedNode, selectedNodeId, setSelectedNodeId,
@@ -213,16 +223,109 @@ export function FlowEditorPage(): JSX.Element {
   const yamlAutoApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const yamlDirtyRef = useRef<boolean>(false);
   const yamlAppliedFromEditorRef = useRef<boolean>(false);
+  const yamlEditorRef = useRef<MonacoYamlEditor | null>(null);
+  const yamlEditorValueRef = useRef<string>('');
+  const saveCoordinatorRef = useRef<DraftSaveCoordinator | null>(null);
+  const cancelConfirmationRef = useRef<{ destroy?: () => void } | null>(null);
+  const cancelConfirmationRequestRef = useRef(0);
+  const teamPublishRequestRef = useRef(0);
+  const pageMountedRef = useRef(true);
+  const saveRouteContextRef = useRef<{
+    identity: string;
+    token: SaveContextToken;
+  }>({
+    identity: `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`,
+    token: {},
+  });
+  const saveContextRef = useRef<{
+    identity: string;
+    isEditing: boolean;
+    token: SaveContextToken;
+  }>({
+    identity: `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`,
+    isEditing,
+    token: {},
+  });
+  const saveRuntimeRef = useRef({
+    showYaml,
+    isEditing,
+    isReadOnly,
+    importFlowYaml,
+    buildFlowYaml,
+    saveFlow,
+    setIsEditing,
+    contextToken: saveContextRef.current.token,
+  });
+  const saveContextIdentity = `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`;
+  useLayoutEffect(() => {
+    if (saveRouteContextRef.current.identity !== saveContextIdentity) {
+      cancelConfirmationRequestRef.current += 1;
+      teamPublishRequestRef.current += 1;
+      cancelConfirmationRef.current?.destroy?.();
+      cancelConfirmationRef.current = null;
+      saveRouteContextRef.current = {
+        identity: saveContextIdentity,
+        token: {},
+      };
+    }
+    const context = saveContextRef.current;
+    if (context.identity !== saveContextIdentity || context.isEditing !== isEditing) {
+      saveCoordinatorRef.current = null;
+      saveContextRef.current = {
+        identity: saveContextIdentity,
+        isEditing,
+        token: {},
+      };
+    }
+    saveRuntimeRef.current = {
+      showYaml,
+      isEditing,
+      isReadOnly,
+      importFlowYaml,
+      buildFlowYaml,
+      saveFlow,
+      setIsEditing,
+      contextToken: saveContextRef.current.token,
+    };
+  }, [
+    buildFlowYaml,
+    importFlowYaml,
+    isEditing,
+    isReadOnly,
+    saveContextIdentity,
+    saveFlow,
+    setIsEditing,
+    showYaml,
+  ]);
+  useLayoutEffect(() => {
+    pageMountedRef.current = true;
+    return () => {
+      pageMountedRef.current = false;
+      saveCoordinatorRef.current = null;
+      saveContextRef.current = {
+        ...saveContextRef.current,
+        token: {},
+      };
+      saveRouteContextRef.current = {
+        ...saveRouteContextRef.current,
+        token: {},
+      };
+      cancelConfirmationRequestRef.current += 1;
+      teamPublishRequestRef.current += 1;
+      cancelConfirmationRef.current?.destroy?.();
+      cancelConfirmationRef.current = null;
+      yamlEditorRef.current = null;
+    };
+  }, []);
   // Свежий снимок состояния для monaco-команд (Ctrl/Cmd+S), регистрируемых один раз.
   const yamlStateRef = useRef({
     showYaml,
     isEditing,
     isReadOnly,
     importFlowYaml,
-    saveFlow,
   });
   useEffect(() => {
-    yamlStateRef.current = { showYaml, isEditing, isReadOnly, importFlowYaml, saveFlow };
+    yamlStateRef.current = { showYaml, isEditing, isReadOnly, importFlowYaml };
   });
 
   const clearYamlAutoApplyTimer = (): void => {
@@ -231,6 +334,74 @@ export function FlowEditorPage(): JSX.Element {
       yamlAutoApplyTimerRef.current = null;
     }
   };
+
+  const invalidatePendingDraftSave = useCallback((): void => {
+    saveCoordinatorRef.current = null;
+    const nextContextToken: SaveContextToken = {};
+    saveContextRef.current = {
+      ...saveContextRef.current,
+      token: nextContextToken,
+    };
+    saveRouteContextRef.current = {
+      ...saveRouteContextRef.current,
+      token: {},
+    };
+    saveRuntimeRef.current = {
+      ...saveRuntimeRef.current,
+      contextToken: nextContextToken,
+    };
+  }, []);
+
+  const openDiscardConfirmation = useCallback((): void => {
+    cancelConfirmationRequestRef.current += 1;
+    const requestId = cancelConfirmationRequestRef.current;
+    const routeToken = saveRouteContextRef.current.token;
+    cancelConfirmationRef.current?.destroy?.();
+    cancelConfirmationRef.current = Modal.confirm({
+      title: t('flowEditor.modalCancelEditTitle'),
+      content: isCreateMode
+        ? t('flowEditor.modalCancelEditContentCreate')
+        : t('flowEditor.modalCancelEditContentEdit'),
+      okText: t('flowEditor.modalDiscardChanges'),
+      okButtonProps: { danger: true },
+      cancelText: t('flowEditor.modalKeepEditing'),
+      onOk: () => {
+        if (
+          cancelConfirmationRequestRef.current !== requestId
+          || !pageMountedRef.current
+          || saveRouteContextRef.current.token !== routeToken
+        ) {
+          return false;
+        }
+        cancelConfirmationRef.current = null;
+        invalidatePendingDraftSave();
+        return cancelEdit();
+      },
+    });
+  }, [cancelEdit, invalidatePendingDraftSave, isCreateMode, t]);
+
+  const publishTeamDraft = useCallback(async (): Promise<void> => {
+    if (!pageMountedRef.current) {
+      return;
+    }
+    const requestId = ++teamPublishRequestRef.current;
+    const routeToken = saveRouteContextRef.current.token;
+    const editContextToken = saveContextRef.current.token;
+    const ownsPublish = (): boolean => (
+      teamPublishRequestRef.current === requestId
+      && pageMountedRef.current
+      && saveRouteContextRef.current.token === routeToken
+      && saveContextRef.current.token === editContextToken
+    );
+    const ok = await saveFlow({
+      publish: true,
+      shouldApplyResult: ownsPublish,
+      shouldApplyVersionsResult: () => saveRouteContextRef.current.token === routeToken,
+    });
+    if (ok && ownsPublish()) {
+      setIsEditing(false);
+    }
+  }, [saveFlow, setIsEditing]);
 
   const applyYamlEditorValue = (
     value: string,
@@ -253,10 +424,144 @@ export function FlowEditorPage(): JSX.Element {
     return ok;
   };
 
-  const handleApplyYaml = (value: string = yamlEditorValue): boolean => {
-    clearYamlAutoApplyTimer();
-    return applyYamlEditorValue(value, { silent: false });
-  };
+  const enqueuePreparedDraftSave = useCallback((
+    content: string,
+    token: SaveContextToken,
+  ): Promise<boolean> => {
+    const existing = saveCoordinatorRef.current;
+    if (existing?.token === token) {
+      if (existing.latestContent !== content) {
+        existing.latestContent = content;
+        existing.queuedContent = content;
+      }
+      return existing.completion;
+    }
+
+    const coordinator: DraftSaveCoordinator = {
+      token,
+      routeToken: saveRouteContextRef.current.token,
+      latestContent: content,
+      queuedContent: null,
+      completion: Promise.resolve(false),
+    };
+    saveCoordinatorRef.current = coordinator;
+    const drain = async (): Promise<boolean> => {
+      let nextContent = content;
+      while (true) {
+        if (saveContextRef.current.token !== token) {
+          return false;
+        }
+        const executingContent = nextContent;
+        let ok = false;
+        let didFail = false;
+        let failure: unknown;
+        try {
+          ok = await saveRuntimeRef.current.saveFlow({
+            publish: false,
+            flowYamlOverride: executingContent,
+            shouldApplyResult: () => saveContextRef.current.token === token,
+            shouldApplyVersionsResult: () => (
+              saveRouteContextRef.current.token === coordinator.routeToken
+            ),
+            shouldFinalizeResult: () => {
+              if (
+                saveContextRef.current.token !== token
+                || coordinator.latestContent !== executingContent
+              ) {
+                return false;
+              }
+              const runtime = saveRuntimeRef.current;
+              const currentContent = runtime.showYaml
+                ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
+                : runtime.buildFlowYaml();
+              return currentContent === executingContent && runtime.contextToken === token;
+            },
+            applyResultState: (apply) => {
+              flushSync(apply);
+            },
+          });
+        } catch (error) {
+          didFail = true;
+          failure = error;
+        }
+
+        if (saveContextRef.current.token !== token) {
+          if (didFail) throw failure;
+          return ok;
+        }
+        const queuedContent = coordinator.queuedContent;
+        coordinator.queuedContent = null;
+        if (queuedContent !== null && queuedContent !== nextContent) {
+          nextContent = queuedContent;
+          continue;
+        }
+        if (didFail) throw failure;
+        if (ok && coordinator.latestContent === nextContent) {
+          const runtime = saveRuntimeRef.current;
+          const currentContent = runtime.showYaml
+            ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
+            : runtime.buildFlowYaml();
+          if (
+            currentContent === nextContent
+            && runtime.contextToken === token
+            && runtime.isEditing
+            && !runtime.isReadOnly
+          ) {
+            runtime.setIsEditing(false);
+          }
+        }
+        return ok;
+      }
+    };
+    coordinator.completion = drain().finally(() => {
+      if (saveCoordinatorRef.current === coordinator) {
+        saveCoordinatorRef.current = null;
+      }
+    });
+    return coordinator.completion;
+  }, []);
+
+  const saveCurrentDraftAndFinishEditing = useCallback(async (): Promise<boolean> => {
+    const runtime = saveRuntimeRef.current;
+    if (!runtime.isEditing || runtime.isReadOnly) {
+      return false;
+    }
+    const content = runtime.showYaml
+      ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
+      : runtime.buildFlowYaml();
+    const existing = saveCoordinatorRef.current;
+    if (existing?.token === runtime.contextToken && existing.latestContent === content) {
+      return existing.completion;
+    }
+
+    if (runtime.showYaml) {
+      if (yamlAutoApplyTimerRef.current) {
+        clearTimeout(yamlAutoApplyTimerRef.current);
+        yamlAutoApplyTimerRef.current = null;
+      }
+      let applied = false;
+      flushSync(() => {
+        yamlEditorValueRef.current = content;
+        setYamlEditorValue(content);
+        applied = runtime.importFlowYaml(content, {
+          silent: false,
+          preserveSelectedNodeId: true,
+          preservePositionsIfStructureUnchanged: false,
+        });
+      });
+      if (!applied) {
+        const coordinator = saveCoordinatorRef.current;
+        if (coordinator?.token === runtime.contextToken) {
+          coordinator.latestContent = content;
+          coordinator.queuedContent = null;
+        }
+        return false;
+      }
+      yamlDirtyRef.current = false;
+      yamlAppliedFromEditorRef.current = true;
+    }
+    return enqueuePreparedDraftSave(content, runtime.contextToken);
+  }, [enqueuePreparedDraftSave]);
 
   const scheduleYamlAutoApply = (value: string): void => {
     clearYamlAutoApplyTimer();
@@ -267,7 +572,7 @@ export function FlowEditorPage(): JSX.Element {
     yamlAutoApplyTimerRef.current = setTimeout(() => {
       yamlAutoApplyTimerRef.current = null;
       // Silent auto-apply приземляет текстовые правки (title/description/instruction)
-      // в nodes/flowMeta, удерживая инспектор live; dagre-relayout пропускается, если
+      // в nodes/flowMeta, удерживая инспектор live; ELK-relayout пропускается, если
       // структура графа не изменилась (сохраняет ручную раскладку нод).
       applyYamlEditorValue(value, { silent: true, preservePositionsIfStructureUnchanged: true });
     }, YAML_AUTO_APPLY_DELAY_MS);
@@ -275,6 +580,7 @@ export function FlowEditorPage(): JSX.Element {
 
   const handleYamlEditorChange = (value: string | undefined): void => {
     const nextValue = value ?? '';
+    yamlEditorValueRef.current = nextValue;
     yamlDirtyRef.current = true;
     yamlAppliedFromEditorRef.current = false;
     setYamlEditorValue(nextValue);
@@ -296,20 +602,15 @@ export function FlowEditorPage(): JSX.Element {
     draftForMajor: Boolean(draftForMajor),
   });
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
-  const flowCanvasKey = `${graphDirection}-${nodes[0]?.data?.edgeDirection || 'none'}`;
-  const previousGraphDirectionRef = useRef(graphDirection);
+  const flowCanvasKey = nodes[0]?.data?.edgeDirection || 'none';
 
   useEffect(() => {
-    const previousDirection = previousGraphDirectionRef.current;
-    previousGraphDirectionRef.current = graphDirection;
-    if (previousDirection === graphDirection || graphDirection !== 'LR' || !flowInstance) {
-      return undefined;
-    }
+    if (!flowInstance || layoutRevision === 0) return;
     const timer = setTimeout(() => {
-      void flowInstance.fitView({ duration: 400, padding: GRAPH_DIRECTION_FIT_VIEW_PADDING });
-    }, GRAPH_DIRECTION_FIT_VIEW_DELAY_MS);
+      void flowInstance.fitView({ duration: 400, padding: 0.15 });
+    }, 100);
     return () => clearTimeout(timer);
-  }, [flowInstance, graphDirection]);
+  }, [flowInstance, layoutRevision]);
 
   const isPanelVisible = (key: string): boolean => visiblePanels.includes(key);
   const togglePanel = (key: string): void => {
@@ -343,13 +644,9 @@ export function FlowEditorPage(): JSX.Element {
   // Click-in-YAML → выделение ноды на графе + Ctrl/Cmd+S → apply YAML + save.
   // Порт 1:1 из frontend/src/pages/FlowEditor.jsx:234-256.
   const handleYamlEditorMount = (monacoEditor: MonacoYamlEditor, monaco: MonacoNs): void => {
+    yamlEditorRef.current = monacoEditor;
     monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, async () => {
-      const nextValue = monacoEditor.getValue();
-      setYamlEditorValue(nextValue);
-      const applied = handleApplyYaml(nextValue);
-      if (applied) {
-        await yamlStateRef.current.saveFlow({ publish: false, flowYamlOverride: nextValue });
-      }
+      await saveCurrentDraftAndFinishEditing();
     });
     monacoEditor.onDidChangeCursorPosition((event) => {
       const model = monacoEditor.getModel?.();
@@ -383,6 +680,7 @@ export function FlowEditorPage(): JSX.Element {
     const viewYaml = isEditing
       ? buildFlowYaml()
       : (rawFlowYaml || buildFlowYaml());
+    yamlEditorValueRef.current = viewYaml;
     setYamlEditorValue(viewYaml);
   }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml]);
 
@@ -431,11 +729,22 @@ export function FlowEditorPage(): JSX.Element {
   }, [applyConnection, nodes, showExistingConnectionFeedback]);
 
   const nodesForCanvas = useMemo(() => {
+    if (layoutPending && !hasLayoutForCurrentNodes) {
+      return [];
+    }
+    const editorNodes = nodes.map((node) => ({
+      ...node,
+      dragHandle: '.flow-node-drag-handle',
+      data: {
+        ...node.data,
+        connectionInProgress: Boolean(connectionSourceNodeId),
+      },
+    }));
     if (!connectionSourceNodeId) {
       if (!recentExistingConnection) {
-        return nodes;
+        return editorNodes;
       }
-      return nodes.map((node) => node.id === recentExistingConnection.target
+      return editorNodes.map((node) => node.id === recentExistingConnection.target
         ? {
           ...node,
           data: {
@@ -447,14 +756,14 @@ export function FlowEditorPage(): JSX.Element {
         : node);
     }
     if (isReadOnly) {
-      return nodes;
+      return editorNodes;
     }
     const sourceNode = nodes.find((node) => node.id === connectionSourceNodeId);
     const options = getRouteOptions(sourceNode);
     if (!sourceNode || options.length === 0) {
-      return nodes;
+      return editorNodes;
     }
-    return nodes.map((node) => {
+    return editorNodes.map((node) => {
       const existingRoutes = getExistingRouteKeys(sourceNode.data, options, node.id);
       const connectionTargetState = node.id === connectionSourceNodeId
         ? 'unavailable'
@@ -468,37 +777,42 @@ export function FlowEditorPage(): JSX.Element {
         },
       };
     });
-  }, [connectionSourceNodeId, getRouteOptions, isReadOnly, nodes, recentExistingConnection]);
+  }, [connectionSourceNodeId, getRouteOptions, hasLayoutForCurrentNodes, isReadOnly, layoutPending, nodes, recentExistingConnection]);
 
   const edgesForCanvas = useMemo(() => {
-    const sourceId = connectionSourceNodeId ?? recentExistingConnection?.source;
+    const sourceId = connectionSourceNodeId ?? recentExistingConnection?.source ?? selectedNodeId;
     if (!sourceId) {
       return edges;
     }
+    const isSelectedNodeHighlight = !connectionSourceNodeId && !recentExistingConnection;
     const sourceNode = nodes.find((node) => node.id === sourceId);
     const routeKeys = connectionSourceNodeId && sourceNode
       ? getRouteOptions(sourceNode).map((option) => option.value)
       : recentExistingConnection ? [recentExistingConnection.routeKey] : [];
     return edges.map((edge) => {
       const routeKey = typeof edge.label === 'string' ? edge.label : '';
-      const isHighlighted = edge.source === sourceId
-        && routeKeys.includes(routeKey)
-        && (recentExistingConnection
-          ? edge.target === recentExistingConnection.target && routeKey === recentExistingConnection.routeKey
-          : sourceNode ? getRouteTarget(sourceNode.data, routeKey) === edge.target : false);
+      const isHighlighted = isSelectedNodeHighlight
+        ? edge.source === sourceId
+        : edge.source === sourceId
+          && routeKeys.includes(routeKey)
+          && (recentExistingConnection
+            ? edge.target === recentExistingConnection.target && routeKey === recentExistingConnection.routeKey
+            : sourceNode ? getRouteTarget(sourceNode.data, routeKey) === edge.target : false);
       if (!isHighlighted) {
         return edge;
       }
       return {
         ...edge,
         className: [edge.className, 'is-existing-connection-highlighted'].filter(Boolean).join(' '),
-        data: {
-          ...edge.data,
-          existingConnectionTooltip: t('flowEditor.connectionAlreadyExistsShort', { routes: routeKey }),
-        },
+        ...(!isSelectedNodeHighlight ? {
+          data: {
+            ...edge.data,
+            existingConnectionTooltip: t('flowEditor.connectionAlreadyExistsShort', { routes: routeKey }),
+          },
+        } : {}),
       };
     });
-  }, [connectionSourceNodeId, edges, getRouteOptions, nodes, recentExistingConnection, t]);
+  }, [connectionSourceNodeId, edges, getRouteOptions, nodes, recentExistingConnection, selectedNodeId, t]);
 
   const pendingSourceNode = pendingConnection
     ? nodes.find((node) => node.id === pendingConnection.source)
@@ -559,10 +873,7 @@ export function FlowEditorPage(): JSX.Element {
                       color="primary"
                       variant="outlined"
                       disabled={!canEditCurrentDraft}
-                      onClick={async () => {
-                        const ok = await saveFlow({ publish: true });
-                        if (ok) setIsEditing(false);
-                      }}
+                      onClick={() => void publishTeamDraft()}
                     >
                       {t('flowEditor.btnPublish')}
                     </Button>
@@ -583,30 +894,14 @@ export function FlowEditorPage(): JSX.Element {
             {canManageCatalog && isEditing && (
               <>
                 <Button
-                  onClick={() => {
-                    Modal.confirm({
-                      title: t('flowEditor.modalCancelEditTitle'),
-                      content: isCreateMode
-                        ? t('flowEditor.modalCancelEditContentCreate')
-                        : t('flowEditor.modalCancelEditContentEdit'),
-                      okText: t('flowEditor.modalDiscardChanges'),
-                      okButtonProps: { danger: true },
-                      cancelText: t('flowEditor.modalKeepEditing'),
-                      onOk: cancelEdit,
-                    });
-                  }}
+                  onClick={openDiscardConfirmation}
                 >
                   {t('common.cancel')}
                 </Button>
                 <Button
                   type="primary"
                   disabled={currentStatus === 'draft' && !canEditCurrentDraft}
-                  onClick={async () => {
-                    const ok = await saveFlow({ publish: false });
-                    if (ok) {
-                      setIsEditing(false);
-                    }
-                  }}
+                  onClick={() => saveCurrentDraftAndFinishEditing()}
                 >
                   {t('common.save')}
                 </Button>
@@ -741,6 +1036,7 @@ export function FlowEditorPage(): JSX.Element {
                     edgeTypes={edgeTypes}
                     connectionMode={ConnectionMode.Loose}
                     onNodesChange={onNodesChange}
+                    onNodeDragStop={onNodeDragStop}
                     onEdgesChange={(changes) => {
                       if (isReadOnly) {
                         return;

@@ -207,28 +207,41 @@ export function flowResponseToMetaPatch(
   data: FlowApiResponse,
   prev: FlowMetadata,
 ): FlowMetadata {
+  const has = (key: keyof FlowApiResponse): boolean => Object.prototype.hasOwnProperty.call(data, key);
+  const text = (key: keyof FlowApiResponse, previous: string): string => (
+    has(key) ? String(data[key] ?? '') : previous
+  );
+  const publicationStatus = has('publication_status')
+    ? String(data.publication_status ?? '')
+    : (has('status') && data.status === 'published' ? 'published' : prev.publicationStatus);
   return {
     ...prev,
-    flowId: data.flow_id || prev.flowId,
-    title: data.title || prev.title,
-    description: data.description || prev.description,
-    status: data.status || prev.status,
-    startNodeId: data.start_node_id || prev.startNodeId,
-    failureNodeId: data.failure_node_id || prev.failureNodeId,
-    codingAgent: data.coding_agent || prev.codingAgent,
-    canonicalName: data.canonical_name || prev.canonicalName,
-    teamCode: data.team_code || prev.teamCode,
-    platformCode: data.platform_code || prev.platformCode,
-    tags: data.tags || prev.tags,
-    flowKind: data.flow_kind || prev.flowKind,
-    riskLevel: data.risk_level || prev.riskLevel,
-    scope: data.scope || prev.scope,
-    forkedFrom: data.forked_from || prev.forkedFrom,
-    lifecycleStatus: data.lifecycle_status || prev.lifecycleStatus,
-    publicationStatus: data.publication_status || (data.status === 'published' ? 'published' : 'draft'),
-    failOnMissingDeclaredOutput: data.fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput,
-    failOnMissingExpectedMutation: data.fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation,
-    multirepository: data.multirepository ?? prev.multirepository,
-    responseSchema: data.response_schema ? JSON.stringify(data.response_schema, null, 2) : prev.responseSchema,
+    flowId: text('flow_id', prev.flowId),
+    title: text('title', prev.title),
+    description: text('description', prev.description),
+    status: text('status', prev.status ?? ''),
+    startNodeId: text('start_node_id', prev.startNodeId),
+    failureNodeId: text('failure_node_id', prev.failureNodeId),
+    codingAgent: text('coding_agent', prev.codingAgent),
+    canonicalName: text('canonical_name', prev.canonicalName ?? ''),
+    teamCode: text('team_code', prev.teamCode),
+    platformCode: text('platform_code', prev.platformCode),
+    tags: has('tags') ? (Array.isArray(data.tags) ? data.tags : []) : prev.tags,
+    flowKind: text('flow_kind', prev.flowKind),
+    riskLevel: text('risk_level', prev.riskLevel),
+    scope: text('scope', prev.scope),
+    forkedFrom: text('forked_from', prev.forkedFrom),
+    lifecycleStatus: text('lifecycle_status', prev.lifecycleStatus),
+    publicationStatus,
+    failOnMissingDeclaredOutput: has('fail_on_missing_declared_output')
+      ? Boolean(data.fail_on_missing_declared_output)
+      : prev.failOnMissingDeclaredOutput,
+    failOnMissingExpectedMutation: has('fail_on_missing_expected_mutation')
+      ? Boolean(data.fail_on_missing_expected_mutation)
+      : prev.failOnMissingExpectedMutation,
+    multirepository: has('multirepository') ? Boolean(data.multirepository) : prev.multirepository,
+    responseSchema: has('response_schema')
+      ? (data.response_schema == null ? '' : JSON.stringify(data.response_schema, null, 2))
+      : prev.responseSchema,
   };
 }

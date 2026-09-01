@@ -10,6 +10,14 @@
 
 import type { Node, Edge } from 'reactflow';
 
+import type {
+  FeedbackSide,
+  LayoutEdgeKind,
+  RoutedEdgeGeometry,
+  RoutingKind,
+  TransitionMetadata,
+} from './workflow-layout/types';
+
 /** Типы kind'ов flow-ноды (source: NODE_KIND_META keys). */
 export type FlowNodeKind =
   | 'ai'
@@ -127,9 +135,12 @@ export interface FlowNodeData {
   runStatus?: NodeRunStatus;
   errorCode?: string;
   edgeDirection?: EdgeDirection;
+  workflowRank?: number;
   handleRouteTypes?: FlowHandleRouteTypes;
+  connectionInProgress?: boolean;
   connectionTargetState?: 'available' | 'existing' | 'unavailable';
   connectionExistingRoutes?: string[];
+  transitionMetadata?: Record<string, TransitionMetadata>;
   [key: string]: unknown;
 }
 
@@ -138,7 +149,7 @@ export type FlowGraphNode = Node<FlowNodeData>;
 
 /** data flow-edge (source: buildEdges). Локальный тип — используется только внутри
  *  этого файла (FlowGraphEdge); наружу не экспортируется. */
-interface FlowEdgeData {
+export interface FlowEdgeData {
   existingConnectionTooltip?: string;
   label?: string;
   routeType?: string;
@@ -146,8 +157,17 @@ interface FlowEdgeData {
   parallelEdgeCount?: number;
   loopBackEdgeIndex?: number;
   loopBackEdgeCount?: number;
-  avoidNodeOverlap?: boolean;
-  nodeBounds?: Array<{ x: number; y: number; width: number; height: number }>;
+  edgeDirection?: EdgeDirection;
+  isBackward?: boolean;
+  semantic?: string;
+  layoutKind?: LayoutEdgeKind;
+  routingKind?: RoutingKind;
+  classifiedRoutingKind?: RoutingKind;
+  sourceRank?: number;
+  targetRank?: number;
+  geometry?: RoutedEdgeGeometry;
+  feedbackSide?: FeedbackSide;
+  feedbackLane?: number;
   [key: string]: unknown;
 }
 

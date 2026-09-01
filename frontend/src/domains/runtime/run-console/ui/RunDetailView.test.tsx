@@ -6,6 +6,7 @@ import type { JSX } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { RunDetailView } from './RunDetailView';
 import { apiRequest } from '@shared/api/request';
+import { NOTIFIED_GATES_STORAGE_KEY } from '@domains/runtime/lib/notifiedGates';
 
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
@@ -381,5 +382,123 @@ describe('RunDetailView repeat run', () => {
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(screen.queryByTestId('repeat-run')).not.toBeInTheDocument();
+  });
+});
+
+describe('RunDetailView browser notification ownership', () => {
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset();
+    window.sessionStorage.removeItem(NOTIFIED_GATES_STORAGE_KEY);
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('does not show a delayed gate notification after navigating to another run', async () => {
+    let resolvePermission!: (permission: NotificationPermission) => void;
+    const permission = new Promise<NotificationPermission>((resolve) => {
+      resolvePermission = resolve;
+    });
+    const notificationConstructor = vi.fn();
+    class FakeNotification {
+      static permission: NotificationPermission = 'default';
+      static requestPermission = vi.fn(() => permission);
+
+      constructor(title: string, options?: NotificationOptions) {
+        notificationConstructor(title, options);
+      }
+    }
+    const originalNotification = window.Notification;
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: FakeNotification,
+    });
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return buildGateRunResponse();
+      if (path === '/runs/run-1/nodes') return [];
+      if (path === '/runs/run-2') return { ...buildRunResponse(), run_id: 'run-2' };
+      if (path === '/runs/run-2/nodes') return [];
+      if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+      if (path === '/runs/run-1/audit/count' || path === '/runs/run-2/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+    const { rerender, unmount } = render(
+      <MemoryRouter>
+        <RunDetailView runId="run-1" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Human gate panel');
+    expect(FakeNotification.requestPermission).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <RunDetailView runId="run-2" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Team');
+    await act(async () => {
+      resolvePermission('granted');
+      await permission;
+    });
+
+    expect(notificationConstructor).not.toHaveBeenCalled();
+    unmount();
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: originalNotification,
+    });
+  });
+
+  it('keeps a delayed notification owned when polling refreshes the same gate', async () => {
+    let resolvePermission!: (permission: NotificationPermission) => void;
+    const permission = new Promise<NotificationPermission>((resolve) => {
+      resolvePermission = resolve;
+    });
+    const notificationConstructor = vi.fn();
+    class FakeNotification {
+      static permission: NotificationPermission = 'default';
+      static requestPermission = vi.fn(() => permission);
+
+      constructor(title: string, options?: NotificationOptions) {
+        notificationConstructor(title, options);
+      }
+    }
+    const originalNotification = window.Notification;
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: FakeNotification,
+    });
+    let runFetches = 0;
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        runFetches += 1;
+        return { ...buildGateRunResponse(), updated_at: `poll-${runFetches}` };
+      }
+      if (path === '/runs/run-1/nodes') return [];
+      if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+      if (path === '/runs/run-1/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+    const { unmount } = render(
+      <MemoryRouter>
+        <RunDetailView runId="run-1" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Human gate panel');
+    await vi.waitFor(() => expect(runFetches).toBeGreaterThanOrEqual(2));
+
+    await act(async () => {
+      resolvePermission('granted');
+      await permission;
+    });
+
+    expect(notificationConstructor).toHaveBeenCalledTimes(1);
+    unmount();
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: originalNotification,
+    });
   });
 });

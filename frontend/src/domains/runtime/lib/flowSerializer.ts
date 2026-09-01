@@ -1,11 +1,9 @@
 /**
- * Сериализация/парсинг flow-YAML и layout ReactFlow-нод (dagre).
+ * Сериализация/парсинг flow-YAML и seed ReactFlow-нод.
  * Порт 1:1 из frontend/src/utils/flowSerializer.js (365 строк) + TS-типы.
  */
 
-import { MarkerType } from 'reactflow';
 import { parse as parseYaml, parseDocument, isMap, isSeq, isScalar } from 'yaml';
-import dagre from 'dagre';
 
 import type {
   FlowGraphNode,
@@ -21,6 +19,7 @@ import type {
   CustomHandler,
   AiRoutingType,
 } from './types';
+import { routeWorkflowGraph } from './workflow-layout/routeWorkflowEdges';
 
 export const DEFAULT_REWORK: ReworkHandler = {
   transition: '',
@@ -29,18 +28,7 @@ export const DEFAULT_REWORK: ReworkHandler = {
   sessionPolicy: '',
 };
 export const DEFAULT_AI_ROUTING_TYPE: AiRoutingType = 'static';
-const EDITOR_NODE_WIDTH = 300;
-const EDITOR_NODE_HEIGHT = 104;
-type EdgeMarker = { type: MarkerType.ArrowClosed; color: string };
-const MAIN_EDGE_MARKER: EdgeMarker = { type: MarkerType.ArrowClosed, color: 'var(--primary)' };
-const OUTCOME_EDGE_MARKER: EdgeMarker = { type: MarkerType.ArrowClosed, color: 'var(--warning)' };
-const REWORK_EDGE_MARKER: EdgeMarker = { type: MarkerType.ArrowClosed, color: 'var(--danger)' };
-const CUSTOM_EDGE_MARKER: EdgeMarker = { type: MarkerType.ArrowClosed, color: 'var(--text-muted)' };
-const SIDE_ROUTE_APPROACH_OFFSET = 28;
-
 type RawNode = Record<string, unknown>;
-type NodeBounds = { x: number; y: number; width: number; height: number };
-type ReworkSide = 'left' | 'right' | 'top' | 'bottom';
 type FlowHandleId =
   | 'main-source'
   | 'main-target'
@@ -66,15 +54,6 @@ const HANDLE_ROUTE_PRIORITY: Record<FlowHandleRouteType, number> = {
   outcome: 2,
   rework: 3,
 };
-
-function buildNodeBounds(nodes: FlowGraphNode[]): NodeBounds[] {
-  return nodes.map((node) => ({
-    x: Number(node.position?.x ?? 0),
-    y: Number(node.position?.y ?? 0),
-    width: EDITOR_NODE_WIDTH,
-    height: EDITOR_NODE_HEIGHT,
-  }));
-}
 
 export function addParallelEdgeMetadata(edges: FlowGraphEdge[]): FlowGraphEdge[] {
   const groups = new Map<string, FlowGraphEdge[]>();
@@ -383,282 +362,6 @@ export function addLoopBackEdgeMetadata(edges: FlowGraphEdge[], nodes: FlowGraph
   return edges;
 }
 
-function rangesIntersect(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
-  return aStart <= bEnd && bStart <= aEnd;
-}
-
-function getGraphBounds(nodeBounds: NodeBounds[]): { minX: number; minY: number; maxX: number; maxY: number } | null {
-  if (nodeBounds.length === 0) {
-    return null;
-  }
-
-  return nodeBounds.reduce(
-    (acc, bounds) => ({
-      minX: Math.min(acc.minX, bounds.x),
-      minY: Math.min(acc.minY, bounds.y),
-      maxX: Math.max(acc.maxX, bounds.x + bounds.width),
-      maxY: Math.max(acc.maxY, bounds.y + bounds.height),
-    }),
-    {
-      minX: Number.POSITIVE_INFINITY,
-      minY: Number.POSITIVE_INFINITY,
-      maxX: Number.NEGATIVE_INFINITY,
-      maxY: Number.NEGATIVE_INFINITY,
-    },
-  );
-}
-
-function getRangeOverlapSize(aStart: number, aEnd: number, bStart: number, bEnd: number): number {
-  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
-}
-
-function getVerticalSideCost(
-  side: 'left' | 'right',
-  source: NodeBounds,
-  target: NodeBounds,
-  nodeBounds: NodeBounds[],
-): number {
-  const sourceCenterY = source.y + source.height / 2;
-  const targetCenterY = target.y + target.height / 2;
-  const spanStart = Math.min(sourceCenterY, targetCenterY) - SIDE_ROUTE_APPROACH_OFFSET;
-  const spanEnd = Math.max(sourceCenterY, targetCenterY) + SIDE_ROUTE_APPROACH_OFFSET;
-  const spanSize = Math.max(1, spanEnd - spanStart);
-  const leftThreshold = Math.min(source.x, target.x);
-  const rightThreshold = Math.max(source.x + source.width, target.x + target.width);
-
-  return nodeBounds.reduce((cost, bounds) => {
-    if (bounds === source || bounds === target) {
-      return cost;
-    }
-    const overlap = getRangeOverlapSize(spanStart, spanEnd, bounds.y, bounds.y + bounds.height);
-    if (overlap <= 0) {
-      return cost;
-    }
-    const weight = 1 + overlap / spanSize;
-
-    if (side === 'left') {
-      if (bounds.x + bounds.width <= leftThreshold) {
-        return cost + weight;
-      }
-      if (bounds.x < leftThreshold) {
-        return cost + weight * 3;
-      }
-      return cost;
-    }
-
-    if (bounds.x >= rightThreshold) {
-      return cost + weight;
-    }
-    if (bounds.x + bounds.width > rightThreshold) {
-      return cost + weight * 3;
-    }
-    return cost;
-  }, 0);
-}
-
-function getHorizontalSideCost(
-  side: 'top' | 'bottom',
-  source: NodeBounds,
-  target: NodeBounds,
-  nodeBounds: NodeBounds[],
-): number {
-  const sourceCenterX = source.x + source.width / 2;
-  const targetCenterX = target.x + target.width / 2;
-  const spanStart = Math.min(sourceCenterX, targetCenterX) - SIDE_ROUTE_APPROACH_OFFSET;
-  const spanEnd = Math.max(sourceCenterX, targetCenterX) + SIDE_ROUTE_APPROACH_OFFSET;
-  const spanSize = Math.max(1, spanEnd - spanStart);
-  const topThreshold = Math.min(source.y, target.y);
-  const bottomThreshold = Math.max(source.y + source.height, target.y + target.height);
-
-  return nodeBounds.reduce((cost, bounds) => {
-    if (bounds === source || bounds === target) {
-      return cost;
-    }
-    const overlap = getRangeOverlapSize(spanStart, spanEnd, bounds.x, bounds.x + bounds.width);
-    if (overlap <= 0) {
-      return cost;
-    }
-    const weight = 1 + overlap / spanSize;
-
-    if (side === 'top') {
-      if (bounds.y + bounds.height <= topThreshold) {
-        return cost + weight;
-      }
-      if (bounds.y < topThreshold) {
-        return cost + weight * 3;
-      }
-      return cost;
-    }
-
-    if (bounds.y >= bottomThreshold) {
-      return cost + weight;
-    }
-    if (bounds.y + bounds.height > bottomThreshold) {
-      return cost + weight * 3;
-    }
-    return cost;
-  }, 0);
-}
-
-function addReworkLaneMetadata(edges: FlowGraphEdge[], nodes: FlowGraphNode[]): FlowGraphEdge[] {
-  const direction = getEdgeDirection(nodes);
-  const nodeBounds = buildNodeBounds(nodes);
-  const graphBounds = getGraphBounds(nodeBounds);
-  const boundsByNodeId = new Map(nodes.map((node, index) => [node.id, nodeBounds[index]!]));
-  const lanesBySide = new Map<string, Array<{ start: number; end: number }>>();
-  const avoidedEdges = edges
-    .filter((edge) => edge.data?.routeType === 'rework' || edge.data?.routeType === 'custom')
-    .map((edge) => {
-      const source = boundsByNodeId.get(edge.source);
-      const target = boundsByNodeId.get(edge.target);
-      if (!source || !target || !graphBounds) {
-        return null;
-      }
-
-      if (direction === 'LR') {
-        const sourceX = source.x + source.width * 0.62;
-        const targetX = target.x + target.width * 0.38;
-        return {
-          edge,
-          side: getReworkSide(direction, source, target, nodeBounds),
-          start: Math.min(sourceX, targetX) - SIDE_ROUTE_APPROACH_OFFSET,
-          end: Math.max(sourceX, targetX) + SIDE_ROUTE_APPROACH_OFFSET,
-        };
-      }
-
-      const sourceY = source.y + source.height * 0.62;
-      const targetY = target.y + target.height * 0.38;
-      return {
-        edge,
-        side: getReworkSide(direction, source, target, nodeBounds),
-        start: Math.min(sourceY, targetY) - SIDE_ROUTE_APPROACH_OFFSET,
-        end: Math.max(sourceY, targetY) + SIDE_ROUTE_APPROACH_OFFSET,
-      };
-    })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-
-  avoidedEdges.forEach(({ edge, side, start, end }) => {
-    const lanes = lanesBySide.get(side) ?? [];
-    let laneIndex = lanes.findIndex((lane) => !rangesIntersect(lane.start, lane.end, start, end));
-    if (laneIndex === -1) {
-      laneIndex = lanes.length;
-      lanes.push({ start, end });
-    } else {
-      lanes[laneIndex] = { start, end };
-    }
-    lanesBySide.set(side, lanes);
-    edge.data = {
-      ...edge.data,
-      reworkLaneIndex: laneIndex,
-    };
-  });
-
-  return edges;
-}
-
-function isBackwardTransition(
-  source: string,
-  target: string,
-  ranks: Map<string, number>,
-): boolean {
-  const sourceRank = ranks.get(source);
-  const targetRank = ranks.get(target);
-  return Number.isFinite(sourceRank) && Number.isFinite(targetRank) && sourceRank! > targetRank!;
-}
-
-function getDefaultReworkSide(direction: EdgeDirection, source: NodeBounds, target: NodeBounds): ReworkSide {
-  if (direction === 'LR') {
-    const sourceCenterY = source.y + source.height / 2;
-    const targetCenterY = target.y + target.height / 2;
-    return targetCenterY >= sourceCenterY ? 'bottom' : 'top';
-  }
-
-  const sourceCenterX = source.x + source.width / 2;
-  const targetCenterX = target.x + target.width / 2;
-  return targetCenterX >= sourceCenterX ? 'right' : 'left';
-}
-
-function getReworkSide(
-  direction: EdgeDirection,
-  source: NodeBounds,
-  target: NodeBounds,
-  nodeBounds?: NodeBounds[],
-): ReworkSide {
-  const fallbackSide = getDefaultReworkSide(direction, source, target);
-  if (!nodeBounds || nodeBounds.length <= 2) {
-    return fallbackSide;
-  }
-
-  if (direction === 'LR') {
-    const topCost = getHorizontalSideCost('top', source, target, nodeBounds);
-    const bottomCost = getHorizontalSideCost('bottom', source, target, nodeBounds);
-    if (topCost < bottomCost) {
-      return 'top';
-    }
-    if (bottomCost < topCost) {
-      return 'bottom';
-    }
-    return fallbackSide;
-  }
-
-  const leftCost = getVerticalSideCost('left', source, target, nodeBounds);
-  const rightCost = getVerticalSideCost('right', source, target, nodeBounds);
-  if (leftCost < rightCost) {
-    return 'left';
-  }
-  if (rightCost < leftCost) {
-    return 'right';
-  }
-  return fallbackSide;
-}
-
-function getReworkHandles(side: ReworkSide): { sourceHandle: FlowHandleId; targetHandle: FlowHandleId } {
-  if (side === 'right' || side === 'top') {
-    return { sourceHandle: 'loop-source', targetHandle: 'loop-target' };
-  }
-  return { sourceHandle: 'rework-source', targetHandle: 'rework-target' };
-}
-
-function getEdgeHandles(
-  routeType: string,
-  isBackward: boolean,
-  direction: EdgeDirection,
-  sourceBounds: NodeBounds | undefined,
-  targetBounds: NodeBounds | undefined,
-  nodeBounds: NodeBounds[],
-): { sourceHandle: FlowHandleId; targetHandle: FlowHandleId } {
-  if (routeType === 'rework') {
-    if (sourceBounds && targetBounds) {
-      return getReworkHandles(getReworkSide(direction, sourceBounds, targetBounds, nodeBounds));
-    }
-    return { sourceHandle: 'rework-source', targetHandle: 'rework-target' };
-  }
-  if (routeType === 'custom') {
-    if (sourceBounds && targetBounds) {
-      return getReworkHandles(getReworkSide(direction, sourceBounds, targetBounds, nodeBounds));
-    }
-    return { sourceHandle: 'loop-source', targetHandle: 'loop-target' };
-  }
-  if (isBackward) {
-    return { sourceHandle: 'loop-source', targetHandle: 'loop-target' };
-  }
-  return { sourceHandle: 'main-source', targetHandle: 'main-target' };
-}
-
-function getEdgeMarker(routeType: string): EdgeMarker {
-  if (routeType === 'rework') {
-    return REWORK_EDGE_MARKER;
-  }
-  if (routeType === 'custom') {
-    return CUSTOM_EDGE_MARKER;
-  }
-  if (routeType === 'outcome') {
-    return OUTCOME_EDGE_MARKER;
-  }
-  return MAIN_EDGE_MARKER;
-}
-
 function normalizeHandleRouteType(routeType: string | undefined): FlowHandleRouteType {
   if (routeType === 'rework' || routeType === 'outcome' || routeType === 'custom') {
     return routeType;
@@ -708,75 +411,7 @@ export function annotateNodeHandleRouteTypes(
 }
 
 export function buildEdges(nodes: FlowGraphNode[]): FlowGraphEdge[] {
-  const edges: FlowGraphEdge[] = [];
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const nodeBounds = buildNodeBounds(nodes);
-  const boundsByNodeId = new Map(nodes.map((node, index) => [node.id, nodeBounds[index]!]));
-  const direction = getEdgeDirection(nodes);
-  const ranks = buildNodeRankMap(nodes, direction);
-  const addEdge = (
-    source: string,
-    target: string | undefined,
-    label: string,
-    routeType: string,
-  ) => {
-    if (!source || !target || !nodeIds.has(target)) {
-      return;
-    }
-    const isBackward = isBackwardTransition(source, target, ranks);
-    const handles = getEdgeHandles(
-      routeType,
-      isBackward,
-      direction,
-      boundsByNodeId.get(source),
-      boundsByNodeId.get(target),
-      nodeBounds,
-    );
-    edges.push({
-      id: `${source}-${target}-${label}`,
-      source,
-      target,
-      label,
-      ...handles,
-      type: 'flowEdge',
-      markerEnd: getEdgeMarker(routeType),
-      className: `edge-${routeType}`,
-      data: {
-        label,
-        routeType,
-        ...(routeType === 'rework' || routeType === 'custom'
-          ? { avoidNodeOverlap: true, nodeBounds }
-          : {}),
-      },
-    });
-  };
-
-  nodes.forEach((node) => {
-    const data = (node.data ?? {}) as FlowNodeData;
-    if (data.onSuccess) {
-      addEdge(node.id, data.onSuccess, 'on_success', 'main');
-    }
-    if (data.onFailure) {
-      addEdge(node.id, data.onFailure, 'on_failure', 'outcome');
-    }
-    if (data.onSubmit) {
-      addEdge(node.id, data.onSubmit, 'on_submit', 'main');
-    }
-    if (data.onApprove) {
-      addEdge(node.id, data.onApprove, 'on_approve', 'main');
-    }
-    if (data.onRework && data.onRework.transition) {
-      addEdge(node.id, data.onRework.transition, 'on_rework', 'rework');
-    }
-    if (Array.isArray(data.customHandlers)) {
-      data.customHandlers.forEach((handler) => {
-        if (!handler?.name || !handler?.transition) return;
-        addEdge(node.id, handler.transition, handler.name, 'custom');
-      });
-    }
-  });
-
-  return addReworkLaneMetadata(addLoopBackEdgeMetadata(addParallelEdgeMetadata(edges), nodes), nodes);
+  return routeWorkflowGraph(nodes).edges;
 }
 
 function extractHandlerTransition(raw: unknown): string {
@@ -919,59 +554,18 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
   };
 }
 
-function layoutEditorNodes(nodes: FlowGraphNode[], direction: EdgeDirection = 'TB'): FlowGraphNode[] {
-  if (nodes.length === 0) {
-    return nodes;
-  }
-
-  const nodesWithDirection = nodes.map((node) => ({
-    ...node,
-    data: {
-      ...node.data,
-      edgeDirection: direction,
-    } as FlowNodeData,
-  }));
-  const edges = buildEdges(nodesWithDirection);
-  const graph = new dagre.graphlib.Graph();
-  graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: direction, nodesep: 80, ranksep: 140 });
-  nodesWithDirection.forEach((node) => {
-    graph.setNode(node.id, { width: EDITOR_NODE_WIDTH, height: EDITOR_NODE_HEIGHT });
-  });
-  edges.forEach((edge) => {
-    graph.setEdge(edge.source, edge.target);
-  });
-  dagre.layout(graph);
-
-  const laidOutNodes = nodesWithDirection.map((node) => {
-    const layout = graph.node(node.id) as { x: number; y: number };
-    return {
-      ...node,
-      position: {
-        x: Number(layout?.x ?? 0) - EDITOR_NODE_WIDTH / 2,
-        y: Number(layout?.y ?? 0) - EDITOR_NODE_HEIGHT / 2,
-      },
-    };
-  });
-
-  return alignMainEdgeContinuations(laidOutNodes, edges, direction);
-}
-
 function layoutNodes(rawNodes: RawNode[], startNodeId: string, direction: EdgeDirection = 'TB'): FlowGraphNode[] {
-  const nodes: FlowGraphNode[] = rawNodes.map((node, index) => ({
+  return rawNodes.map((node, index) => ({
     id: String(node.id ?? `node-${index + 1}`),
     type: 'flowNode',
-    position: { x: index * 220, y: 0 },
+    position: direction === 'LR'
+      ? { x: index * 360, y: 0 }
+      : { x: 0, y: index * 164 },
     data: {
       ...toNodeData(node, String(node.id ?? '') === startNodeId),
       edgeDirection: direction,
     },
   }));
-  return layoutEditorNodes(nodes, direction);
-}
-
-export function relayoutEditorNodes(nodes: FlowGraphNode[], direction: EdgeDirection = 'TB'): FlowGraphNode[] {
-  return layoutEditorNodes(nodes, direction);
 }
 
 export function parseFlowYaml(

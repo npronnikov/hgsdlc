@@ -16,7 +16,8 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { parse as parseYaml } from 'yaml';
 
-import { apiRequest } from '@shared/index';
+import { apiRequest, message } from '@shared/index';
+import { emptyFlow } from '../model';
 import { useFlowEditor } from './useFlowEditor';
 
 vi.mock('@shared/index', async () => {
@@ -92,6 +93,22 @@ async function flush(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+}
+
+type Deferred<T> = {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+};
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 describe('useFlowEditor', () => {
@@ -178,6 +195,41 @@ describe('useFlowEditor', () => {
 
     const outputYaml = result.current.buildFlowYaml();
     expect(outputYaml).toContain('multirepository: true');
+  });
+
+  it.each([
+    { label: 'omitted', includeVersion: false, version: undefined, expected: '0.1' },
+    { label: 'explicit null', includeVersion: true, version: null, expected: '' },
+    { label: 'explicit empty', includeVersion: true, version: '', expected: '' },
+  ])('uses presence semantics for $label version on a full load', async ({ includeVersion, version, expected }) => {
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path === '/flows/version-presence/versions') return [];
+      if (path === '/flows/version-presence') {
+        const response: Record<string, unknown> = {
+          flow_id: 'version-presence',
+          title: 'Version presence',
+          status: 'published',
+          resource_version: 1,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          flow_yaml: FLOW_YAML,
+        };
+        if (includeVersion) response.version = version;
+        return response;
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'version-presence', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.flowMeta.flowId).toBe('version-presence'));
+
+    expect(result.current.flowVersion).toBe(expected);
+    expect(result.current.baseVersion).toBe(expected);
   });
 
   it('silently re-imports the empty-canvas snapshot (proposal baseline restore), manual import still validates', async () => {
@@ -459,5 +511,144 @@ nodes:
 
     // Пересборка идемпотентна.
     expect(result.current.buildFlowYaml()).toBe(rebuilt);
+  });
+
+  it('lets route B own editor state when the older route A load resolves last', async () => {
+    const flowA = deferred<Record<string, unknown>>();
+    const flowB = deferred<Record<string, unknown>>();
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.endsWith('/versions')) return [];
+      if (path === '/flows/flow-a') return flowA.promise;
+      if (path === '/flows/flow-b') return flowB.promise;
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { result, rerender } = renderHook(
+      ({ flowId }) => useFlowEditor({ flowId, isCreateMode: false }),
+      { wrapper, initialProps: { flowId: 'flow-a' } },
+    );
+
+    rerender({ flowId: 'flow-b' });
+    expect(result.current.flowMeta.flowId).not.toBe('flow-a');
+    await act(async () => {
+      flowB.resolve({
+        flow_id: 'flow-b', title: 'Flow B', version: '2.0', status: 'published',
+        resource_version: 2, flow_yaml: 'nodes: []\n', start_node_id: '',
+      });
+      await flowB.promise;
+    });
+    await waitFor(() => expect(result.current.flowMeta.flowId).toBe('flow-b'));
+
+    await act(async () => {
+      flowA.resolve({
+        flow_id: 'flow-a', title: 'Flow A', version: '1.0', status: 'published',
+        resource_version: 1, flow_yaml: 'nodes: []\n', start_node_id: '',
+      });
+      await flowA.promise;
+    });
+
+    expect(result.current.flowMeta.flowId).toBe('flow-b');
+    expect(result.current.flowMeta.title).toBe('Flow B');
+    expect(result.current.flowVersion).toBe('2.0');
+  });
+
+  it('does not apply a route load after switching into create mode', async () => {
+    const flowA = deferred<Record<string, unknown>>();
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.endsWith('/versions')) return [];
+      if (path === '/flows/flow-a') return flowA.promise;
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { result, rerender } = renderHook(
+      ({ flowId, create }) => useFlowEditor({ flowId, isCreateMode: create }),
+      { wrapper, initialProps: { flowId: 'flow-a', create: false } },
+    );
+
+    rerender({ flowId: 'create', create: true });
+    await act(async () => {
+      flowA.resolve({
+        flow_id: 'flow-a', title: 'Stale A', version: '1.0', status: 'published',
+        resource_version: 1, flow_yaml: 'nodes: []\n', start_node_id: '',
+      });
+      await flowA.promise;
+    });
+
+    expect(result.current.flowMeta).toEqual(emptyFlow);
+    expect(result.current.flowVersion).toBe('0.1');
+    expect(result.current.currentStatus).toBe('draft');
+  });
+
+  it('lets the latest same-route reload win', async () => {
+    const initial = deferred<Record<string, unknown>>();
+    const older = deferred<Record<string, unknown>>();
+    const newer = deferred<Record<string, unknown>>();
+    const loads = [initial, older, newer];
+    let loadIndex = 0;
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.endsWith('/versions')) return [];
+      if (path === '/flows/flow-a') return loads[loadIndex++]?.promise;
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'flow-a', isCreateMode: false }),
+      { wrapper },
+    );
+    await waitFor(() => expect(loadIndex).toBe(1));
+    let olderCompletion!: Promise<boolean>;
+    let newerCompletion!: Promise<boolean>;
+    act(() => {
+      olderCompletion = result.current.cancelEdit();
+      newerCompletion = result.current.cancelEdit();
+    });
+
+    await act(async () => {
+      newer.resolve({
+        flow_id: 'flow-a', title: 'Newest', version: '3.0', status: 'published',
+        resource_version: 3, flow_yaml: 'nodes: []\n', start_node_id: '',
+      });
+      await expect(newerCompletion).resolves.toBe(true);
+    });
+    await act(async () => {
+      older.resolve({
+        flow_id: 'flow-a', title: 'Older', version: '2.0', status: 'published',
+        resource_version: 2, flow_yaml: 'nodes: []\n', start_node_id: '',
+      });
+      await expect(olderCompletion).resolves.toBe(false);
+      initial.resolve({
+        flow_id: 'flow-a', title: 'Initial', version: '1.0', status: 'published',
+        resource_version: 1, flow_yaml: 'nodes: []\n', start_node_id: '',
+      });
+      await initial.promise;
+    });
+
+    expect(result.current.flowMeta.title).toBe('Newest');
+    expect(result.current.flowVersion).toBe('3.0');
+  });
+
+  it('suppresses a load error after unmount', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    const errorSpy = vi.spyOn(message, 'errorFrom');
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.endsWith('/versions')) return [];
+      if (path === '/flows/flow-a') return pending.promise;
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { unmount } = renderHook(
+      () => useFlowEditor({ flowId: 'flow-a', isCreateMode: false }),
+      { wrapper },
+    );
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/flows/flow-a'));
+
+    unmount();
+    await act(async () => {
+      pending.reject(new Error('stale load failure'));
+      await expect(pending.promise).rejects.toThrow('stale load failure');
+    });
+
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });

@@ -9,7 +9,7 @@
  * Срез из useFlowEditor.js (lines 113-126, 156-514, 1077-1098).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNodesState, type ReactFlowInstance } from 'reactflow';
 import { useTranslation } from 'react-i18next';
 
@@ -18,7 +18,11 @@ import { message } from '@shared/index';
 import {
   annotateNodeHandleRouteTypes,
   buildEdges,
-  relayoutEditorNodes,
+  buildFlowLayoutSignature,
+  buildWorkflowRoutingInputSignature,
+  runFlowGraphElkLayout,
+  logWorkflowLayoutDebug,
+  resolveNodeCollisions,
   syncHumanInputManagedOutputs,
   DEFAULT_REWORK,
   DEFAULT_AI_ROUTING_TYPE,
@@ -50,6 +54,10 @@ export interface UseFlowNodesResult {
   nodes: FlowGraphNode[];
   setNodes: (updater: (prev: FlowGraphNode[]) => FlowGraphNode[]) => void;
   onNodesChange: ReturnType<typeof useNodesState<FlowGraphNode>>[2];
+  onNodeDragStop: () => void;
+  layoutPending: boolean;
+  layoutRevision: number;
+  hasLayoutForCurrentNodes: boolean;
   edges: ReturnType<typeof buildEdges>;
   nodeIdOptions: SelectOption[];
   selectedNodeId: string | null;
@@ -96,6 +104,50 @@ const patchNodeData = (
       : node,
   );
 
+type LayoutPositionCache = {
+  key: string;
+  nodeIds: string;
+  positions: Map<string, { x: number; y: number }>;
+};
+
+const restoreCachedPositions = (
+  nodes: FlowGraphNode[],
+  cache: LayoutPositionCache | null,
+  nodeIds: string,
+): FlowGraphNode[] => {
+  if (!cache || cache.nodeIds !== nodeIds) {
+    return nodes;
+  }
+  return nodes.map((node) => {
+    const position = cache.positions.get(node.id);
+    return position ? { ...node, position: { ...position } } : node;
+  });
+};
+
+const mergeLayoutPositions = (
+  currentNodes: FlowGraphNode[],
+  layoutedNodes: FlowGraphNode[],
+): FlowGraphNode[] => {
+  const layoutedById = new Map(layoutedNodes.map((node) => [node.id, node]));
+  return currentNodes.map((node) => {
+    const layoutedNode = layoutedById.get(node.id);
+    if (!layoutedNode) {
+      return node;
+    }
+    const layoutedData = (layoutedNode.data ?? {}) as FlowNodeData;
+    return {
+      ...node,
+      position: { ...layoutedNode.position },
+      data: {
+        ...((node.data ?? {}) as FlowNodeData),
+        edgeDirection: layoutedData.edgeDirection,
+        handleRouteTypes: layoutedData.handleRouteTypes,
+        workflowRank: layoutedData.workflowRank,
+      },
+    };
+  });
+};
+
 export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   const { isReadOnly, flowMeta, setFlowMeta, graphDirection } = deps;
   const { t } = useTranslation();
@@ -105,7 +157,46 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
     (updater: (prev: FlowGraphNode[]) => FlowGraphNode[]) => void,
     ReturnType<typeof useNodesState<FlowNodeData>>[2],
   ];
-  const setNodes = setNodesState;
+  const layoutRequestRef = useRef(0);
+  const currentLayoutKeyRef = useRef('');
+  const lastLayoutNodeIdsRef = useRef('');
+  const replacementPositionsRef = useRef<LayoutPositionCache | null>(null);
+  const [layoutPendingState, setLayoutPendingState] = useState(false);
+  const [layoutRevision, setLayoutRevision] = useState(0);
+  const [routingRevision, setRoutingRevision] = useState(0);
+  const setNodes = useCallback((updater: (prev: FlowGraphNode[]) => FlowGraphNode[]): void => {
+    setNodesState((prev) => {
+      const previousNodeIds = prev.map((node) => node.id).sort().join('\u0000');
+      const previousPositions = new Map(prev.map((node) => [node.id, { ...node.position }]));
+      const next = updater(prev);
+      if (next.length === 0) {
+        replacementPositionsRef.current = null;
+        lastLayoutNodeIdsRef.current = '';
+        return next;
+      }
+      if (updater.length === 0) {
+        const nextNodeIds = next.map((node) => node.id).sort().join('\u0000');
+        const cache = {
+          key: `${graphDirection}\u0000${buildFlowLayoutSignature(next)}`,
+          nodeIds: previousNodeIds,
+          positions: previousPositions,
+        };
+        replacementPositionsRef.current = cache;
+        return restoreCachedPositions(next, cache, nextNodeIds);
+      }
+      return next;
+    });
+  }, [graphDirection, setNodesState]);
+  const onNodeDragStop = useCallback((): void => {
+    if (isReadOnly) {
+      return;
+    }
+    setNodes((prev) => resolveNodeCollisions(prev, {
+      gap: 15,
+      overlapThreshold: 0.5,
+    }));
+    setRoutingRevision((value) => value + 1);
+  }, [isReadOnly, setNodes]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [nodeIdDraft, setNodeIdDraft] = useState<string>('');
   const [contextMenu, setContextMenu] = useState<FlowContextMenu | null>(null);
@@ -115,8 +206,37 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance | null>(null);
   const flowWrapperRef = useRef<HTMLDivElement>(null);
 
-  const edges = useMemo(() => buildEdges(nodes), [nodes]);
+  const nodeIds = useMemo(
+    () => nodes.map((node) => node.id).sort().join('\u0000'),
+    [nodes],
+  );
+  const layoutKey = useMemo(
+    () => `${graphDirection}\u0000${buildFlowLayoutSignature(nodes)}`,
+    [graphDirection, nodes],
+  );
+  const layoutRequestKey = `${isReadOnly ? 'readonly' : 'editing'}\u0000${layoutKey}`;
+  useLayoutEffect(() => {
+    currentLayoutKeyRef.current = layoutRequestKey;
+  }, [layoutRequestKey]);
+  const hasLayoutForCurrentNodes = nodes.length === 0
+    || !isReadOnly
+    || lastLayoutNodeIdsRef.current === nodeIds;
+  const layoutPending = nodes.length > 0 && (layoutPendingState || !hasLayoutForCurrentNodes);
+  const routingInputKey = useMemo(
+    () => `${graphDirection}\u0000${buildWorkflowRoutingInputSignature(nodes)}`,
+    [graphDirection, nodes],
+  );
+  // Positions are intentionally committed to routing only after ELK or drag-stop.
+  const edges = useMemo(
+    () => buildEdges(nodes),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layoutRevision, routingInputKey, routingRevision],
+  );
   const renderedNodes = useMemo(() => annotateNodeHandleRouteTypes(nodes, edges), [nodes, edges]);
+
+  useEffect(() => {
+    logWorkflowLayoutDebug(renderedNodes, edges);
+  }, [renderedNodes, edges]);
   const nodeIdOptions = useMemo<SelectOption[]>(
     () => nodes.map((node) => ({ value: node.id, label: node.id })),
     [nodes],
@@ -139,7 +259,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   useEffect(() => {
     if (!flowMeta.startNodeId) {
       // Сбрасываем флаг isStart при пустом startNodeId
-      setNodes((prev) =>
+      setNodesState((prev) =>
         prev.map((node) => ({
           ...node,
           data: { ...((node.data ?? {}) as FlowNodeData), isStart: false },
@@ -147,23 +267,63 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
       );
       return;
     }
-    setNodes((prev) =>
+    setNodesState((prev) =>
       prev.map((node) => ({
         ...node,
         data: { ...((node.data ?? {}) as FlowNodeData), isStart: node.id === flowMeta.startNodeId },
       })),
     );
-  }, [flowMeta.startNodeId, setNodes]);
+  }, [flowMeta.startNodeId, setNodesState]);
 
   // ---------- human_input managed outputs sync ----------
   useEffect(() => {
-    setNodes((prev) => syncHumanInputManagedOutputs(prev));
-  }, [nodes, setNodes]);
+    setNodesState((prev) => syncHumanInputManagedOutputs(prev));
+  }, [nodes, setNodesState]);
 
-  // ---------- relayout on direction change ----------
+  // ---------- asynchronous ELK layout ----------
   useEffect(() => {
-    setNodes((prev) => relayoutEditorNodes(prev, graphDirection));
-  }, [graphDirection, setNodes]);
+    const requestId = ++layoutRequestRef.current;
+    const requestLayoutKey = layoutRequestKey;
+    if (nodes.length === 0) {
+      lastLayoutNodeIdsRef.current = '';
+      replacementPositionsRef.current = null;
+      setLayoutPendingState(false);
+      return;
+    }
+    // Every edit, including a direction change, remains staged at current
+    // positions. A successful save leaves edit mode and runs ELK once.
+    if (!isReadOnly) {
+      setLayoutPendingState(false);
+      return;
+    }
+    setLayoutPendingState(true);
+    void runFlowGraphElkLayout(nodes, graphDirection)
+      .then(({ nodes: layoutedNodes }) => {
+        if (requestId !== layoutRequestRef.current || requestLayoutKey !== currentLayoutKeyRef.current) return;
+        setNodesState((currentNodes) => mergeLayoutPositions(currentNodes, layoutedNodes));
+        lastLayoutNodeIdsRef.current = nodeIds;
+        setLayoutRevision((value) => value + 1);
+        setLayoutPendingState(false);
+      })
+      .catch(() => {
+        if (requestId !== layoutRequestRef.current || requestLayoutKey !== currentLayoutKeyRef.current) return;
+        const cache = replacementPositionsRef.current;
+        setNodesState((currentNodes) => (
+          cache?.key === layoutKey
+            ? restoreCachedPositions(currentNodes, cache, nodeIds)
+            : currentNodes
+        ));
+        lastLayoutNodeIdsRef.current = nodeIds;
+        setLayoutPendingState(false);
+        message.error(t('flowEditor.toastLayoutFailed'));
+      });
+  // layoutKey intentionally excludes positions and feedback-only transitions.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutKey, isReadOnly]);
+
+  useEffect(() => () => {
+    layoutRequestRef.current += 1;
+  }, []);
 
   // ---------- context menu dismiss on outside mousedown ----------
   useEffect(() => {
@@ -357,7 +517,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
     if (!sourceId || !targetId || !routeKey) {
       return;
     }
-    setNodes((prev) =>
+    setNodesState((prev) =>
       prev.map((node) => {
         if (node.id !== sourceId) {
           return node;
@@ -391,7 +551,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
       return;
     }
     const label = edge.label;
-    setNodes((prev) =>
+    setNodesState((prev) =>
       prev.map((node) => {
         if (node.id !== edge.source) {
           return node;
@@ -492,6 +652,10 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
     nodes: renderedNodes,
     setNodes,
     onNodesChange,
+    onNodeDragStop,
+    layoutPending,
+    layoutRevision,
+    hasLayoutForCurrentNodes,
     edges,
     nodeIdOptions,
     selectedNodeId,

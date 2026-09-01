@@ -45,13 +45,40 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   const [runtimeSettings, setRuntimeSettings] = useState<any>(null);
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [dataOwner, setDataOwner] = useState('');
+  const requestRef = useRef(0);
+  const runCommittedRequestRef = useRef(0);
+  const nodesCommittedRequestRef = useRef(0);
+  const auditCommittedRequestRef = useRef(0);
+  const loadingRequestRef = useRef(0);
+  const settingsRequestRef = useRef(0);
+  const runOwnerRef = useRef(runId);
+  const mountedRef = useRef(true);
+  runOwnerRef.current = runId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestRef.current += 1;
+      settingsRequestRef.current += 1;
+    };
+  }, []);
 
   const reload = useCallback(
     async ({ silent = false, includeRuntimeSettings = true, signal }: { silent?: boolean; includeRuntimeSettings?: boolean; signal?: AbortSignal } = {}): Promise<void> => {
-      if (!runId) {
+      if (!runId || !mountedRef.current || runOwnerRef.current !== runId) {
         return;
       }
+      const requestId = ++requestRef.current;
+      const requestOwner = runId;
+      const settingsRequestId = includeRuntimeSettings ? ++settingsRequestRef.current : null;
+      const ownsContext = (): boolean => (
+        mountedRef.current
+        && runOwnerRef.current === requestOwner
+      );
       if (!silent) {
+        loadingRequestRef.current = requestId;
         setLoading(true);
       }
       try {
@@ -65,40 +92,69 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
           fetchRunAuditCount(runId, signal),
         ]);
 
+        const ownsSettings = includeRuntimeSettings
+          && settingsRequestId === settingsRequestRef.current
+          && mountedRef.current
+          && runOwnerRef.current === requestOwner
+          && !signal?.aborted;
+        if (ownsSettings && settingsResult.status === 'fulfilled') {
+          setRuntimeSettings(settingsResult.value || null);
+        }
+
+        if (!ownsContext() || signal?.aborted) {
+          return;
+        }
+
         const errors: unknown[] = [];
-        if (runResult.status === 'fulfilled') {
-          setRun((prev: any) => (isSamePollPayload(prev, runResult.value) ? prev : runResult.value));
-        } else {
+        if (runResult.status === 'rejected') {
           errors.push(runResult.reason);
         }
 
-        if (nodeResult.status === 'fulfilled') {
-          const nextNodes = nodeResult.value || [];
-          setNodes((prev: any[]) => (isSamePollPayload(prev, nextNodes) ? prev : nextNodes));
-        } else {
+        if (nodeResult.status === 'rejected') {
           errors.push(nodeResult.reason);
         }
 
-        if (includeRuntimeSettings) {
-          if (settingsResult.status === 'fulfilled') {
-            setRuntimeSettings(settingsResult.value || null);
-          } else {
-            errors.push(settingsResult.reason);
-          }
-        }
-
-        if (auditResult.status === 'fulfilled') {
-          setAuditEventsCount(Number(auditResult.value?.count) || 0);
-        } else {
+        if (auditResult.status === 'rejected') {
           errors.push(auditResult.reason);
         }
 
-        const expectedFailures = includeRuntimeSettings ? 4 : 3;
-        if (!silent && errors.length === expectedFailures) {
+        // Runtime settings are optional and their real adapter intentionally converts
+        // transport errors to null. Ownership and total-load failure therefore depend
+        // only on the required run/nodes/audit resources. In particular, a nodes-only
+        // silent poll must not poison the pending initial run request or clear loading.
+        const expectedFailures = 3;
+        const hasUsableRun = runResult.status === 'fulfilled' && runResult.value != null;
+        const canCommitRun = hasUsableRun && requestId >= runCommittedRequestRef.current;
+        const canCommitNodes = hasUsableRun
+          && nodeResult.status === 'fulfilled'
+          && requestId >= nodesCommittedRequestRef.current;
+        const canCommitAudit = hasUsableRun
+          && auditResult.status === 'fulfilled'
+          && requestId >= auditCommittedRequestRef.current;
+        if (canCommitRun) {
+          runCommittedRequestRef.current = requestId;
+          setRun((prev: any) => (isSamePollPayload(prev, runResult.value) ? prev : runResult.value));
+          setDataOwner(requestOwner);
+          if (loadingRequestRef.current !== 0 && requestId >= loadingRequestRef.current) {
+            loadingRequestRef.current = 0;
+            setLoading(false);
+          }
+        }
+        if (canCommitNodes) {
+          nodesCommittedRequestRef.current = requestId;
+          const nextNodes = nodeResult.value || [];
+          setNodes((prev: any[]) => (isSamePollPayload(prev, nextNodes) ? prev : nextNodes));
+        }
+        if (canCommitAudit) {
+          auditCommittedRequestRef.current = requestId;
+          setAuditEventsCount(Number(auditResult.value?.count) || 0);
+        }
+        if (!silent && errors.length === expectedFailures && requestId >= runCommittedRequestRef.current) {
           message.errorFrom(errors[0], t('runConsole.loadRunFailed'));
         }
       } finally {
-        if (!silent) {
+        if (ownsContext() && loadingRequestRef.current === requestId) {
+          loadingRequestRef.current = 0;
           setLoading(false);
         }
       }
@@ -111,9 +167,26 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   reloadRef.current = reload;
 
   useEffect(() => {
+    requestRef.current += 1;
+    runCommittedRequestRef.current = requestRef.current;
+    nodesCommittedRequestRef.current = requestRef.current;
+    auditCommittedRequestRef.current = requestRef.current;
+    loadingRequestRef.current = 0;
+    settingsRequestRef.current += 1;
+    setRun(null);
+    setNodes([]);
+    setRuntimeSettings(null);
+    setAuditEventsCount(0);
+    setDataOwner(runId);
+    setLoading(Boolean(runId));
     writeLastRunId(runId);
     void reloadRef.current();
-  }, [runId, reload]);
+    return () => {
+      requestRef.current += 1;
+      loadingRequestRef.current = 0;
+      settingsRequestRef.current += 1;
+    };
+  }, [runId]);
 
   // Поллинг каждые 2с, пока run активен (или до первой загрузки, пока run ещё null).
   // На терминальном статусе планировщик отключается. useRunPolling закрывает три бага
@@ -133,11 +206,11 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   );
 
   return {
-    run,
-    nodes,
-    runtimeSettings,
-    auditEventsCount,
-    loading,
+    run: dataOwner === runId ? run : null,
+    nodes: dataOwner === runId ? nodes : [],
+    runtimeSettings: dataOwner === runId ? runtimeSettings : null,
+    auditEventsCount: dataOwner === runId ? auditEventsCount : 0,
+    loading: Boolean(runId) && (dataOwner !== runId || loading),
     reload,
   };
 }
