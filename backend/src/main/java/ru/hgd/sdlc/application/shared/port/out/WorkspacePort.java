@@ -39,10 +39,27 @@ public interface WorkspacePort {
 
     ReadChunkResult readChunk(Path path, long offset, int maxBytes) throws IOException;
 
+    /**
+     * Reads a file descriptor-relative to a trusted directory without following symlinks in any path component.
+     * Implementations must fail closed when their filesystem provider cannot offer race-safe directory traversal.
+     */
+    SecureReadResult readFileSecurely(Path trustedRoot, Path path, long maxBytes) throws IOException;
+
     record ReadChunkResult(
             long normalizedOffset,
             long fileLength,
             byte[] data,
             int bytesRead
     ) {}
+
+    record SecureReadResult(
+            long size,
+            byte[] content
+    ) {}
+
+    class SecureFileAccessUnavailableException extends IOException {
+        public SecureFileAccessUnavailableException() {
+            super("Secure file access is unavailable");
+        }
+    }
 }

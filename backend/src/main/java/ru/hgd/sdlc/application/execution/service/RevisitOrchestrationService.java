@@ -11,6 +11,8 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -132,7 +134,13 @@ public class RevisitOrchestrationService {
             String reworkMode,
             String sessionPolicyRequested,
             List<UUID> reviewedArtifactVersionIds,
-            String stepSummaryJson
+            String stepSummaryJson,
+            long expectedGateVersion,
+            GateStatus expectedGateStatus,
+            GateKind expectedGateKind,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            String expectedNodeKind
     ) {
         String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
         if (targetNodeId == null) {
@@ -171,7 +179,13 @@ public class RevisitOrchestrationService {
                         preparedRevisit.preAttemptSha(),
                         preparedRevisit.checkpointRef(),
                         preparedRevisit.invalidatedExecutionIds(),
-                        preparedRevisit.invalidatedNodeIds()
+                        preparedRevisit.invalidatedNodeIds(),
+                        expectedGateVersion,
+                        expectedGateStatus,
+                        expectedGateKind,
+                        expectedRunVersion,
+                        expectedNodeExecutionVersion,
+                        expectedNodeKind
                 )
         );
     }

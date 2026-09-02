@@ -8,8 +8,12 @@ import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { RequestReworkModal } from './GateReworkPanel';
 import GateActionRail from './GateActionRail';
 import { useGate } from '../hooks/useGate';
-import { EMPTY_REQUEST_DRAFT, resolvePortalContainer, TAKEOVER_PANEL_CONFIG } from '../model/gateUtils';
-import type { TakeoverStartMode } from '../model/types';
+import {
+  EMPTY_REQUEST_DRAFT,
+  resolvePortalContainer,
+  resolveTakeoverPanelConfig,
+} from '../model/gateUtils';
+import type { TakeoverCompletionMode, TakeoverStartMode } from '../model/types';
 
 const { Title } = Typography;
 
@@ -109,6 +113,8 @@ export function GatePanel({
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(() =>
     resolvePortalContainer(),
   );
+  const [takeoverCompletionMode, setTakeoverCompletionMode] =
+    useState<TakeoverCompletionMode>('approve_and_continue');
 
   useEffect(() => {
     const handleFullscreenChange = () => setPortalContainer(resolvePortalContainer());
@@ -119,8 +125,10 @@ export function GatePanel({
     };
   }, []);
 
-  const takeoverPanelConfig =
-    takeoverPanelMode ? TAKEOVER_PANEL_CONFIG[takeoverPanelMode] || null : null;
+  const takeoverPanelConfig = resolveTakeoverPanelConfig(
+    takeoverPanelMode,
+    takeoverCompletionMode,
+  );
 
   return (
     <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
@@ -168,7 +176,10 @@ export function GatePanel({
             setTakeoverStartMode(mode);
             setTakeoverPanelMode('start');
           }}
-          onTakeoverEnd={() => setTakeoverPanelMode('continue')}
+          onTakeoverEnd={(completionMode) => {
+            setTakeoverCompletionMode(completionMode);
+            setTakeoverPanelMode('continue');
+          }}
           activeActionPanel={activeActionPanel}
           onActionPanelClose={() => setActiveActionPanel(null)}
           approveComment={approveComment}
@@ -271,8 +282,7 @@ export function GatePanel({
         />
 
         <GateTakeoverPanel
-          mode={takeoverPanelMode}
-          config={takeoverPanelConfig}
+          panelConfig={takeoverPanelConfig}
           payload={takeoverPayload}
           takeoverMode={takeoverPanelMode === 'start' ? takeoverStartMode : activeTakeoverMode}
           takeoverReview={takeoverReview}
@@ -284,7 +294,7 @@ export function GatePanel({
           onClose={() => setTakeoverPanelMode(null)}
           onSubmit={async () => {
             if (takeoverPanelMode === 'continue') {
-              await continueTakeover();
+              await continueTakeover({ completionMode: takeoverCompletionMode });
               return;
             }
             const result = await startTakeover(takeoverStartMode);

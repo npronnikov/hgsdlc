@@ -1,0 +1,172 @@
+package ru.hgd.sdlc.application.execution;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+class GateTxServiceTest {
+
+    @Test
+    void startTakeoverRejectsCompetingGateDecisionAfterBaselinePersistence() {
+        UUID runId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(executionId)
+                .status(GateStatus.AWAITING_DECISION)
+                .resourceVersion(3L)
+                .payloadJson("{}")
+                .build();
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
+        long postBaselineVersion = service.persistReviewBaseline(
+                gateId,
+                3L,
+                Map.of(
+                        "review_base_head_shas", Map.of("main", "original"),
+                        "review_base_head_sha", "original"
+                )
+        );
+        Assertions.assertEquals(4L, postBaselineVersion);
+
+        gate.setStatus(GateStatus.APPROVED);
+        gate.setResourceVersion(5L);
+        gate.setPayloadJson("{\"decision\":\"approve\"}");
+        Mockito.clearInvocations(gateRepository);
+
+        Assertions.assertThrows(
+                ConflictException.class,
+                () -> service.startTakeover(
+                        runId, gateId, executionId, postBaselineVersion, Map.of("takeover_mode", "local")
+                )
+        );
+
+        Assertions.assertEquals(GateStatus.APPROVED, gate.getStatus());
+        Assertions.assertEquals("{\"decision\":\"approve\"}", gate.getPayloadJson());
+        Mockito.verify(gateRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void startTakeoverRejectsNonAwaitingStatusAtExpectedVersion() {
+        UUID runId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(executionId)
+                .status(GateStatus.REWORK_REQUESTED)
+                .resourceVersion(5L)
+                .payloadJson("{\"concurrent\":true}")
+                .build();
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
+
+        Assertions.assertThrows(
+                ConflictException.class,
+                () -> service.startTakeover(runId, gateId, executionId, 5L, Map.of("takeover_mode", "local"))
+        );
+
+        Assertions.assertEquals(GateStatus.REWORK_REQUESTED, gate.getStatus());
+        Assertions.assertEquals("{\"concurrent\":true}", gate.getPayloadJson());
+        Mockito.verify(gateRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void persistReviewBaselineUpdatesPayloadAtExpectedVersion() {
+        UUID gateId = UUID.randomUUID();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .resourceVersion(3L)
+                .payloadJson("{}")
+                .build();
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("review_base_head_shas", Map.of("main", "original"));
+        payload.put("review_base_head_sha", "original");
+
+        long result = service.persistReviewBaseline(gateId, 3L, payload);
+
+        Assertions.assertEquals(4L, result);
+        Assertions.assertEquals(
+                "{\"review_base_head_shas\":{\"main\":\"original\"},\"review_base_head_sha\":\"original\"}",
+                gate.getPayloadJson()
+        );
+        Mockito.verify(gateRepository).save(gate);
+    }
+
+    @Test
+    void persistReviewBaselineRejectsUnexpectedVersion() {
+        UUID gateId = UUID.randomUUID();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .resourceVersion(4L)
+                .payloadJson("{}")
+                .build();
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
+
+        Assertions.assertThrows(
+                ConflictException.class,
+                () -> service.persistReviewBaseline(gateId, 3L, Map.of())
+        );
+
+        Mockito.verify(gateRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void persistReviewBaselineDoesNotSaveUnchangedPayload() {
+        UUID gateId = UUID.randomUUID();
+        JsonPayloads jsonPayloads = new JsonPayloads(new ObjectMapper());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("review_base_head_shas", Map.of("main", "original"));
+        payload.put("review_base_head_sha", "original");
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .resourceVersion(4L)
+                .payloadJson(jsonPayloads.toJson(payload))
+                .build();
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        GateTxService service = service(gateRepository, jsonPayloads);
+
+        long result = service.persistReviewBaseline(gateId, 4L, payload);
+
+        Assertions.assertEquals(4L, result);
+        Mockito.verify(gateRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    private GateTxService service(
+            ExecutionGateInstanceRepository gateRepository,
+            JsonPayloads jsonPayloads
+    ) {
+        return new GateTxService(
+                Mockito.mock(ExecutionRunRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                gateRepository,
+                Mockito.mock(ExecutionAuditEventRepository.class),
+                jsonPayloads
+        );
+    }
+}

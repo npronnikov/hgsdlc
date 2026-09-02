@@ -92,6 +92,46 @@ const base = {
 };
 
 describe('FileEditorPane', () => {
+  it('shows loading instead of the empty-diff message while content is pending', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        viewMode="diff"
+        viewData={null}
+        viewLoading
+      />,
+    );
+
+    expect(screen.getByText(/loading/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no changes in this file/i)).toBeNull();
+  });
+
+  it('shows a load error instead of the empty-diff message', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        viewMode="diff"
+        viewData={null}
+        viewError="network down"
+      />,
+    );
+
+    expect(screen.getByText('network down')).toBeInTheDocument();
+    expect(screen.queryByText(/no changes in this file/i)).toBeNull();
+  });
+
+  it('keeps the empty-diff message after a successful empty response', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        viewMode="diff"
+        viewData={{ patch: '', original_content: '', modified_content: '' }}
+      />,
+    );
+
+    expect(screen.getByText(/no changes in this file/i)).toBeInTheDocument();
+  });
+
   it('Save задизейблен когда нет правок', () => {
     render(<FileEditorPane {...base} />);
     expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();

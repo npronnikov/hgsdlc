@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -83,7 +83,7 @@ class PublishPipelineTxServiceTest {
                 nodeExecutionRepository,
                 auditEventRepository,
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(HookDispatchService.class)
+                Mockito.mock(AfterCommitHookDispatcher.class)
         );
     }
 

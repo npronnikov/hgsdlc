@@ -37,6 +37,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
@@ -233,7 +234,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 ConflictException.class,
                 () -> gateDecisionService.completeTakeover(
                         gate.getId(),
-                        new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, false),
+                        new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE),
                         flowConfigurator
                 )
         );
@@ -268,7 +269,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         gateDecisionService.completeTakeover(
                 gate.getId(),
-                new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, true),
+                new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, true, TakeoverCompletionMode.APPROVE_AND_CONTINUE),
                 flowConfigurator
         );
 
@@ -645,9 +646,16 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         String headBody = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%B");
         int blockIndex = headBody.indexOf("Gate-Comment:\n");
         Assertions.assertTrue(blockIndex >= 0, "Gate-Comment block should exist");
-        String commentValue = headBody.substring(blockIndex + "Gate-Comment:\n".length()).trim();
+        String expectedTrailer = "HGSDLC-Approval-Operation: " + runId + ":" + gate.getId() + ":direct";
+        int trailerIndex = headBody.indexOf("\n\n" + expectedTrailer, blockIndex);
+        Assertions.assertTrue(trailerIndex > blockIndex, "approval operation trailer should follow the comment");
+        String commentValue = headBody.substring(
+                blockIndex + "Gate-Comment:\n".length(),
+                trailerIndex
+        ).trim();
         Assertions.assertEquals(400, commentValue.length());
         Assertions.assertEquals("X".repeat(400), commentValue);
+        Assertions.assertTrue(headBody.lines().anyMatch(expectedTrailer::equals));
     }
 
     @Test

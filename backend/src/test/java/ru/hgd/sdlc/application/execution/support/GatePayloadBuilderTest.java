@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +35,51 @@ class GatePayloadBuilderTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void gatePayloadPersistsReviewBaseHeadForEveryRepository() throws Exception {
+        ObjectMapper objectMapper = new ObjectMapper();
+        GitReviewService gitReviewService = Mockito.mock(GitReviewService.class);
+        RunScopeSnapshotService runScopeSnapshotService = Mockito.mock(RunScopeSnapshotService.class);
+        GatePayloadBuilder builder = new GatePayloadBuilder(
+                Mockito.mock(HumanInputArtifactResolver.class),
+                Mockito.mock(ArtifactPathResolver.class),
+                Mockito.mock(WorkspacePort.class),
+                Mockito.mock(WorkspaceFs.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                new JsonPayloads(objectMapper),
+                Mockito.mock(ExecutionArtifactVersionRepository.class),
+                gitReviewService,
+                Mockito.mock(AuditTxService.class),
+                runScopeSnapshotService
+        );
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .runId(run.getId())
+                .nodeId("review-change")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("review-change")
+                .type("human_approval")
+                .build();
+        Map<String, String> reviewBaseHeadShas = new LinkedHashMap<>();
+        reviewBaseHeadShas.put("frontend", "review-front");
+        reviewBaseHeadShas.put("main", "review-main");
+        Mockito.when(gitReviewService.captureReviewBaseHeadShas(run)).thenReturn(reviewBaseHeadShas);
+        Mockito.when(gitReviewService.primaryRepositoryAlias(run)).thenReturn("main");
+        Mockito.when(gitReviewService.listGitChanges(run)).thenReturn(List.of());
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run, execution)).thenReturn(List.of());
+
+        String payloadJson = builder.buildGatePayload(run, node, execution);
+        Map<String, Object> payload = objectMapper.readValue(payloadJson, new TypeReference<>() {});
+
+        Assertions.assertEquals(reviewBaseHeadShas, payload.get("review_base_head_shas"));
+        Assertions.assertEquals("review-main", payload.get("review_base_head_sha"));
+    }
 
     @Test
     void humanInputRunScopeArtifactWorkspacePathStaysRunRootRelativeInContainerLayout() throws Exception {

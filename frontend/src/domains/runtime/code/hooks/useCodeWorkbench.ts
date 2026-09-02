@@ -53,6 +53,8 @@ export interface UseCodeWorkbenchResult {
   selectedPath: string | null;
   viewMode: ViewMode;
   viewData: (DiffResult & FileData) | null;
+  viewLoading: boolean;
+  viewError: string;
   openDiff: (path: string) => void;
   openFile: (path: string) => Promise<void>;
   isDirty: boolean;
@@ -85,6 +87,8 @@ export function useCodeWorkbench({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('diff');
   const [viewData, setViewData] = useState<(DiffResult & FileData) | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState('');
   const [editedByPath, setEditedByPath] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -141,13 +145,22 @@ export function useCodeWorkbench({
       setViewMode('diff');
       setSaveError('');
       const reqId = ++requestRef.current;
+      setViewLoading(true);
+      setViewError('');
+      setViewData(null);
       dataSource
         .loadDiff(path)
         .then((data: DiffResult) => {
           if (reqId === requestRef.current) setViewData(data as DiffResult & FileData);
         })
-        .catch(() => {
-          if (reqId === requestRef.current) setViewData(null);
+        .catch((error: unknown) => {
+          if (reqId === requestRef.current) {
+            setViewData(null);
+            setViewError((error as Error)?.message || 'Failed to load file');
+          }
+        })
+        .finally(() => {
+          if (reqId === requestRef.current) setViewLoading(false);
         });
     },
     [dataSource],
@@ -159,13 +172,22 @@ export function useCodeWorkbench({
       setViewMode('file');
       setSaveError('');
       const reqId = ++requestRef.current;
+      setViewLoading(true);
+      setViewError('');
+      setViewData(null);
       return dataSource
         .loadFile(path)
         .then((data: FileData) => {
           if (reqId === requestRef.current) setViewData(data as DiffResult & FileData);
         })
-        .catch(() => {
-          if (reqId === requestRef.current) setViewData(null);
+        .catch((error: unknown) => {
+          if (reqId === requestRef.current) {
+            setViewData(null);
+            setViewError((error as Error)?.message || 'Failed to load file');
+          }
+        })
+        .finally(() => {
+          if (reqId === requestRef.current) setViewLoading(false);
         });
     },
     [dataSource],
@@ -274,6 +296,8 @@ export function useCodeWorkbench({
     selectedPath,
     viewMode,
     viewData,
+    viewLoading,
+    viewError,
     openDiff,
     openFile,
     isDirty,

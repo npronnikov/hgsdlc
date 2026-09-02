@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -21,6 +22,7 @@ import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -138,6 +140,7 @@ class GateDecisionServiceBenchmarkGuardTest {
                 nodeExecutionRepository,
                 gateRepository,
                 gateTxService,
+                Mockito.mock(RunStateTxService.class),
                 nodeExecutionTxService,
                 auditTxService,
                 identityPort,
@@ -148,7 +151,8 @@ class GateDecisionServiceBenchmarkGuardTest {
                 gateApproveCommitService,
                 gateTransitionService,
                 revisitOrchestrationService,
-                humanTakeoverService
+                humanTakeoverService,
+                new RunWorkflowLockService()
         );
     }
 

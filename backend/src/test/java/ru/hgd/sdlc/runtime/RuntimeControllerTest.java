@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -22,15 +23,22 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -42,14 +50,21 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -84,11 +99,30 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ServerMetricSampleJpaRepository serverMetricSampleJpaRepository;
 
+    @SpyBean
+    private ExecutionCommandUseCase executionCommandUseCase;
+
+    @SpyBean
+    private RunStateTxService runStateTxService;
+
+    @SpyBean
+    private GateApproveCommitService gateApproveCommitService;
+
+    @SpyBean
+    private ExecutionAuditEventRepository spiedAuditEventRepository;
+
+    @Autowired
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
+
+    @Autowired
+    private RuntimeIntegrationTestConfig.ControllableTaskExecutor controllableTaskExecutor;
+
     private String token;
     private Project project;
 
     @BeforeEach
     void setUp() throws Exception {
+        controllableTaskExecutor.acceptSubmissions();
         resetRuntimeData();
         var remoteRepo = initGitRemoteRepo();
         String repoUrl = remoteRepo.toUri().toString();
@@ -115,6 +149,347 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void concurrentApproveWithSameVersionCommitsDecisionExactlyOnce() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-concurrent-gate-approve",
+                approvalFlowYaml("ctrl-concurrent-gate-approve"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Approve once under concurrent requests"
+        );
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        CountDownLatch firstAtGit = new CountDownLatch(1);
+        CountDownLatch releaseFirstGit = new CountDownLatch(1);
+        CountDownLatch secondAtGit = new CountDownLatch(1);
+        CountDownLatch releaseSecondGit = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            int call = calls.incrementAndGet();
+            if (call == 1) {
+                firstAtGit.countDown();
+                Assertions.assertTrue(releaseFirstGit.await(10, TimeUnit.SECONDS));
+            } else if (call == 2) {
+                secondAtGit.countDown();
+                Assertions.assertTrue(releaseSecondGit.await(10, TimeUnit.SECONDS));
+            }
+            return invocation.callRealMethod();
+        }).when(gateApproveCommitService).commitApproveRepositories(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+
+        String requestJson = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Approve concurrently"
+        ));
+        CompletableFuture<MvcResult> first = CompletableFuture.supplyAsync(
+                () -> approveGateRequest(gate.getId(), requestJson)
+        );
+        Assertions.assertTrue(firstAtGit.await(10, TimeUnit.SECONDS));
+        CompletableFuture<MvcResult> second = CompletableFuture.supplyAsync(
+                () -> approveGateRequest(gate.getId(), requestJson)
+        );
+
+        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(750, TimeUnit.MILLISECONDS);
+        releaseFirstGit.countDown();
+        MvcResult firstResult = first.get(10, TimeUnit.SECONDS);
+        releaseSecondGit.countDown();
+        MvcResult secondResult = second.get(10, TimeUnit.SECONDS);
+
+        Assertions.assertFalse(
+                secondReachedGitWhileFirstHeld,
+                "same-run approval must be serialized before read-side validation and Git"
+        );
+        Assertions.assertEquals(200, firstResult.getResponse().getStatus());
+        Assertions.assertEquals(409, secondResult.getResponse().getStatus());
+        org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.times(1))
+                .commitApproveRepositories(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any()
+                );
+
+        List<AuditEventEntity> auditEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "gate_approve_commit_created".equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "transition_applied".equals(event.getEventType()))
+                .filter(event -> {
+                    try {
+                        return "on_approve".equals(objectMapper.readTree(event.getPayloadJson())
+                                .path("transition").asText());
+                    } catch (Exception ex) {
+                        throw new AssertionError(ex);
+                    }
+                })
+                .count());
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
+                .dispatchProcessRunStep(runId);
+
+        String approvalOperationMarkers = runCommand(
+                Path.of(run.getWorkspaceRoot()).resolve("main"),
+                "git",
+                "log",
+                "--format=%(trailers:key=HGSDLC-Approval-Operation,valueonly)"
+        );
+        Assertions.assertEquals(
+                1L,
+                approvalOperationMarkers.lines().filter(line -> !line.isBlank()).count()
+        );
+    }
+
+    @Test
+    void ordinaryApprovalLateAuditFailureRollsBackGateNodeRunScheduleAndAudits() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-atomic-gate-approve",
+                approvalFlowYaml("ctrl-atomic-gate-approve"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Rollback ordinary approval as one aggregate"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        long auditCountBefore = auditEventRepository.countByRunId(runId);
+
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated transition audit failure"))
+                .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
+                        event -> "transition_applied".equals(event.getEventType())
+                ));
+
+        MvcResult failed = approveGateRequest(gate.getId(), objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Approve atomically"
+        )));
+
+        Assertions.assertEquals(500, failed.getResponse().getStatus());
+        Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(
+                GateStatus.AWAITING_DECISION,
+                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
+        );
+        Assertions.assertEquals(
+                NodeExecutionStatus.WAITING_GATE,
+                nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus()
+        );
+        Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(runId);
+    }
+
+    @Test
+    void approvalAndReworkWithSameVersionAreSerializedBeforeGitAndDecisionContext() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-approve-rework-race",
+                approvalFlowYaml("ctrl-approve-rework-race"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Approval wins while holding run workflow lock"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        CountDownLatch approvalAtGit = new CountDownLatch(1);
+        CountDownLatch releaseApprovalGit = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            approvalAtGit.countDown();
+            Assertions.assertTrue(releaseApprovalGit.await(10, TimeUnit.SECONDS));
+            return invocation.callRealMethod();
+        }).when(gateApproveCommitService).commitApproveRepositories(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+
+        CompletableFuture<MvcResult> approval = CompletableFuture.supplyAsync(
+                () -> approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve"))
+        );
+        Assertions.assertTrue(approvalAtGit.await(10, TimeUnit.SECONDS));
+        CompletableFuture<MvcResult> rework = CompletableFuture.supplyAsync(
+                () -> reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework"))
+        );
+
+        boolean reworkCompletedWhileApprovalHeld = rework.isDone()
+                || waitUntilDone(rework, 750, TimeUnit.MILLISECONDS);
+        releaseApprovalGit.countDown();
+        MvcResult approvalResult = approval.get(10, TimeUnit.SECONDS);
+        MvcResult reworkResult = rework.get(10, TimeUnit.SECONDS);
+
+        Assertions.assertFalse(reworkCompletedWhileApprovalHeld);
+        Assertions.assertEquals(200, approvalResult.getResponse().getStatus());
+        Assertions.assertEquals(409, reworkResult.getResponse().getStatus());
+        Assertions.assertEquals(
+                GateStatus.APPROVED,
+                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
+        );
+    }
+
+    @Test
+    void takeoverStartAndApprovalUseTheSameRunWorkflowLock() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-start-approve-race",
+                approvalFlowYaml("ctrl-start-approve-race"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Takeover start wins while holding run workflow lock"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        CountDownLatch startAtAggregate = new CountDownLatch(1);
+        CountDownLatch releaseStartAggregate = new CountDownLatch(1);
+        CountDownLatch approvalAtGit = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            startAtAggregate.countDown();
+            Assertions.assertTrue(releaseStartAggregate.await(10, TimeUnit.SECONDS));
+            return invocation.callRealMethod();
+        }).when(runStateTxService).startHumanTakeover(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.doAnswer(invocation -> {
+            approvalAtGit.countDown();
+            return invocation.callRealMethod();
+        }).when(gateApproveCommitService).commitApproveRepositories(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+
+        CompletableFuture<MvcResult> start = CompletableFuture.supplyAsync(
+                () -> startTakeoverRequest(gate.getId(), gate.getResourceVersion())
+        );
+        Assertions.assertTrue(startAtAggregate.await(10, TimeUnit.SECONDS));
+        CompletableFuture<MvcResult> approval = CompletableFuture.supplyAsync(
+                () -> approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve"))
+        );
+
+        boolean approvalReachedGitWhileStartHeld = approvalAtGit.await(750, TimeUnit.MILLISECONDS);
+        releaseStartAggregate.countDown();
+        MvcResult startResult = start.get(10, TimeUnit.SECONDS);
+        MvcResult approvalResult = approval.get(10, TimeUnit.SECONDS);
+
+        Assertions.assertFalse(approvalReachedGitWhileStartHeld);
+        Assertions.assertEquals(200, startResult.getResponse().getStatus());
+        Assertions.assertEquals(409, approvalResult.getResponse().getStatus());
+        Assertions.assertEquals(
+                GateStatus.TAKEOVER_IN_PROGRESS,
+                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
+        );
+        org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.never())
+                .commitApproveRepositories(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any()
+                );
+    }
+
+    @Test
+    void takeoverStartAuditFailureRollsBackDatabaseAggregateAndRetryIsSafe() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-start-audit-rollback",
+                approvalFlowYaml("ctrl-start-audit-rollback"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Retry takeover start after audit failure"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        long auditCountBefore = auditEventRepository.countByRunId(runId);
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated start audit failure"))
+                .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
+                        event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType())
+                ));
+
+        MvcResult failed = startTakeoverRequest(gate.getId(), gate.getResourceVersion());
+
+        Assertions.assertEquals(500, failed.getResponse().getStatus());
+        Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        GateInstanceEntity gateAfterFailure = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfterFailure.getStatus());
+        Assertions.assertEquals(gate.getResourceVersion(), gateAfterFailure.getResourceVersion());
+        Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
+
+        org.mockito.Mockito.doCallRealMethod().when(spiedAuditEventRepository).save(
+                org.mockito.ArgumentMatchers.argThat(
+                        event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType())
+                )
+        );
+        MvcResult retried = startTakeoverRequest(gate.getId(), gate.getResourceVersion());
+
+        Assertions.assertEquals(200, retried.getResponse().getStatus());
+        Assertions.assertEquals(RunStatus.HUMAN_TAKEOVER, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(1L, auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                .count());
+    }
+
+    @Test
+    void reworkTransitionAuditFailureRollsBackDecisionAggregate() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-rework-audit-rollback",
+                approvalFlowYaml("ctrl-rework-audit-rollback"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Rollback rework as one aggregate"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        long auditCountBefore = auditEventRepository.countByRunId(runId);
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated rework transition audit failure"))
+                .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
+                        event -> "transition_applied".equals(event.getEventType())
+                ));
+
+        MvcResult failed = reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework atomically"));
+
+        Assertions.assertEquals(500, failed.getResponse().getStatus());
+        Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(
+                GateStatus.AWAITING_DECISION,
+                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
+        );
+        Assertions.assertEquals(
+                NodeExecutionStatus.WAITING_GATE,
+                nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus()
+        );
+        Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(runId);
     }
 
     @Test
@@ -810,7 +1185,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("takeover_in_progress"));
+                .andExpect(jsonPath("$.data.status").value("takeover_in_progress"))
+                .andExpect(jsonPath("$.data.completion_mode").value(nullValue()));
     }
 
     @Test
@@ -871,6 +1247,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "comment", "Continue flow",
                 "expected_remote_head_sha", remoteHeadSha
         ));
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -878,9 +1255,512 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.transition").value("on_approve"))
+                .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
+                .dispatchProcessRunStep(runId);
+        JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
+                .findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                .findFirst()
+                .orElseThrow()
+                .getPayloadJson());
+        Assertions.assertEquals("approve_and_continue", completionAuditPayload.path("completion_mode").asText());
+        Assertions.assertEquals("approved", completionAuditPayload.path("gate_status_after").asText());
+        Assertions.assertEquals("running", completionAuditPayload.path("run_status_after").asText());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
+    void continueTakeoverEndpointReturnsCommittedApprovalWhenDispatchSubmissionIsRejected() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-continue-takeover-rejected-dispatch-flow",
+                approvalFlowYaml("ctrl-continue-takeover-rejected-dispatch-flow"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token, project.getId(), flow.getCanonicalName(), "Continue takeover with rejected dispatch"
+        );
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over",
+                "takeover_mode", "ide"
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller rejected dispatch change");
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "Continue flow",
+                "expected_remote_head_sha", remoteHeadSha
+        ));
+        controllableTaskExecutor.rejectSubmissions(
+                "https://alice:super-secret@example.com/repo.git /Users/alice/private/repo"
+        );
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.transition").value("on_approve"))
+                .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
+
+        Assertions.assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        Assertions.assertEquals(
+                1L,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                        .count()
+        );
+    }
+
+    @Test
+    void continueTakeoverEndpointWithoutApprovalReturnsGateToAwaitingDecision() throws Exception {
+        var flow = createPublishedFlow("ctrl-continue-takeover-without-approval-flow", approvalFlowYaml("ctrl-continue-takeover-without-approval-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover without approval");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over",
+                "takeover_mode", "ide"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover without approval");
+
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "End takeover only",
+                "expected_remote_head_sha", remoteHeadSha,
+                "without_approval", true
+        ));
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.transition").value(nullValue()))
+                .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(runId);
+
+        GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());
+        Assertions.assertNull(awaitingGate.getClosedAt());
+
+        String approveBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", awaitingGate.getResourceVersion(),
+                "comment", "Approve after takeover end"
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approveBody))
+                .andExpect(status().isOk());
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
+    void continueTakeoverEndpointReturnToGateCompletionModeReturnsGateToAwaitingDecision() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-continue-takeover-return-to-gate-flow",
+                approvalFlowYaml("ctrl-continue-takeover-return-to-gate-flow"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Return takeover to gate");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over",
+                "takeover_mode", "ide"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover return to gate");
+
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "Return to gate",
+                "expected_remote_head_sha", remoteHeadSha,
+                "completion_mode", "return_to_gate"
+        ));
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.transition").value(nullValue()))
+                .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(runId);
+        JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
+                .findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
+                .findFirst()
+                .orElseThrow()
+                .getPayloadJson());
+        Assertions.assertEquals("return_to_gate", completionAuditPayload.path("completion_mode").asText());
+        Assertions.assertEquals("awaiting_decision", completionAuditPayload.path("gate_status_after").asText());
+        Assertions.assertEquals("waiting_gate", completionAuditPayload.path("run_status_after").asText());
+
+        GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());
+        Assertions.assertNull(awaitingGate.getClosedAt());
+
+        String approveBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", awaitingGate.getResourceVersion(),
+                "comment", "Approve after return to gate"
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approveBody))
+                .andExpect(status().isOk());
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
+    void takeoverReturnWorkflowKeepsCumulativeReviewAcrossRepeatedIdeSessionsAndApprovesOnce() throws Exception {
+        String acceptedHeadA = pushWorkflowCommit(
+                "main",
+                "Accepted baseline A",
+                Map.of(
+                        "file1.txt", "original file1 A\n",
+                        "file2.txt", "original file2 A\n"
+                )
+        );
+        var flow = createPublishedFlow(
+                "ctrl-cumulative-takeover-review-flow",
+                cumulativeTakeoverReviewFlowYaml("ctrl-cumulative-takeover-review-flow"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Review cumulative takeover changes"
+        );
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        JsonNode openedPayload = objectMapper.readTree(gate.getPayloadJson());
+        Assertions.assertEquals(acceptedHeadA, openedPayload.path("review_base_head_sha").asText());
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", gate.getResourceVersion(),
+                                "comment", "First IDE session",
+                                "takeover_mode", "ide"
+                        ))))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity firstActiveGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        JsonNode firstActivePayload = objectMapper.readTree(firstActiveGate.getPayloadJson());
+        String firstSessionId = firstActivePayload.path("takeover_session_id").asText();
+        String handoffHeadB = firstActivePayload.path("takeover_base_head_sha").asText();
+        Path repositoryRoot = Path.of(run.getWorkspaceRoot()).resolve("main");
+        Assertions.assertFalse(firstSessionId.isBlank());
+        Assertions.assertNotEquals(acceptedHeadA, handoffHeadB);
+        Assertions.assertEquals(acceptedHeadA, firstActivePayload.path("review_base_head_sha").asText());
+        Assertions.assertEquals("AI file1 B", runCommand(
+                repositoryRoot, "git", "show", handoffHeadB + ":file1.txt"
+        ));
+        Assertions.assertEquals("AI file2 B", runCommand(
+                repositoryRoot, "git", "show", handoffHeadB + ":file2.txt"
+        ));
+
+        String humanHeadC = pushWorkflowCommit(
+                run.getWorkBranch(),
+                "Human result C",
+                Map.of(
+                        "file2.txt", "human file2 C\n",
+                        "file3.txt", "human file3 C\n"
+                )
+        );
+        returnTakeoverToGate(gate.getId(), firstActiveGate.getResourceVersion(), humanHeadC, "Return C for review");
+        Assertions.assertEquals(humanHeadC, runCommand(repositoryRoot, "git", "rev-parse", "HEAD"));
+        Assertions.assertEquals(handoffHeadB, runCommand(repositoryRoot, "git", "rev-parse", humanHeadC + "^"));
+
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(acceptedHeadA))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(3)))
+                .andExpect(jsonPath("$.data.git_changes[*].path", containsInAnyOrder(
+                        "file1.txt", "file2.txt", "file3.txt"
+                )));
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .param("path", "file2.txt")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.original_content").value("original file2 A\n"))
+                .andExpect(jsonPath("$.data.modified_content").value("human file2 C\n"));
+
+        GateInstanceEntity firstReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        JsonNode firstReturnedPayload = objectMapper.readTree(firstReturnedGate.getPayloadJson());
+        long startsBeforeFailedAttempt = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                .count();
+        org.mockito.Mockito.doThrow(new RuntimeException("simulated aggregate transition failure"))
+                .when(runStateTxService).startHumanTakeover(org.mockito.ArgumentMatchers.argThat(
+                        command -> runId.equals(command.runId())
+                ));
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", firstReturnedGate.getResourceVersion(),
+                                "comment", "Failed second IDE session",
+                                "takeover_mode", "ide"
+                        ))))
+                .andExpect(status().isInternalServerError());
+
+        GateInstanceEntity gateAfterFailedStart = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfterFailedStart.getStatus());
+        Assertions.assertEquals(firstReturnedGate.getResourceVersion(), gateAfterFailedStart.getResourceVersion());
+        Assertions.assertEquals(firstReturnedPayload, objectMapper.readTree(gateAfterFailedStart.getPayloadJson()));
+        Assertions.assertEquals(
+                RunStatus.WAITING_GATE,
+                runRepository.findById(runId).orElseThrow().getStatus()
+        );
+        Assertions.assertEquals(
+                startsBeforeFailedAttempt,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                        .count()
+        );
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(acceptedHeadA))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(3)))
+                .andExpect(jsonPath("$.data.git_changes[*].path", containsInAnyOrder(
+                        "file1.txt", "file2.txt", "file3.txt"
+                )));
+
+        org.mockito.Mockito.doCallRealMethod().when(runStateTxService).startHumanTakeover(
+                org.mockito.ArgumentMatchers.argThat(command -> runId.equals(command.runId()))
+        );
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", firstReturnedGate.getResourceVersion(),
+                                "comment", "Second IDE session",
+                                "takeover_mode", "ide"
+                        ))))
+                .andExpect(status().isOk());
+        Assertions.assertEquals(
+                startsBeforeFailedAttempt + 1,
+                auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                        .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
+                        .count()
+        );
+
+        GateInstanceEntity secondActiveGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        JsonNode secondActivePayload = objectMapper.readTree(secondActiveGate.getPayloadJson());
+        String secondSessionId = secondActivePayload.path("takeover_session_id").asText();
+        Assertions.assertNotEquals(firstSessionId, secondSessionId);
+        Assertions.assertEquals(humanHeadC, secondActivePayload.path("takeover_base_head_sha").asText());
+        Assertions.assertEquals(acceptedHeadA, secondActivePayload.path("review_base_head_sha").asText());
+        for (String staleField : List.of(
+                "takeover_completed_by",
+                "takeover_completed_at",
+                "takeover_completion_mode",
+                "takeover_remote_head_sha",
+                "takeover_completed_repositories",
+                "takeover_complete_comment"
+        )) {
+            Assertions.assertFalse(secondActivePayload.has(staleField), staleField);
+        }
+
+        String humanHeadD = pushWorkflowCommit(
+                run.getWorkBranch(),
+                "Human result D",
+                Map.of("file3.txt", "human file3 D\n")
+        );
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(humanHeadC))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(1)))
+                .andExpect(jsonPath("$.data.git_changes[0].path").value("file3.txt"));
+
+        returnTakeoverToGate(
+                gate.getId(),
+                secondActiveGate.getResourceVersion(),
+                humanHeadD,
+                "Return D for cumulative review"
+        );
+        Assertions.assertEquals(humanHeadD, runCommand(repositoryRoot, "git", "rev-parse", "HEAD"));
+        Assertions.assertEquals(humanHeadC, runCommand(repositoryRoot, "git", "rev-parse", humanHeadD + "^"));
+
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review_base_head_sha").value(acceptedHeadA))
+                .andExpect(jsonPath("$.data.git_changes", hasSize(3)))
+                .andExpect(jsonPath("$.data.git_changes[*].path", containsInAnyOrder(
+                        "file1.txt", "file2.txt", "file3.txt"
+                )));
+
+        GateInstanceEntity secondReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", secondReturnedGate.getResourceVersion(),
+                                "comment", "Approve cumulative A to D review"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.transition").value("on_approve"));
+
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
+                .dispatchProcessRunStep(runId);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+        String approvalOperationMarkers = runCommand(
+                repositoryRoot,
+                "git",
+                "log",
+                "--format=%(trailers:key=HGSDLC-Approval-Operation,valueonly)",
+                humanHeadD + "..HEAD"
+        );
+        Assertions.assertEquals(
+                1L,
+                approvalOperationMarkers.lines().filter(line -> !line.isBlank()).count()
+        );
+        List<AuditEventEntity> auditEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "gate_approve_commit_created".equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType()))
+                .count());
+        Assertions.assertEquals(1L, auditEvents.stream()
+                .filter(event -> "transition_applied".equals(event.getEventType()))
+                .filter(event -> {
+                    try {
+                        return "on_approve".equals(objectMapper.readTree(event.getPayloadJson())
+                                .path("transition").asText());
+                    } catch (Exception ex) {
+                        throw new AssertionError(ex);
+                    }
+                })
+                .count());
+        Assertions.assertEquals(
+                NodeExecutionStatus.SUCCEEDED,
+                nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus()
+        );
+    }
+
+    @Test
+    void localTakeoverReturnKeepsUncommittedWorkspaceEditInReview() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-local-return-review-flow",
+                approvalFlowYaml("ctrl-local-return-review-flow"),
+                "implement-change"
+        );
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Return local working tree edit"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", gate.getResourceVersion(),
+                                "takeover_mode", "local"
+                        ))))
+                .andExpect(status().isOk());
+
+        MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+        mockMvc.perform(put("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "content", "# Runtime integration test\nctrl test\nlocal uncommitted return\n",
+                                "base_hash", baseHash
+                        ))))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity activeGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        returnTakeoverToGate(gate.getId(), activeGate.getResourceVersion(), null, "Return local edit");
+
+        RunEntity returnedRun = runRepository.findById(runId).orElseThrow();
+        Assertions.assertTrue(runCommand(
+                Path.of(returnedRun.getWorkspaceRoot()).resolve("main"),
+                "git",
+                "status",
+                "--porcelain",
+                "README.md"
+        ).contains("README.md"));
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.modified_content", containsString("local uncommitted return")));
     }
 
     @Test
@@ -1697,6 +2577,49 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         return runCommand(cloneDir, "git", "rev-parse", "--verify", "HEAD");
     }
 
+    private String pushWorkflowCommit(String branch, String message, Map<String, String> files) throws Exception {
+        Path cloneDir = tempDir.resolve("workflow-commit-" + UUID.randomUUID());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), cloneDir.toString());
+        runCommand(cloneDir, "git", "checkout", branch);
+        runCommand(cloneDir, "git", "config", "user.email", "workflow-review@example.com");
+        runCommand(cloneDir, "git", "config", "user.name", "Workflow Review");
+        for (Map.Entry<String, String> file : files.entrySet()) {
+            Path path = cloneDir.resolve(file.getKey());
+            if (path.getParent() != null) {
+                Files.createDirectories(path.getParent());
+            }
+            Files.writeString(path, file.getValue());
+        }
+        runCommand(cloneDir, "git", "add", ".");
+        runCommand(cloneDir, "git", "commit", "-m", message);
+        runCommand(cloneDir, "git", "push", "origin", branch);
+        return runCommand(cloneDir, "git", "rev-parse", "--verify", "HEAD");
+    }
+
+    private void returnTakeoverToGate(
+            UUID gateId,
+            long expectedGateVersion,
+            String expectedRemoteHeadSha,
+            String comment
+    ) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("expected_gate_version", expectedGateVersion);
+        body.put("comment", comment);
+        if (expectedRemoteHeadSha != null) {
+            body.put("expected_remote_head_sha", expectedRemoteHeadSha);
+        }
+        body.put("completion_mode", "return_to_gate");
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.transition").value(nullValue()))
+                .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
+    }
+
     private String runCommand(Path workingDir, String... command) throws Exception {
         Process process = new ProcessBuilder(command)
                 .directory(workingDir.toFile())
@@ -1730,6 +2653,83 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private MvcResult approveGateRequest(UUID gateId, String requestJson) {
+        try {
+            return mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(requestJson))
+                    .andReturn();
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private MvcResult reworkGateRequest(UUID gateId, String requestJson) {
+        try {
+            return mockMvc.perform(post("/api/gates/{gateId}/request-rework", gateId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(requestJson))
+                    .andReturn();
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private MvcResult startTakeoverRequest(UUID gateId, long expectedGateVersion) {
+        try {
+            return mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gateId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "expected_gate_version", expectedGateVersion,
+                                    "comment", "Start takeover",
+                                    "takeover_mode", "local"
+                            ))))
+                    .andReturn();
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private String approvalRequestJson(GateInstanceEntity gate, String comment) {
+        try {
+            return objectMapper.writeValueAsString(Map.of(
+                    "expected_gate_version", gate.getResourceVersion(),
+                    "comment", comment
+            ));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private String reworkRequestJson(GateInstanceEntity gate, String comment) {
+        try {
+            return objectMapper.writeValueAsString(Map.of(
+                    "expected_gate_version", gate.getResourceVersion(),
+                    "comment", comment,
+                    "instruction", "Implement requested changes",
+                    "keep_changes", true,
+                    "session_policy", "new_session",
+                    "reviewed_artifact_version_ids", List.of()
+            ));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private boolean waitUntilDone(CompletableFuture<?> future, long timeout, TimeUnit unit) {
+        try {
+            future.get(timeout, unit);
+            return true;
+        } catch (TimeoutException ex) {
+            return false;
+        } catch (Exception ex) {
+            return true;
+        }
     }
 
     private String approvalFlowYaml(String flowId) {
@@ -1768,6 +2768,64 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     instruction: |
                       Review changes.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: implement-change
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String cumulativeTakeoverReviewFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Cumulative Takeover Review Flow
+                description: Controller workflow regression for cumulative takeover review
+                status: published
+                start_node_id: implement-change
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: implement-change
+                    title: AI changes file1 and file2
+                    type: command
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      printf 'AI file1 B\\n' > main/file1.txt
+                      printf 'AI file2 B\\n' > main/file2.txt
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: file1.txt
+                        required: true
+                      - scope: project
+                        path: file2.txt
+                        required: true
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
+
+                  - id: review-change
+                    title: Review cumulative changes
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review cumulative changes.
                     produced_artifacts: []
                     expected_mutations: []
                     on_approve:

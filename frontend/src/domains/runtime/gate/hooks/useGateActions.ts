@@ -18,6 +18,7 @@ import {
 } from '../api/gateApi';
 import { composeReworkInstruction, isNoNewTakeoverCommitsConflict } from '../model/gateUtils';
 import type {
+  ContinueTakeoverOptions,
   ReworkRequest,
   StartTakeoverResult,
   SubmittingKind,
@@ -76,7 +77,7 @@ export interface UseGateActionsResult {
   approve: () => Promise<boolean>;
   requestRework: () => Promise<boolean>;
   startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
-  continueTakeover: (allowUnchangedTakeover?: boolean) => Promise<boolean>;
+  continueTakeover: (options: ContinueTakeoverOptions) => Promise<boolean>;
   submitInput: () => Promise<void>;
 }
 
@@ -199,7 +200,8 @@ export function useGateActions({
   );
 
   const continueTakeover = useCallback(
-    async (allowUnchangedTakeover = false): Promise<boolean> => {
+    async (options: ContinueTakeoverOptions): Promise<boolean> => {
+      const { allowUnchangedTakeover = false, completionMode } = options;
       if (!gateId || gateExpectedVersion === undefined) return false;
       setSubmitting('takeover-continue');
       try {
@@ -208,10 +210,16 @@ export function useGateActions({
           comment: takeoverComment || null,
           expectedRemoteHeadSha: takeoverExpectedRemoteHeadSha.trim() || null,
           allowUnchangedTakeover,
+          completionMode,
         });
-        message.success(t('gate.takeoverChangesAccepted'));
+        message.success(
+          completionMode === 'return_to_gate'
+            ? t('gate.takeoverEndedWithoutApproval')
+            : t('gate.takeoverChangesAccepted'),
+        );
         setTakeoverPanelMode(null);
-        if (onResolved) {
+        // Без апрува гейт остаётся открытым — остаёмся на панели (refresh), не уходим через onResolved.
+        if (completionMode === 'approve_and_continue' && onResolved) {
           await onResolved();
         } else {
           await refresh();
@@ -219,16 +227,23 @@ export function useGateActions({
         return true;
       } catch (err) {
         if (!allowUnchangedTakeover && isNoNewTakeoverCommitsConflict(err)) {
+          const returnsToGate = completionMode === 'return_to_gate';
+          const contentKey = returnsToGate
+            ? 'gate.noNewRemoteCommitsReturnContent'
+            : 'gate.noNewRemoteCommitsApproveContent';
+          const okKey = returnsToGate
+            ? 'gate.endTakeoverAnyway'
+            : 'gate.continueAndApproveAnyway';
           Modal.confirm({
             title: t('gate.noNewRemoteCommitsTitle'),
-            content: t('gate.noNewRemoteCommitsContent'),
-            okText: t('gate.continueAnyway'),
+            content: t(contentKey),
+            okText: t(okKey),
             cancelText: t('common.cancel'),
-            onOk: () => void continueTakeover(true),
+            onOk: () => void continueTakeover({ ...options, allowUnchangedTakeover: true }),
           });
           return false;
         }
-        message.errorFrom(err, t('gate.continueFlowFailed'));
+        message.errorFrom(err, t('gate.endTakeoverFailed'));
         await refresh();
         return false;
       } finally {

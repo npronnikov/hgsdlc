@@ -15,6 +15,8 @@ public interface ExecutionNodeExecutionRepository {
 
     NodeExecutionEntity save(NodeExecutionEntity execution);
 
+    boolean incrementResourceVersion(UUID executionId, long expectedResourceVersion);
+
     List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions);
 
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);

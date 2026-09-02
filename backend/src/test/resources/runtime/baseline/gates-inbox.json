@@ -24,6 +24,10 @@
         "removed_lines" : 0,
         "status_label" : "Ready for review"
       },
+      "review_base_head_sha" : "<hex>",
+      "review_base_head_shas" : {
+        "main" : "<hex>"
+      },
       "rework_discard_available" : true,
       "rework_keep_changes" : true,
       "rework_keep_changes_selectable" : true,

@@ -3,30 +3,36 @@ package ru.hgd.sdlc.application.execution;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import jakarta.persistence.OptimisticLockException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -39,6 +45,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -58,7 +65,7 @@ public class RunStateTxService {
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
-    private final HookDispatchService hookDispatchService;
+    private final AfterCommitHookDispatcher hookDispatcher;
 
     public RunStateTxService(
             ExecutionRunRepository runRepository,
@@ -68,7 +75,7 @@ public class RunStateTxService {
             ExecutionAuditEventRepository auditEventRepository,
             JsonPayloads jsonPayloads,
             ClockPort clockPort,
-            HookDispatchService hookDispatchService
+            AfterCommitHookDispatcher hookDispatcher
     ) {
         this.runRepository = runRepository;
         this.runScheduleRepository = runScheduleRepository;
@@ -77,7 +84,7 @@ public class RunStateTxService {
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
         this.clockPort = clockPort;
-        this.hookDispatchService = hookDispatchService;
+        this.hookDispatcher = hookDispatcher;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -480,6 +487,84 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateActionResult approveGateDecision(GateApprovalTransitionCommand command) {
+        RunEntity run = getRun(command.runId());
+        GateInstanceEntity gate = getGate(command.gateId());
+        NodeExecutionEntity execution = getNodeExecution(command.runId(), command.nodeExecutionId());
+        if (command.expectedGateKind() != GateKind.HUMAN_APPROVAL
+                || !NodeKind.HUMAN_APPROVAL.equals(command.expectedNodeKind())
+                || command.expectedGateStatus() != GateStatus.AWAITING_DECISION) {
+            throw new ConflictException("Gate is not awaiting human approval");
+        }
+        validateOrdinaryGateDecisionContext(
+                command.runId(),
+                command.gateId(),
+                command.nodeExecutionId(),
+                command.nodeId(),
+                command.expectedGateVersion(),
+                command.expectedGateStatus(),
+                command.expectedGateKind(),
+                command.expectedRunVersion(),
+                command.expectedNodeExecutionVersion(),
+                command.expectedNodeKind(),
+                run,
+                gate,
+                execution,
+                "approval"
+        );
+        if (TextUtil.trimToNull(command.transitionTargetNodeId()) == null) {
+            throw new ConflictException("Approval transition target is missing");
+        }
+
+        try {
+            Instant now = clockPort.now();
+            gate.setStatus(GateStatus.APPROVED);
+            gate.setClosedAt(now);
+            gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+                    "comment", command.comment(),
+                    "reviewed_artifact_version_ids",
+                    command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
+            )));
+            gateInstanceRepository.save(gate);
+
+            execution.setStatus(NodeExecutionStatus.SUCCEEDED);
+            execution.setFinishedAt(now);
+            execution.setStepSummaryJson(command.stepSummaryJson());
+            nodeExecutionRepository.save(execution);
+
+            appendAuditInternal(command.runId(), command.nodeExecutionId(), command.gateId(),
+                    "gate_approve_commit_created", ActorType.SYSTEM, "runtime", command.approveCommitAuditPayload());
+            appendAuditInternal(command.runId(), command.nodeExecutionId(), command.gateId(),
+                    AuditEvent.GATE_APPROVED, ActorType.HUMAN, command.actorId(),
+                    jsonPayloads.mapOf(
+                            "comment", command.comment(),
+                            "reviewed_artifact_version_ids",
+                            command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
+                    ));
+            appendAuditInternal(command.runId(), command.nodeExecutionId(), null,
+                    "node_execution_succeeded", ActorType.SYSTEM, "runtime",
+                    Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
+
+            run.setStatus(RunStatus.RUNNING);
+            run.setCurrentNodeId(command.transitionTargetNodeId());
+            run.setErrorCode(null);
+            run.setErrorMessage(null);
+            runRepository.save(run);
+            syncScheduleLastRunStatus(run);
+            appendAuditInternal(command.runId(), null, command.gateId(),
+                    "transition_applied", ActorType.SYSTEM, "runtime",
+                    jsonPayloads.mapOf(
+                            "transition", TransitionName.ON_APPROVE,
+                            "target_node_id", command.transitionTargetNodeId()
+                    ));
+            runRepository.flush();
+            return new GateActionResult(gate, run);
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("Gate approval conflicted with another update");
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity applyTransition(
             UUID runId,
             UUID nodeExecutionId,
@@ -534,10 +619,24 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command) {
         RunEntity run = getRun(command.runId());
-        if (run.getStatus() == RunStatus.CANCELLED) {
-            return run;
-        }
-
+        GateInstanceEntity gate = getGate(command.gateId());
+        NodeExecutionEntity gateExecution = getNodeExecution(command.runId(), command.gateNodeExecutionId());
+        validateOrdinaryGateDecisionContext(
+                command.runId(),
+                command.gateId(),
+                command.gateNodeExecutionId(),
+                command.sourceNodeId(),
+                command.expectedGateVersion(),
+                command.expectedGateStatus(),
+                command.expectedGateKind(),
+                command.expectedRunVersion(),
+                command.expectedNodeExecutionVersion(),
+                command.expectedNodeKind(),
+                run,
+                gate,
+                gateExecution,
+                "rework"
+        );
         List<UUID> invalidatedExecutionIds = command.invalidatedExecutionIds() == null
                 ? List.of()
                 : command.invalidatedExecutionIds();
@@ -545,130 +644,189 @@ public class RunStateTxService {
                 ? List.of()
                 : command.invalidatedNodeIds();
 
-        Instant now = clockPort.now();
-        GateInstanceEntity gate = getGate(command.gateId());
-        gate.setStatus(GateStatus.REWORK_REQUESTED);
-        gate.setClosedAt(now);
-        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
-                "mode", command.reworkMode(),
-                "comment", command.comment(),
-                "instruction", command.reworkInstruction(),
-                "session_policy_requested", command.sessionPolicyRequested(),
-                "session_policy_effective", command.sessionPolicyEffective(),
-                "reviewed_artifact_version_ids",
-                command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
-        )));
-        gateInstanceRepository.save(gate);
-        appendAuditInternal(
-                command.runId(),
-                command.gateNodeExecutionId(),
-                command.gateId(),
-                AuditEvent.GATE_REWORK_REQUESTED,
-                ActorType.HUMAN,
-                command.actorId(),
-                jsonPayloads.mapOf(
-                        "mode", command.reworkMode(),
-                        "comment", command.comment(),
-                        "instruction", command.reworkInstruction(),
-                        "session_policy_requested", command.sessionPolicyRequested(),
-                        "session_policy_effective", command.sessionPolicyEffective(),
-                        "reviewed_artifact_version_ids",
-                        command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
-                )
-        );
-
-        NodeExecutionEntity gateExecution = getNodeExecution(command.runId(), command.gateNodeExecutionId());
-        gateExecution.setStatus(NodeExecutionStatus.SUCCEEDED);
-        gateExecution.setFinishedAt(now);
-        gateExecution.setStepSummaryJson(command.stepSummaryJson());
-        nodeExecutionRepository.save(gateExecution);
-        appendAuditInternal(
-                command.runId(),
-                command.gateNodeExecutionId(),
-                null,
-                "node_execution_succeeded",
-                ActorType.SYSTEM,
-                "runtime",
-                Map.of("node_id", command.sourceNodeId(), "node_kind", gateExecution.getNodeKind())
-        );
-
-        for (UUID invalidatedExecutionId : invalidatedExecutionIds) {
-            NodeExecutionEntity invalidatedExecution = getNodeExecution(command.runId(), invalidatedExecutionId);
-            invalidatedExecution.setPreAttemptSha(null);
-            invalidatedExecution.setCheckpointRef(null);
-            invalidatedExecution.setPreAttemptCreatedAt(null);
-            nodeExecutionRepository.save(invalidatedExecution);
-        }
-
-        run.setCurrentNodeId(command.targetNodeId());
-        run.setStatus(RunStatus.RUNNING);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-
-        if (!command.keepChanges() && command.preAttemptSha() != null) {
+        try {
+            Instant now = clockPort.now();
+            gate.setStatus(GateStatus.REWORK_REQUESTED);
+            gate.setClosedAt(now);
+            gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+                    "mode", command.reworkMode(),
+                    "comment", command.comment(),
+                    "instruction", command.reworkInstruction(),
+                    "session_policy_requested", command.sessionPolicyRequested(),
+                    "session_policy_effective", command.sessionPolicyEffective(),
+                    "reviewed_artifact_version_ids",
+                    command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
+            )));
+            gateInstanceRepository.save(gate);
             appendAuditInternal(
                     command.runId(),
                     command.gateNodeExecutionId(),
                     command.gateId(),
-                    "workspace_rollback_applied",
+                    AuditEvent.GATE_REWORK_REQUESTED,
+                    ActorType.HUMAN,
+                    command.actorId(),
+                    jsonPayloads.mapOf(
+                            "mode", command.reworkMode(),
+                            "comment", command.comment(),
+                            "instruction", command.reworkInstruction(),
+                            "session_policy_requested", command.sessionPolicyRequested(),
+                            "session_policy_effective", command.sessionPolicyEffective(),
+                            "reviewed_artifact_version_ids",
+                            command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
+                    )
+            );
+
+            gateExecution.setStatus(NodeExecutionStatus.SUCCEEDED);
+            gateExecution.setFinishedAt(now);
+            gateExecution.setStepSummaryJson(command.stepSummaryJson());
+            nodeExecutionRepository.save(gateExecution);
+            appendAuditInternal(
+                    command.runId(),
+                    command.gateNodeExecutionId(),
+                    null,
+                    "node_execution_succeeded",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    Map.of("node_id", command.sourceNodeId(), "node_kind", gateExecution.getNodeKind())
+            );
+
+            for (UUID invalidatedExecutionId : invalidatedExecutionIds) {
+                NodeExecutionEntity invalidatedExecution = getNodeExecution(command.runId(), invalidatedExecutionId);
+                invalidatedExecution.setPreAttemptSha(null);
+                invalidatedExecution.setCheckpointRef(null);
+                invalidatedExecution.setPreAttemptCreatedAt(null);
+                nodeExecutionRepository.save(invalidatedExecution);
+            }
+
+            run.setCurrentNodeId(command.targetNodeId());
+            run.setStatus(RunStatus.RUNNING);
+            runRepository.save(run);
+            syncScheduleLastRunStatus(run);
+
+            if (!command.keepChanges() && command.preAttemptSha() != null) {
+                appendAuditInternal(
+                        command.runId(),
+                        command.gateNodeExecutionId(),
+                        command.gateId(),
+                        "workspace_rollback_applied",
+                        ActorType.SYSTEM,
+                        "runtime",
+                        jsonPayloads.mapOf(
+                                "target_node_id", command.targetNodeId(),
+                                "target_node_kind", command.targetNodeKind(),
+                                "pre_attempt_sha", command.preAttemptSha(),
+                                "checkpoint_ref", command.checkpointRef(),
+                                "invalidated_execution_ids", invalidatedExecutionIds,
+                                "invalidated_node_ids", invalidatedNodeIds
+                        )
+                );
+            }
+
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("transition", command.sourceRoute());
+            payload.put("source_node_id", command.sourceNodeId());
+            payload.put("source_route", command.sourceRoute());
+            payload.put("target_node_id", command.targetNodeId());
+            payload.put("keep_changes", command.keepChanges());
+            payload.put("session_policy", command.sessionPolicyEffective());
+            payload.put("rework_instruction", command.reworkInstruction());
+            payload.put("comment", command.comment());
+            payload.put("pre_attempt_sha", command.preAttemptSha());
+            payload.put("checkpoint_ref", command.checkpointRef());
+            payload.put("invalidated_execution_ids", invalidatedExecutionIds);
+            payload.put("invalidated_node_ids", invalidatedNodeIds);
+            appendAuditInternal(
+                    command.runId(),
+                    command.gateNodeExecutionId(),
+                    command.gateId(),
+                    "transition_applied",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    payload
+            );
+            appendAuditInternal(
+                    command.runId(),
+                    command.gateNodeExecutionId(),
+                    command.gateId(),
+                    "revisit_requested",
                     ActorType.SYSTEM,
                     "runtime",
                     jsonPayloads.mapOf(
+                            "source_node_id", command.sourceNodeId(),
+                            "source_route", command.sourceRoute(),
                             "target_node_id", command.targetNodeId(),
                             "target_node_kind", command.targetNodeKind(),
+                            "keep_changes", command.keepChanges(),
+                            "session_policy", command.sessionPolicyEffective(),
+                            "rework_instruction", command.reworkInstruction(),
+                            "comment", command.comment(),
                             "pre_attempt_sha", command.preAttemptSha(),
                             "checkpoint_ref", command.checkpointRef(),
                             "invalidated_execution_ids", invalidatedExecutionIds,
                             "invalidated_node_ids", invalidatedNodeIds
                     )
             );
+            runRepository.flush();
+            return run;
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("Gate rework conflicted with another update");
         }
+    }
 
-        Map<String, Object> payload = new java.util.LinkedHashMap<>();
-        payload.put("transition", command.sourceRoute());
-        payload.put("source_node_id", command.sourceNodeId());
-        payload.put("source_route", command.sourceRoute());
-        payload.put("target_node_id", command.targetNodeId());
-        payload.put("keep_changes", command.keepChanges());
-        payload.put("session_policy", command.sessionPolicyEffective());
-        payload.put("rework_instruction", command.reworkInstruction());
-        payload.put("comment", command.comment());
-        payload.put("pre_attempt_sha", command.preAttemptSha());
-        payload.put("checkpoint_ref", command.checkpointRef());
-        payload.put("invalidated_execution_ids", invalidatedExecutionIds);
-        payload.put("invalidated_node_ids", invalidatedNodeIds);
-        appendAuditInternal(
-                command.runId(),
-                command.gateNodeExecutionId(),
-                command.gateId(),
-                "transition_applied",
-                ActorType.SYSTEM,
-                "runtime",
-                payload
-        );
-        appendAuditInternal(
-                command.runId(),
-                command.gateNodeExecutionId(),
-                command.gateId(),
-                "revisit_requested",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf(
-                        "source_node_id", command.sourceNodeId(),
-                        "source_route", command.sourceRoute(),
-                        "target_node_id", command.targetNodeId(),
-                        "target_node_kind", command.targetNodeKind(),
-                        "keep_changes", command.keepChanges(),
-                        "session_policy", command.sessionPolicyEffective(),
-                        "rework_instruction", command.reworkInstruction(),
-                        "comment", command.comment(),
-                        "pre_attempt_sha", command.preAttemptSha(),
-                        "checkpoint_ref", command.checkpointRef(),
-                        "invalidated_execution_ids", invalidatedExecutionIds,
-                        "invalidated_node_ids", invalidatedNodeIds
-                )
-        );
-        return run;
+    private void validateOrdinaryGateDecisionContext(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String nodeId,
+            long expectedGateVersion,
+            GateStatus expectedGateStatus,
+            GateKind expectedGateKind,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            String expectedNodeKind,
+            RunEntity run,
+            GateInstanceEntity gate,
+            NodeExecutionEntity execution,
+            String decision
+    ) {
+        if (run.getStatus() != RunStatus.WAITING_GATE) {
+            throw new ConflictException("Gate " + decision + " is allowed only for waiting-gate runs");
+        }
+        if (run.getResourceVersion() != expectedRunVersion) {
+            throw new ConflictException("Run changed during gate " + decision);
+        }
+        if (!Objects.equals(gate.getRunId(), runId) || !Objects.equals(gate.getId(), gateId)) {
+            throw new ConflictException("Gate does not belong to run");
+        }
+        if (gate.getGateKind() != expectedGateKind) {
+            throw new ConflictException("Gate kind changed during gate " + decision);
+        }
+        if (gate.getResourceVersion() != expectedGateVersion) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+        if (gate.getStatus() != expectedGateStatus) {
+            throw new ConflictException("Gate status changed during gate " + decision);
+        }
+        if (!Objects.equals(gate.getNodeExecutionId(), nodeExecutionId)
+                || !Objects.equals(gate.getNodeId(), nodeId)) {
+            throw new ConflictException("Gate decision context changed");
+        }
+        if (!Objects.equals(execution.getRunId(), runId)
+                || !Objects.equals(execution.getNodeId(), nodeId)) {
+            throw new ConflictException("Node execution does not belong to gate context");
+        }
+        if (!Objects.equals(run.getCurrentNodeId(), nodeId)) {
+            throw new ConflictException("Run is not waiting at the gate node");
+        }
+        if (!Objects.equals(execution.getNodeKind(), expectedNodeKind)) {
+            throw new ConflictException("Node kind changed during gate " + decision);
+        }
+        if (execution.getStatus() != NodeExecutionStatus.WAITING_GATE) {
+            throw new ConflictException("Node execution is not waiting at gate");
+        }
+        if (execution.getResourceVersion() != expectedNodeExecutionVersion) {
+            throw new ConflictException("Node execution changed during gate " + decision);
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -741,29 +899,267 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity startHumanTakeover(UUID runId) {
-        RunEntity run = getRun(runId);
+    public GateActionResult startHumanTakeover(HumanTakeoverStartCommand command) {
+        RunEntity run = getRun(command.runId());
+        GateInstanceEntity gate = getGate(command.gateId());
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(command.nodeExecutionId())
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + command.nodeExecutionId()));
         if (run.getStatus() != RunStatus.WAITING_GATE) {
             throw new ConflictException("Human takeover is allowed only for waiting-gate runs");
         }
-        run.setStatus(RunStatus.HUMAN_TAKEOVER);
+        if (run.getResourceVersion() != command.expectedRunVersion()) {
+            throw new ConflictException("Run changed during human takeover start");
+        }
+        if (!Objects.equals(gate.getRunId(), command.runId())) {
+            throw new ConflictException("Gate does not belong to run");
+        }
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            throw new ConflictException("Gate is not human approval");
+        }
+        if (gate.getResourceVersion() != command.expectedGateVersion()) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            throw new ConflictException("Gate is not awaiting decision");
+        }
+        if (!Objects.equals(gate.getNodeExecutionId(), command.nodeExecutionId())) {
+            throw new ConflictException("Gate does not belong to node execution");
+        }
+        if (!Objects.equals(execution.getRunId(), command.runId())) {
+            throw new ConflictException("Node execution does not belong to run");
+        }
+        if (!Objects.equals(gate.getNodeId(), execution.getNodeId())) {
+            throw new ConflictException("Gate and node execution node mismatch");
+        }
+        if (!Objects.equals(run.getCurrentNodeId(), gate.getNodeId())) {
+            throw new ConflictException("Run is not waiting at the gate node");
+        }
+        if (!NodeKind.HUMAN_APPROVAL.equals(execution.getNodeKind())) {
+            throw new ConflictException("Node execution is not human approval");
+        }
+        if (execution.getStatus() != NodeExecutionStatus.WAITING_GATE) {
+            throw new ConflictException("Node execution is not waiting at gate");
+        }
+        if (execution.getResourceVersion() != command.expectedNodeExecutionVersion()) {
+            throw new ConflictException("Node execution changed during human takeover start");
+        }
+
+        try {
+            String takeoverPayloadJson = jsonPayloads.toJson(command.takeoverPayload());
+            if (!nodeExecutionRepository.incrementResourceVersion(
+                    execution.getId(),
+                    command.expectedNodeExecutionVersion()
+            )) {
+                throw new ConflictException("Node execution changed during human takeover start");
+            }
+            gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
+            gate.setPayloadJson(takeoverPayloadJson);
+            gateInstanceRepository.save(gate);
+
+            run.setStatus(RunStatus.HUMAN_TAKEOVER);
+            runRepository.save(run);
+            syncScheduleLastRunStatus(run);
+            appendAuditInternal(
+                    command.runId(),
+                    command.nodeExecutionId(),
+                    command.gateId(),
+                    AuditEvent.HUMAN_TAKEOVER_STARTED,
+                    ActorType.HUMAN,
+                    command.actorId(),
+                    command.auditPayload()
+            );
+            runRepository.flush();
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("Human takeover start conflicted with another update");
+        }
+        return new GateActionResult(gate, run);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity completeHumanTakeover(UUID runId, boolean resumeRun) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.HUMAN_TAKEOVER) {
+            throw new ConflictException("Human takeover completion is allowed only for takeover runs");
+        }
+        run.setStatus(resumeRun ? RunStatus.RUNNING : RunStatus.WAITING_GATE);
+        run.setErrorCode(null);
+        run.setErrorMessage(null);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         return run;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity completeHumanTakeover(UUID runId) {
+    public GateActionResult returnHumanTakeoverToGate(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            long expectedGateVersion,
+            Map<String, Object> completedPayload,
+            String actorId,
+            Map<String, Object> auditPayload
+    ) {
         RunEntity run = getRun(runId);
-        if (run.getStatus() != RunStatus.HUMAN_TAKEOVER) {
-            throw new ConflictException("Human takeover completion is allowed only for takeover runs");
-        }
-        run.setStatus(RunStatus.RUNNING);
+        GateInstanceEntity gate = getGate(gateId);
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(nodeExecutionId)
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecutionId));
+        validateHumanTakeoverCompletionContext(runId, nodeExecutionId, expectedGateVersion, run, gate, execution);
+        gate.setStatus(GateStatus.AWAITING_DECISION);
+        gate.setPayloadJson(jsonPayloads.toJson(completedPayload));
+        gate.setClosedAt(null);
+        gateInstanceRepository.save(gate);
+
+        run.setStatus(RunStatus.WAITING_GATE);
         run.setErrorCode(null);
         run.setErrorMessage(null);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        return run;
+
+        appendAuditInternal(
+                runId,
+                nodeExecutionId,
+                gateId,
+                AuditEvent.HUMAN_TAKEOVER_COMPLETED,
+                ActorType.HUMAN,
+                actorId,
+                auditPayload
+        );
+        flushTakeoverCompletion();
+        return new GateActionResult(gate, run);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateActionResult approveHumanTakeover(HumanTakeoverApprovalCommand command) {
+        RunEntity run = getRun(command.runId());
+        GateInstanceEntity gate = getGate(command.gateId());
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(command.nodeExecutionId())
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + command.nodeExecutionId()));
+        validateHumanTakeoverCompletionContext(
+                command.runId(),
+                command.nodeExecutionId(),
+                command.expectedGateVersion(),
+                run,
+                gate,
+                execution
+        );
+        if (TextUtil.trimToNull(command.transitionTargetNodeId()) == null) {
+            throw new ConflictException("Approval transition target is missing");
+        }
+
+        Instant now = clockPort.now();
+        gate.setStatus(GateStatus.APPROVED);
+        gate.setPayloadJson(jsonPayloads.toJson(command.completedPayload()));
+        gate.setClosedAt(now);
+        gateInstanceRepository.save(gate);
+
+        execution.setStatus(NodeExecutionStatus.SUCCEEDED);
+        execution.setFinishedAt(now);
+        execution.setStepSummaryJson(command.stepSummaryJson());
+        nodeExecutionRepository.save(execution);
+
+        appendAuditInternal(
+                command.runId(),
+                command.nodeExecutionId(),
+                command.gateId(),
+                "gate_approve_commit_created",
+                ActorType.SYSTEM,
+                "runtime",
+                command.approveCommitAuditPayload()
+        );
+        appendAuditInternal(
+                command.runId(),
+                command.nodeExecutionId(),
+                command.gateId(),
+                AuditEvent.GATE_APPROVED,
+                ActorType.HUMAN,
+                command.actorId(),
+                command.gateApprovalAuditPayload()
+        );
+        appendAuditInternal(
+                command.runId(),
+                command.nodeExecutionId(),
+                null,
+                "node_execution_succeeded",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind())
+        );
+
+        run.setStatus(RunStatus.RUNNING);
+        run.setCurrentNodeId(command.transitionTargetNodeId());
+        run.setErrorCode(null);
+        run.setErrorMessage(null);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+
+        appendAuditInternal(
+                command.runId(),
+                null,
+                command.gateId(),
+                "transition_applied",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "transition", TransitionName.ON_APPROVE,
+                        "target_node_id", command.transitionTargetNodeId()
+                )
+        );
+        appendAuditInternal(
+                command.runId(),
+                command.nodeExecutionId(),
+                command.gateId(),
+                AuditEvent.HUMAN_TAKEOVER_COMPLETED,
+                ActorType.HUMAN,
+                command.actorId(),
+                command.completionAuditPayload()
+        );
+        flushTakeoverCompletion();
+        return new GateActionResult(gate, run);
+    }
+
+    private void flushTakeoverCompletion() {
+        try {
+            runRepository.flush();
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("Human takeover completion conflicted with another update");
+        }
+    }
+
+    private void validateHumanTakeoverCompletionContext(
+            UUID runId,
+            UUID nodeExecutionId,
+            long expectedGateVersion,
+            RunEntity run,
+            GateInstanceEntity gate,
+            NodeExecutionEntity execution
+    ) {
+        if (run.getStatus() != RunStatus.HUMAN_TAKEOVER) {
+            throw new ConflictException("Human takeover completion is allowed only for takeover runs");
+        }
+        if (!Objects.equals(gate.getRunId(), runId)) {
+            throw new ConflictException("Gate does not belong to run");
+        }
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            throw new ConflictException("Gate is not human approval");
+        }
+        if (gate.getResourceVersion() != expectedGateVersion) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+        if (gate.getStatus() != GateStatus.TAKEOVER_IN_PROGRESS) {
+            throw new ConflictException("Gate is not in takeover");
+        }
+        if (!Objects.equals(gate.getNodeExecutionId(), nodeExecutionId)) {
+            throw new ConflictException("Gate does not belong to node execution");
+        }
+        if (!Objects.equals(execution.getRunId(), runId)) {
+            throw new ConflictException("Node execution does not belong to run");
+        }
+        if (!Objects.equals(gate.getNodeId(), execution.getNodeId())) {
+            throw new ConflictException("Gate and node execution node mismatch");
+        }
+        if (execution.getStatus() != NodeExecutionStatus.WAITING_GATE) {
+            throw new ConflictException("Node execution is not waiting at gate");
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -890,16 +1286,7 @@ public class RunStateTxService {
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
         WebhookEvent.fromAuditEvent(eventType)
-                .ifPresent(webhookEvent -> {
-                    try {
-                        hookDispatchService.dispatch(runId, webhookEvent);
-                    } catch (RuntimeException ex) {
-                        // Hook dispatch runs in its own REQUIRES_NEW transaction and is
-                        // best-effort: its failure must never abort the run-state transition.
-                        log.error("Webhook dispatch failed for run {} event {}: {}",
-                                runId, webhookEvent, ex.getMessage(), ex);
-                    }
-                });
+                .ifPresent(webhookEvent -> hookDispatcher.dispatch(runId, webhookEvent));
         return saved;
     }
 
@@ -922,12 +1309,13 @@ public class RunStateTxService {
         if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
             return;
         }
-        runScheduleRepository.updateLastRunStatusIfLastRunMatches(
-                scheduleId,
-                run.getId(),
-                run.getStatus().name().toLowerCase(Locale.ROOT),
-                clockPort.now()
-        );
+        RunScheduleEntity schedule = runScheduleRepository.findById(scheduleId).orElse(null);
+        if (schedule == null || !Objects.equals(schedule.getLastRunId(), run.getId())) {
+            return;
+        }
+        schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
+        schedule.setUpdatedAt(clockPort.now());
+        runScheduleRepository.save(schedule);
     }
 
     private RunEntity getRun(UUID runId) {
@@ -972,7 +1360,61 @@ public class RunStateTxService {
             String preAttemptSha,
             String checkpointRef,
             List<UUID> invalidatedExecutionIds,
-            List<String> invalidatedNodeIds
+            List<String> invalidatedNodeIds,
+            long expectedGateVersion,
+            GateStatus expectedGateStatus,
+            GateKind expectedGateKind,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            String expectedNodeKind
+    ) {
+    }
+
+    public record GateApprovalTransitionCommand(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String nodeId,
+            long expectedGateVersion,
+            GateStatus expectedGateStatus,
+            GateKind expectedGateKind,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            String expectedNodeKind,
+            String actorId,
+            String comment,
+            List<UUID> reviewedArtifactVersionIds,
+            Map<String, Object> approveCommitAuditPayload,
+            String stepSummaryJson,
+            String transitionTargetNodeId
+    ) {
+    }
+
+    public record HumanTakeoverApprovalCommand(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            long expectedGateVersion,
+            Map<String, Object> completedPayload,
+            String actorId,
+            Map<String, Object> gateApprovalAuditPayload,
+            Map<String, Object> approveCommitAuditPayload,
+            Map<String, Object> completionAuditPayload,
+            String stepSummaryJson,
+            String transitionTargetNodeId
+    ) {
+    }
+
+    public record HumanTakeoverStartCommand(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            long expectedGateVersion,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            Map<String, Object> takeoverPayload,
+            String actorId,
+            Map<String, Object> auditPayload
     ) {
     }
 }

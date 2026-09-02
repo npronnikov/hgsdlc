@@ -267,16 +267,30 @@ public class RuntimeRestMapper {
     }
 
     public CompleteTakeoverCommand toCompleteTakeoverCommand(RuntimeController.GateTakeoverContinueRequest request) {
+        TakeoverCompletionMode completionMode = request.completionMode() != null
+                ? TakeoverCompletionMode.fromApiValue(request.completionMode())
+                : Boolean.TRUE.equals(request.withoutApproval())
+                        ? TakeoverCompletionMode.RETURN_TO_GATE
+                        : TakeoverCompletionMode.APPROVE_AND_CONTINUE;
         return new CompleteTakeoverCommand(
                 request.expectedGateVersion(),
                 request.comment(),
                 request.expectedRemoteHeadSha(),
-                Boolean.TRUE.equals(request.allowUnchangedTakeover())
+                Boolean.TRUE.equals(request.allowUnchangedTakeover()),
+                completionMode
         );
     }
 
     public RuntimeController.GateActionResponse toGateActionResponse(GateActionResult result, String transition) {
-        return RuntimeController.GateActionResponse.from(result.gate(), result.run(), transition);
+        return toGateActionResponse(result, transition, null);
+    }
+
+    public RuntimeController.GateActionResponse toGateActionResponse(
+            GateActionResult result,
+            String transition,
+            String completionMode
+    ) {
+        return RuntimeController.GateActionResponse.from(result.gate(), result.run(), transition, completionMode);
     }
 
     public RuntimeController.GateChangesResponse toGateChangesResponse(GateChangesResult result) {
@@ -340,7 +354,8 @@ public class RuntimeRestMapper {
                 result.originalContent(),
                 result.modifiedContent(),
                 result.binary(),
-                result.tooLarge()
+                result.tooLarge(),
+                result.deleted()
         );
     }
 

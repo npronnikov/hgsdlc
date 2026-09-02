@@ -38,6 +38,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.saveAll(runs);
     }
     @Override
+    public void flush() {
+        repository.flush();
+    }
+    @Override
     public List<RunCleanupCandidate> findAllCleanupCandidates() {
         return repository.findAllCleanupCandidates();
     }

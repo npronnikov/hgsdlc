@@ -38,6 +38,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-aop")
     implementation("org.apache.httpcomponents.core5:httpcore5")
+    implementation("net.java.dev.jna:jna:5.13.0")
 
     // Database
     runtimeOnly("org.postgresql:postgresql")
@@ -79,6 +80,10 @@ dependencyManagement {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    maxHeapSize = "1g"
+    // The full suite creates many distinct Spring contexts. Keep the cache bounded so
+    // evicted contexts close their HTTP clients instead of exhausting the test worker.
+    systemProperty("spring.test.context.cache.maxSize", "8")
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
 }
 

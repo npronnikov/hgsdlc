@@ -35,6 +35,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 @Service
@@ -216,13 +217,22 @@ public class RuntimeCommandService implements
     }
 
     public void dispatchProcessRunStep(UUID runId) {
-        taskExecutor.execute(() -> {
-            try {
-                processRunStep(runId);
-            } catch (Exception ex) {
-                log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
-            }
-        });
+        try {
+            taskExecutor.execute(() -> {
+                try {
+                    processRunStep(runId);
+                } catch (Exception ex) {
+                    log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            log.warn(
+                    "async_run_dispatch_rejected operation=process_run_step run_id={} "
+                            + "error_code=task_submission_rejected error_category={}",
+                    runId,
+                    ex.getClass().getSimpleName()
+            );
+        }
     }
 
     @Override

@@ -10,6 +10,8 @@ import org.springframework.core.task.SyncTaskExecutor;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -70,6 +72,36 @@ class RuntimeCommandServiceLoggingTest {
                         && event.getFormattedMessage().contains("async_run_failed operation=process_run_step run_id=" + runId)
                         && event.getThrowableProxy() != null
         ));
+    }
+
+    @Test
+    void dispatchProcessRunStepSwallowsRejectedSubmissionAndLogsSafeStructuredWarning() {
+        UUID runId = UUID.randomUUID();
+        String secret = "https://alice:super-secret@example.com/repo.git /Users/alice/private/repo";
+        RuntimeCommandService service = new RuntimeCommandService(
+                mock(RunLifecycleService.class),
+                mock(RunStepService.class),
+                mock(GateDecisionService.class),
+                mock(RunPublishService.class),
+                mock(GateAskService.class),
+                mock(RunCleanupService.class),
+                mock(RunWorkspaceCleanupService.class),
+                task -> { throw new java.util.concurrent.RejectedExecutionException(secret); },
+                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
+                mock(RunCodeEditService.class)
+        );
+        ListAppender<ILoggingEvent> appender = attachAppender(RuntimeCommandService.class);
+
+        assertDoesNotThrow(() -> service.dispatchProcessRunStep(runId));
+
+        ILoggingEvent rejection = appender.list.stream()
+                .filter(event -> event.getFormattedMessage().contains("error_code=task_submission_rejected"))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(rejection.getFormattedMessage().contains("operation=process_run_step run_id=" + runId));
+        assertFalse(rejection.getFormattedMessage().contains("super-secret"));
+        assertFalse(rejection.getFormattedMessage().contains("/Users/alice"));
+        assertTrue(rejection.getThrowableProxy() == null);
     }
 
     private ListAppender<ILoggingEvent> attachAppender(Class<?> type) {

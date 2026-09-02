@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Segmented, Space, Typography } from 'antd';
+import { Alert, Button, Segmented, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import DiffViewer from './DiffViewer';
 import FilePreview, { previewKindForPath } from './FilePreview';
@@ -184,6 +184,8 @@ export interface FileEditorPaneProps {
   selectedPath?: string | null;
   viewMode: ViewMode;
   viewData?: (DiffResult & FileData) | null;
+  viewLoading?: boolean;
+  viewError?: string;
   diffMode: DiffMode;
   onDiffModeChange: (mode: DiffMode) => void;
   editMode?: EditMode;
@@ -213,6 +215,8 @@ export default function FileEditorPane({
   selectedPath,
   viewMode,
   viewData,
+  viewLoading = false,
+  viewError = '',
   diffMode,
   onDiffModeChange,
   editMode = 'readonly',
@@ -426,6 +430,22 @@ export default function FileEditorPane({
       <div style={{ flex: 1, minHeight: 0, overflow: activeTab === 'preview' ? 'auto' : 'hidden' }}>
         {!selectedPath ? (
           <DiffViewer mode="file" content={null} emptyText={t('code.selectFileToViewChanges')} />
+        ) : viewLoading ? (
+          <div role="status" style={{ height: '100%', display: 'grid', placeItems: 'center' }}>
+            <Space direction="vertical" align="center">
+              <Spin />
+              <Text type="secondary">{t('common.loading')}</Text>
+            </Space>
+          </div>
+        ) : viewError ? (
+          <div style={{ padding: 16 }}>
+            <Alert
+              type="error"
+              showIcon
+              message={t('code.failedToLoadFile')}
+              description={viewError}
+            />
+          </div>
         ) : isFormRecord ? (
           <FormArtifactEditor
             content={editable ? (editedContent ?? '') : (viewData?.content ?? '')}
@@ -446,6 +466,7 @@ export default function FileEditorPane({
               onChange={editable ? onEdit : undefined}
               binary={!!viewData?.is_binary}
               tooLarge={!!viewData?.too_large}
+              deleted={!!viewData?.deleted}
               decorations={decorations}
               onContextMenu={
                 contextMenu
@@ -485,6 +506,7 @@ export default function FileEditorPane({
               modifiedContent={editable && isDirty ? editedContent ?? '' : viewData?.modified_content}
               binary={!!viewData?.is_binary}
               tooLarge={!!viewData?.too_large}
+              deleted={!!viewData?.deleted}
               decorations={decorations}
               onContextMenu={
                 contextMenu

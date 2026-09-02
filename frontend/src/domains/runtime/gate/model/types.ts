@@ -133,16 +133,44 @@ export interface ChatSessionOption {
 export type EditBufferEntry = Record<string, string>;
 
 /** Takeover-конфигурация drawer'а (start/continue). */
-export interface TakeoverPanelConfig {
+export type TakeoverPanelConfigKind = 'start' | 'continueApprove' | 'continueReturn';
+export type TakeoverContinuePanelConfigKind = Exclude<TakeoverPanelConfigKind, 'start'>;
+export type TakeoverSubmitAction = 'takeover-start' | 'takeover-continue';
+
+interface TakeoverPanelConfigBase {
   drawerTitle: string;
   kicker: string;
   title: string;
   description?: string | null;
-  followUp?: string | null;
   submitText: string;
-  submitAction: string;
-  showExpectedRemoteHeadSha: boolean;
+  submitAction: TakeoverSubmitAction;
 }
+
+export type TakeoverPanelConfig =
+  | (TakeoverPanelConfigBase & {
+      mode: 'start';
+      followUp?: null;
+      submitAction: 'takeover-start';
+      showExpectedRemoteHeadSha: false;
+    })
+  | (TakeoverPanelConfigBase & {
+      mode: 'continue';
+      completionMode: 'approve_and_continue';
+      followUp?: null;
+      outcomeColor: 'success';
+      outcomeLabel: 'gate.flowWillContinue';
+      submitAction: 'takeover-continue';
+      showExpectedRemoteHeadSha: true;
+    })
+  | (TakeoverPanelConfigBase & {
+      mode: 'continue';
+      completionMode: 'return_to_gate';
+      followUp: { text: string; tone: 'warning' };
+      outcomeColor: 'warning';
+      outcomeLabel: 'gate.gateRemainsOpen';
+      submitAction: 'takeover-continue';
+      showExpectedRemoteHeadSha: true;
+    });
 
 /** Структура rework-запроса (файл / выделение). */
 export interface ReworkRequest {
@@ -187,6 +215,15 @@ export type TakeoverPanelMode = 'start' | 'continue' | null;
 
 /** Режим начала takeover. */
 export type TakeoverStartMode = 'local' | 'ide';
+
+/** Результат завершения takeover. */
+export type TakeoverCompletionMode = 'approve_and_continue' | 'return_to_gate';
+
+/** Параметры завершения takeover. */
+export interface ContinueTakeoverOptions {
+  allowUnchangedTakeover?: boolean;
+  completionMode: TakeoverCompletionMode;
+}
 
 /** Результат команды запуска takeover. */
 export type StartTakeoverResult =

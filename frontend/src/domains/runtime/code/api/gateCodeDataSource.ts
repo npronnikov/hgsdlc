@@ -8,7 +8,11 @@ import type {
   SubmitBufferParams,
 } from '../model/types';
 import { buildSubmitInputPayload } from '@domains/runtime/lib';
-import { normalizeChange, normalizeRepositoryGroups } from './codeChangeNormalize';
+import {
+  normalizeChange,
+  normalizeFocusFilePath,
+  normalizeRepositoryGroups,
+} from './codeChangeNormalize';
 
 /**
  * Перенос frontend/src/components/code/gateCodeDataSource.js.
@@ -68,8 +72,9 @@ export function createGateCodeDataSource(
             artifact_key: artifact?.key || '',
           });
         }
+        const normalizedChanges = Array.from(byPath.values());
         return {
-          changes: Array.from(byPath.values()),
+          changes: normalizedChanges,
           repositories,
           run_changes: runChanges
             .map((changeRaw) => {
@@ -95,7 +100,7 @@ export function createGateCodeDataSource(
           diff_base: (data.review_base_head_sha as string) || '',
           truncated: !!data.truncated,
           // гейт-специфичные расширения контракта (потребляются HumanGatePanel):
-          focusFilePath: (data.focus_file_path as string) || '',
+          focusFilePath: normalizeFocusFilePath(data.focus_file_path, normalizedChanges),
           reviewBaseHeadSha: (data.review_base_head_sha as string) || '',
           reviewHeadSha: (data.review_head_sha as string) || '',
           statusLabel: (summary.status_label as string) || (data.status_label as string) || '',
@@ -119,6 +124,7 @@ export function createGateCodeDataSource(
           modified_content: modified,
           is_binary: !!data.is_binary,
           too_large: !!data.too_large,
+          deleted: !!data.is_deleted,
           language: detectLanguage(path),
           // human-form артефакт распознаётся той же логикой, что и HumanFormViewer (isHumanForm),
           // чтобы FileEditorPane (при forms=true) отрисовал FormArtifactEditor вместо Monaco.
@@ -134,6 +140,7 @@ export function createGateCodeDataSource(
         language: diff.language,
         is_binary: diff.is_binary,
         too_large: diff.too_large,
+        deleted: diff.deleted,
         isForm: diff.isForm,
       }));
     },

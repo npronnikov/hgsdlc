@@ -14,10 +14,25 @@ import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { takeoverModeLabel } from '../model/gateUtils';
-import type { ReworkRequest, SubmittingKind } from '../model/types';
+import type {
+  ReworkRequest,
+  SubmittingKind,
+  TakeoverCompletionMode,
+  TakeoverStartMode,
+} from '../model/types';
 import { ReworkRequestList, ReworkPolicyControls } from './GateReworkPanel';
 
 const { Text } = Typography;
+
+const TAKEOVER_START_MODE_BY_MENU_KEY: Record<string, TakeoverStartMode> = {
+  local: 'local',
+  ide: 'ide',
+};
+
+const TAKEOVER_COMPLETION_MODE_BY_MENU_KEY: Record<string, TakeoverCompletionMode> = {
+  with_approval: 'approve_and_continue',
+  without_approval: 'return_to_gate',
+};
 
 // Верхняя summary-панель (файлы/строки/статус/viewed-progress + кнопки-триггеры) и
 // approve/rework Drawer — вынесено 1:1 из HumanGatePanel.jsx. Rail только рендерит кнопки и
@@ -45,8 +60,8 @@ export interface GateActionRailProps {
   onApproveOpen: () => void;
   onReworkOpen: () => void;
   onSubmitInput: () => void;
-  onTakeoverStart: (mode: 'local' | 'ide') => void;
-  onTakeoverEnd: () => void;
+  onTakeoverStart: (mode: TakeoverStartMode) => void;
+  onTakeoverEnd: (completionMode: TakeoverCompletionMode) => void;
   activeActionPanel: 'approve' | 'rework' | null;
   onActionPanelClose: () => void;
   approveComment: string;
@@ -185,8 +200,11 @@ export function GateActionRail({
                     items: [
                       { key: 'local', label: t(takeoverModeLabel('local')) },
                       { key: 'ide', label: t(takeoverModeLabel('ide')) },
-                    ] as unknown as MenuProps['items'],
-                    onClick: ({ key }) => onTakeoverStart(key as 'local' | 'ide'),
+                    ] satisfies MenuProps['items'],
+                    onClick: ({ key }) => {
+                      const takeoverStartMode = TAKEOVER_START_MODE_BY_MENU_KEY[key];
+                      if (takeoverStartMode) onTakeoverStart(takeoverStartMode);
+                    },
                   }}
                 >
                   <Button size="small" data-testid={TESTIDS.gate.takeoverStart}>
@@ -195,14 +213,23 @@ export function GateActionRail({
                 </Dropdown>
               )}
               {canContinueTakeover && (
-                <Button
-                  size="small"
-                  type="primary"
-                  data-testid={TESTIDS.gate.takeoverEnd}
-                  onClick={onTakeoverEnd}
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      { key: 'with_approval', label: t('gate.endTakeoverWithApproval') },
+                      { key: 'without_approval', label: t('gate.endTakeoverWithoutApproval') },
+                    ] satisfies MenuProps['items'],
+                    onClick: ({ key }) => {
+                      const completionMode = TAKEOVER_COMPLETION_MODE_BY_MENU_KEY[key];
+                      if (completionMode) onTakeoverEnd(completionMode);
+                    },
+                  }}
                 >
-                  {t('gate.endTakeover')}
-                </Button>
+                  <Button size="small" type="primary" data-testid={TESTIDS.gate.takeoverEnd}>
+                    {t('gate.endTakeover')}
+                  </Button>
+                </Dropdown>
               )}
             </Space>
           )}

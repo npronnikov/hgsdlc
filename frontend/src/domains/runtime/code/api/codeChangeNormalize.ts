@@ -1,5 +1,29 @@
 import type { CodeChange, CodeRepositoryGroup } from '../model/types';
 
+interface FocusPathChange {
+  path?: string;
+  workspace_path?: string;
+  repo_path?: string;
+  repo_alias?: string;
+}
+
+export function normalizeFocusFilePath(value: unknown, changes: FocusPathChange[]): string {
+  const focusPath = String(value ?? '').trim();
+  if (!focusPath) return '';
+  for (const change of changes) {
+    const path = String(change?.path ?? '').trim();
+    const repoPath = String(change?.repo_path ?? path).trim();
+    const alias = String(change?.repo_alias ?? '').trim();
+    const workspacePath =
+      String(change?.workspace_path ?? '').trim() ||
+      (alias && repoPath ? `${alias}/${repoPath}` : path);
+    if (focusPath === workspacePath || focusPath === path || focusPath === repoPath) {
+      return workspacePath || path || focusPath;
+    }
+  }
+  return focusPath;
+}
+
 // В мульти-репо backend отдаёт repo-relative `path` (src/Main.java) И alias-префиксный
 // `workspace_path` (main/src/Main.java). Workspace-резолвер бэкенда в мульти-репо требует
 // именно alias-префиксный путь — repo-relative даёт 400 (PATH_POLICY_VIOLATION), из-за чего

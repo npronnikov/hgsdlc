@@ -15,6 +15,7 @@ import type {
   GateRun,
   ChatModelOption,
   ChatSessionOption,
+  TakeoverCompletionMode,
 } from '../model/types';
 
 // ───────── GET ─────────
@@ -106,6 +107,7 @@ export interface TakeoverEndRequest {
   comment: string | null;
   expectedRemoteHeadSha: string | null;
   allowUnchangedTakeover: boolean;
+  completionMode: TakeoverCompletionMode;
 }
 
 export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise<unknown> {
@@ -117,6 +119,7 @@ export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise
       comment: params.comment,
       expected_remote_head_sha: params.expectedRemoteHeadSha,
       allow_unchanged_takeover: params.allowUnchangedTakeover,
+      completion_mode: params.completionMode,
     }),
   });
 }

@@ -12,7 +12,11 @@ import type {
   GateRun,
   Gate,
   ReworkRequest,
+  TakeoverCompletionMode,
+  TakeoverContinuePanelConfigKind,
   TakeoverPanelConfig,
+  TakeoverPanelConfigKind,
+  TakeoverPanelMode,
 } from './types';
 
 export const TAKEOVER_NO_NEW_COMMITS_CONFLICT =
@@ -20,8 +24,9 @@ export const TAKEOVER_NO_NEW_COMMITS_CONFLICT =
 
 // Display-text fields hold i18n keys (resolved by consumers via t()); structural fields
 // (submitAction / showExpectedRemoteHeadSha) stay literal.
-export const TAKEOVER_PANEL_CONFIG: Record<'start' | 'continue', TakeoverPanelConfig> = {
+export const TAKEOVER_PANEL_CONFIG = {
   start: {
+    mode: 'start',
     drawerTitle: 'gate.humanTakeover',
     kicker: 'gate.currentAction',
     title: 'gate.takeoverStartTitle',
@@ -31,17 +36,61 @@ export const TAKEOVER_PANEL_CONFIG: Record<'start' | 'continue', TakeoverPanelCo
     submitAction: 'takeover-start',
     showExpectedRemoteHeadSha: false,
   },
-  continue: {
+  continueApprove: {
+    mode: 'continue',
+    completionMode: 'approve_and_continue',
     drawerTitle: 'gate.endHumanTakeover',
     kicker: 'gate.currentAction',
-    title: 'gate.takeoverContinueTitle',
-    description: 'gate.takeoverContinueDesc',
+    title: 'gate.takeoverContinueApproveTitle',
+    description: 'gate.takeoverContinueApproveDesc',
     followUp: null,
-    submitText: 'gate.endTakeover',
+    outcomeColor: 'success',
+    outcomeLabel: 'gate.flowWillContinue',
+    submitText: 'gate.endTakeoverWithApproval',
     submitAction: 'takeover-continue',
     showExpectedRemoteHeadSha: true,
   },
-};
+  continueReturn: {
+    mode: 'continue',
+    completionMode: 'return_to_gate',
+    drawerTitle: 'gate.endHumanTakeover',
+    kicker: 'gate.currentAction',
+    title: 'gate.takeoverContinueReturnTitle',
+    description: 'gate.takeoverContinueReturnDesc',
+    followUp: { text: 'gate.takeoverNoApprovalCommit', tone: 'warning' },
+    outcomeColor: 'warning',
+    outcomeLabel: 'gate.gateRemainsOpen',
+    submitText: 'gate.returnToReview',
+    submitAction: 'takeover-continue',
+    showExpectedRemoteHeadSha: true,
+  },
+} satisfies Record<TakeoverPanelConfigKind, TakeoverPanelConfig>;
+
+const TAKEOVER_CONTINUE_CONFIG_BY_COMPLETION_MODE = {
+  approve_and_continue: TAKEOVER_PANEL_CONFIG.continueApprove,
+  return_to_gate: TAKEOVER_PANEL_CONFIG.continueReturn,
+} satisfies Record<
+  TakeoverCompletionMode,
+  (typeof TAKEOVER_PANEL_CONFIG)[TakeoverContinuePanelConfigKind]
+>;
+
+export function resolveTakeoverPanelConfig(
+  mode: TakeoverPanelMode,
+  completionMode: TakeoverCompletionMode,
+): TakeoverPanelConfig | null {
+  switch (mode) {
+    case null:
+      return null;
+    case 'start':
+      return TAKEOVER_PANEL_CONFIG.start;
+    case 'continue':
+      return TAKEOVER_CONTINUE_CONFIG_BY_COMPLETION_MODE[completionMode];
+    default: {
+      const exhaustiveMode: never = mode;
+      throw new Error(`Unsupported takeover panel mode: ${String(exhaustiveMode)}`);
+    }
+  }
+}
 
 export function takeoverModeLabel(mode: string): string {
   return mode === 'local' ? 'gate.browserEditor' : 'gate.externalIde';

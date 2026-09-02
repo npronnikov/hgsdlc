@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -101,7 +101,7 @@ class RunStateTxServiceQueueTest {
                 auditRepository,
                 new JsonPayloads(new ObjectMapper()),
                 clockPort,
-                Mockito.mock(HookDispatchService.class)
+                Mockito.mock(AfterCommitHookDispatcher.class)
         );
         return new Fixture(service, runRepository, auditRepository);
     }

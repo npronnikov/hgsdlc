@@ -62,6 +62,8 @@ public class RunScopeSnapshotService {
                 ? null
                 : allowedNodeAttempts(run.getId(), currentGateExecution);
         try {
+            // The recursive scan is intentionally bounded to this run's .hgsdlc scope; per-file checksums stream in
+            // fixed-size chunks so artifact size does not become checksum heap usage.
             return workspacePort.listRegularFilesRecursively(runScopeRoot).stream()
                     .map(path -> path.toAbsolutePath().normalize())
                     .filter(path -> path.startsWith(runScopeRoot))
@@ -126,7 +128,7 @@ public class RunScopeSnapshotService {
                 relative,
                 "present",
                 workspaceFs.fileSize(path),
-                workspaceFs.fileChecksumOrNull(path)
+                workspaceFs.runScopeChecksumOrNull(path)
         );
     }
 

@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -32,6 +33,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -40,8 +42,11 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -49,6 +54,7 @@ public class GitReviewService {
     private static final long MAX_RUN_SCOPE_GATE_FILE_BYTES = 512_000L;
     private static final int BINARY_PROBE_BYTES = 8000;
     private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
+    private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
@@ -147,6 +153,10 @@ public class GitReviewService {
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return collectTakeoverGateChanges(gate, run);
         }
+        Optional<GateReviewMetadata> reviewMetadata = returnedGateReviewMetadata(gate, run);
+        if (reviewMetadata.isPresent()) {
+            return collectReturnedTakeoverGateChanges(gate, run, reviewMetadata.get());
+        }
         List<RepositoryChangesResult> repositories = collectRepositoryChanges(
                 run,
                 new RunGitReviewCore.WorkingTreeBase("HEAD")
@@ -175,6 +185,57 @@ public class GitReviewService {
                 removed,
                 focusFilePath,
                 null,
+                null
+        );
+    }
+
+    private GateChangesResult collectReturnedTakeoverGateChanges(
+            GateInstanceEntity gate,
+            RunEntity run,
+            GateReviewMetadata metadata
+    ) {
+        List<RepositoryChangesResult> repositories = collectRepositoryChanges(
+                run,
+                repository -> new RunGitReviewCore.WorkingTreeBase(
+                        reviewBaseHeadSha(metadata, repository))
+        );
+        repositories = excludeGateAskRuntimePaths(repositories);
+        repositories = excludeRunScopeGitChanges(repositories);
+        List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
+            repositories = RepositoryChangesResult.groupByRepository(changes);
+        }
+        String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
+        int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
+        int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
+        List<RunScopeChangeEntry> runScopeChanges = cumulativeReturnedRunScopeChanges(gate, run);
+        String focusFilePath = resolveFocusFilePath(gate, run, changes);
+        if (focusFilePath == null && !runScopeChanges.isEmpty()) {
+            RunScopeChangeEntry focus = runScopeChanges.stream()
+                    .filter(entry -> !"deleted".equalsIgnoreCase(entry.status()))
+                    .findFirst()
+                    .orElse(runScopeChanges.getFirst());
+            focusFilePath = toRunScopeReviewPath(focus.path());
+        }
+        String primaryReviewBaseHeadSha = reviewBaseHeadSha(
+                metadata,
+                repositoriesForRun(run).getFirst()
+        );
+        return new GateChangesResult(
+                gate.getId(),
+                run.getId(),
+                gate.getGateKind().name().toLowerCase(Locale.ROOT),
+                gate.getStatus().name().toLowerCase(Locale.ROOT),
+                statusLabel,
+                changes,
+                repositories,
+                runScopeChanges,
+                changes.size() + runScopeChanges.size(),
+                added,
+                removed,
+                focusFilePath,
+                primaryReviewBaseHeadSha,
                 null
         );
     }
@@ -230,20 +291,21 @@ public class GitReviewService {
             if (items == null || !items.isArray() || items.isEmpty()) {
                 return List.of();
             }
-            List<RunScopeChangeEntry> result = new ArrayList<>();
+            Map<String, RunScopeChangeEntry> result = new LinkedHashMap<>();
             for (JsonNode item : items) {
                 String path = TextUtil.trimToNull(item.path("path").asText(null));
-                if (path == null) {
+                Optional<String> canonicalPath = canonicalRunScopePath(path);
+                if (canonicalPath.isEmpty()) {
                     continue;
                 }
-                result.add(new RunScopeChangeEntry(
-                        path,
+                result.put(canonicalPath.get(), new RunScopeChangeEntry(
+                        canonicalPath.get(),
                         TextUtil.trimToNull(item.path("status").asText(null)),
                         item.path("size_bytes").asLong(0L),
                         TextUtil.trimToNull(item.path("checksum").asText(null))
                 ));
             }
-            return result;
+            return List.copyOf(result.values());
         } catch (Exception ex) {
             return List.of();
         }
@@ -347,6 +409,27 @@ public class GitReviewService {
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
         }
+        Optional<GateReviewMetadata> reviewMetadata = returnedGateReviewMetadata(gate, run);
+        if (reviewMetadata.isPresent()) {
+            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
+            RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
+                    run,
+                    repositoryPath.repository(),
+                    new RunGitReviewCore.WorkingTreeBase(reviewBaseHeadSha(
+                            reviewMetadata.get(),
+                            repositoryPath.repository()
+                    )),
+                    repositoryPath.repoRelativePath()
+            );
+            return new GateDiffResult(
+                    gate.getId(),
+                    run.getId(),
+                    fileDiff.path(),
+                    fileDiff.patch(),
+                    fileDiff.originalContent(),
+                    fileDiff.modifiedContent()
+            );
+        }
         RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
         RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
                 run,
@@ -366,47 +449,90 @@ public class GitReviewService {
 
     private boolean isRunScopeReviewPath(String path) {
         String normalized = TextUtil.trimToNull(path);
-        return normalized != null && normalized.startsWith(".hgsdlc/");
+        return normalized != null && normalized.replace('\\', '/').startsWith(".hgsdlc/");
     }
 
     private GateDiffResult buildRunScopeGateFile(GateInstanceEntity gate, RunEntity run, String path) {
-        String relative = path.substring(".hgsdlc/".length());
-        if (relative.isBlank() || Path.of(relative).isAbsolute()) {
-            throw new ValidationException("Invalid run-scope path: " + path);
-        }
+        String relative = canonicalRunScopePath(path)
+                .orElseThrow(() -> new ValidationException("Invalid run-scope path"));
+        RunScopeChangeEntry reviewEntry = applicableRunScopeReviewEntries(gate, run).stream()
+                .filter(Objects::nonNull)
+                .filter(entry -> relative.equals(canonicalRunScopePath(entry.path()).orElse(null)))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("File not found: " + path));
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
+        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot).toAbsolutePath().normalize();
         Path resolved = runScopeRoot.resolve(relative).normalize();
         if (!resolved.startsWith(runScopeRoot)) {
             throw new ValidationException("path escapes run scope root");
         }
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+            if ("deleted".equalsIgnoreCase(TextUtil.trimToNull(reviewEntry.status()))) {
+                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, false, true);
+            }
             throw new NotFoundException("File not found: " + path);
         }
         try {
-            long size = workspacePort.size(resolved);
-            if (size > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
+            Path trustedRunRoot = runRoot.toAbsolutePath().normalize();
+            if (!runScopeRoot.startsWith(trustedRunRoot)) {
+                throw new ValidationException("path escapes run scope root");
+            }
+            WorkspacePort.SecureReadResult file = workspacePort.readFileSecurely(
+                    trustedRunRoot,
+                    resolved,
+                    MAX_RUN_SCOPE_GATE_FILE_BYTES
+            );
+            if (file.size() > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, true);
             }
-            if (isBinary(resolved, size)) {
+            if (isBinary(file.content())) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", true, false);
             }
-            String content = workspacePort.readString(resolved, StandardCharsets.UTF_8);
-            return new GateDiffResult(gate.getId(), run.getId(), path, "", "", content);
+            return new GateDiffResult(
+                    gate.getId(),
+                    run.getId(),
+                    path,
+                    "",
+                    "",
+                    new String(file.content(), StandardCharsets.UTF_8)
+            );
+        } catch (WorkspacePort.SecureFileAccessUnavailableException ex) {
+            throw new ValidationException("Secure run-scope file access is unavailable");
         } catch (IOException ex) {
             throw new ValidationException("Failed to read run-scope file: " + path);
         }
     }
 
-    private boolean isBinary(Path path, long size) throws IOException {
-        int probe = (int) Math.min(size, BINARY_PROBE_BYTES);
-        if (probe <= 0) {
+    private List<RunScopeChangeEntry> applicableRunScopeReviewEntries(GateInstanceEntity gate, RunEntity run) {
+        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
+            return currentRunScopeChanges(gate, run);
+        }
+        if (hasCompletedTakeoverRunScopePayload(gate.getPayloadJson())) {
+            return cumulativeReturnedRunScopeChanges(gate, run);
+        }
+        return extractRunScopeChanges(gate.getPayloadJson());
+    }
+
+    private boolean hasCompletedTakeoverRunScopePayload(String payloadJson) {
+        String normalizedPayload = TextUtil.trimToNull(payloadJson);
+        if (normalizedPayload == null) {
             return false;
         }
-        WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(path, 0, probe);
-        byte[] data = chunk.data();
-        for (int i = 0; i < chunk.bytesRead(); i++) {
-            if (data[i] == 0) {
+        try {
+            JsonNode payload = objectMapper.readTree(normalizedPayload);
+            return payload != null
+                    && payload.isObject()
+                    && payload.has("takeover_completed_at")
+                    && payload.has("takeover_run_scope_baseline");
+        } catch (JsonProcessingException ex) {
+            return false;
+        }
+    }
+
+    private boolean isBinary(byte[] content) {
+        int probe = Math.min(content.length, BINARY_PROBE_BYTES);
+        for (int i = 0; i < probe; i++) {
+            if (content[i] == 0) {
                 return true;
             }
         }
@@ -416,6 +542,18 @@ public class GitReviewService {
     /** Working-tree changes against HEAD; used by gate review and gate payload building. */
     public List<GitChangeEntry> listGitChanges(RunEntity run) {
         return flattenRepositoryChanges(collectRepositoryChanges(run, new RunGitReviewCore.WorkingTreeBase("HEAD")));
+    }
+
+    public Map<String, String> captureReviewBaseHeadShas(RunEntity run) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+            result.put(repository.alias(), runBranchSyncService.resolveHead(run, repository));
+        }
+        return result;
+    }
+
+    public String primaryRepositoryAlias(RunEntity run) {
+        return repositoriesForRun(run).getFirst().alias();
     }
 
     private List<RepositoryChangesResult> collectRepositoryChanges(RunEntity run, RunGitReviewCore.DiffBase base) {
@@ -618,23 +756,152 @@ public class GitReviewService {
         if (runScopeSnapshotService == null) {
             return List.of();
         }
-        List<RunScopeChangeEntry> current = runScopeSnapshotService.listRunScopeChanges(run);
-        Optional<List<RunScopeChangeEntry>> baseline = extractTakeoverRunScopeBaseline(gate.getPayloadJson());
-        if (baseline.isEmpty()) {
-            return current;
-        }
-        return diffRunScopeChanges(baseline.get(), current);
+        return currentRunScopeChanges(gate, canonicalCurrentRunScopeChanges(run));
     }
 
-    private Optional<List<RunScopeChangeEntry>> extractTakeoverRunScopeBaseline(String payloadJson) {
-        Optional<List<RunScopeChangeEntry>> explicitBaseline = extractRunScopeChanges(payloadJson, "takeover_run_scope_baseline");
+    private List<RunScopeChangeEntry> currentRunScopeChanges(
+            GateInstanceEntity gate,
+            Map<String, RunScopeChangeEntry> currentByPath
+    ) {
+        Optional<Map<String, RunScopeChangeEntry>> baseline = extractTakeoverRunScopeBaseline(gate.getPayloadJson());
+        if (baseline.isEmpty()) {
+            return List.copyOf(currentByPath.values());
+        }
+        return diffRunScopeChanges(baseline.get(), currentByPath);
+    }
+
+    private List<RunScopeChangeEntry> cumulativeReturnedRunScopeChanges(GateInstanceEntity gate, RunEntity run) {
+        JsonNode payload = readReturnedRunScopePayload(gate.getPayloadJson());
+        Map<String, RunScopeChangeEntry> gateOpenByPath = strictReturnedRunScopeEntries(
+                payload,
+                "run_scope_changes",
+                "Returned gate run-scope changes are invalid"
+        ).orElseGet(LinkedHashMap::new);
+        Optional<Map<String, RunScopeChangeEntry>> takeoverBaseline = strictReturnedRunScopeEntries(
+                payload,
+                "takeover_run_scope_baseline",
+                "Takeover run-scope baseline is invalid"
+        );
+        if (runScopeSnapshotService == null) {
+            return gateOpenByPath.keySet().stream()
+                    .map(path -> new RunScopeChangeEntry(path, "deleted", 0L, null))
+                    .sorted(Comparator.comparing(RunScopeChangeEntry::path))
+                    .toList();
+        }
+        Map<String, RunScopeChangeEntry> currentByPath = canonicalCurrentRunScopeChanges(run);
+        Set<String> selectedPaths = new LinkedHashSet<>();
+        if (takeoverBaseline.isPresent()) {
+            selectedPaths.addAll(gateOpenByPath.keySet());
+            diffRunScopeChanges(takeoverBaseline.get(), currentByPath)
+                    .forEach(entry -> selectedPaths.add(entry.path()));
+        } else {
+            // Legacy returned gates have no full takeover snapshot. Materialize every gate-open path, but do not add
+            // current paths unknown to that payload because they may be older historical artifacts.
+            selectedPaths.addAll(gateOpenByPath.keySet());
+        }
+
+        // UI contract: existing rows open current contents. Deleted rows are no-content placeholders and the UI must
+        // treat them as deleted; historical contents are not stored, so no historical line diff is implied.
+        return selectedPaths.stream()
+                .map(path -> currentByPath.getOrDefault(
+                        path,
+                        new RunScopeChangeEntry(path, "deleted", 0L, null)
+                ))
+                .sorted(Comparator.comparing(RunScopeChangeEntry::path))
+                .toList();
+    }
+
+    private Map<String, RunScopeChangeEntry> canonicalCurrentRunScopeChanges(RunEntity run) {
+        Map<String, RunScopeChangeEntry> currentByPath = new LinkedHashMap<>();
+        for (RunScopeChangeEntry entry : runScopeSnapshotService.listRunScopeChanges(run)) {
+            if (entry == null) {
+                continue;
+            }
+            Optional<String> canonicalPathCandidate = canonicalRunScopePath(entry.path());
+            if (canonicalPathCandidate.isEmpty()) {
+                continue;
+            }
+            String canonicalPath = canonicalPathCandidate.get();
+            currentByPath.put(canonicalPath, new RunScopeChangeEntry(
+                    canonicalPath,
+                    entry.status(),
+                    entry.sizeBytes(),
+                    entry.checksum()
+            ));
+        }
+        return currentByPath;
+    }
+
+    private JsonNode readReturnedRunScopePayload(String payloadJson) {
+        try {
+            JsonNode payload = objectMapper.readTree(payloadJson);
+            if (payload == null || !payload.isObject()) {
+                throw new ValidationException("Returned gate run-scope payload is invalid");
+            }
+            return payload;
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Returned gate run-scope payload is invalid");
+        }
+    }
+
+    private Optional<Map<String, RunScopeChangeEntry>> strictReturnedRunScopeEntries(
+            JsonNode payload,
+            String fieldName,
+            String errorMessage
+    ) {
+        JsonNode items = payload.get(fieldName);
+        if (items == null) {
+            return Optional.empty();
+        }
+        if (!items.isArray()) {
+            throw new ValidationException(errorMessage);
+        }
+        Map<String, RunScopeChangeEntry> result = new LinkedHashMap<>();
+        for (JsonNode item : items) {
+            if (item == null || !item.isObject()) {
+                throw new ValidationException(errorMessage);
+            }
+            JsonNode pathNode = item.get("path");
+            Optional<String> canonicalPath = pathNode != null && pathNode.isTextual()
+                    ? canonicalRunScopePath(pathNode.textValue())
+                    : Optional.empty();
+            JsonNode statusNode = item.get("status");
+            JsonNode sizeNode = item.get("size_bytes");
+            JsonNode checksumNode = item.get("checksum");
+            boolean invalidStatus = statusNode != null
+                    && (!statusNode.isTextual() || TextUtil.trimToNull(statusNode.textValue()) == null);
+            boolean invalidSize = sizeNode != null
+                    && (!sizeNode.isIntegralNumber() || !sizeNode.canConvertToLong() || sizeNode.asLong() < 0L);
+            if (canonicalPath.isEmpty()
+                    || invalidStatus
+                    || invalidSize
+                    || (checksumNode != null && !checksumNode.isNull() && !checksumNode.isTextual())) {
+                throw new ValidationException(errorMessage);
+            }
+            result.put(canonicalPath.get(), new RunScopeChangeEntry(
+                    canonicalPath.get(),
+                    statusNode == null ? null : TextUtil.trimToNull(statusNode.textValue()),
+                    sizeNode == null ? 0L : sizeNode.asLong(),
+                    checksumNode == null || checksumNode.isNull()
+                            ? null
+                            : TextUtil.trimToNull(checksumNode.textValue())
+            ));
+        }
+        return Optional.of(result);
+    }
+
+    private Optional<Map<String, RunScopeChangeEntry>> extractTakeoverRunScopeBaseline(String payloadJson) {
+        Optional<Map<String, RunScopeChangeEntry>> explicitBaseline = extractRunScopeChangeMap(
+                payloadJson,
+                "takeover_run_scope_baseline"
+        );
         if (explicitBaseline.isPresent()) {
             return explicitBaseline;
         }
-        return extractRunScopeChanges(payloadJson, "run_scope_changes");
+        return extractRunScopeChangeMap(payloadJson, "run_scope_changes");
     }
 
-    private Optional<List<RunScopeChangeEntry>> extractRunScopeChanges(String payloadJson, String fieldName) {
+    private Optional<Map<String, RunScopeChangeEntry>> extractRunScopeChangeMap(String payloadJson, String fieldName) {
         String normalizedPayload = TextUtil.trimToNull(payloadJson);
         if (normalizedPayload == null) {
             return Optional.empty();
@@ -645,14 +912,15 @@ public class GitReviewService {
             if (items == null || !items.isArray()) {
                 return Optional.empty();
             }
-            List<RunScopeChangeEntry> result = new ArrayList<>();
+            Map<String, RunScopeChangeEntry> result = new LinkedHashMap<>();
             for (JsonNode item : items) {
                 String path = TextUtil.trimToNull(item.path("path").asText(null));
-                if (path == null) {
+                Optional<String> canonicalPath = canonicalRunScopePath(path);
+                if (canonicalPath.isEmpty()) {
                     continue;
                 }
-                result.add(new RunScopeChangeEntry(
-                        normalizeRunScopePath(path),
+                result.put(canonicalPath.get(), new RunScopeChangeEntry(
+                        canonicalPath.get(),
                         TextUtil.trimToNull(item.path("status").asText(null)),
                         item.path("size_bytes").asLong(0L),
                         TextUtil.trimToNull(item.path("checksum").asText(null))
@@ -665,23 +933,9 @@ public class GitReviewService {
     }
 
     private List<RunScopeChangeEntry> diffRunScopeChanges(
-            List<RunScopeChangeEntry> baseline,
-            List<RunScopeChangeEntry> current
+            Map<String, RunScopeChangeEntry> baselineByPath,
+            Map<String, RunScopeChangeEntry> currentByPath
     ) {
-        Map<String, RunScopeChangeEntry> baselineByPath = baseline.stream()
-                .collect(Collectors.toMap(
-                        entry -> normalizeRunScopePath(entry.path()),
-                        Function.identity(),
-                        (left, ignored) -> left,
-                        LinkedHashMap::new
-                ));
-        Map<String, RunScopeChangeEntry> currentByPath = current.stream()
-                .collect(Collectors.toMap(
-                        entry -> normalizeRunScopePath(entry.path()),
-                        Function.identity(),
-                        (left, ignored) -> left,
-                        LinkedHashMap::new
-                ));
         List<RunScopeChangeEntry> result = new ArrayList<>();
         for (Map.Entry<String, RunScopeChangeEntry> entry : currentByPath.entrySet()) {
             RunScopeChangeEntry previous = baselineByPath.get(entry.getKey());
@@ -707,16 +961,37 @@ public class GitReviewService {
     private boolean sameRunScopeFile(RunScopeChangeEntry baseline, RunScopeChangeEntry current) {
         return Objects.equals(TextUtil.trimToNull(baseline.status()), TextUtil.trimToNull(current.status()))
                 && baseline.sizeBytes() == current.sizeBytes()
-                && Objects.equals(TextUtil.trimToNull(baseline.checksum()), TextUtil.trimToNull(current.checksum()));
+                && WorkspaceFs.runScopeChecksumsMatch(
+                        TextUtil.trimToNull(baseline.checksum()),
+                        TextUtil.trimToNull(current.checksum())
+                );
     }
 
-    private static String normalizeRunScopePath(String path) {
+    private static Optional<String> canonicalRunScopePath(String path) {
         String normalized = TextUtil.trimToNull(path);
         if (normalized == null) {
-            return "";
+            return Optional.empty();
         }
-        String comparable = normalized.replace('\\', '/').replaceFirst("^\\./+", "");
-        return comparable.startsWith(".hgsdlc/") ? comparable.substring(".hgsdlc/".length()) : comparable;
+        String comparable = normalized.replace('\\', '/');
+        boolean windowsAbsolute = comparable.length() >= 3
+                && Character.isLetter(comparable.charAt(0))
+                && comparable.charAt(1) == ':'
+                && comparable.charAt(2) == '/';
+        if (comparable.indexOf('\0') >= 0 || comparable.startsWith("/") || windowsAbsolute) {
+            return Optional.empty();
+        }
+        if (comparable.startsWith(".hgsdlc/")) {
+            comparable = comparable.substring(".hgsdlc/".length());
+        }
+        if (comparable.isEmpty() || ".hgsdlc".equals(comparable) || comparable.startsWith(".hgsdlc/")) {
+            return Optional.empty();
+        }
+        for (String segment : comparable.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(comparable);
     }
 
     private GateDiffResult buildTakeoverGateDiff(GateInstanceEntity gate, RunEntity run, String path, String reviewHeadSha) {
@@ -852,19 +1127,27 @@ public class GitReviewService {
     ) {
         TakeoverMetadata metadata = parseTakeoverMetadata(gate);
         String defaultRepositoryAlias = defaultRepositoryAlias(run);
-        String resolvedReviewHeadSha = TextUtil.trimToNull(reviewHeadSha);
-        if (!repository.alias().equals(defaultRepositoryAlias)) {
-            resolvedReviewHeadSha = null;
+        String submittedReviewHeadSha = repository.alias().equals(defaultRepositoryAlias)
+                ? TextUtil.trimToNull(reviewHeadSha)
+                : null;
+        String branchName = repository.alias().equals(defaultRepositoryAlias)
+                ? metadata.branch()
+                : takeoverBranchName(metadata, repository);
+        String fetchedReviewHeadSha = TextUtil.trimToNull(
+                runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName)
+        );
+        if (!isFullObjectId(fetchedReviewHeadSha)) {
+            throw new ValidationException("Fetched takeover branch head is invalid");
         }
-        if (resolvedReviewHeadSha == null) {
-            String branchName = repository.alias().equals(defaultRepositoryAlias)
-                    ? metadata.branch()
-                    : takeoverBranchName(metadata, repository);
-            resolvedReviewHeadSha = runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName);
+        if (submittedReviewHeadSha != null && !isFullObjectId(submittedReviewHeadSha)) {
+            throw new ValidationException("review_head_sha must be a full object ID");
+        }
+        if (submittedReviewHeadSha != null && !submittedReviewHeadSha.equalsIgnoreCase(fetchedReviewHeadSha)) {
+            throw new ConflictException("review_head_sha does not match the current takeover branch head");
         }
         return new TakeoverReviewState(
                 takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
-                resolvedReviewHeadSha
+                fetchedReviewHeadSha
         );
     }
 
@@ -890,6 +1173,149 @@ public class GitReviewService {
     private String takeoverBranchName(TakeoverMetadata metadata, RunRepositoryWorkspace repository) {
         String repositoryBranch = TextUtil.trimToNull(repository.workBranch());
         return repositoryBranch == null ? metadata.branch() : repositoryBranch;
+    }
+
+    private Optional<GateReviewMetadata> returnedGateReviewMetadata(GateInstanceEntity gate, RunEntity run) {
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            return Optional.empty();
+        }
+        Optional<JsonNode> candidatePayload = returnedGateCandidatePayload(gate);
+        if (candidatePayload.isEmpty()) {
+            return Optional.empty();
+        }
+        GateReviewMetadata metadata = parseGateReviewMetadata(candidatePayload.get());
+        if (!metadata.takeoverCompleted()) {
+            throw new ValidationException("Takeover completion timestamp is invalid");
+        }
+        if (!metadata.reviewBaseHeadShasValid()) {
+            throw new ValidationException("Review baseline map is invalid");
+        }
+        if (metadata.completionModePresent() && !metadata.completionModeValid()) {
+            throw new ValidationException("Takeover completion mode is invalid");
+        }
+        if (metadata.primaryReviewBaseHeadShaPresent() && !metadata.primaryReviewBaseHeadShaValid()) {
+            throw new ValidationException("Primary review baseline is invalid");
+        }
+
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        if (repositories.isEmpty()) {
+            throw new ValidationException("Run has no repository workspaces");
+        }
+        RunRepositoryWorkspace primaryRepository = repositories.getFirst();
+        String primaryMapReviewBaseHeadSha = metadata.reviewBaseHeadShas().get(primaryRepository.alias());
+        if (metadata.primaryReviewBaseHeadSha() != null
+                && primaryMapReviewBaseHeadSha != null
+                && !metadata.primaryReviewBaseHeadSha().equalsIgnoreCase(primaryMapReviewBaseHeadSha)) {
+            throw new ValidationException("Primary review baseline conflicts with repository baseline");
+        }
+        for (RunRepositoryWorkspace repository : repositories) {
+            String reviewBaseHeadSha = metadata.reviewBaseHeadShas().get(repository.alias());
+            if (reviewBaseHeadSha == null) {
+                throw new ValidationException("Review baseline is missing for repository " + repository.alias());
+            }
+            if (!runBranchSyncService.isCommitObjectId(run, repository, reviewBaseHeadSha)) {
+                throw new ValidationException("Review baseline is not a commit for repository " + repository.alias());
+            }
+        }
+        return Optional.of(metadata);
+    }
+
+    private Optional<JsonNode> returnedGateCandidatePayload(GateInstanceEntity gate) {
+        String payloadJson = TextUtil.trimToNull(gate.getPayloadJson());
+        if (payloadJson == null) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(payloadJson);
+            if (payload == null
+                    || !payload.isObject()
+                    || !payload.has("review_base_head_shas")
+                    || !payload.has("takeover_completed_at")) {
+                return Optional.empty();
+            }
+            return Optional.of(payload);
+        } catch (JsonProcessingException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private GateReviewMetadata parseGateReviewMetadata(JsonNode payload) {
+        Map<String, String> reviewBaseHeadShas = new LinkedHashMap<>();
+        JsonNode reviewBases = payload.get("review_base_head_shas");
+        boolean reviewBaseHeadShasPresent = payload.has("review_base_head_shas");
+        boolean reviewBaseHeadShasValid = reviewBaseHeadShasPresent && reviewBases.isObject();
+        if (reviewBaseHeadShasValid) {
+            reviewBases.fields().forEachRemaining(entry -> {
+                String alias = TextUtil.trimToNull(entry.getKey());
+                String sha = entry.getValue().isTextual()
+                        ? TextUtil.trimToNull(entry.getValue().textValue())
+                        : null;
+                if (alias != null && isFullObjectId(sha)) {
+                    reviewBaseHeadShas.put(alias, sha);
+                }
+            });
+            reviewBaseHeadShasValid = !reviewBaseHeadShas.isEmpty()
+                    && reviewBaseHeadShas.size() == reviewBases.size();
+        }
+        boolean primaryReviewBaseHeadShaPresent = payload.has("review_base_head_sha");
+        String primaryReviewBaseHeadSha = primaryReviewBaseHeadShaPresent
+                ? textualPayloadValue(payload, "review_base_head_sha")
+                : null;
+        boolean primaryReviewBaseHeadShaValid = primaryReviewBaseHeadShaPresent
+                && isFullObjectId(primaryReviewBaseHeadSha);
+        boolean completionModePresent = payload.has("takeover_completion_mode");
+        String completionMode = completionModePresent
+                ? textualPayloadValue(payload, "takeover_completion_mode")
+                : null;
+        boolean completionModeValid = completionModePresent && "return_to_gate".equals(completionMode);
+        boolean takeoverCompletedAtPresent = payload.has("takeover_completed_at");
+        boolean takeoverCompleted = takeoverCompletedAtPresent
+                && isInstant(textualPayloadValue(payload, "takeover_completed_at"));
+        return new GateReviewMetadata(
+                reviewBaseHeadShas.isEmpty() ? Map.of() : Map.copyOf(reviewBaseHeadShas),
+                reviewBaseHeadShasPresent,
+                reviewBaseHeadShasValid,
+                primaryReviewBaseHeadSha,
+                primaryReviewBaseHeadShaPresent,
+                primaryReviewBaseHeadShaValid,
+                completionMode,
+                completionModePresent,
+                completionModeValid,
+                takeoverCompletedAtPresent,
+                takeoverCompleted
+        );
+    }
+
+    private boolean isFullObjectId(String value) {
+        return value != null && FULL_OBJECT_ID_PATTERN.matcher(value).matches();
+    }
+
+    private boolean isInstant(String value) {
+        if (value == null) {
+            return false;
+        }
+        try {
+            Instant.parse(value);
+            return true;
+        } catch (DateTimeParseException ex) {
+            return false;
+        }
+    }
+
+    private String textualPayloadValue(JsonNode payload, String fieldName) {
+        JsonNode value = payload.get(fieldName);
+        return value != null && value.isTextual() ? TextUtil.trimToNull(value.textValue()) : null;
+    }
+
+    private String reviewBaseHeadSha(
+            GateReviewMetadata metadata,
+            RunRepositoryWorkspace repository
+    ) {
+        String repositoryReviewBaseHeadSha = metadata.reviewBaseHeadShas().get(repository.alias());
+        if (repositoryReviewBaseHeadSha != null) {
+            return repositoryReviewBaseHeadSha;
+        }
+        throw new ValidationException("Review baseline is missing for repository " + repository.alias());
     }
 
     private TakeoverMetadata parseTakeoverMetadata(GateInstanceEntity gate) {
@@ -949,6 +1375,20 @@ public class GitReviewService {
             String remoteName,
             boolean localMode,
             Map<String, String> repositoryBaseHeadShas
+    ) {}
+
+    private record GateReviewMetadata(
+            Map<String, String> reviewBaseHeadShas,
+            boolean reviewBaseHeadShasPresent,
+            boolean reviewBaseHeadShasValid,
+            String primaryReviewBaseHeadSha,
+            boolean primaryReviewBaseHeadShaPresent,
+            boolean primaryReviewBaseHeadShaValid,
+            String completionMode,
+            boolean completionModePresent,
+            boolean completionModeValid,
+            boolean takeoverCompletedAtPresent,
+            boolean takeoverCompleted
     ) {}
 
     private record TakeoverReviewState(

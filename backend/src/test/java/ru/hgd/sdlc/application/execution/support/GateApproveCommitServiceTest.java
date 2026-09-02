@@ -125,6 +125,8 @@ class GateApproveCommitServiceTest {
                 .orElseThrow();
         assertTrue(commitMessage.contains("approval(approve-change): demo-flow by alice"));
         assertTrue(commitMessage.contains("Looks good"));
+        assertTrue(commitMessage.lines().anyMatch((line) -> line.equals(
+                "HGSDLC-Approval-Operation: " + runId + ":" + gateId + ":direct")));
     }
 
     @Test

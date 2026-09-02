@@ -51,6 +51,7 @@ export interface DiffViewerProps {
   content?: string | null;
   binary?: boolean;
   tooLarge?: boolean;
+  deleted?: boolean;
   emptyText?: string | null;
   readOnly?: boolean;
   onChange?: (value: string | undefined) => void;
@@ -68,6 +69,7 @@ export default function DiffViewer({
   content,
   binary = false,
   tooLarge = false,
+  deleted = false,
   emptyText,
   readOnly = true,
   onChange,
@@ -189,6 +191,9 @@ export default function DiffViewer({
   }
   if (tooLarge) {
     return <Placeholder text={t('code.fileTooLarge')} />;
+  }
+  if (deleted) {
+    return <Placeholder text={t('code.fileDeletedNoHistory')} />;
   }
 
   // Гейт-возможности (декорации и/или контекстное меню) — общий флаг для file- и diff-режима,
