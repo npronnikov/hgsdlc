@@ -213,6 +213,16 @@ class RunUserFileServiceTest {
     }
 
     @Test
+    void nfdNameIsStoredNormalizedToNfc() throws Exception {
+        List<RunUserFileService.StoredUserFile> stored =
+                service().storeUserFiles(tempDir, List.of(file("cafe\u0301.md", "a")));
+
+        Assertions.assertEquals(".hgsdlc/user_ctx/caf\u00e9.md", stored.getFirst().entry());
+        Assertions.assertEquals("caf\u00e9.md", stored.getFirst().name());
+        Assertions.assertTrue(Files.exists(tempDir.resolve(".hgsdlc/user_ctx/caf\u00e9.md")));
+    }
+
+    @Test
     void docxAndDerivedDocxTxtRejectedAsDuplicate() throws Exception {
         byte[] docx = zip(entry("word/document.xml", docxBody("x")));
 
@@ -279,6 +289,21 @@ class RunUserFileServiceTest {
         Assertions.assertEquals(".hgsdlc/user_ctx/spec.md", entry.path());
         Assertions.assertEquals("content", entry.content());
         Assertions.assertEquals(3000L, entry.sizeBytes());
+        Assertions.assertFalse(entry.truncated());
+    }
+
+    @Test
+    void resolvePromptEntriesDegradesCappedReadToRefLine() {
+        RunEntity run = runWithManifest("[\".hgsdlc/user_ctx/big.md\"]");
+        // real adapter contract for an over-cap read: empty content, size = read limit + 1
+        stubSecureRead(".hgsdlc/user_ctx/big.md", 32 * 1024 + 2L, "");
+
+        RunUserFileService.UserFilePromptEntry entry =
+                service().resolvePromptEntries(run).getFirst();
+
+        Assertions.assertNull(entry.content());
+        Assertions.assertEquals("big.md", entry.name());
+        Assertions.assertEquals(".hgsdlc/user_ctx/big.md", entry.path());
         Assertions.assertFalse(entry.truncated());
     }
 

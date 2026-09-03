@@ -78,7 +78,7 @@ public class RunLaunchParamsService {
                 snapshot.repositoryBranchOverrides() == null ? Map.of() : snapshot.repositoryBranchOverrides(),
                 snapshot.repositoryAliasMapping(),
                 snapshot.runModel(),
-                RunUserFileService.parseManifestEntries(run.getContextFileManifestJson())
+                RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
 
@@ -127,7 +127,7 @@ public class RunLaunchParamsService {
                 branchOverrides,
                 null,
                 null,
-                RunUserFileService.parseManifestEntries(run.getContextFileManifestJson())
+                RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
 

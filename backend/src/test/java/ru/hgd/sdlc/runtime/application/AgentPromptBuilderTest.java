@@ -411,6 +411,53 @@ class AgentPromptBuilderTest {
     }
 
     @Test
+    void buildDegradesUserFileOverReadCapToRefLineWithoutInlineBlock() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService,
+                runUserFileService(settingsService)
+        );
+
+        Path runRoot = tempDir.resolve("run-over-cap");
+        writeUserFile(runRoot, "big.md", "a".repeat(40_000));
+        RunEntity run = runWithManifest(runRoot, "[\".hgsdlc/user_ctx/big.md\"]");
+
+        String prompt = buildPrompt(builder, run);
+
+        Assertions.assertTrue(prompt.contains(
+                "- big.md — user-attached file, read it before proceeding: .hgsdlc/user_ctx/big.md"));
+        Assertions.assertFalse(prompt.contains("```text"));
+        Assertions.assertFalse(prompt.contains("[first"));
+        Assertions.assertFalse(prompt.contains("a".repeat(100)));
+    }
+
+    @Test
+    void buildKeepsPlaceholderTokensInUserFileNamesLiteral() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService,
+                runUserFileService(settingsService)
+        );
+
+        Path runRoot = tempDir.resolve("run-placeholder-name");
+        writeUserFile(runRoot, "{content}.md", "SECRET BODY");
+        RunEntity run = runWithManifest(runRoot, "[\".hgsdlc/user_ctx/{content}.md\"]");
+
+        String prompt = buildPrompt(builder, run);
+
+        Assertions.assertTrue(prompt.contains("- {content}.md — user-attached file (11 bytes):"));
+        Assertions.assertEquals(1, prompt.split("SECRET BODY", -1).length - 1);
+    }
+
+    @Test
     void buildDegradesLaterUserFilesToPathOnlyWhenInlineBudgetIsExhausted() throws Exception {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");

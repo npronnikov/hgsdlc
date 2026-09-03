@@ -26,7 +26,7 @@ const USER_FILES_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 type UserFilesTranslate = (key: string, options?: Record<string, unknown>) => string;
 
 /** Правило user_files — зеркалит серверные капы (§1/§4): count/per-file/total,
- *  whitelist расширений, дубликаты имён NFC-lowercase. */
+ *  whitelist расширений, дубликаты по NFC-lowercase stored-имён (§1: a.docx + a.docx.txt). */
 export function userFilesValidator(t: UserFilesTranslate): {
   validator: (rule: unknown, value: UploadFile[] | null | undefined) => Promise<void>;
 } {
@@ -51,10 +51,16 @@ export function userFilesValidator(t: UserFilesTranslate): {
         }
         totalSize += size;
         const normalized = name.normalize('NFC').toLowerCase();
-        if (seenNames.has(normalized)) {
+        // stored-имя как на сервере (RunUserFileService.storedNameOf): docx→.docx.txt, xlsx→.xlsx.csv
+        const storedName = extension === 'docx'
+          ? `${normalized.slice(0, -'.docx'.length)}.docx.txt`
+          : extension === 'xlsx'
+            ? `${normalized.slice(0, -'.xlsx'.length)}.xlsx.csv`
+            : normalized;
+        if (seenNames.has(storedName)) {
           throw new Error(t('runLaunch.userFilesDuplicate', { name }));
         }
-        seenNames.add(normalized);
+        seenNames.add(storedName);
       }
       if (totalSize > USER_FILES_MAX_TOTAL_BYTES) {
         throw new Error(t('runLaunch.userFilesTotalTooLarge'));

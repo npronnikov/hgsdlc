@@ -103,6 +103,8 @@ describe('ParamsSection user_files', () => {
       .rejects.toThrow('Unsupported file type: tool.exe (allowed: md, txt, docx, xlsx)');
     await expect(validate([uploadFile('README')]))
       .rejects.toThrow('Unsupported file type: README (allowed: md, txt, docx, xlsx)');
+    await expect(validate([uploadFile('data.xlsx.csv')]))
+      .rejects.toThrow('Unsupported file type: data.xlsx.csv (allowed: md, txt, docx, xlsx)');
   });
 
   it('rejects files over 5 MB', async () => {
@@ -120,6 +122,13 @@ describe('ParamsSection user_files', () => {
       .rejects.toThrow('Duplicate file name: spec.md');
     await expect(validate([uploadFile('café.md'), uploadFile('café.md')]))
       .rejects.toThrow('Duplicate file name: café.md');
+  });
+
+  it('rejects derived stored-name collisions the server would deduplicate on', async () => {
+    await expect(validate([uploadFile('requirements.docx'), uploadFile('requirements.docx.txt')]))
+      .rejects.toThrow('Duplicate file name: requirements.docx.txt');
+    await expect(validate([uploadFile('report.DOCX'), uploadFile('report.docx.TXT')]))
+      .rejects.toThrow('Duplicate file name: report.docx.TXT');
   });
 
   it('rejects a total above 10 MB and accepts files within all caps', async () => {

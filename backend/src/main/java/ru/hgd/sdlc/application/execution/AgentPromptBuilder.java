@@ -340,15 +340,16 @@ public class AgentPromptBuilder {
     }
 
     private String userFileInputLine(RunUserFileService.UserFilePromptEntry entry, PromptTexts texts) {
+        // name and content are user-controlled: substituted last so their literal placeholder tokens are not re-rendered
         if (entry.content() == null) {
             return texts.useUserFileByPath()
-                    .replace("{name}", entry.name())
-                    .replace("{path}", entry.path());
+                    .replace("{path}", entry.path())
+                    .replace("{name}", entry.name());
         }
         String line = texts.useUserFileByValue()
-                .replace("{name}", entry.name())
+                .replace("{content}", entry.content())
                 .replace("{size_bytes}", String.valueOf(entry.sizeBytes()))
-                .replace("{content}", entry.content());
+                .replace("{name}", entry.name());
         if (entry.truncated()) {
             line += "\n" + texts.useUserFileTruncated()
                     .replace("{shown_chars}", String.valueOf(entry.content().length()))

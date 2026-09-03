@@ -173,9 +173,7 @@ public class RuntimeRestMapper {
     }
 
     private List<String> userFiles(RunEntity run) {
-        return RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()).stream()
-                .filter(entry -> entry.startsWith(RunUserFileService.USER_CTX_PREFIX))
-                .toList();
+        return RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson());
     }
 
     private List<RuntimeController.RunRepositoryResponse> runRepositories(List<RunRepositoryEntity> repositories) {

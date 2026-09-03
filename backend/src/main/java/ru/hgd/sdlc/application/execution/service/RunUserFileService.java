@@ -141,13 +141,12 @@ public class RunUserFileService {
     }
 
     public List<UserFilePromptEntry> resolvePromptEntries(RunEntity run) {
-        List<String> entries = parseManifestEntries(run.getContextFileManifestJson()).stream()
-                .filter(entry -> entry.startsWith(USER_CTX_PREFIX))
-                .toList();
+        List<String> entries = parseUserFileEntries(run.getContextFileManifestJson());
         if (entries.isEmpty()) {
             return List.of();
         }
         Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+        long maxReadBytes = MAX_PROMPT_READ_BYTES + 1L;
         List<UserFilePromptEntry> result = new ArrayList<>(entries.size());
         long inlineBytesUsed = 0L;
         boolean inlineBudgetExhausted = false;
@@ -159,15 +158,19 @@ public class RunUserFileService {
             String storedName = entry.substring(USER_CTX_PREFIX.length());
             WorkspacePort.SecureReadResult file;
             try {
-                file = workspacePort.readFileSecurely(root, resolved, MAX_PROMPT_READ_BYTES + 1L);
+                file = workspacePort.readFileSecurely(root, resolved, maxReadBytes);
             } catch (IOException ex) {
                 log.warn("Failed to read user file for prompt: {}", entry, ex);
                 result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, 0L, false));
                 continue;
             }
+            // readFileSecurely is all-or-nothing: an over-cap read returns empty content — degrade to a REF line
+            if (file.size() > maxReadBytes) {
+                result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, file.size(), false));
+                continue;
+            }
             String content = new String(file.content(), StandardCharsets.UTF_8);
-            boolean truncated = file.size() > 0
-                    && (content.length() > MAX_INLINE_CHARS || file.size() > MAX_PROMPT_READ_BYTES);
+            boolean truncated = content.length() > MAX_INLINE_CHARS;
             if (!inlineBudgetExhausted) {
                 String shown = truncateInlineChars(content);
                 long inlineBytes = shown.getBytes(StandardCharsets.UTF_8).length;
@@ -183,6 +186,12 @@ public class RunUserFileService {
             result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, file.size(), false));
         }
         return result;
+    }
+
+    public static List<String> parseUserFileEntries(String manifestJson) {
+        return parseManifestEntries(manifestJson).stream()
+                .filter(entry -> entry.startsWith(USER_CTX_PREFIX))
+                .toList();
     }
 
     public static List<String> parseManifestEntries(String manifestJson) {

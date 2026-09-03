@@ -1421,6 +1421,11 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any()
         )).thenThrow(insertFailure);
+        Path runRoot = Path.of("/tmp/workspace/runs/run-1");
+        Path userCtxDir = runRoot.resolve(".hgsdlc/user_ctx");
+        Mockito.when(workspaceFs.exists(runRoot)).thenReturn(true);
+        Mockito.when(workspacePort.listDescendantsReverse(runRoot))
+                .thenReturn(List.of(userCtxDir.resolve("spec.md"), userCtxDir, runRoot.resolve(".hgsdlc")));
         CreateRunCommand command = new CreateRunCommand(
                 projectId,
                 null,
@@ -1445,7 +1450,46 @@ class RunLifecycleServiceTest {
         RuntimeException thrown = Assertions.assertThrows(RuntimeException.class, () -> service.createRun(command, null));
 
         Assertions.assertSame(insertFailure, thrown);
-        Mockito.verify(workspacePort).deleteIfExists(Path.of("/tmp/workspace/runs/run-1"));
+        Mockito.verify(workspacePort).deleteIfExists(userCtxDir.resolve("spec.md"));
+        Mockito.verify(workspacePort).deleteIfExists(userCtxDir);
+        Mockito.verify(workspacePort).deleteIfExists(runRoot.resolve(".hgsdlc"));
+        Mockito.verify(workspacePort).deleteIfExists(runRoot);
+    }
+
+    @Test
+    void createRunSkipsWorkspaceCleanupWhenRunRootWasNeverCreated() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
+        ));
+        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
+                .thenThrow(new ValidationException("too many user files (max 10)"));
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of()
+        );
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
+
+        Assertions.assertEquals("too many user files (max 10)", ex.getMessage());
+        Mockito.verify(workspacePort, Mockito.never()).listDescendantsReverse(Mockito.any());
+        Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
     }
 
     @Test

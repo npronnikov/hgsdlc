@@ -462,6 +462,9 @@ public class RunLifecycleService {
 
     // best-effort: очистка не должна маскировать исходную ошибку создания рана
     private void bestEffortDeleteRunWorkspace(Path runWorkspaceRoot) {
+        if (!workspaceFs.exists(runWorkspaceRoot)) {
+            return;
+        }
         try {
             for (Path descendant : workspacePort.listDescendantsReverse(runWorkspaceRoot)) {
                 workspacePort.deleteIfExists(descendant);

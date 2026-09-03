@@ -23,7 +23,7 @@ public final class OfficeTextExtractor {
     private static final int MAX_ZIP_ENTRIES = 200;
     private static final long MAX_ENTRY_DECOMPRESSED_BYTES = 10L * 1024 * 1024;
     private static final long MAX_TOTAL_DECOMPRESSED_BYTES = 50L * 1024 * 1024;
-    private static final int MAX_EXTRACT_CHARS = 256 * 1024;
+    private static final int MAX_EXTRACT_BYTES = 256 * 1024;
     private static final String TRUNCATION_MARKER = "\n[extracted text truncated]";
     private static final String MSG_CANNOT_EXTRACT = "cannot extract text from user file";
     private static final String MSG_EXTRACTION_LIMITS = "user file exceeds extraction limits";
@@ -293,15 +293,20 @@ public final class OfficeTextExtractor {
         }
     }
 
+    // the on-disk cap is 256 KB of UTF-8, so multi-byte content cuts at fewer characters
     private static String truncate(String text) {
-        if (text.length() <= MAX_EXTRACT_CHARS) {
-            return text;
+        int end = 0;
+        int bytes = 0;
+        while (end < text.length()) {
+            int codePoint = text.codePointAt(end);
+            int width = codePoint <= 0x7F ? 1 : codePoint <= 0x7FF ? 2 : codePoint <= 0xFFFF ? 3 : 4;
+            if (bytes + width > MAX_EXTRACT_BYTES) {
+                return text.substring(0, end) + TRUNCATION_MARKER;
+            }
+            bytes += width;
+            end += Character.charCount(codePoint);
         }
-        int cut = MAX_EXTRACT_CHARS;
-        if (Character.isHighSurrogate(text.charAt(cut - 1))) {
-            cut--;
-        }
-        return text.substring(0, cut) + TRUNCATION_MARKER;
+        return text;
     }
 
     private static boolean isElement(XMLStreamReader reader, String namespace, String localName) {

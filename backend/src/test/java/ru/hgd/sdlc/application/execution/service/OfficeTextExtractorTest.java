@@ -93,6 +93,19 @@ class OfficeTextExtractorTest {
     }
 
     @Test
+    void docxExtractionTruncationCountsUtf8BytesNotChars() throws Exception {
+        byte[] docx = zip(entry("word/document.xml",
+                docxDocument("<w:p><w:r><w:t>" + "あ".repeat(100_000) + "</w:t></w:r></w:p>")));
+
+        String text = OfficeTextExtractor.docxToText(docx);
+
+        Assertions.assertTrue(text.endsWith(TRUNCATION_MARKER));
+        String truncated = text.substring(0, text.length() - TRUNCATION_MARKER.length());
+        Assertions.assertEquals("あ".repeat(256 * 1024 / 3), truncated);
+        Assertions.assertTrue(truncated.getBytes(StandardCharsets.UTF_8).length <= 256 * 1024);
+    }
+
+    @Test
     void zipBombEntryExceedsExtractionLimits() throws Exception {
         byte[] docx = zip(entry("word/document.xml",
                 docxDocument("<w:p><w:r><w:t>" + "a".repeat(11 * 1024 * 1024) + "</w:t></w:r></w:p>")));
