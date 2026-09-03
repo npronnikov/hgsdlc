@@ -1,18 +1,70 @@
 /**
  * ParamsSection — секция параметров запуска на странице RunLaunch.
  * Порт 1:1 из frontend/src/pages/RunLaunch.jsx:734-852 (feature_request, env vars,
- * publish_mode, gate_mode, work_branch, outbound_hooks, pr_commit_strategy).
+ * publish_mode, gate_mode, work_branch, outbound_hooks, pr_commit_strategy)
+ * + user_files (приложенные файлы, docs/plans/2026-09-03-run-attachments.md §7).
  *
  * R9 DOM-контракт: классы `run-launch-control-row`, `run-launch-publish-mode-item`,
  * `run-launch-warning-item`, `run-launch-warning-tag` сохранены дословно.
  */
 
-import { Card, Col, Form, Input, Row, Select, Tag } from 'antd';
+import { Button, Card, Col, Form, Input, Row, Select, Tag, Upload, type UploadFile } from 'antd';
+import { PaperClipOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { displayUserName } from '@domains/runtime/lib';
 import type { UseRunLaunchResult } from '../hooks';
 
 interface ParamsSectionProps {
   vm: UseRunLaunchResult;
+}
+
+const USER_FILE_EXTENSIONS = ['md', 'txt', 'docx', 'xlsx'];
+const USER_FILES_MAX_COUNT = 10;
+const USER_FILE_MAX_SIZE_BYTES = 5 * 1024 * 1024;
+const USER_FILES_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+
+type UserFilesTranslate = (key: string, options?: Record<string, unknown>) => string;
+
+/** Правило user_files — зеркалит серверные капы (§1/§4): count/per-file/total,
+ *  whitelist расширений, дубликаты имён NFC-lowercase. */
+export function userFilesValidator(t: UserFilesTranslate): {
+  validator: (rule: unknown, value: UploadFile[] | null | undefined) => Promise<void>;
+} {
+  return {
+    validator: async (_rule, value) => {
+      const files = value || [];
+      if (files.length > USER_FILES_MAX_COUNT) {
+        throw new Error(t('runLaunch.userFilesTooMany'));
+      }
+      const seenNames = new Set<string>();
+      let totalSize = 0;
+      for (const file of files) {
+        const name = file.name || '';
+        const dotIndex = name.lastIndexOf('.');
+        const extension = dotIndex >= 0 ? name.slice(dotIndex + 1).toLowerCase() : '';
+        if (!USER_FILE_EXTENSIONS.includes(extension)) {
+          throw new Error(t('runLaunch.userFilesBadType', { name }));
+        }
+        const size = file.size ?? 0;
+        if (size > USER_FILE_MAX_SIZE_BYTES) {
+          throw new Error(t('runLaunch.userFilesTooLarge', { name }));
+        }
+        totalSize += size;
+        const normalized = name.normalize('NFC').toLowerCase();
+        if (seenNames.has(normalized)) {
+          throw new Error(t('runLaunch.userFilesDuplicate', { name }));
+        }
+        seenNames.add(normalized);
+      }
+      if (totalSize > USER_FILES_MAX_TOTAL_BYTES) {
+        throw new Error(t('runLaunch.userFilesTotalTooLarge'));
+      }
+    },
+  };
+}
+
+function normalizeUserFilesEvent(event: { fileList?: UploadFile[] } | UploadFile[]): UploadFile[] {
+  return Array.isArray(event) ? event : event?.fileList || [];
 }
 
 export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
@@ -24,6 +76,7 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
     prModeEnabled,
     outboundHooks,
   } = vm;
+  const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
 
   return (
     <>
@@ -35,6 +88,33 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
       >
         <Input.TextArea rows={6} placeholder={t('runLaunch.placeholderDescribeChange')} />
       </Form.Item>
+      <Form.Item
+        label={t('runLaunch.fieldUserFiles')}
+        name="user_files"
+        className="run-launch-control-item"
+        // maxCount НЕ ставить: antd молча режет fileList до maxCount — счётчик
+        // файлов должен падать в ошибку поля, а не терять файлы
+        valuePropName="fileList"
+        getValueFromEvent={normalizeUserFilesEvent}
+        rules={[userFilesValidator(t)]}
+        extra={t('runLaunch.userFilesHint')}
+      >
+        <Upload multiple accept=".md,.txt,.docx,.xlsx" beforeUpload={() => false}>
+          <Button icon={<PaperClipOutlined />} aria-label={t('runLaunch.fieldUserFiles')} />
+        </Upload>
+      </Form.Item>
+      <Form.Item name="prev_user_files" hidden>
+        <Input />
+      </Form.Item>
+      {prevUserFiles.length > 0 && (
+        <Form.Item className="run-launch-control-item">
+          <Tag>
+            {t('runLaunch.userFilesPrevAttached', {
+              names: prevUserFiles.map(displayUserName).join(', '),
+            })}
+          </Tag>
+        </Form.Item>
+      )}
       {requiredEnvVars.length > 0 && (
         <Card size="small" title={t('runLaunch.envVarsTitle')} style={{ marginBottom: 16 }}>
           {requiredEnvVars.map((key) => (

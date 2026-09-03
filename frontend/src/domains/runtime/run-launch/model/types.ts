@@ -14,6 +14,7 @@
 
 // Launch-словарь (branch-оверрайды, alias-маппинг, опции селектов) каноничен в
 // runtime/lib/launchTypes — общий для run-launch и schedule; здесь реэкспорт.
+import type { UploadFile } from 'antd';
 import type {
   RepositoryAliasMapping,
   RepositoryBranchOverrides,
@@ -105,6 +106,8 @@ export interface RunLaunchFormValues {
   outbound_hooks?: string[];
   env?: RunLaunchEnvMap;
   run_model?: string;
+  user_files?: UploadFile[];
+  prev_user_files?: string[];
 }
 
 export interface CodingAgentModel {
@@ -145,4 +148,5 @@ export interface RunLaunchParams {
   flow_repository_alias: string | null;
   repository_branch_overrides: RepositoryBranchOverrides;
   repository_alias_mapping: RepositoryAliasMapping | null;
+  user_files?: string[];
 }

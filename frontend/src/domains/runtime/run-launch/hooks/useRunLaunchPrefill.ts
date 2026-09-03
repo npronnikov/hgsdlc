@@ -78,6 +78,9 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
   const applyFormValues = (prefill: RunLaunchParams, flowSelected: boolean): void => {
     form.setFieldsValue({
       feature_request: prefill.feature_request,
+      // Приложенные файлы исходника — только имена-подсказка: File-объекты
+      // восстановить нельзя, пользователь выбирает файлы заново (§8)
+      prev_user_files: prefill.user_files || [],
       ...(prefill.ai_session_mode ? { ai_session_mode: prefill.ai_session_mode } : {}),
       ...(prefill.publish_mode ? { publish_mode: prefill.publish_mode } : {}),
       ...(prefill.gate_mode ? { gate_mode: prefill.gate_mode } : {}),

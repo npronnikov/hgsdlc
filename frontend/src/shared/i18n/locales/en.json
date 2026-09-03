@@ -1814,6 +1814,7 @@
   "runInfo": {
     "userRequest": "User Request",
     "copyFullUserRequest": "Copy full user request",
+    "attachedFiles": "Attached files",
     "runStatus": "Run Status",
     "currentNode": "Current Node",
     "workflow": "Workflow",
@@ -1999,7 +2000,15 @@
     "fieldFlow": "Flow",
     "repoAliasLabel": "repo alias",
     "branchLabel": "branch",
-    "ariaSelectedBranches": "Selected repository branches"
+    "ariaSelectedBranches": "Selected repository branches",
+    "fieldUserFiles": "Attached files",
+    "userFilesHint": "md, txt, docx, xlsx; up to 10 files, 5 MB each, 10 MB total; docx/xlsx are converted to plain text",
+    "userFilesTooMany": "No more than 10 files",
+    "userFilesTooLarge": "File is too large: {{name}} (max 5 MB)",
+    "userFilesTotalTooLarge": "Attached files must not exceed 10 MB in total",
+    "userFilesBadType": "Unsupported file type: {{name}} (allowed: md, txt, docx, xlsx)",
+    "userFilesDuplicate": "Duplicate file name: {{name}}",
+    "userFilesPrevAttached": "Attached in the source run: {{names}} — re-attach them to include in the new run"
   },
   "schedule": {
     "newSchedule": "New schedule",

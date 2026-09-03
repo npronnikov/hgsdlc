@@ -77,6 +77,16 @@ export function preflightRunModels(
 
 // ───────── POST ─────────
 
+/** File → base64 без data-URL префикса (FileReader.readAsDataURL → split(',')[1]). */
+export function fileToBase64(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 export interface CreateRunArgs {
   values: RunLaunchFormValues;
   selectedFlowCanonical: string | null;
@@ -105,6 +115,10 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
     project_id: values.project_id,
     flow_canonical_name: selectedFlowCanonical,
     feature_request: values.feature_request,
+    user_files: await Promise.all((values.user_files || []).map(async (f) => ({
+      name: f.name,
+      content_base64: await fileToBase64(f.originFileObj ?? (f as unknown as File)),
+    }))),
     launch_source: 'run_console',
     ai_session_mode: values.ai_session_mode,
     gate_mode: values.gate_mode,

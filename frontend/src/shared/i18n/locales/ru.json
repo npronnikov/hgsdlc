@@ -1816,6 +1816,7 @@
   "runInfo": {
     "userRequest": "Запрос пользователя",
     "copyFullUserRequest": "Скопировать полный запрос пользователя",
+    "attachedFiles": "Приложенные файлы",
     "runStatus": "Статус запуска",
     "currentNode": "Текущий узел",
     "workflow": "Рабочий процесс",
@@ -2001,7 +2002,15 @@
     "fieldFlow": "Flow",
     "repoAliasLabel": "псевдоним репозитория",
     "branchLabel": "ветка",
-    "ariaSelectedBranches": "Выбранные ветки репозиториев"
+    "ariaSelectedBranches": "Выбранные ветки репозиториев",
+    "fieldUserFiles": "Приложенные файлы",
+    "userFilesHint": "md, txt, docx, xlsx; до 10 файлов, не более 5 МБ каждый, суммарно до 10 МБ; docx/xlsx конвертируются в простой текст",
+    "userFilesTooMany": "Не более 10 файлов",
+    "userFilesTooLarge": "Файл слишком большой: {{name}} (не более 5 МБ)",
+    "userFilesTotalTooLarge": "Суммарный размер файлов не должен превышать 10 МБ",
+    "userFilesBadType": "Неподдерживаемый тип файла: {{name}} (допустимы: md, txt, docx, xlsx)",
+    "userFilesDuplicate": "Дубликат имени файла: {{name}}",
+    "userFilesPrevAttached": "В исходном прогоне приложены: {{names}} — приложите их заново, чтобы включить в новый запуск"
   },
   "schedule": {
     "newSchedule": "Новое расписание",

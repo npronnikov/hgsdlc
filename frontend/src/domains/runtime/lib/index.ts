@@ -52,6 +52,8 @@ export {
 
 export { formatRunConsoleUserRequest } from './runConsoleUserRequest';
 
+export { displayUserName } from './userFiles';
+
 export {
   NOTIFIED_GATES_STORAGE_KEY,
   MAX_NOTIFIED_GATES,
