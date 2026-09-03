@@ -34,6 +34,23 @@ describe('RunInfoTab attached files', () => {
     expect(screen.getByText('notes.txt')).toBeInTheDocument();
   });
 
+  it('unwraps markdown extracts and shows per-sheet csv names as-is', () => {
+    renderTab({
+      status: 'completed',
+      user_files: [
+        '.hgsdlc/user_ctx/spec.docx.md',
+        '.hgsdlc/user_ctx/notes.doc.md',
+        '.hgsdlc/user_ctx/Data.data.csv',
+        '.hgsdlc/user_ctx/Re_port_1.report.csv',
+      ],
+    });
+
+    expect(screen.getByText('spec.docx')).toBeInTheDocument();
+    expect(screen.getByText('notes.doc')).toBeInTheDocument();
+    expect(screen.getByText('Data.data.csv')).toBeInTheDocument();
+    expect(screen.getByText('Re_port_1.report.csv')).toBeInTheDocument();
+  });
+
   it('hides the row when the manifest is empty', () => {
     renderTab({ status: 'completed', user_files: [] });
 

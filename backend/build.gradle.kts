@@ -64,6 +64,10 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
     implementation("org.freemarker:freemarker:2.3.34")
 
+    // Legacy OLE2 office extraction (.doc/.xls user attachments); docx/xlsx stay on the JDK extractor
+    implementation("org.apache.poi:poi:5.5.1")
+    implementation("org.apache.poi:poi-scratchpad:5.5.1")
+
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")

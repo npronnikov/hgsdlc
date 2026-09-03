@@ -25,6 +25,10 @@ public class IdempotencyRepositoryImpl implements IdempotencyRepository {
         return repository.save(record);
     }
     @Override
+    public IdempotencyRecord saveAndFlush(IdempotencyRecord record) {
+        return repository.saveAndFlush(record);
+    }
+    @Override
     public void delete(IdempotencyRecord record) {
         repository.delete(record);
     }

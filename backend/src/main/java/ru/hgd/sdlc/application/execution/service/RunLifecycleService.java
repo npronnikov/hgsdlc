@@ -247,7 +247,7 @@ public class RunLifecycleService {
                     command.runModel()
             ));
             List<String> manifestEntries = storedUserFiles.stream()
-                    .map(RunUserFileService.StoredUserFile::entry)
+                    .flatMap(file -> file.entries().stream())
                     .toList();
             if (flowModel.isMultirepositoryEnabled()) {
                 flowSnapshotPathNormalizer.normalize(flowModel);

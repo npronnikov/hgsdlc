@@ -891,6 +891,62 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void runDetailAndLaunchParamsExposeOnlyUserCtxManifestEntries() throws Exception {
+        var flow = createPublishedFlow("ctrl-manifest-filter-flow", terminalOnlyFlowYaml("ctrl-manifest-filter-flow"), "complete");
+        byte[] specBytes = "spec".getBytes(StandardCharsets.UTF_8);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run for manifest filtering",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "user_files", List.of(Map.of(
+                        "name", "spec.md",
+                        "content_base64", Base64.getEncoder().encodeToString(specBytes)
+                ))
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        jdbcTemplate.update(
+                "UPDATE runs SET context_file_manifest_json = ? WHERE id = ?",
+                "[\".hgsdlc/user_ctx/spec.md\", \"nodes/ai/spec.json\"]",
+                runId);
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files.length()").value(1))
+                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
+
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files.length()").value(1))
+                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
+
+        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files.length()").value(1))
+                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
+    }
+
+    @Test
     void createRunWithoutUserFilesKeepsEmptyManifest() throws Exception {
         var flow = createPublishedFlow("ctrl-no-user-files-flow", terminalOnlyFlowYaml("ctrl-no-user-files-flow"), "complete");
 
@@ -921,6 +977,33 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.user_files").isEmpty());
+    }
+
+    @Test
+    void createRunRejectsNullUserFileEntryInsteadOfDroppingIt() throws Exception {
+        var flow = createPublishedFlow("ctrl-null-user-file-flow", terminalOnlyFlowYaml("ctrl-null-user-file-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run with null user file entry",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "user_files", Arrays.asList(null, Map.of(
+                        "name", "spec.md",
+                        "content_base64", encodeBase64("spec")
+                ))
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value("invalid content_base64 for user file: null"));
     }
 
     @Test

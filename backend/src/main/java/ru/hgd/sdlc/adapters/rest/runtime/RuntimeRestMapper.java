@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 import java.util.UUID;
@@ -57,8 +58,12 @@ public class RuntimeRestMapper {
             return List.of();
         }
         return userFiles.stream()
-                .filter(java.util.Objects::nonNull)
-                .map(file -> new UserFilePayload(file.name(), file.contentBase64()))
+                .map(file -> {
+                    if (file == null) {
+                        throw new ValidationException("invalid content_base64 for user file: null");
+                    }
+                    return new UserFilePayload(file.name(), file.contentBase64());
+                })
                 .toList();
     }
 

@@ -18,15 +18,44 @@ interface ParamsSectionProps {
   vm: UseRunLaunchResult;
 }
 
-const USER_FILE_EXTENSIONS = ['md', 'txt', 'docx', 'xlsx'];
+const USER_FILE_EXTENSIONS = ['md', 'txt', 'json', 'xml', 'xsd', 'yaml', 'yml', 'docx', 'doc', 'xlsx', 'xls'];
+const USER_FILE_TEXT_EXTENSIONS = ['md', 'txt', 'json', 'xml', 'xsd', 'yaml', 'yml'];
 const USER_FILES_MAX_COUNT = 10;
 const USER_FILE_MAX_SIZE_BYTES = 5 * 1024 * 1024;
 const USER_FILES_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const USER_FILE_MAX_NAME_CHARS = 200;
+// зеркало RunUserFileService.validateFileName: разделители, ':' и Unicode Cc/Cf
+// (Cf покрывает biDi-метки U+061C/U+200E/U+200F)
+const INVALID_FILE_NAME_RE = /[/\\:]|[\p{Cc}\p{Cf}]/u;
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 type UserFilesTranslate = (key: string, options?: Record<string, unknown>) => string;
 
+function isValidUserName(name: string): boolean {
+  return !!name
+    && name.length <= USER_FILE_MAX_NAME_CHARS
+    && name !== '.' && name !== '..'
+    && !name.startsWith('.')
+    && !INVALID_FILE_NAME_RE.test(name);
+}
+
+// FileReader вместо Blob.arrayBuffer: jsdom не реализует arrayBuffer/text
+function readBytes(file: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 /** Правило user_files — зеркалит серверные капы (§1/§4): count/per-file/total,
- *  whitelist расширений, дубликаты по NFC-lowercase stored-имён (§1: a.docx + a.docx.txt). */
+ *  whitelist расширений, дубликаты по NFC-lowercase stored-имён (a.docx + a.docx.md),
+ *  правила имён (validateFileName) и контент: текстовые — строгий UTF-8, docx/xlsx — PK-магия,
+ *  doc/xls — OLE2-магия. Листовые артефакты xlsx/xls (<лист>.<имя>.csv) предсказать нельзя —
+ *  их коллизии ловит только сервер. */
 export function userFilesValidator(t: UserFilesTranslate): {
   validator: (rule: unknown, value: UploadFile[] | null | undefined) => Promise<void>;
 } {
@@ -40,6 +69,9 @@ export function userFilesValidator(t: UserFilesTranslate): {
       let totalSize = 0;
       for (const file of files) {
         const name = file.name || '';
+        if (!isValidUserName(name)) {
+          throw new Error(t('runLaunch.userFilesBadName', { name }));
+        }
         const dotIndex = name.lastIndexOf('.');
         const extension = dotIndex >= 0 ? name.slice(dotIndex + 1).toLowerCase() : '';
         if (!USER_FILE_EXTENSIONS.includes(extension)) {
@@ -51,16 +83,31 @@ export function userFilesValidator(t: UserFilesTranslate): {
         }
         totalSize += size;
         const normalized = name.normalize('NFC').toLowerCase();
-        // stored-имя как на сервере (RunUserFileService.storedNameOf): docx→.docx.txt, xlsx→.xlsx.csv
-        const storedName = extension === 'docx'
-          ? `${normalized.slice(0, -'.docx'.length)}.docx.txt`
-          : extension === 'xlsx'
-            ? `${normalized.slice(0, -'.xlsx'.length)}.xlsx.csv`
-            : normalized;
+        // stored-имя как на сервере: docx/doc → <base>.docx.md/.doc.md, прочие — как есть
+        const storedName = extension === 'docx' || extension === 'doc'
+          ? `${normalized.slice(0, -extension.length - 1)}.${extension}.md`
+          : normalized;
         if (seenNames.has(storedName)) {
           throw new Error(t('runLaunch.userFilesDuplicate', { name }));
         }
         seenNames.add(storedName);
+        const raw = file.originFileObj;
+        if (!raw) {
+          continue; // программные значения без Blob — контент остаётся на сервере
+        }
+        if (USER_FILE_TEXT_EXTENSIONS.includes(extension)) {
+          try {
+            UTF8_DECODER.decode(await readBytes(raw));
+          } catch {
+            throw new Error(t('runLaunch.userFilesNotUtf8', { name }));
+          }
+        } else {
+          const magic = extension === 'docx' || extension === 'xlsx' ? ZIP_MAGIC : OLE2_MAGIC;
+          const head = new Uint8Array(await readBytes(raw.slice(0, magic.length)));
+          if (head.length < magic.length || magic.some((byte, index) => head[index] !== byte)) {
+            throw new Error(t('runLaunch.userFilesNotOffice', { name }));
+          }
+        }
       }
       if (totalSize > USER_FILES_MAX_TOTAL_BYTES) {
         throw new Error(t('runLaunch.userFilesTotalTooLarge'));
@@ -105,7 +152,7 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
         rules={[userFilesValidator(t)]}
         extra={t('runLaunch.userFilesHint')}
       >
-        <Upload multiple accept=".md,.txt,.docx,.xlsx" beforeUpload={() => false}>
+        <Upload multiple accept=".md,.txt,.json,.xml,.xsd,.yaml,.yml,.docx,.doc,.xlsx,.xls" beforeUpload={() => false}>
           <Button icon={<PaperClipOutlined />} aria-label={t('runLaunch.fieldUserFiles')} />
         </Upload>
       </Form.Item>

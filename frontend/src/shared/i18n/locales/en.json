@@ -2002,13 +2002,16 @@
     "branchLabel": "branch",
     "ariaSelectedBranches": "Selected repository branches",
     "fieldUserFiles": "Attached files",
-    "userFilesHint": "md, txt, docx, xlsx; up to 10 files, 5 MB each, 10 MB total; docx/xlsx are converted to plain text",
+    "userFilesHint": "md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls; up to 10 files, 5 MB each, 10 MB total; docx/doc are converted to markdown, each xls/xlsx worksheet to its own csv",
     "userFilesTooMany": "No more than 10 files",
     "userFilesTooLarge": "File is too large: {{name}} (max 5 MB)",
     "userFilesTotalTooLarge": "Attached files must not exceed 10 MB in total",
-    "userFilesBadType": "Unsupported file type: {{name}} (allowed: md, txt, docx, xlsx)",
+    "userFilesBadType": "Unsupported file type: {{name}} (allowed: md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls)",
+    "userFilesBadName": "Invalid file name: {{name}} (max 200 chars; no dots at the start, slashes, colons or invisible characters)",
+    "userFilesNotUtf8": "{{name}} is not valid UTF-8 text; re-save the file in UTF-8 encoding",
+    "userFilesNotOffice": "{{name}} is not a valid doc/docx/xls/xlsx file (empty or renamed files are rejected)",
     "userFilesDuplicate": "Duplicate file name: {{name}}",
-    "userFilesPrevAttached": "Attached in the source run: {{names}} — re-attach them to include in the new run"
+    "userFilesPrevAttached": "Attached in the source run: {{names}} — re-attach the source files to include them in the new run"
   },
   "schedule": {
     "newSchedule": "New schedule",

@@ -1501,7 +1501,7 @@ class RunLifecycleServiceTest {
         java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
         Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
                 .thenReturn(List.of(new RunUserFileService.StoredUserFile(
-                        ".hgsdlc/user_ctx/spec.md", "spec.md", 11L, "abc123"
+                        List.of(".hgsdlc/user_ctx/spec.md"), "spec.md", 11L, "abc123"
                 )));
         CreateRunCommand command = new CreateRunCommand(
                 projectId,
@@ -1551,7 +1551,7 @@ class RunLifecycleServiceTest {
         ));
         Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
                 .thenReturn(List.of(new RunUserFileService.StoredUserFile(
-                        ".hgsdlc/user_ctx/spec.md", "spec.md", 11L, "abc123"
+                        List.of(".hgsdlc/user_ctx/spec.md"), "spec.md", 11L, "abc123"
                 )));
         Mockito.doThrow(new RuntimeException("audit down"))
                 .when(auditTxService)

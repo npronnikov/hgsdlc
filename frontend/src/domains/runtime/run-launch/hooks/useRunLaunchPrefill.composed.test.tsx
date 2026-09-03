@@ -199,7 +199,7 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
 
     await waitFor(() => expect(message.info).toHaveBeenCalled());
     expect(await screen.findByText(
-      'Attached in the source run: notes.txt — re-attach them to include in the new run',
+      'Attached in the source run: notes.txt — re-attach the source files to include them in the new run',
     )).toBeInTheDocument();
 
     const values = await holder.current!.form.validateFields();

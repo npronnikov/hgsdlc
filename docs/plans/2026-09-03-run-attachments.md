@@ -271,3 +271,22 @@ Commits (Conventional Commits, no Co-Authored-By trailer): `feat(run): attach us
 - user_ctx hidden from the run Code tab: no in-UI viewing/editing of attachment content in v1.
 - Failures after the run-row commit (repo-row saves etc.) can still leave a CREATED run without dispatch — pre-existing shape; files survive, `resumeRun` re-preps.
 - No attachments on scheduled/benchmark/external launches; repeat-run re-picks files; no post-launch editing/regeneration of extracts.
+## 14. r3 addendum (2026-09-03): расширенные форматы, лист→csv, docx→md
+
+Поверх r2, по решению владельца:
+
+**Форматы.** Whitelist: `md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls`. Текстовое семейство (`md/txt/json/xml/xsd/yaml/yml`) — как раньше (строгий UTF-8, нормализация, хранение как есть).
+
+**docx/doc → Markdown** (суффиксы `<base>.docx.md` / `<base>.doc.md`): docx — расширение нашего StAX-экстрактора (Heading1–6/Title/Subtitle → `#`, `w:b`/`w:i` → `**`/`*`, `w:numPr` → `- `, таблицы → GFM pipe-table с экранированием `|`, `w:hyperlink` → `[текст](цель)` через `document.xml.rels`; локализованные id стилей не мапятся — лосси). doc — POI HWPF `WordExtractor` (абзацный plain text в md-контейнере).
+
+**xls/xlsx → по одному csv на лист** (кап 100 листов на книгу → `exceeds extraction limits`), имя `<лист>.<base-книги>.csv` (base — имя без расширения): xlsx — прежняя StAX-механика без `## sheet:`-заголовков, RFC 4180-квотинг вместо TSV-санитизации; xls — POI HSSF (string/bool/numeric через `BigDecimal.toPlainString`, даты `yyyy-MM-dd[ HH:mm:ss]` по стилю ячейки, формулы — cached). Имя листа санитизируется под правила имён (`/ \ :` Cc/Cf → `_`, без ведущих точек, NFC, fallback `Sheet N`, бюджет 200 символов на всё имя). Коллизии санитизации внутри одной книги → `~2`, `~3`…; коллизии между загрузками → `duplicate user file name`.
+
+**POI.** Пин «No POI» из §4.1 снят владельцем: legacy OLE2 без POI не читается. Подключены только `poi` (HSSF) + `poi-scratchpad` (HWPF), 5.5.1 (Snyk: без известных CVE); `poi-ooxml` НЕ подключён — docx/xlsx остаются на JDK-экстракторе. Ввод ограничен капами 5/10 МБ, все POI-ошибки → 400 `cannot extract text from user file`.
+
+**Экстракция — пост-ревьюные пины.** Вложенные docx-таблицы уплощаются в ячейку (END `w:tc`/`w:tr` матчатся по глубине открытия); math-руны (`m:t` в OMML) собираются как plain text; дубликаты отображаемых имён листов (напр. видимый «X (hidden)» + скрытый «X») получают суффикс ` ~N` уже в экстракторе; HWPF-текст чистится от `\u0007` (метки конца ячеек); бюджет имени листа считается в UTF-16 char (без разрыва суррогатных пар).
+
+**Контракт хранения.** `StoredUserFile.entry` → `entries: List<String>` (одна запись манифеста на артефакт: лист = отдельный путь; порядок — запрос, затем порядок листов). Аудит `user_files_attached` не изменился (per-upload name/size/sha256 оригинала). Магия контейнера: docx/xlsx — `PK\x03\x04`, doc/xls — OLE2 `D0CF11E0A1B11AE1`; несоответствие → прежняя ошибка `not a valid office document`.
+
+**Обратная совместимость.** Старые манифесты (`.docx.txt`/`.xlsx.csv`) живут в БД: `displayUserName` (backend + frontend `userFiles.ts`) срезает и старые, и новые суффиксы; листовые csv отображаются как есть (имя самодостаточно). Предсказание коллизий на клиенте — только для docx/doc→`.md` (артефакты листов непредсказуемы, их ловит сервер). Repeat-run хинт называет артефакты листов как есть (исходное имя книги из манифеста невосстановимо) и просит приложить «исходные файлы» — переформулировка r3-ревью. Косметика (осознанно): `displayUserName` может срезать `.csv` у листового артефакта книги с двойным расширением (`spec.xlsx.xlsx`).
+
+**Инлайн-бюджеты промпта** прежние (8192 симв./16384 байт на прогон): много-листовая книга быстро исчерпывает инлайн и деградирует в REF-строки — осознанно.

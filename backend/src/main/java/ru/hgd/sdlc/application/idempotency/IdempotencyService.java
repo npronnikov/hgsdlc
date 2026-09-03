@@ -4,8 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -36,7 +34,6 @@ public class IdempotencyService {
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public <T> T execute(
             String idempotencyKey,
             String scope,
@@ -59,8 +56,10 @@ public class IdempotencyService {
                 .createdAt(Instant.now())
                 .build();
 
+        // the in-progress marker must commit before the supplier runs: each repository call is its own
+        // transaction, so a concurrent same-key request resolves to "in progress" instead of re-executing
         try {
-            repository.save(record);
+            repository.saveAndFlush(record);
         } catch (DataIntegrityViolationException ex) {
             IdempotencyRecord concurrent = repository.findByIdempotencyKeyAndScope(idempotencyKey, scope)
                     .orElseThrow(() -> ex);
@@ -98,7 +97,8 @@ public class IdempotencyService {
         if (!requestHash.equals(existing.getRequestHash())) {
             throw new ConflictException("Idempotency key reused with different request");
         }
-        if (existing.getResponseJson() == null) {
+        // completedAt, not responseJson: on some dialects a null JSON column reads back as the string "null"
+        if (existing.getCompletedAt() == null) {
             throw new ConflictException("Idempotency key is already in progress");
         }
         return deserialize(existing.getResponseJson(), responseType);

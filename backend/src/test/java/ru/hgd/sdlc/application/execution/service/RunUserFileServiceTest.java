@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,10 +52,43 @@ class RunUserFileServiceTest {
                 "# Spec\n\nBody\n",
                 new String(readStoredFile("spec.md"), StandardCharsets.UTF_8)
         );
-        Assertions.assertEquals(".hgsdlc/user_ctx/spec.md", stored.getFirst().entry());
+        Assertions.assertEquals(List.of(".hgsdlc/user_ctx/spec.md"), stored.getFirst().entries());
         Assertions.assertEquals("spec.md", stored.getFirst().name());
         Assertions.assertEquals(raw.length, stored.getFirst().sizeBytes());
         Assertions.assertEquals(ChecksumUtil.sha256(raw), stored.getFirst().sha256());
+    }
+
+    @Test
+    void textFamilyFormatsAreStoredAsNormalizedText() throws Exception {
+        List<RunUserFileService.StoredUserFile> stored = service().storeUserFiles(tempDir, List.of(
+                file("config.json", "{\"a\": 1}\r\n"),
+                file("data.xml", "<root>\r\n</root>\n"),
+                file("schema.xsd", "<xs:schema/>\n"),
+                file("pipeline.yaml", "steps:\r\n  - run\n"),
+                file("compose.yml", "version: '3'\n")
+        ));
+
+        Assertions.assertEquals("{\"a\": 1}\n",
+                new String(readStoredFile("config.json"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("<root>\n</root>\n",
+                new String(readStoredFile("data.xml"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("<xs:schema/>\n",
+                new String(readStoredFile("schema.xsd"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("steps:\n  - run\n",
+                new String(readStoredFile("pipeline.yaml"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("version: '3'\n",
+                new String(readStoredFile("compose.yml"), StandardCharsets.UTF_8));
+        Assertions.assertEquals(List.of(".hgsdlc/user_ctx/config.json"), stored.get(0).entries());
+    }
+
+    @Test
+    void invalidUtf8SpreadsheetLikeTextIsRejected() {
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, List.of(file("bad.xml",
+                        new byte[] {'a', (byte) 0xc3, (byte) 0x28}))));
+
+        Assertions.assertEquals("user file is not valid UTF-8 text: bad.xml", ex.getMessage());
+        Assertions.assertTrue(Files.notExists(tempDir.resolve(".hgsdlc")));
     }
 
     @Test
@@ -68,33 +102,145 @@ class RunUserFileServiceTest {
     }
 
     @Test
-    void docxIsStoredAsTextExtractAndRawOriginalIsNotKept() throws Exception {
+    void docxIsStoredAsMarkdownExtractAndRawOriginalIsNotKept() throws Exception {
         byte[] docx = zip(entry("word/document.xml", docxBody("Requirements text")));
 
         service().storeUserFiles(tempDir, List.of(file("requirements.docx", docx)));
 
-        Assertions.assertEquals("Requirements text\n",
-                new String(readStoredFile("requirements.docx.txt"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("Requirements text\n\n",
+                new String(readStoredFile("requirements.docx.md"), StandardCharsets.UTF_8));
         List<String> storedNames;
         try (var files = Files.list(tempDir.resolve(".hgsdlc/user_ctx"))) {
             storedNames = files.map(path -> path.getFileName().toString()).toList();
         }
-        Assertions.assertEquals(List.of("requirements.docx.txt"), storedNames);
+        Assertions.assertEquals(List.of("requirements.docx.md"), storedNames);
     }
 
     @Test
-    void xlsxIsStoredAsTsvExtract() throws Exception {
+    void docIsStoredAsMarkdownExtract() throws Exception {
+        byte[] doc;
+        try (var input = getClass().getResourceAsStream("/attachments/sample-word.doc")) {
+            Assertions.assertNotNull(input);
+            doc = input.readAllBytes();
+        }
+
+        List<RunUserFileService.StoredUserFile> stored =
+                service().storeUserFiles(tempDir, List.of(file("notes.doc", doc)));
+
+        Assertions.assertEquals(List.of(".hgsdlc/user_ctx/notes.doc.md"), stored.getFirst().entries());
+        Assertions.assertTrue(new String(readStoredFile("notes.doc.md"), StandardCharsets.UTF_8)
+                .contains("First heading line"));
+    }
+
+    @Test
+    void xlsSheetsAreStoredAsPerSheetCsvs() throws Exception {
+        byte[] xls = xlsWorkbook(workbook -> {
+            workbook.createSheet("Data").createRow(0).createCell(0).setCellValue(42);
+            workbook.createSheet("Calc").createRow(0).createCell(0).setCellValue("a,b");
+        });
+
+        List<RunUserFileService.StoredUserFile> stored =
+                service().storeUserFiles(tempDir, List.of(file("report.xls", xls)));
+
+        Assertions.assertEquals(List.of(
+                ".hgsdlc/user_ctx/Data.report.csv",
+                ".hgsdlc/user_ctx/Calc.report.csv"
+        ), stored.getFirst().entries());
+        Assertions.assertEquals("42\n", new String(readStoredFile("Data.report.csv"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("\"a,b\"\n", new String(readStoredFile("Calc.report.csv"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("report.xls", stored.getFirst().name());
+        Assertions.assertEquals(xls.length, stored.getFirst().sizeBytes());
+    }
+
+    @Test
+    void xlsxSheetsAreStoredAsSanitizedPerSheetCsvs() throws Exception {
+        byte[] xlsx = zip(
+                entry("xl/workbook.xml", "<workbook xmlns=\"" + NS_X
+                        + "\"><sheets><sheet name=\"Re/port:1\" sheetId=\"1\"/></sheets></workbook>"),
+                entry("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"" + NS_X
+                        + "\"><sheetData><row r=\"1\"><c r=\"A1\"><v>7</v></c></row></sheetData></worksheet>")
+        );
+
+        List<RunUserFileService.StoredUserFile> stored =
+                service().storeUserFiles(tempDir, List.of(file("report.xlsx", xlsx)));
+
+        Assertions.assertEquals(List.of(".hgsdlc/user_ctx/Re_port_1.report.csv"),
+                stored.getFirst().entries());
+        Assertions.assertEquals("7\n",
+                new String(readStoredFile("Re_port_1.report.csv"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void sanitizedSheetCollisionInsideOneWorkbookGetsSuffix() throws Exception {
+        byte[] xlsx = zip(
+                entry("xl/workbook.xml", "<workbook xmlns=\"" + NS_X
+                        + "\"><sheets><sheet name=\"A/\" sheetId=\"1\"/><sheet name=\"A:\" sheetId=\"2\"/>"
+                        + "</sheets></workbook>"),
+                entry("xl/worksheets/sheet1.xml", worksheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>")),
+                entry("xl/worksheets/sheet2.xml", worksheet("<row r=\"1\"><c r=\"A1\"><v>2</v></c></row>"))
+        );
+
+        List<RunUserFileService.StoredUserFile> stored =
+                service().storeUserFiles(tempDir, List.of(file("wb.xlsx", xlsx)));
+
+        Assertions.assertEquals(List.of(
+                ".hgsdlc/user_ctx/A_.wb.csv",
+                ".hgsdlc/user_ctx/A_~2.wb.csv"
+        ), stored.getFirst().entries());
+        Assertions.assertEquals("2\n",
+                new String(readStoredFile("A_~2.wb.csv"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void crossWorkbookSheetCollisionRejected() throws Exception {
         byte[] xlsx = zip(
                 entry("xl/workbook.xml", "<workbook xmlns=\"" + NS_X
                         + "\"><sheets><sheet name=\"Data\" sheetId=\"1\"/></sheets></workbook>"),
-                entry("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"" + NS_X
-                        + "\"><sheetData><row r=\"1\"><c r=\"A1\"><v>42</v></c></row></sheetData></worksheet>")
+                entry("xl/worksheets/sheet1.xml", worksheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>"))
+        );
+        byte[] xls = xlsWorkbook(workbook ->
+                workbook.createSheet("Data").createRow(0).createCell(0).setCellValue(2));
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, List.of(
+                        file("data.xlsx", xlsx),
+                        file("data.xls", xls)
+                )));
+
+        Assertions.assertEquals("duplicate user file name: data.xls", ex.getMessage());
+        Assertions.assertTrue(Files.notExists(tempDir.resolve(".hgsdlc")));
+    }
+
+    @Test
+    void workbookBaseTooLongForSheetArtifactsRejected() {
+        String longBase = "b".repeat(195);
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, List.of(file(longBase + ".xlsx",
+                        zip(entry("xl/worksheets/sheet1.xml",
+                                worksheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>")))))));
+
+        Assertions.assertEquals("user file name too long for worksheet artifacts: " + longBase,
+                ex.getMessage());
+    }
+
+    @Test
+    void sheetNameBudgetTruncatesInUtf16UnitsWithoutSplittingSurrogates() throws Exception {
+        String base = "b".repeat(190);
+        byte[] xlsx = zip(
+                entry("xl/workbook.xml", "<workbook xmlns=\"" + NS_X
+                        + "\"><sheets><sheet name=\"😀😀😀😀😀\" sheetId=\"1\"/></sheets></workbook>"),
+                entry("xl/worksheets/sheet1.xml", worksheet("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>"))
         );
 
-        service().storeUserFiles(tempDir, List.of(file("data.xlsx", xlsx)));
+        List<RunUserFileService.StoredUserFile> stored =
+                service().storeUserFiles(tempDir, List.of(file(base + ".xlsx", xlsx)));
 
-        Assertions.assertEquals("## sheet: Data\n42\n",
-                new String(readStoredFile("data.xlsx.csv"), StandardCharsets.UTF_8));
+        String storedName = stored.getFirst().entries().getFirst()
+                .substring(".hgsdlc/user_ctx/".length());
+        Assertions.assertTrue(storedName.length() <= 200, storedName);
+        Assertions.assertTrue(storedName.startsWith("😀😀"), storedName);
+        Assertions.assertEquals("1\n", new String(readStoredFile(storedName), StandardCharsets.UTF_8));
     }
 
     @Test
@@ -113,8 +259,8 @@ class RunUserFileServiceTest {
         Assertions.assertEquals(List.of(
                 ".hgsdlc/user_ctx/b.txt",
                 ".hgsdlc/user_ctx/a.md",
-                ".hgsdlc/user_ctx/c.xlsx.csv"
-        ), stored.stream().map(RunUserFileService.StoredUserFile::entry).toList());
+                ".hgsdlc/user_ctx/Sheet 1.c.csv"
+        ), stored.stream().flatMap(file -> file.entries().stream()).toList());
         Assertions.assertEquals(List.of("b.txt", "a.md", "c.xlsx"),
                 stored.stream().map(RunUserFileService.StoredUserFile::name).toList());
         Assertions.assertEquals(ChecksumUtil.sha256("two".getBytes(StandardCharsets.UTF_8)),
@@ -169,11 +315,12 @@ class RunUserFileServiceTest {
 
     @Test
     void unsupportedExtensionsRejected() {
-        for (String name : List.of("virus.exe", "notes.doc", "noext")) {
+        for (String name : List.of("virus.exe", "image.png", "archive.csv", "noext")) {
             ValidationException ex = Assertions.assertThrows(ValidationException.class,
                     () -> service().storeUserFiles(tempDir, List.of(file(name, "x"))));
             Assertions.assertEquals(
-                    "unsupported user file type: " + name + " (allowed: md, txt, docx, xlsx)",
+                    "unsupported user file type: " + name
+                            + " (allowed: md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls)",
                     ex.getMessage());
         }
     }
@@ -217,22 +364,22 @@ class RunUserFileServiceTest {
         List<RunUserFileService.StoredUserFile> stored =
                 service().storeUserFiles(tempDir, List.of(file("cafe\u0301.md", "a")));
 
-        Assertions.assertEquals(".hgsdlc/user_ctx/caf\u00e9.md", stored.getFirst().entry());
+        Assertions.assertEquals(".hgsdlc/user_ctx/caf\u00e9.md", stored.getFirst().entries().getFirst());
         Assertions.assertEquals("caf\u00e9.md", stored.getFirst().name());
         Assertions.assertTrue(Files.exists(tempDir.resolve(".hgsdlc/user_ctx/caf\u00e9.md")));
     }
 
     @Test
-    void docxAndDerivedDocxTxtRejectedAsDuplicate() throws Exception {
+    void docxAndDerivedDocxMdRejectedAsDuplicate() throws Exception {
         byte[] docx = zip(entry("word/document.xml", docxBody("x")));
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class,
                 () -> service().storeUserFiles(tempDir, List.of(
                         file("a.docx", docx),
-                        file("a.docx.txt", "text")
+                        file("a.docx.md", "text")
                 )));
 
-        Assertions.assertEquals("duplicate user file name: a.docx.txt", ex.getMessage());
+        Assertions.assertEquals("duplicate user file name: a.docx.md", ex.getMessage());
     }
 
     @Test
@@ -248,12 +395,44 @@ class RunUserFileServiceTest {
     }
 
     @Test
+    void emptyBase64RejectedInsteadOfCreatingZeroByteAttachment() {
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, List.of(new UserFilePayload("notes.md", ""))));
+
+        Assertions.assertEquals("invalid content_base64 for user file: notes.md", ex.getMessage());
+        Assertions.assertTrue(Files.notExists(tempDir.resolve(".hgsdlc")));
+    }
+
+    @Test
+    void nullUserFileEntryRejectedInsteadOfDropped() {
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, java.util.Arrays.asList(null, file("a.md", "x"))));
+
+        Assertions.assertEquals("invalid content_base64 for user file: null", ex.getMessage());
+        Assertions.assertTrue(Files.notExists(tempDir.resolve(".hgsdlc")));
+    }
+
+    @Test
     void nonPkOfficePayloadRejected() {
+        byte[] ole2Magic = new byte[] {
+                (byte) 0xD0, (byte) 0xCF, (byte) 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1, 0, 1, 2, 3};
+
         ValidationException ex = Assertions.assertThrows(ValidationException.class,
                 () -> service().storeUserFiles(tempDir,
                         List.of(file("notes.docx", "hello".getBytes(StandardCharsets.UTF_8)))));
-
         Assertions.assertEquals("user file is not a valid office document: notes.docx", ex.getMessage());
+
+        ValidationException ole2InDocx = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, List.of(file("notes.docx", ole2Magic))));
+        Assertions.assertEquals("user file is not a valid office document: notes.docx",
+                ole2InDocx.getMessage());
+
+        ValidationException zipInDoc = Assertions.assertThrows(ValidationException.class,
+                () -> service().storeUserFiles(tempDir, List.of(file("notes.doc",
+                        new byte[] {'P', 'K', 3, 4, 0, 1, 2, 3}))));
+        Assertions.assertEquals("user file is not a valid office document: notes.doc",
+                zipInDoc.getMessage());
         Assertions.assertTrue(Files.notExists(tempDir.resolve(".hgsdlc")));
     }
 
@@ -378,13 +557,18 @@ class RunUserFileServiceTest {
 
     @Test
     void resolvePromptEntriesDerivesDisplayNamesFromExtractSuffixes() {
-        RunEntity run = runWithManifest("[\".hgsdlc/user_ctx/requirements.docx.txt\", \".hgsdlc/user_ctx/data.xlsx.csv\"]");
+        RunEntity run = runWithManifest("[\".hgsdlc/user_ctx/requirements.docx.txt\", \".hgsdlc/user_ctx/data.xlsx.csv\", "
+                + "\".hgsdlc/user_ctx/spec.docx.md\", \".hgsdlc/user_ctx/notes.doc.md\", \".hgsdlc/user_ctx/Data.data.csv\"]");
         stubSecureRead(".hgsdlc/user_ctx/requirements.docx.txt", 10, "req");
         stubSecureRead(".hgsdlc/user_ctx/data.xlsx.csv", 10, "data");
+        stubSecureRead(".hgsdlc/user_ctx/spec.docx.md", 10, "spec");
+        stubSecureRead(".hgsdlc/user_ctx/notes.doc.md", 10, "notes");
+        stubSecureRead(".hgsdlc/user_ctx/Data.data.csv", 10, "sheet");
 
         List<RunUserFileService.UserFilePromptEntry> entries = service().resolvePromptEntries(run);
 
-        Assertions.assertEquals(List.of("requirements.docx", "data.xlsx"),
+        Assertions.assertEquals(List.of(
+                        "requirements.docx", "data.xlsx", "spec.docx", "notes.doc", "Data.data.csv"),
                 entries.stream().map(RunUserFileService.UserFilePromptEntry::name).toList());
     }
 
@@ -429,6 +613,23 @@ class RunUserFileServiceTest {
                 + "<w:document xmlns:w=\"" + NS_W + "\"><w:body><w:p><w:r><w:t>"
                 + paragraphText
                 + "</w:t></w:r></w:p></w:body></w:document>";
+    }
+
+    private static String worksheet(String rows) {
+        return "<worksheet xmlns=\"" + NS_X + "\"><sheetData>" + rows + "</sheetData></worksheet>";
+    }
+
+    private interface WorkbookBuilder {
+        void build(HSSFWorkbook workbook) throws Exception;
+    }
+
+    private static byte[] xlsWorkbook(WorkbookBuilder builder) throws Exception {
+        try (HSSFWorkbook workbook = new HSSFWorkbook()) {
+            builder.build(workbook);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            workbook.write(out);
+            return out.toByteArray();
+        }
     }
 
     private record ZipEntryBytes(String name, byte[] content) {}

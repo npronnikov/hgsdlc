@@ -22,8 +22,10 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -39,7 +41,11 @@ public class RunUserFileService {
     private static final int MAX_DECODED_FILE_BYTES = 5 * 1024 * 1024;
     private static final int MAX_DECODED_TOTAL_BYTES = 10 * 1024 * 1024;
     private static final int MAX_NAME_CHARS = 200;
-    private static final Set<String> ALLOWED_EXTENSIONS = Set.of("md", "txt", "docx", "xlsx");
+    private static final Set<String> TEXT_EXTENSIONS = Set.of("md", "txt", "json", "xml", "xsd", "yaml", "yml");
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+            "md", "txt", "json", "xml", "xsd", "yaml", "yml", "docx", "doc", "xlsx", "xls");
+    private static final String ALLOWED_EXTENSIONS_TEXT =
+            "md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls";
 
     private static final int MAX_PROMPT_READ_BYTES = 32 * 1024;
     private static final int MAX_INLINE_CHARS = 8192;
@@ -77,7 +83,7 @@ public class RunUserFileService {
             if (contentBase64 != null && contentBase64.length() > MAX_BASE64_CHARS) {
                 throw new ValidationException("user file too large: " + name + " (max 5 MB)");
             }
-            if (contentBase64 == null) {
+            if (contentBase64 == null || contentBase64.isEmpty()) {
                 throw new ValidationException("invalid content_base64 for user file: " + name);
             }
             try {
@@ -100,38 +106,30 @@ public class RunUserFileService {
         for (int index = 0; index < files.size(); index++) {
             validateFileName(names.get(index));
         }
-        List<String> storedNames = new ArrayList<>(files.size());
         for (int index = 0; index < files.size(); index++) {
             String name = names.get(index);
-            String extension = extensionOf(name);
-            if (!ALLOWED_EXTENSIONS.contains(extension)) {
+            if (!ALLOWED_EXTENSIONS.contains(extensionOf(name))) {
                 throw new ValidationException(
-                        "unsupported user file type: " + name + " (allowed: md, txt, docx, xlsx)");
-            }
-            storedNames.add(storedNameOf(name, extension));
-        }
-        Set<String> seenStoredNames = new HashSet<>();
-        for (int index = 0; index < files.size(); index++) {
-            if (!seenStoredNames.add(storedNames.get(index).toLowerCase(Locale.ROOT))) {
-                throw new ValidationException("duplicate user file name: " + names.get(index));
+                        "unsupported user file type: " + name + " (allowed: " + ALLOWED_EXTENSIONS_TEXT + ")");
             }
         }
-        List<byte[]> writePayloads = new ArrayList<>(files.size());
+        Set<String> claimedStoredNames = new HashSet<>();
+        List<List<WriteEntry>> writeEntriesPerUpload = new ArrayList<>(files.size());
         for (int index = 0; index < files.size(); index++) {
-            String name = names.get(index);
-            byte[] decoded = decodedFiles.get(index);
-            if ("md".equals(extensionOf(name)) || "txt".equals(extensionOf(name))) {
-                writePayloads.add(normalizedTextBytes(decoded, name));
-            } else {
-                writePayloads.add(officeExtractBytes(decoded, name));
-            }
+            writeEntriesPerUpload.add(writeEntriesFor(
+                    names.get(index), extensionOf(names.get(index)), decodedFiles.get(index), claimedStoredNames));
         }
         List<StoredUserFile> stored = new ArrayList<>(files.size());
         Path userCtxDirectory = runWorkspaceRoot.resolve(".hgsdlc").resolve("user_ctx");
         for (int index = 0; index < files.size(); index++) {
-            workspaceFs.writeFile(userCtxDirectory.resolve(storedNames.get(index)), writePayloads.get(index));
+            List<WriteEntry> entries = writeEntriesPerUpload.get(index);
+            List<String> manifestEntries = new ArrayList<>(entries.size());
+            for (WriteEntry entry : entries) {
+                workspaceFs.writeFile(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
+                manifestEntries.add(USER_CTX_PREFIX + entry.storedName());
+            }
             stored.add(new StoredUserFile(
-                    USER_CTX_PREFIX + storedNames.get(index),
+                    manifestEntries,
                     names.get(index),
                     decodedFiles.get(index).length,
                     ChecksumUtil.sha256(decodedFiles.get(index))
@@ -234,14 +232,123 @@ public class RunUserFileService {
         return dotIndex < 0 ? "" : name.substring(dotIndex + 1).toLowerCase(Locale.ROOT);
     }
 
-    private static String storedNameOf(String name, String extension) {
-        return switch (extension) {
-            case "md", "txt" -> name;
-            case "docx" -> name.substring(0, name.length() - ".docx".length()) + ".docx.txt";
-            case "xlsx" -> name.substring(0, name.length() - ".xlsx".length()) + ".xlsx.csv";
-            default -> throw new ValidationException(
-                    "unsupported user file type: " + name + " (allowed: md, txt, docx, xlsx)");
-        };
+    private static List<WriteEntry> writeEntriesFor(
+            String name, String extension, byte[] decoded, Set<String> claimedStoredNames) {
+        if (TEXT_EXTENSIONS.contains(extension)) {
+            WriteEntry entry = new WriteEntry(name, normalizedTextBytes(decoded, name));
+            claimStoredName(entry.storedName(), claimedStoredNames, name);
+            return List.of(entry);
+        }
+        if ("docx".equals(extension) || "doc".equals(extension)) {
+            String markdown = wordMarkdown(name, extension, decoded);
+            String storedName = baseOf(name, extension) + "." + extension + ".md";
+            claimStoredName(storedName, claimedStoredNames, name);
+            return List.of(new WriteEntry(storedName, markdown.getBytes(StandardCharsets.UTF_8)));
+        }
+        return spreadsheetEntries(name, extension, decoded, claimedStoredNames);
+    }
+
+    private static String wordMarkdown(String name, String extension, byte[] decoded) {
+        boolean zipContainer = "docx".equals(extension);
+        if (zipContainer ? !OfficeTextExtractor.isZipDocument(decoded)
+                : !OfficeTextExtractor.isOle2Document(decoded)) {
+            throw new ValidationException("user file is not a valid office document: " + name);
+        }
+        try {
+            return zipContainer
+                    ? OfficeTextExtractor.docxToMarkdown(decoded)
+                    : OfficeTextExtractor.docToMarkdown(decoded);
+        } catch (ValidationException ex) {
+            throw new ValidationException(ex.getMessage() + ": " + name);
+        }
+    }
+
+    private static List<WriteEntry> spreadsheetEntries(
+            String name, String extension, byte[] decoded, Set<String> claimedStoredNames) {
+        boolean zipContainer = "xlsx".equals(extension);
+        if (zipContainer ? !OfficeTextExtractor.isZipDocument(decoded)
+                : !OfficeTextExtractor.isOle2Document(decoded)) {
+            throw new ValidationException("user file is not a valid office document: " + name);
+        }
+        LinkedHashMap<String, String> sheets;
+        try {
+            sheets = zipContainer
+                    ? OfficeTextExtractor.xlsxSheetsToCsvs(decoded)
+                    : OfficeTextExtractor.xlsSheetsToCsvs(decoded);
+        } catch (ValidationException ex) {
+            throw new ValidationException(ex.getMessage() + ": " + name);
+        }
+        String base = baseOf(name, extension);
+        // sanitized collisions inside one workbook get a ~N suffix; collisions across uploads are rejected
+        Set<String> workbookClaims = new HashSet<>();
+        List<WriteEntry> entries = new ArrayList<>(sheets.size());
+        int ordinal = 0;
+        for (Map.Entry<String, String> sheet : sheets.entrySet()) {
+            ordinal++;
+            String part = sheetNamePart(sheet.getKey(), base, ordinal);
+            String candidate = part + "." + base + ".csv";
+            int attempt = 1;
+            while (true) {
+                String key = candidate.toLowerCase(Locale.ROOT);
+                if (!claimedStoredNames.contains(key)) {
+                    claimedStoredNames.add(key);
+                    workbookClaims.add(key);
+                    break;
+                }
+                if (!workbookClaims.contains(key)) {
+                    throw new ValidationException("duplicate user file name: " + name);
+                }
+                attempt++;
+                candidate = part + "~" + attempt + "." + base + ".csv";
+            }
+            entries.add(new WriteEntry(candidate, sheet.getValue().getBytes(StandardCharsets.UTF_8)));
+        }
+        return entries;
+    }
+
+    private static void claimStoredName(String storedName, Set<String> claimedStoredNames, String name) {
+        if (!claimedStoredNames.add(storedName.toLowerCase(Locale.ROOT))) {
+            throw new ValidationException("duplicate user file name: " + name);
+        }
+    }
+
+    // <sheet>.<workbook-base>.csv; the sheet part is sanitized to filename rules and length-capped
+    // in UTF-16 chars to match MAX_NAME_CHARS, without splitting a surrogate pair
+    private static String sheetNamePart(String sheetName, String base, int ordinal) {
+        int budget = MAX_NAME_CHARS - base.length() - ".csv".length() - 1;
+        if (budget < 1) {
+            throw new ValidationException("user file name too long for worksheet artifacts: " + base);
+        }
+        return truncateChars(sanitizeSheetPart(sheetName, ordinal), budget);
+    }
+
+    private static String sanitizeSheetPart(String sheetName, int ordinal) {
+        String normalized = Normalizer.normalize(sheetName == null ? "" : sheetName, Normalizer.Form.NFC);
+        StringBuilder cleaned = new StringBuilder(normalized.length());
+        for (int index = 0; index < normalized.length(); index++) {
+            char c = normalized.charAt(index);
+            boolean invalid = c == '/' || c == '\\' || c == ':' || Character.isISOControl(c)
+                    || Character.getType(c) == Character.FORMAT
+                    || c == '\u061C' || c == '\u200E' || c == '\u200F';
+            cleaned.append(invalid ? '_' : c);
+        }
+        String result = cleaned.toString().replaceAll("^[.\\s]+", "").replaceAll("[.\\s]+$", "");
+        return result.isEmpty() ? "Sheet " + ordinal : result;
+    }
+
+    private static String truncateChars(String text, int maxLength) {
+        if (text.length() <= maxLength) {
+            return text;
+        }
+        int cut = maxLength;
+        if (Character.isHighSurrogate(text.charAt(cut - 1))) {
+            cut--;
+        }
+        return text.substring(0, cut);
+    }
+
+    private static String baseOf(String name, String extension) {
+        return name.substring(0, name.length() - extension.length() - 1);
     }
 
     private static byte[] normalizedTextBytes(byte[] decoded, String name) {
@@ -261,21 +368,6 @@ public class RunUserFileService {
         return text.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8);
     }
 
-    private static byte[] officeExtractBytes(byte[] decoded, String name) {
-        if (!OfficeTextExtractor.isOfficeDocument(decoded)) {
-            throw new ValidationException("user file is not a valid office document: " + name);
-        }
-        String extension = extensionOf(name);
-        try {
-            String text = "docx".equals(extension)
-                    ? OfficeTextExtractor.docxToText(decoded)
-                    : OfficeTextExtractor.xlsxToTsv(decoded);
-            return text.getBytes(StandardCharsets.UTF_8);
-        } catch (ValidationException ex) {
-            throw new ValidationException(ex.getMessage() + ": " + name);
-        }
-    }
-
     private static String truncateInlineChars(String text) {
         if (text.length() <= MAX_INLINE_CHARS) {
             return text;
@@ -289,15 +381,22 @@ public class RunUserFileService {
 
     private static String displayUserName(String storedName) {
         if (storedName.endsWith(".docx.txt")) {
+            // legacy extracts from pre-split manifests
             return storedName.substring(0, storedName.length() - ".txt".length());
         }
         if (storedName.endsWith(".xlsx.csv")) {
+            // legacy extracts from pre-split manifests
             return storedName.substring(0, storedName.length() - ".csv".length());
+        }
+        if (storedName.endsWith(".docx.md") || storedName.endsWith(".doc.md")) {
+            return storedName.substring(0, storedName.length() - ".md".length());
         }
         return storedName;
     }
 
-    public record StoredUserFile(String entry, String name, long sizeBytes, String sha256) {}
+    private record WriteEntry(String storedName, byte[] bytes) {}
+
+    public record StoredUserFile(List<String> entries, String name, long sizeBytes, String sha256) {}
 
     public record UserFilePromptEntry(String name, String path, String content, long sizeBytes, boolean truncated) {}
 }
