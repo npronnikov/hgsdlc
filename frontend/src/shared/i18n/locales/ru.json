@@ -1816,6 +1816,7 @@
   "runInfo": {
     "userRequest": "Запрос пользователя",
     "copyFullUserRequest": "Скопировать полный запрос пользователя",
+    "attachedFiles": "Приложенные файлы",
     "runStatus": "Статус запуска",
     "currentNode": "Текущий узел",
     "workflow": "Рабочий процесс",
@@ -2001,7 +2002,18 @@
     "fieldFlow": "Flow",
     "repoAliasLabel": "псевдоним репозитория",
     "branchLabel": "ветка",
-    "ariaSelectedBranches": "Выбранные ветки репозиториев"
+    "ariaSelectedBranches": "Выбранные ветки репозиториев",
+    "fieldUserFiles": "Приложенные файлы",
+    "userFilesHint": "md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls; до 10 файлов, не более 5 МБ каждый, суммарно до 10 МБ; docx/doc конвертируются в markdown, каждый лист xls/xlsx — в отдельный csv",
+    "userFilesTooMany": "Не более 10 файлов",
+    "userFilesTooLarge": "Файл слишком большой: {{name}} (не более 5 МБ)",
+    "userFilesTotalTooLarge": "Суммарный размер файлов не должен превышать 10 МБ",
+    "userFilesBadType": "Неподдерживаемый тип файла: {{name}} (допустимы: md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls)",
+    "userFilesBadName": "Недопустимое имя файла: {{name}} (не более 200 символов; без точки в начале, слэшей, двоеточий и невидимых символов)",
+    "userFilesNotUtf8": "{{name}} — не текст в кодировке UTF-8; пересохраните файл в UTF-8",
+    "userFilesNotOffice": "{{name}} — не корректный файл doc/docx/xls/xlsx (пустые и переименованные файлы отклоняются)",
+    "userFilesDuplicate": "Дубликат имени файла: {{name}}",
+    "userFilesPrevAttached": "В исходном прогоне приложены: {{names}} — приложите исходные файлы заново, чтобы включить их в новый запуск"
   },
   "schedule": {
     "newSchedule": "Новое расписание",

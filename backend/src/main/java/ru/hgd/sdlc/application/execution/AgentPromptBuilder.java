@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -40,12 +41,14 @@ public class AgentPromptBuilder {
     private final String promptTemplate;
     private final Map<String, PromptTexts> promptTextsMap;
     private final SettingsService settingsService;
+    private final RunUserFileService runUserFileService;
 
     public AgentPromptBuilder(
             @Value("classpath:runtime/prompt-template.md") Resource promptTemplateResource,
             @Value("classpath:runtime/prompt-texts.en.yaml") Resource enTextsResource,
             @Value("classpath:runtime/prompt-texts.ru.yaml") Resource ruTextsResource,
-            @Lazy SettingsService settingsService
+            @Lazy SettingsService settingsService,
+            RunUserFileService runUserFileService
     ) {
         this.promptTemplate = readTemplate(promptTemplateResource);
         this.promptTextsMap = Map.of(
@@ -53,6 +56,7 @@ public class AgentPromptBuilder {
                 "ru", readPromptTexts(ruTextsResource)
         );
         this.settingsService = settingsService;
+        this.runUserFileService = runUserFileService;
     }
 
     private PromptTexts resolvePromptTexts() {
@@ -271,7 +275,10 @@ public class AgentPromptBuilder {
                     text(root, "/sections/subagents_list_header"),
                     text(root, "/inputs/use_upstream_artifact_by_path"),
                     text(root, "/inputs/use_upstream_artifact_by_key_and_path"),
-                    text(root, "/inputs/use_upstream_artifact_by_value")
+                    text(root, "/inputs/use_upstream_artifact_by_value"),
+                    text(root, "/inputs/use_user_file_by_value"),
+                    text(root, "/inputs/use_user_file_truncated"),
+                    text(root, "/inputs/use_user_file_by_path")
             );
         } catch (IOException exception) {
             throw new IllegalStateException("Failed to load runtime prompt texts", exception);
@@ -326,7 +333,67 @@ public class AgentPromptBuilder {
                 }
             }
         }
+        for (RunUserFileService.UserFilePromptEntry entry : runUserFileService.resolvePromptEntries(run)) {
+            inputs.add(userFileInputLine(entry, texts));
+        }
         return inputs.stream().distinct().toList();
+    }
+
+    private String userFileInputLine(RunUserFileService.UserFilePromptEntry entry, PromptTexts texts) {
+        if (entry.content() == null) {
+            return substitute(texts.useUserFileByPath(), Map.of(
+                    "{name}", entry.name(),
+                    "{path}", entry.path()));
+        }
+        String fence = "`".repeat(Math.max(3, longestBacktickRun(entry.content()) + 1));
+        String line = substitute(texts.useUserFileByValue(), Map.of(
+                        "{name}", entry.name(),
+                        "{size_bytes}", String.valueOf(entry.sizeBytes())))
+                + "\n" + fence + "text\n" + entry.content() + "\n" + fence;
+        if (entry.truncated()) {
+            line += "\n" + substitute(texts.useUserFileTruncated(), Map.of(
+                    "{shown_chars}", String.valueOf(entry.content().length()),
+                    "{size_bytes}", String.valueOf(entry.sizeBytes()),
+                    "{path}", entry.path()));
+        }
+        return line;
+    }
+
+    // single pass: substituted values are never rescanned, so literal placeholder tokens inside them survive
+    private static String substitute(String template, Map<String, String> values) {
+        StringBuilder result = new StringBuilder(template.length());
+        int position = 0;
+        while (position < template.length()) {
+            int open = template.indexOf('{', position);
+            if (open < 0) {
+                result.append(template, position, template.length());
+                break;
+            }
+            int close = template.indexOf('}', open);
+            if (close < 0) {
+                result.append(template, position, template.length());
+                break;
+            }
+            String value = values.get(template.substring(open, close + 1));
+            if (value == null) {
+                result.append(template, position, close + 1);
+            } else {
+                result.append(template, position, open).append(value);
+            }
+            position = close + 1;
+        }
+        return result.toString();
+    }
+
+    // the inline fence must be longer than any backtick run in the content, or the content could close it
+    private static int longestBacktickRun(String text) {
+        int longest = 0;
+        int current = 0;
+        for (int index = 0; index < text.length(); index++) {
+            current = text.charAt(index) == '`' ? current + 1 : 0;
+            longest = Math.max(longest, current);
+        }
+        return longest;
     }
 
     private String normalizePromptInputPath(String path, RunEntity run) {
@@ -550,6 +617,9 @@ public class AgentPromptBuilder {
             String subagentsListHeader,
             String useUpstreamArtifactByPath,
             String useUpstreamArtifactByKeyAndPath,
-            String useUpstreamArtifactByValue
+            String useUpstreamArtifactByValue,
+            String useUserFileByValue,
+            String useUserFileTruncated,
+            String useUserFileByPath
     ) {}
 }

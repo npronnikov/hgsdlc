@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { Form, Input, Select } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
@@ -20,6 +20,8 @@ import {
   fetchRunLaunchParams,
   fetchRuntimeSettings,
 } from '../api';
+import { ParamsSection } from '../ui/ParamsSection';
+import type { UseRunLaunchResult } from '../hooks';
 import { useRunLaunchForm } from './useRunLaunchForm';
 import type { UseRunLaunchFormResult } from './useRunLaunchForm.types';
 import type { RunLaunchParams } from '../model';
@@ -92,6 +94,7 @@ const LAUNCH_PARAMS: RunLaunchParams = {
   flow_repository_alias: 'main',
   repository_branch_overrides: { main: 'develop' },
   repository_alias_mapping: null,
+  user_files: ['.hgsdlc/user_ctx/notes.txt'],
 };
 
 interface VmHolder {
@@ -112,9 +115,7 @@ function ComposedProbe({ holder }: { holder: VmHolder }): JSX.Element {
   holder.current = vm;
   return (
     <Form form={vm.form} layout="vertical">
-      <Form.Item name="feature_request">
-        <Input />
-      </Form.Item>
+      <ParamsSection vm={vm as unknown as UseRunLaunchResult} />
       <Form.Item name="repository_aliases">
         <Select mode="multiple" options={vm.selectedProjectRepositoryOptions} />
       </Form.Item>
@@ -186,5 +187,23 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
     expect(holder.current!.form.getFieldValue('env')).toEqual({ TEAM: 'core' });
     expect(holder.current!.launchConfig.flow?.flow_id).toBe('flow-1');
     expect(message.warning).not.toHaveBeenCalled();
+  });
+
+  it('prefills prev_user_files as a hint and keeps the upload empty', async () => {
+    const holder: VmHolder = { current: null };
+    render(
+      <MemoryRouter initialEntries={['/run-launch?retryRunId=run-1']}>
+        <ComposedProbe holder={holder} />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(message.info).toHaveBeenCalled());
+    expect(await screen.findByText(
+      'Attached in the source run: notes.txt — re-attach the source files to include them in the new run',
+    )).toBeInTheDocument();
+
+    const values = await holder.current!.form.validateFields();
+    expect(values.prev_user_files).toEqual(['.hgsdlc/user_ctx/notes.txt']);
+    expect(values.user_files).toBeUndefined();
   });
 });

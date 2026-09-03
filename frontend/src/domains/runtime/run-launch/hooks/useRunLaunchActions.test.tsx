@@ -178,6 +178,28 @@ describe('useRunLaunchActions', () => {
     expect(createRun).not.toHaveBeenCalled();
   });
 
+  it('passes user_files from validateFields through to createRun', async () => {
+    vi.mocked(createRun).mockResolvedValue({ run_id: 'run-1' });
+    const userFiles = [{ uid: 'u1', name: 'spec.md', size: 12 }];
+    const { result } = renderActions(
+      {
+        available_models: [{ model_id: 'model-a', name: 'Model A' }],
+        selected_model: 'model-a',
+        defaulted_node_ids: [],
+        unavailable_model_nodes: [],
+      },
+      'model-a',
+      {},
+      { user_files: userFiles },
+    );
+
+    await act(async () => result.current.handleLaunch());
+
+    expect(createRun).toHaveBeenCalledWith(expect.objectContaining({
+      values: expect.objectContaining({ user_files: userFiles }),
+    }));
+  });
+
   it('blocks launch when the model preflight failed without data', async () => {
     const { result } = renderActions(null, 'model-a', { ready: false });
 
@@ -192,12 +214,14 @@ function renderActions(
   data: RunModelPreflightResponse | null,
   runModel = 'model-a',
   preflight: { ready?: boolean } = {},
+  extraValues: Record<string, unknown> = {},
 ) {
   const form = {
     validateFields: vi.fn().mockResolvedValue({
       project_id: 'project-1',
       feature_request: 'Do work',
       run_model: runModel,
+      ...extraValues,
     }),
   };
   return renderHook(() => useRunLaunchActions({

@@ -77,7 +77,8 @@ public class RunLaunchParamsService {
                 snapshot.flowRepositoryAlias(),
                 snapshot.repositoryBranchOverrides() == null ? Map.of() : snapshot.repositoryBranchOverrides(),
                 snapshot.repositoryAliasMapping(),
-                snapshot.runModel()
+                snapshot.runModel(),
+                RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
 
@@ -125,7 +126,8 @@ public class RunLaunchParamsService {
                 resolveFlowRepositoryAlias(run, runRepos),
                 branchOverrides,
                 null,
-                null
+                null,
+                RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
 

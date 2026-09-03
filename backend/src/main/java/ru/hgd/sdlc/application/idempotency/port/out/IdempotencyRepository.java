@@ -12,5 +12,7 @@ public interface IdempotencyRepository {
 
     IdempotencyRecord save(IdempotencyRecord record);
 
+    IdempotencyRecord saveAndFlush(IdempotencyRecord record);
+
     void delete(IdempotencyRecord record);
 }

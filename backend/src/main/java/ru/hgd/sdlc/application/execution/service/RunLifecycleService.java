@@ -30,6 +30,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -47,6 +48,8 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
 
@@ -87,6 +90,8 @@ public class RunLifecycleService {
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunModelResolutionService runModelResolutionService;
     private final RunWorkspaceCleanupService runWorkspaceCleanupService;
+    private final RunUserFileService runUserFileService;
+    private final WorkspacePort workspacePort;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
@@ -216,71 +221,105 @@ public class RunLifecycleService {
                 : RunPublishStatus.SKIPPED;
 
         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
-        workspaceFs.createDirectories(runWorkspaceRoot);
+        List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
+        McpRunSnapshot mcpSnapshot;
+        Instant createdAt;
+        String createdBy;
+        RunEntity run;
+        try {
+            storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
+            workspaceFs.createDirectories(runWorkspaceRoot);
 
-        String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
-        String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
-                command.featureRequest().trim(),
-                aiSessionMode.apiValue(),
-                publishMode.apiValue(),
-                gateMode.name().toLowerCase(Locale.ROOT),
-                prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT),
-                debugMode,
-                command.env() == null ? Map.of() : command.env(),
-                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
-                command.repositoryAliases(),
-                flowRepositoryAlias,
-                command.repositoryAliasMapping(),
-                command.repositoryBranchOverrides(),
-                command.runModel()
-        ));
-        List<String> manifestEntries = List.of();
-        if (flowModel.isMultirepositoryEnabled()) {
-            flowSnapshotPathNormalizer.normalize(flowModel);
-        } else {
-            flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
+            String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
+            String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
+                    command.featureRequest().trim(),
+                    aiSessionMode.apiValue(),
+                    publishMode.apiValue(),
+                    gateMode.name().toLowerCase(Locale.ROOT),
+                    prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT),
+                    debugMode,
+                    command.env() == null ? Map.of() : command.env(),
+                    command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
+                    command.repositoryAliases(),
+                    flowRepositoryAlias,
+                    command.repositoryAliasMapping(),
+                    command.repositoryBranchOverrides(),
+                    command.runModel()
+            ));
+            List<String> manifestEntries = storedUserFiles.stream()
+                    .flatMap(file -> file.entries().stream())
+                    .toList();
+            if (flowModel.isMultirepositoryEnabled()) {
+                flowSnapshotPathNormalizer.normalize(flowModel);
+            } else {
+                flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
+            }
+            mcpSnapshot = mcpRunSnapshotService == null
+                    ? null
+                    : mcpRunSnapshotService.createSnapshot(
+                            flowModel,
+                            flowVersion.getCodingAgent(),
+                            stringifyEnv(command.env())
+                    );
+            createdAt = clockPort.now();
+            String flowSnapshotJson = jsonPayloads.toJson(flowModel);
+            String manifestJson = jsonPayloads.toJson(manifestEntries);
+            createdBy = identityPort.resolveActorId(user);
+            run = runStateTxService.createRun(
+                    runId,
+                    project.getId(),
+                    normalizedBranch,
+                    flowVersion.getCanonicalName(),
+                    flowSnapshotJson,
+                    modelResolutionJson,
+                    launchSource,
+                    aiSessionMode,
+                    runSessionId,
+                    publishMode,
+                    workBranch,
+                    prCommitStrategy,
+                    initialPublishStatus,
+                    initialPushStatus,
+                    initialPrStatus,
+                    flowModel.getStartNodeId(),
+                    command.featureRequest().trim(),
+                    environmentJson,
+                    launchParamsJson,
+                    manifestJson,
+                    runWorkspaceRoot.toString(),
+                    createdBy,
+                    createdAt,
+                    gateMode,
+                    gateMode == RunGateMode.SKIP_ALL_GATES,
+                    debugMode,
+                    command.scheduleId(),
+                    command.scheduledFor()
+            );
+        } catch (RuntimeException e) {
+            bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+            throw e;
         }
-        McpRunSnapshot mcpSnapshot = mcpRunSnapshotService == null
-                ? null
-                : mcpRunSnapshotService.createSnapshot(
-                        flowModel,
-                        flowVersion.getCodingAgent(),
-                        stringifyEnv(command.env())
+        if (!storedUserFiles.isEmpty()) {
+            try {
+                auditTxService.appendAudit(
+                        runId,
+                        null,
+                        null,
+                        "user_files_attached",
+                        ActorType.HUMAN,
+                        createdBy,
+                        storedUserFiles.stream()
+                                .map(file -> jsonPayloads.mapOf(
+                                        "name", file.name(),
+                                        "size_bytes", file.sizeBytes(),
+                                        "sha256", file.sha256()
+                                ))
+                                .toList()
                 );
-        Instant createdAt = clockPort.now();
-        String flowSnapshotJson = jsonPayloads.toJson(flowModel);
-        String manifestJson = jsonPayloads.toJson(manifestEntries);
-        String createdBy = identityPort.resolveActorId(user);
-        RunEntity run = runStateTxService.createRun(
-                runId,
-                project.getId(),
-                normalizedBranch,
-                flowVersion.getCanonicalName(),
-                flowSnapshotJson,
-                modelResolutionJson,
-                launchSource,
-                aiSessionMode,
-                runSessionId,
-                publishMode,
-                workBranch,
-                prCommitStrategy,
-                initialPublishStatus,
-                initialPushStatus,
-                initialPrStatus,
-                flowModel.getStartNodeId(),
-                command.featureRequest().trim(),
-                environmentJson,
-                launchParamsJson,
-                manifestJson,
-                runWorkspaceRoot.toString(),
-                createdBy,
-                createdAt,
-                gateMode,
-                gateMode == RunGateMode.SKIP_ALL_GATES,
-                debugMode,
-                command.scheduleId(),
-                command.scheduledFor()
-        );
+            } catch (RuntimeException ex) {
+                log.warn("user_files_attached audit failed for run_id={}", runId, ex);
+            }
+        }
         if (mcpRunSnapshotService != null && mcpSnapshot != null) {
             String serializedMcpSnapshot = mcpRunSnapshotService.serialize(mcpSnapshot);
             run = runStateTxService.updateMcpSnapshot(runId, serializedMcpSnapshot);
@@ -418,6 +457,21 @@ public class RunLifecycleService {
             }
         } catch (RuntimeException ex) {
             log.warn("prelaunch_workspace_cleanup_failed", ex);
+        }
+    }
+
+    // best-effort: очистка не должна маскировать исходную ошибку создания рана
+    private void bestEffortDeleteRunWorkspace(Path runWorkspaceRoot) {
+        if (!workspaceFs.exists(runWorkspaceRoot)) {
+            return;
+        }
+        try {
+            for (Path descendant : workspacePort.listDescendantsReverse(runWorkspaceRoot)) {
+                workspacePort.deleteIfExists(descendant);
+            }
+            workspacePort.deleteIfExists(runWorkspaceRoot);
+        } catch (IOException | RuntimeException ex) {
+            log.warn("run workspace cleanup after failed create failed: {}", runWorkspaceRoot, ex);
         }
     }
 

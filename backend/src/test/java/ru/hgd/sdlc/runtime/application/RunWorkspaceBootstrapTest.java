@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -327,5 +328,52 @@ class RunWorkspaceBootstrapTest {
                 Mockito.eq("runtime"),
                 Mockito.argThat(payload -> ((List<?>) ((java.util.Map<?, ?>) payload).get("repositories")).size() == 2)
         );
+    }
+
+    @Test
+    void bootstrapWritesUserCtxEntriesToContextManifestAndKeepsFilesOnReentry() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
+                Mockito.mock(WorkBranchService.class),
+                settingsService,
+                workspaceFs,
+                workspacePort,
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(RunStateTxService.class),
+                Mockito.mock(AuditTxService.class),
+                new JsonPayloads(new ObjectMapper()),
+                new ObjectMapper(),
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                runRepositoryWorkspaceService,
+                Mockito.mock(RunRepositoryRepository.class),
+                new RepositoryRulesBootstrapSection()
+        );
+
+        Path runWorkspaceRoot = tempDir.resolve("run-userctx");
+        Path userFile = runWorkspaceRoot.resolve(".hgsdlc/user_ctx/spec.md");
+        Files.createDirectories(userFile.getParent());
+        Files.writeString(userFile, "# Spec\n", StandardCharsets.UTF_8);
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .workspaceRoot(runWorkspaceRoot.toString())
+                .flowSnapshotJson("{\"coding_agent\":\"qwen\"}")
+                .featureRequest("Keep user files")
+                .contextFileManifestJson("[\".hgsdlc/user_ctx/spec.md\", \".hgsdlc/user_ctx/data.xlsx.csv\"]")
+                .build();
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of());
+
+        bootstrap.ensureWorkspacePrepared(run);
+
+        String manifest = Files.readString(runWorkspaceRoot.resolve(".hgsdlc/context/context-manifest.json"));
+        Assertions.assertTrue(manifest.contains(".hgsdlc/user_ctx/spec.md"));
+        Assertions.assertTrue(manifest.contains(".hgsdlc/user_ctx/data.xlsx.csv"));
+        Assertions.assertEquals("# Spec\n", Files.readString(userFile));
+
+        bootstrap.ensureWorkspacePrepared(run);
+
+        Assertions.assertEquals("# Spec\n", Files.readString(userFile));
     }
 }

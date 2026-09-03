@@ -27,7 +27,8 @@ public record CreateRunCommand(
         Map<String, String> repositoryBranchOverrides,
         String runModel,
         Boolean confirmModelReplacements,
-        List<RunModelReplacementEntry> confirmedModelReplacements
+        List<RunModelReplacementEntry> confirmedModelReplacements,
+        List<UserFilePayload> userFiles
 ) {
     public CreateRunCommand(
             UUID projectId,
@@ -57,7 +58,7 @@ public record CreateRunCommand(
                 aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
-                runModel, confirmModelReplacements, List.of()
+                runModel, confirmModelReplacements, List.of(), List.of()
         );
     }
 
@@ -87,7 +88,7 @@ public record CreateRunCommand(
                 aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
-                null, false, List.of()
+                null, false, List.of(), List.of()
         );
     }
 
@@ -130,6 +131,7 @@ public record CreateRunCommand(
                 Map.of(),
                 null,
                 false,
+                List.of(),
                 List.of()
         );
     }
@@ -341,5 +343,6 @@ public record CreateRunCommand(
         flowRepositoryAlias = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(flowRepositoryAlias);
         repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
         runModel = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(runModel);
+        userFiles = userFiles == null ? List.of() : List.copyOf(userFiles);
     }
 }

@@ -6,7 +6,7 @@ import java.util.Set;
 
 final class RunCodePathVisibility {
 
-    private static final Set<String> HIDDEN_HGSDLC_DIRECTORIES = Set.of(".runtime", "acp", "ask", "context", "logs");
+    private static final Set<String> HIDDEN_HGSDLC_DIRECTORIES = Set.of(".runtime", "acp", "ask", "context", "logs", "user_ctx");
 
     private RunCodePathVisibility() {
     }

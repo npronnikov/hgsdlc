@@ -12,9 +12,15 @@ public final class ChecksumUtil {
         if (input == null) {
             return null;
         }
+        return sha256(input.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String sha256(byte[] input) {
+        if (input == null) {
+            return null;
+        }
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hashed = digest.digest(input.getBytes(StandardCharsets.UTF_8));
+            byte[] hashed = MessageDigest.getInstance("SHA-256").digest(input);
             StringBuilder builder = new StringBuilder(hashed.length * 2);
             for (byte b : hashed) {
                 builder.append(String.format("%02x", b));

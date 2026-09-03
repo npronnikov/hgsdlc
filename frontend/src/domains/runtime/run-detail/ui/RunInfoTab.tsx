@@ -10,13 +10,14 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Button, Descriptions } from 'antd';
+import { Button, Descriptions, Tag } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
   formatRunConsoleUserRequest,
   StatusTag,
 } from '@shared/index';
+import { displayUserName } from '@domains/runtime/lib';
 import { formatDateTime, formatRunElapsed, type RunLike } from '../model';
 
 // Изолированный тикер длительности run: ре-рендерится раз в секунду только сам,
@@ -61,6 +62,7 @@ export function RunInfoTab({
 }: RunInfoTabProps): ReactNode {
   const { t } = useTranslation();
   const runStartedAtLabel = formatDateTime(run?.started_at);
+  const attachedFiles = (run?.user_files as string[] | undefined) || [];
   return (
     <Descriptions size="small" column={1} bordered>
       <Descriptions.Item label={t('runInfo.userRequest')}>
@@ -78,6 +80,13 @@ export function RunInfoTab({
           />
         </span>
       </Descriptions.Item>
+      {attachedFiles.length > 0 && (
+        <Descriptions.Item label={t('runInfo.attachedFiles')}>
+          {attachedFiles.map((path) => (
+            <Tag key={path} className="mono">{displayUserName(path)}</Tag>
+          ))}
+        </Descriptions.Item>
+      )}
       <Descriptions.Item label={t('runInfo.runStatus')}>
         {run?.status ? <StatusTag value={run.status} /> : '—'}
       </Descriptions.Item>

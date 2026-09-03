@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
@@ -50,12 +51,14 @@ import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -124,6 +127,8 @@ class RunLifecycleServiceTest {
     private AcpProcessLifecyclePort acpProcessLifecyclePort;
     private RuntimeRetryProperties runtimeRetryProperties;
     private RunWorkspaceCleanupService runWorkspaceCleanupService;
+    private RunUserFileService runUserFileService;
+    private WorkspacePort workspacePort;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -155,6 +160,8 @@ class RunLifecycleServiceTest {
         acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
         runtimeRetryProperties = new RuntimeRetryProperties();
         runtimeRetryProperties.setRetryableNodeErrorCodes(DEFAULT_RETRYABLE_NODE_ERROR_CODES);
+        runUserFileService = Mockito.mock(RunUserFileService.class);
+        workspacePort = Mockito.mock(WorkspacePort.class);
         Mockito.when(runRepositoryRepository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -192,7 +199,9 @@ class RunLifecycleServiceTest {
                 null,
                 runtimeRetryProperties,
                 null,
-                runWorkspaceCleanupService
+                runWorkspaceCleanupService,
+                runUserFileService,
+                workspacePort
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -311,7 +320,8 @@ class RunLifecycleServiceTest {
                 Map.of(),
                 "model-a",
                 true,
-                confirmed
+                confirmed,
+                List.of()
         );
         Project project = Project.builder()
                 .id(projectId)
@@ -396,6 +406,7 @@ class RunLifecycleServiceTest {
                 Map.of(),
                 "model-a",
                 false,
+                List.of(),
                 List.of()
         );
         Project project = Project.builder()
@@ -471,6 +482,7 @@ class RunLifecycleServiceTest {
                 Map.of(),
                 "model-a",
                 true,
+                List.of(),
                 List.of()
         );
         Project project = Project.builder()
@@ -550,7 +562,8 @@ class RunLifecycleServiceTest {
                 Map.of(),
                 "model-a",
                 false,
-                confirmed
+                confirmed,
+                List.of()
         );
         User user = Mockito.mock(User.class);
         FlowModel flowModel = flowWithAiNodeModel("legacy");
@@ -613,6 +626,7 @@ class RunLifecycleServiceTest {
                 Map.of(),
                 "model-a",
                 true,
+                List.of(),
                 List.of()
         );
         User user = Mockito.mock(User.class);
@@ -669,6 +683,7 @@ class RunLifecycleServiceTest {
                 Map.of(),
                 "model-a",
                 false,
+                List.of(),
                 List.of()
         );
         FlowModel flowModel = FlowModel.builder()
@@ -1390,6 +1405,190 @@ class RunLifecycleServiceTest {
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
 
         Assertions.assertEquals("repository_branch_overrides contains unselected alias: frontend", ex.getMessage());
+    }
+
+    @Test
+    void createRunDeletesFreshWorkspaceWhenRunInsertFails() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
+        ));
+        RuntimeException insertFailure = new IllegalStateException("insert failed");
+        Mockito.when(runStateTxService.createRun(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any()
+        )).thenThrow(insertFailure);
+        Path runRoot = Path.of("/tmp/workspace/runs/run-1");
+        Path userCtxDir = runRoot.resolve(".hgsdlc/user_ctx");
+        Mockito.when(workspaceFs.exists(runRoot)).thenReturn(true);
+        Mockito.when(workspacePort.listDescendantsReverse(runRoot))
+                .thenReturn(List.of(userCtxDir.resolve("spec.md"), userCtxDir, runRoot.resolve(".hgsdlc")));
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of()
+        );
+
+        RuntimeException thrown = Assertions.assertThrows(RuntimeException.class, () -> service.createRun(command, null));
+
+        Assertions.assertSame(insertFailure, thrown);
+        Mockito.verify(workspacePort).deleteIfExists(userCtxDir.resolve("spec.md"));
+        Mockito.verify(workspacePort).deleteIfExists(userCtxDir);
+        Mockito.verify(workspacePort).deleteIfExists(runRoot.resolve(".hgsdlc"));
+        Mockito.verify(workspacePort).deleteIfExists(runRoot);
+    }
+
+    @Test
+    void createRunSkipsWorkspaceCleanupWhenRunRootWasNeverCreated() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
+        ));
+        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
+                .thenThrow(new ValidationException("too many user files (max 10)"));
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of()
+        );
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
+
+        Assertions.assertEquals("too many user files (max 10)", ex.getMessage());
+        Mockito.verify(workspacePort, Mockito.never()).listDescendantsReverse(Mockito.any());
+        Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
+    }
+
+    @Test
+    void createRunAppendsUserFilesAuditWithHumanActorAfterInsert() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
+        ));
+        java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
+        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
+                .thenReturn(List.of(new RunUserFileService.StoredUserFile(
+                        List.of(".hgsdlc/user_ctx/spec.md"), "spec.md", 11L, "abc123"
+                )));
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of()
+        );
+
+        service.createRun(command, null);
+
+        Mockito.verify(auditTxService).appendAudit(
+                Mockito.any(),
+                Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.eq("user_files_attached"),
+                Mockito.eq(ActorType.HUMAN),
+                Mockito.eq("system"),
+                Mockito.argThat(payload -> payload instanceof List<?> files
+                        && files.size() == 1
+                        && files.getFirst() instanceof Map<?, ?> file
+                        && "spec.md".equals(file.get("name"))
+                        && Long.valueOf(11L).equals(file.get("size_bytes"))
+                        && "abc123".equals(file.get("sha256")))
+        );
+        Assertions.assertTrue(((String) capturedArgs.get()[19]).contains(".hgsdlc/user_ctx/spec.md"));
+    }
+
+    @Test
+    void createRunSurvivesUserFilesAuditFailure() {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
+        ));
+        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
+                .thenReturn(List.of(new RunUserFileService.StoredUserFile(
+                        List.of(".hgsdlc/user_ctx/spec.md"), "spec.md", 11L, "abc123"
+                )));
+        Mockito.doThrow(new RuntimeException("audit down"))
+                .when(auditTxService)
+                .appendAudit(
+                        Mockito.any(),
+                        Mockito.isNull(),
+                        Mockito.isNull(),
+                        Mockito.eq("user_files_attached"),
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.any()
+                );
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of()
+        );
+
+        RunEntity run = Assertions.assertDoesNotThrow(() -> service.createRun(command, null));
+
+        Assertions.assertEquals(RunStatus.CREATED, run.getStatus());
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.anyList());
     }
 
     @Test
@@ -2221,7 +2420,9 @@ class RunLifecycleServiceTest {
                 new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper),
                 runtimeRetryProperties,
                 null,
-                runWorkspaceCleanupService
+                runWorkspaceCleanupService,
+                runUserFileService,
+                workspacePort
         );
     }
 

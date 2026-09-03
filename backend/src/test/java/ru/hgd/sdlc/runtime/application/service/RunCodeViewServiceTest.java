@@ -505,6 +505,22 @@ class RunCodeViewServiceTest {
     }
 
     @Test
+    void readFileRejectsUserCtxPaths() throws Exception {
+        RunEntity run = readyRun("base-sha");
+        String hiddenPath = ".hgsdlc/user_ctx/spec.md";
+        Path resolved = projectRoot.resolve(hiddenPath);
+        when(core.sanitizePath(hiddenPath)).thenReturn(hiddenPath);
+        when(workspacePort.exists(resolved)).thenReturn(true);
+        when(workspacePort.isDirectory(resolved)).thenReturn(false);
+        when(workspacePort.size(resolved)).thenReturn(5L);
+        when(workspacePort.readChunk(eq(resolved), eq(0L), Mockito.anyInt()))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0, 5, "spec\n".getBytes(), 5));
+        when(workspacePort.readString(resolved, java.nio.charset.StandardCharsets.UTF_8)).thenReturn("spec\n");
+
+        assertThrows(NotFoundException.class, () -> service.readFile(run.getId(), hiddenPath));
+    }
+
+    @Test
     void changesTruncatedWhenOverCap() {
         RunEntity run = readyRun("base-sha");
         List<GitChangeEntry> many = new ArrayList<>();
