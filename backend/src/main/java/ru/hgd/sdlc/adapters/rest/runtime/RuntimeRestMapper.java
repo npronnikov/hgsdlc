@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.result.*;
+import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.domain.execution.*;
 
 import java.util.List;
@@ -46,8 +47,19 @@ public class RuntimeRestMapper {
                 request.repositoryBranchOverrides(),
                 request.runModel(),
                 request.confirmModelReplacements(),
-                modelReplacements(request.confirmedModelReplacements())
+                modelReplacements(request.confirmedModelReplacements()),
+                userFilePayloads(request.userFiles())
         );
+    }
+
+    private List<UserFilePayload> userFilePayloads(List<RuntimeController.UserFileRequest> userFiles) {
+        if (userFiles == null) {
+            return List.of();
+        }
+        return userFiles.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(file -> new UserFilePayload(file.name(), file.contentBase64()))
+                .toList();
     }
 
     private List<RunModelReplacementEntry> modelReplacements(
@@ -105,7 +117,8 @@ public class RuntimeRestMapper {
                 params.flowRepositoryAlias(),
                 params.repositoryBranchOverrides(),
                 params.repositoryAliasMapping(),
-                params.runModel()
+                params.runModel(),
+                params.userFiles() == null ? List.of() : params.userFiles()
         );
     }
 
@@ -129,7 +142,8 @@ public class RuntimeRestMapper {
                 runRepositories(repositories),
                 mcpWarnings(run.getMcpSnapshotJson()),
                 retryableNodeErrorCodes,
-                includeAcpProcessMetadata
+                includeAcpProcessMetadata,
+                userFiles(run)
         );
     }
 
@@ -153,8 +167,15 @@ public class RuntimeRestMapper {
                 runRepositories(repositories),
                 mcpWarnings(run.getMcpSnapshotJson()),
                 retryableNodeErrorCodes,
-                includeAcpProcessMetadata
+                includeAcpProcessMetadata,
+                userFiles(run)
         );
+    }
+
+    private List<String> userFiles(RunEntity run) {
+        return RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()).stream()
+                .filter(entry -> entry.startsWith(RunUserFileService.USER_CTX_PREFIX))
+                .toList();
     }
 
     private List<RuntimeController.RunRepositoryResponse> runRepositories(List<RunRepositoryEntity> repositories) {

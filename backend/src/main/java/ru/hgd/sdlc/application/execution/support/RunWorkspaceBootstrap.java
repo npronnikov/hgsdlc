@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -165,7 +166,7 @@ public class RunWorkspaceBootstrap {
         workspaceFs.createDirectories(runScopeRoot.resolve("nodes"));
         workspaceFs.createDirectories(runWorkspacePaths.resolveRuntimeLogsRoot(run));
 
-        writeContextManifest(runScopeRoot, run.getFeatureRequest(), parseContextManifestEntries(run.getContextFileManifestJson()));
+        writeContextManifest(runScopeRoot, run.getFeatureRequest(), RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()));
         auditTxService.appendAudit(
                 run.getId(), null, null, "workspace_prepared", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
@@ -296,24 +297,6 @@ public class RunWorkspaceBootstrap {
             );
         } catch (IOException ex) {
             log.warn("Failed to update git exclude for runtime metadata at {}", excludePath, ex);
-        }
-    }
-
-    private List<String> parseContextManifestEntries(String rawJson) {
-        if (rawJson == null || rawJson.isBlank()) {
-            return List.of();
-        }
-        try {
-            List<?> values = objectMapper.readValue(rawJson, List.class);
-            List<String> result = new ArrayList<>();
-            for (Object value : values) {
-                if (value instanceof String stringValue && !stringValue.isBlank()) {
-                    result.add(stringValue);
-                }
-            }
-            return result;
-        } catch (Exception ex) {
-            return List.of();
         }
     }
 

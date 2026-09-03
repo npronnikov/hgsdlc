@@ -11,6 +11,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 public class IdempotencyInterceptor implements HandlerInterceptor {
     static final String ATTRIBUTE_KEY = IdempotencyInterceptor.class.getName() + ".key";
     static final String ATTRIBUTE_SCOPE = IdempotencyInterceptor.class.getName() + ".scope";
+    private static final long MAX_CONTENT_LENGTH_BYTES = 32L * 1024 * 1024;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -21,6 +22,10 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         Idempotent idempotent = handlerMethod.getMethodAnnotation(Idempotent.class);
         if (idempotent == null) {
             return true;
+        }
+
+        if (request.getContentLengthLong() > MAX_CONTENT_LENGTH_BYTES) {
+            throw new ValidationException("request body too large");
         }
 
         String idempotencyKey = request.getHeader("Idempotency-Key");

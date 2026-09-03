@@ -67,7 +67,8 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.service")) {
                     return "RuntimeCommandService".equals(simpleName)
                             || "RuntimeQueryService".equals(simpleName)
-                            || "RunScheduleService".equals(simpleName);
+                            || "RunScheduleService".equals(simpleName)
+                            || "RunUserFileService".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.serverstate.service")) {
                     return "ServerMetricSamplerService".equals(simpleName);

@@ -143,7 +143,8 @@ class RuntimeRestMapperTest {
                 Map.of(),
                 "model-a",
                 true,
-                requestConfirmed
+                requestConfirmed,
+                List.of()
         );
 
         var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
@@ -170,7 +171,8 @@ class RuntimeRestMapperTest {
                 "main",
                 Map.of(),
                 Map.of(),
-                "model-a"
+                "model-a",
+                List.of()
         );
 
         RuntimeController.RunLaunchParamsResponse response = mapper.toRunLaunchParamsResponse(params);

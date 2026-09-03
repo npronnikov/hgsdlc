@@ -637,7 +637,8 @@ public class RuntimeController {
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("run_model") String runModel,
             @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
-            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements
+            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
+            @JsonProperty("user_files") List<UserFileRequest> userFiles
     ) {
         public RunCreateRequest(
                 UUID projectId,
@@ -661,7 +662,7 @@ public class RuntimeController {
             this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
                     workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
-                    confirmModelReplacements, List.of());
+                    confirmModelReplacements, List.of(), List.of());
         }
 
         public RunCreateRequest(
@@ -683,7 +684,8 @@ public class RuntimeController {
         ) {
             this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
                     workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of());
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
+                    List.of());
         }
     }
 
@@ -704,7 +706,8 @@ public class RuntimeController {
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("run_model") String runModel,
             @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
-            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements
+            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
+            @JsonProperty("user_files") List<UserFileRequest> userFiles
     ) {
         public ProjectRunCreateRequest(
                 String flowCanonicalName,
@@ -727,7 +730,7 @@ public class RuntimeController {
             this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
                     prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
-                    confirmModelReplacements, List.of());
+                    confirmModelReplacements, List.of(), List.of());
         }
 
         public ProjectRunCreateRequest(
@@ -748,7 +751,8 @@ public class RuntimeController {
         ) {
             this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
                     prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of());
+                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
+                    List.of());
         }
     }
 
@@ -826,9 +830,15 @@ public class RuntimeController {
                 request.repositoryBranchOverrides(),
                 request.runModel(),
                 request.confirmModelReplacements(),
-                request.confirmedModelReplacements()
+                request.confirmedModelReplacements(),
+                request.userFiles()
         );
     }
+
+    public record UserFileRequest(
+            @JsonProperty("name") String name,
+            @JsonProperty("content_base64") String contentBase64
+    ) {}
 
     public record RunOutboundHookRequest(
             @JsonProperty("hook_id") UUID hookId
@@ -898,7 +908,8 @@ public class RuntimeController {
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
-            @JsonProperty("run_model") String runModel
+            @JsonProperty("run_model") String runModel,
+            @JsonProperty("user_files") List<String> userFiles
     ) {}
 
     public record RunPurgeResponse(
@@ -997,14 +1008,15 @@ public class RuntimeController {
             @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("mcp_warnings") Object mcpWarnings,
             @JsonProperty("retryable_node_error_codes") List<String> retryableNodeErrorCodes,
-            @JsonProperty("repositories") List<RunRepositoryResponse> repositories
+            @JsonProperty("repositories") List<RunRepositoryResponse> repositories,
+            @JsonProperty("user_files") List<String> userFiles
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false);
+            return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false, List.of());
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null, null, null, null, List.of(), List.of(), List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, null, null, null, List.of(), List.of(), List.of(), false, List.of());
         }
 
         static RunResponse from(
@@ -1015,7 +1027,7 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
-            return from(run, currentGate, flowSnapshot, null, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false, List.of());
         }
 
         static RunResponse from(
@@ -1029,7 +1041,8 @@ public class RuntimeController {
                 List<RunRepositoryResponse> repositories,
                 Object mcpWarnings,
                 List<String> retryableNodeErrorCodes,
-                boolean includeAcpProcessMetadata
+                boolean includeAcpProcessMetadata,
+                List<String> userFiles
         ) {
             return new RunResponse(
                     run.getId(),
@@ -1071,7 +1084,8 @@ public class RuntimeController {
                     tokenUsage,
                     mcpWarnings == null ? List.of() : mcpWarnings,
                     retryableNodeErrorCodes == null ? List.of() : retryableNodeErrorCodes,
-                    repositories == null ? List.of() : repositories
+                    repositories == null ? List.of() : repositories,
+                    userFiles == null ? List.of() : userFiles
             );
         }
     }

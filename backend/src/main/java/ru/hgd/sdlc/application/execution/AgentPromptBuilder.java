@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -40,12 +41,14 @@ public class AgentPromptBuilder {
     private final String promptTemplate;
     private final Map<String, PromptTexts> promptTextsMap;
     private final SettingsService settingsService;
+    private final RunUserFileService runUserFileService;
 
     public AgentPromptBuilder(
             @Value("classpath:runtime/prompt-template.md") Resource promptTemplateResource,
             @Value("classpath:runtime/prompt-texts.en.yaml") Resource enTextsResource,
             @Value("classpath:runtime/prompt-texts.ru.yaml") Resource ruTextsResource,
-            @Lazy SettingsService settingsService
+            @Lazy SettingsService settingsService,
+            RunUserFileService runUserFileService
     ) {
         this.promptTemplate = readTemplate(promptTemplateResource);
         this.promptTextsMap = Map.of(
@@ -53,6 +56,7 @@ public class AgentPromptBuilder {
                 "ru", readPromptTexts(ruTextsResource)
         );
         this.settingsService = settingsService;
+        this.runUserFileService = runUserFileService;
     }
 
     private PromptTexts resolvePromptTexts() {
@@ -271,7 +275,10 @@ public class AgentPromptBuilder {
                     text(root, "/sections/subagents_list_header"),
                     text(root, "/inputs/use_upstream_artifact_by_path"),
                     text(root, "/inputs/use_upstream_artifact_by_key_and_path"),
-                    text(root, "/inputs/use_upstream_artifact_by_value")
+                    text(root, "/inputs/use_upstream_artifact_by_value"),
+                    text(root, "/inputs/use_user_file_by_value"),
+                    text(root, "/inputs/use_user_file_truncated"),
+                    text(root, "/inputs/use_user_file_by_path")
             );
         } catch (IOException exception) {
             throw new IllegalStateException("Failed to load runtime prompt texts", exception);
@@ -326,7 +333,29 @@ public class AgentPromptBuilder {
                 }
             }
         }
+        for (RunUserFileService.UserFilePromptEntry entry : runUserFileService.resolvePromptEntries(run)) {
+            inputs.add(userFileInputLine(entry, texts));
+        }
         return inputs.stream().distinct().toList();
+    }
+
+    private String userFileInputLine(RunUserFileService.UserFilePromptEntry entry, PromptTexts texts) {
+        if (entry.content() == null) {
+            return texts.useUserFileByPath()
+                    .replace("{name}", entry.name())
+                    .replace("{path}", entry.path());
+        }
+        String line = texts.useUserFileByValue()
+                .replace("{name}", entry.name())
+                .replace("{size_bytes}", String.valueOf(entry.sizeBytes()))
+                .replace("{content}", entry.content());
+        if (entry.truncated()) {
+            line += "\n" + texts.useUserFileTruncated()
+                    .replace("{shown_chars}", String.valueOf(entry.content().length()))
+                    .replace("{size_bytes}", String.valueOf(entry.sizeBytes()))
+                    .replace("{path}", entry.path());
+        }
+        return line;
     }
 
     private String normalizePromptInputPath(String path, RunEntity run) {
@@ -550,6 +579,9 @@ public class AgentPromptBuilder {
             String subagentsListHeader,
             String useUpstreamArtifactByPath,
             String useUpstreamArtifactByKeyAndPath,
-            String useUpstreamArtifactByValue
+            String useUpstreamArtifactByValue,
+            String useUserFileByValue,
+            String useUserFileTruncated,
+            String useUserFileByPath
     ) {}
 }

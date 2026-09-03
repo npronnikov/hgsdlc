@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.PreparedStatement;
@@ -23,6 +24,8 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +82,7 @@ import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -819,6 +823,158 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .asText());
         var run = runRepository.findById(runId).orElseThrow();
         Assertions.assertTrue(run.getEnvironmentJson() != null && run.getEnvironmentJson().contains("ticket"));
+    }
+
+    @Test
+    void createRunWithUserFilesStoresThemAndExposesThemInResponses() throws Exception {
+        var flow = createPublishedFlow("ctrl-user-files-flow", terminalOnlyFlowYaml("ctrl-user-files-flow"), "complete");
+        byte[] specBytes = "\uFEFF# Spec\r\nline\r\n".getBytes(StandardCharsets.UTF_8);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run with user files",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "user_files", List.of(Map.of(
+                        "name", "spec.md",
+                        "content_base64", Base64.getEncoder().encodeToString(specBytes)
+                ))
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        Path userCtx = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("user_ctx");
+        Assertions.assertEquals("# Spec\nline\n", Files.readString(userCtx.resolve("spec.md")));
+        Assertions.assertTrue(run.getContextFileManifestJson().contains(".hgsdlc/user_ctx/spec.md"));
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
+
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
+
+        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
+
+        List<AuditEventEntity> attached = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> "user_files_attached".equals(event.getEventType()))
+                .toList();
+        Assertions.assertEquals(1, attached.size());
+        AuditEventEntity auditEvent = attached.getFirst();
+        Assertions.assertEquals(ActorType.HUMAN, auditEvent.getActorType());
+        Assertions.assertEquals("test", auditEvent.getActorId());
+        JsonNode payload = objectMapper.readTree(auditEvent.getPayloadJson());
+        Assertions.assertEquals("spec.md", payload.get(0).path("name").asText());
+        Assertions.assertEquals(specBytes.length, payload.get(0).path("size_bytes").asLong());
+        Assertions.assertEquals(ChecksumUtil.sha256(specBytes), payload.get(0).path("sha256").asText());
+    }
+
+    @Test
+    void createRunWithoutUserFilesKeepsEmptyManifest() throws Exception {
+        var flow = createPublishedFlow("ctrl-no-user-files-flow", terminalOnlyFlowYaml("ctrl-no-user-files-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run without user files",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        Assertions.assertEquals("[]", runRepository.findById(runId).orElseThrow().getContextFileManifestJson());
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_files").isEmpty());
+    }
+
+    @Test
+    void createRunWithOversizedBodyReturns400() throws Exception {
+        byte[] oversized = new byte[32 * 1024 * 1024 + 1];
+        Arrays.fill(oversized, (byte) 'a');
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(oversized))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value("request body too large"));
+    }
+
+    @Test
+    void createRunWithInvalidUserFileLeavesNoRunDirectory() throws Exception {
+        var flow = createPublishedFlow("ctrl-bad-user-file-flow", terminalOnlyFlowYaml("ctrl-bad-user-file-flow"), "complete");
+        Path workspaceRoot = tempDir.resolve("workspace");
+        long directoriesBefore = countChildDirectories(workspaceRoot);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run with invalid user file",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "user_files", List.of(Map.of(
+                        "name", "../evil.md",
+                        "content_base64", encodeBase64("evil")
+                ))
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value("invalid user file name: ../evil.md"));
+
+        Assertions.assertEquals(directoriesBefore, countChildDirectories(workspaceRoot));
+    }
+
+    private long countChildDirectories(Path root) throws Exception {
+        if (!Files.exists(root)) {
+            return 0;
+        }
+        try (var children = Files.list(root)) {
+            return children.filter(Files::isDirectory).count();
+        }
     }
 
     @Test

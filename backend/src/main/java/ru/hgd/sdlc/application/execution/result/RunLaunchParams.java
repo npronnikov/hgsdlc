@@ -21,7 +21,8 @@ public record RunLaunchParams(
         String flowRepositoryAlias,
         Map<String, String> repositoryBranchOverrides,
         Map<String, String> repositoryAliasMapping,
-        String runModel
+        String runModel,
+        List<String> userFiles
 ) {
     public RunLaunchParams(
             UUID runId,
@@ -58,7 +59,8 @@ public record RunLaunchParams(
                 flowRepositoryAlias,
                 repositoryBranchOverrides,
                 repositoryAliasMapping,
-                null
+                null,
+                List.of()
         );
     }
 }

@@ -58,6 +58,31 @@ class RunCodeEditServiceTest {
     }
 
     @Test
+    void saveFileRejectsUserCtxPaths() throws Exception {
+        Path projectRoot = Path.of("/ws").toAbsolutePath();
+        String hiddenPath = ".hgsdlc/user_ctx/spec.md";
+        Path resolved = projectRoot.resolve(hiddenPath);
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .status(RunStatus.WAITING_GATE)
+                .build();
+        String currentContent = "# Spec\n";
+        String currentHash = ContentHashing.sha256Hex(currentContent);
+        when(runRepository.findById(run.getId())).thenReturn(Optional.of(run));
+        when(gitReviewCore.sanitizePath(hiddenPath)).thenReturn(hiddenPath);
+        when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(projectRoot);
+        when(workspacePort.exists(resolved)).thenReturn(true);
+        when(workspacePort.isDirectory(resolved)).thenReturn(false);
+        when(workspacePort.readString(resolved, StandardCharsets.UTF_8)).thenReturn(currentContent);
+
+        assertThrows(NotFoundException.class,
+                () -> service.saveFile(run.getId(), hiddenPath, "edited\n", currentHash));
+        verify(workspacePort, never()).writeString(Mockito.eq(resolved), Mockito.anyString(),
+                Mockito.eq(StandardCharsets.UTF_8), Mockito.any());
+    }
+
+    @Test
     void saveFileRejectsQueuedRunAsWorkspaceBusy() throws Exception {
         Path projectRoot = Path.of("/ws").toAbsolutePath();
         String path = "README.md";
