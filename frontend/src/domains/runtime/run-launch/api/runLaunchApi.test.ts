@@ -46,6 +46,18 @@ describe('createRun user_files payload', () => {
     });
   });
 
+  it('launches without a per-run webhook selection', async () => {
+    await createRun({
+      values: { project_id: 'project-1', feature_request: 'Do work' },
+      selectedFlowCanonical: 'flow@1.0',
+      launchFlow: null,
+      project: null,
+      aliasMapping: {},
+    });
+
+    expect(capturedBody).not.toHaveProperty('outbound_hooks');
+  });
+
   it('sends name and non-empty base64 content per file', async () => {
     const values = {
       project_id: 'project-1',

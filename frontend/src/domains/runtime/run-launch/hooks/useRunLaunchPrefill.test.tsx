@@ -100,7 +100,6 @@ function Probe({ harness, args }: { harness: Harness; args: ProbeArgs }): null {
     form,
     projects: args.projects,
     flows: args.flows,
-    outboundHooks: [{ id: 'hook-1', name: 'Deploy', event: 'RUN_COMPLETED' }],
     launchConfig: args.launchConfig,
     selectedFlowId: args.selectedFlowId,
     projectIdValue: args.projectIdValue ?? null,
@@ -225,7 +224,7 @@ describe('useRunLaunchPrefill', () => {
     expect(values.publish_mode).toBe('local');
     expect(values.gate_mode).toBe('require_po_gates_only');
     expect(values.env).toEqual({ TEAM: 'core' });
-    expect(values.outbound_hooks).toEqual(['hook-1']);
+    expect(values.outbound_hooks).toBeUndefined();
     expect(values.flow_repository_alias).toBe('main');
     expect(values.repository_branch_overrides).toEqual({ main: 'develop' });
     expect(values.repository_aliases).toEqual(['main']);
@@ -438,7 +437,7 @@ describe('useRunLaunchPrefill', () => {
     );
   });
 
-  it('warns when saved outbound hooks are unavailable', async () => {
+  it('ignores legacy hook selections without warning on retry', async () => {
     vi.mocked(fetchRunLaunchParams).mockResolvedValue(
       buildParams({ outbound_hooks: ['hook-1', 'hook-gone'] }),
     );
@@ -454,11 +453,9 @@ describe('useRunLaunchPrefill', () => {
     });
 
     await waitFor(() => expect(message.info).toHaveBeenCalled());
-    expect(message.warning).toHaveBeenCalledWith(
-      'Some outbound hooks from the source run are unavailable and were not carried over',
-    );
+    expect(message.warning).not.toHaveBeenCalled();
     const values = harness.form?.getFieldsValue(true) as Record<string, unknown>;
-    expect(values.outbound_hooks).toEqual(['hook-1']);
+    expect(values.outbound_hooks).toBeUndefined();
   });
 
   it('warns when the flow repository alias is unresolved for a multi-repo selection', async () => {

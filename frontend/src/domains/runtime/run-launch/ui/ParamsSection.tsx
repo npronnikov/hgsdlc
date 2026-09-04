@@ -1,7 +1,7 @@
 /**
  * ParamsSection — секция параметров запуска на странице RunLaunch.
  * Порт 1:1 из frontend/src/pages/RunLaunch.jsx:734-852 (feature_request, env vars,
- * publish_mode, gate_mode, work_branch, outbound_hooks, pr_commit_strategy)
+ * publish_mode, gate_mode, work_branch, pr_commit_strategy)
  * + user_files (приложенные файлы, docs/plans/2026-09-03-run-attachments.md §7).
  *
  * R9 DOM-контракт: классы `run-launch-control-row`, `run-launch-publish-mode-item`,
@@ -127,7 +127,6 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
     publishModeSelectOptions,
     publishModeValue,
     prModeEnabled,
-    outboundHooks,
   } = vm;
   const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
 
@@ -229,19 +228,6 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
         <Col xs={24} md={12}>
           <Form.Item label={t('runLaunch.fieldWorkBranch')} name="work_branch">
             <Input placeholder={t('runLaunch.placeholderWorkBranch')} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={12}>
-          <Form.Item label={t('runLaunch.fieldOutboundHooks')} name="outbound_hooks">
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder={t('runLaunch.placeholderSelectHooks')}
-              options={outboundHooks.map((hook) => ({
-                value: hook.id,
-                label: `${hook.name} · ${hook.event}`,
-              }))}
-            />
           </Form.Item>
         </Col>
       </Row>

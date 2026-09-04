@@ -21,7 +21,6 @@ import { repositoryAliases, type PipelineFlow, type PipelineProject } from '@dom
 import { fetchRunLaunchParams } from '../api';
 import type {
   LaunchConfig,
-  OutboundHook,
   RepositoryAliasMapping,
   RunLaunchParams,
 } from '../model';
@@ -38,7 +37,6 @@ export interface UseRunLaunchPrefillArgs {
   form: FormInstance;
   projects: PipelineProject[];
   flows: PipelineFlow[];
-  outboundHooks: OutboundHook[];
   launchConfig: LaunchConfig;
   selectedFlowId: string | null;
   projectIdValue: string | null | undefined;
@@ -55,7 +53,6 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     form,
     projects,
     flows,
-    outboundHooks,
     launchConfig,
     selectedFlowId,
     projectIdValue,
@@ -136,13 +133,6 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
       }
     }
 
-    const knownHookIds = new Set((outboundHooks || []).map((hook) => hook.id));
-    const savedHookIds = prefill.outbound_hooks || [];
-    const keptHookIds = savedHookIds.filter((hookId) => knownHookIds.has(hookId));
-    if (keptHookIds.length < savedHookIds.length) {
-      message.warning(t('runLaunch.prefillHooksUnavailable'));
-    }
-    form.setFieldValue('outbound_hooks', keptHookIds);
     message.info(t('runLaunch.prefillApplied', { runId: prefill.run_id }));
   };
 

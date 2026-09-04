@@ -37,7 +37,6 @@ function renderSection() {
             publishModeSelectOptions: [],
             publishModeValue: undefined,
             prModeEnabled: false,
-            outboundHooks: [],
           } as unknown as UseRunLaunchResult}
         />
       </Form>

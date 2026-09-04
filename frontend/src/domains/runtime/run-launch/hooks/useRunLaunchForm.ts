@@ -36,13 +36,11 @@ import {
   fetchFlows,
   fetchFlowDetails,
   fetchRuntimeSettings,
-  fetchOutboundHooks,
 } from '../api';
 import type {
   LaunchConfig,
   NamedOption,
   FlowOption,
-  OutboundHook,
   RepositoryAliasMapping,
 } from '../model';
 import {
@@ -83,7 +81,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
   const [launchConfig, setLaunchConfig] = useState<LaunchConfig>(EMPTY_LAUNCH_CONFIG);
   const [requiredEnvVars, setRequiredEnvVars] = useState<string[]>([]);
-  const [outboundHooks, setOutboundHooks] = useState<OutboundHook[]>([]);
   const [branchOverridesOpen, setBranchOverridesOpen] = useState(false);
   const [repositoryMappingOpen, setRepositoryMappingOpen] = useState(false);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState<RepositoryAliasMapping>({});
@@ -112,13 +109,11 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData, runtimeSettingsData, outboundHooksData] = await Promise.all([
+        const [projectData, flowData, runtimeSettingsData] = await Promise.all([
           fetchProjects(),
           fetchFlows(),
           fetchRuntimeSettings(),
-          fetchOutboundHooks(),
         ]);
-        setOutboundHooks(Array.isArray(outboundHooksData) ? outboundHooksData : []);
         const activeProjects = (projectData || []).filter(
           (project) => String(project?.status || '').toLowerCase() === 'active',
         );
@@ -443,7 +438,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     form,
     projects,
     flows,
-    outboundHooks,
     launchConfig,
     selectedFlowId,
     projectIdValue,
@@ -459,7 +453,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     form,
     projects,
     flows,
-    outboundHooks,
     launchConfig,
     requiredEnvVars,
     selectedProject,

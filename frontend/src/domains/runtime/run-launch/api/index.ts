@@ -3,7 +3,6 @@ export {
   fetchFlows,
   fetchFlowDetails,
   fetchRuntimeSettings,
-  fetchOutboundHooks,
   fetchRunLaunchParams,
   preflightRunModels,
   createRun,

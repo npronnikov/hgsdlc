@@ -15,7 +15,6 @@ import type { PipelineFlow, PipelineProject } from '@domains/project/pipeline';
 import {
   fetchFlowDetails,
   fetchFlows,
-  fetchOutboundHooks,
   fetchProjects,
   fetchRunLaunchParams,
   fetchRuntimeSettings,
@@ -31,7 +30,6 @@ vi.mock('../api', () => ({
   fetchFlows: vi.fn(),
   fetchFlowDetails: vi.fn(),
   fetchRuntimeSettings: vi.fn(),
-  fetchOutboundHooks: vi.fn(),
   fetchRunLaunchParams: vi.fn(),
   createRun: vi.fn(),
 }));
@@ -137,9 +135,6 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
     vi.mocked(fetchFlows).mockResolvedValue([FLOW]);
     vi.mocked(fetchFlowDetails).mockResolvedValue(FLOW_DETAILS);
     vi.mocked(fetchRuntimeSettings).mockResolvedValue(null);
-    vi.mocked(fetchOutboundHooks).mockResolvedValue([
-      { id: 'hook-1', name: 'Deploy', event: 'RUN_COMPLETED' },
-    ]);
     vi.mocked(fetchRunLaunchParams).mockResolvedValue(LAUNCH_PARAMS);
     // usePublishModes ходит напрямую через apiRequest → GET /settings/publish-modes
     vi.stubGlobal(

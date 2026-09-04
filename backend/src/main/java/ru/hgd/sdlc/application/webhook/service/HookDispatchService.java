@@ -10,10 +10,8 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
-import ru.hgd.sdlc.domain.webhook.RunOutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.io.IOException;
@@ -52,22 +50,6 @@ public class HookDispatchService {
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     }
 
-    @Transactional
-    public void registerRunHooks(UUID runId, List<UUID> hookIds) {
-        if (hookIds == null || hookIds.isEmpty()) {
-            return;
-        }
-        for (UUID hookId : hookIds.stream().distinct().toList()) {
-            webhookRepository.findOutboundHookById(hookId)
-                    .orElseThrow(() -> new NotFoundException("Outbound hook not found: " + hookId));
-            webhookRepository.saveRunOutboundHook(RunOutboundHookEntity.builder()
-                    .id(UUID.randomUUID())
-                    .runId(runId)
-                    .hookId(hookId)
-                    .build());
-        }
-    }
-
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void dispatch(UUID runId, WebhookEvent event) {
         if (runId == null || event == null || !hookManagementService.isOutboundEnabled()) {
@@ -77,13 +59,10 @@ public class HookDispatchService {
         if (run == null) {
             return;
         }
-        List<UUID> selectedHookIds = webhookRepository.findRunOutboundHooks(runId).stream()
-                .map(RunOutboundHookEntity::getHookId)
+        // Hooks are global; resolve the current catalog for every event, including existing runs.
+        List<OutboundHookEntity> hooks = webhookRepository.findAllOutboundHooks().stream()
+                .filter(hook -> hook.getEvent() == event)
                 .toList();
-        if (selectedHookIds.isEmpty()) {
-            return;
-        }
-        List<OutboundHookEntity> hooks = webhookRepository.findOutboundHooksByIdInAndEvent(selectedHookIds, event);
         for (OutboundHookEntity hook : hooks) {
             fireHook(run, hook, event);
         }

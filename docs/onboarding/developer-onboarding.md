@@ -1605,7 +1605,7 @@ MCP server создаётся в `/api/settings/mcp-servers` под устойч
 
 Двунаправленная HTTP-интеграция платформы с внешними системами.
 
-**OutboundHook** — платформа отправляет HTTP-запрос на внешний URL при событиях run: `RUN_STARTED`, `RUN_COMPLETED`, `RUN_FAILED`, `GATE_WAITING`, `GATE_DECIDED`, `WAITING_PUBLISH` и др. Оператор выбирает хуки при запуске run; каждый вызов пишется в `OutboundHookRecordEntity` (аудит).
+**OutboundHook** — платформа отправляет HTTP-запрос на внешний URL при событиях run: `RUN_STARTED`, `RUN_COMPLETED`, `RUN_FAILED`, `GATE_WAITING`, `GATE_DECIDED`, `WAITING_PUBLISH` и др. Все настроенные хуки автоматически работают для запусков всех проектов по соответствующему событию; каждый вызов пишется в `OutboundHookRecordEntity` (аудит).
 
 **InboundHook** — платформа открывает именованный HTTP-endpoint, который внешняя система вызывает для разблокировки ожидающей ноды или передачи результата.
 
@@ -1624,7 +1624,7 @@ MCP server создаётся в `/api/settings/mcp-servers` под устойч
 
 ### External API
 
-`POST /api/external/v1/runs/launch` запускает run по API key. Обязательны `project_id`, доступ ключа к этому проекту, `flow_canonical_name` и заголовок `Idempotency-Key`; повтор запроса с тем же ключом не должен создавать второй run. Payload поддерживает feature request, publish/gate/session modes, env, outbound hooks, debug и полный multirepository selection: `repository_aliases`, `repository_alias_mapping`, `flow_repository_alias`, `repository_branch_overrides`.
+`POST /api/external/v1/runs/launch` запускает run по API key. Обязательны `project_id`, доступ ключа к этому проекту, `flow_canonical_name` и заголовок `Idempotency-Key`; повтор запроса с тем же ключом не должен создавать второй run. Payload поддерживает feature request, publish/gate/session modes, env, debug и полный multirepository selection: `repository_aliases`, `repository_alias_mapping`, `flow_repository_alias`, `repository_branch_overrides`.
 
 External endpoint создаёт тот же `CreateRunCommand`, что и UI, поэтому использует общие validation, snapshot и runtime pipeline. Внутренний `launch_source` при этом записывается как `run_console` — отдельного enum-значения `external` сейчас нет.
 

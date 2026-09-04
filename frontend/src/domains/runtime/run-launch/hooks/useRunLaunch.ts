@@ -28,7 +28,6 @@ import type {
   LaunchConfig,
   NamedOption,
   FlowOption,
-  OutboundHook,
   RepositoryAliasMapping,
 } from '../model';
 import {
@@ -47,7 +46,6 @@ export interface UseRunLaunchResult {
   flows: PipelineFlow[];
   projectOptions: NamedOption[];
   flowOptions: FlowOption[];
-  outboundHooks: OutboundHook[];
   launchConfig: LaunchConfig;
   requiredEnvVars: string[];
   selectedProjectId: string | null;
@@ -139,7 +137,6 @@ export function useRunLaunch(): UseRunLaunchResult {
     flows: form.flows,
     projectOptions: form.projectOptions,
     flowOptions: form.flowOptions,
-    outboundHooks: form.outboundHooks,
     launchConfig: form.launchConfig,
     requiredEnvVars: form.requiredEnvVars,
     selectedProjectId,

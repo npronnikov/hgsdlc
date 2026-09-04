@@ -83,13 +83,6 @@ export interface LaunchConfig {
   error?: boolean;
 }
 
-/** Запись webhook для селекта "Outbound hooks". */
-export interface OutboundHook {
-  id: string;
-  name: string;
-  event: string;
-}
-
 /** Значения формы RunLaunch (имена полей = ключи в POST /runs). */
 export interface RunLaunchFormValues {
   project_id?: string;
@@ -103,7 +96,6 @@ export interface RunLaunchFormValues {
   ai_session_mode?: string;
   work_branch?: string;
   pr_commit_strategy?: string;
-  outbound_hooks?: string[];
   env?: RunLaunchEnvMap;
   run_model?: string;
   user_files?: UploadFile[];

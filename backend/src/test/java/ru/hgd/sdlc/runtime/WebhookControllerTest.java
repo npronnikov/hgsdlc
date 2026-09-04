@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -246,8 +248,9 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.message").value("Invalid request body"));
     }
 
-    @Test
-    void createRunPersistsSelectedOutboundHooksAndRecordsTerminalDispatch() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"omitted", "empty", "legacy"})
+    void createRunDispatchesGlobalHooksWithoutSelection(String selection) throws Exception {
         var flow = createPublishedFlow("webhook-out-flow", terminalOnlyFlowYaml("webhook-out-flow"), "complete");
         AtomicReference<String> receivedHeader = new AtomicReference<>();
         CountDownLatch requestReceived = new CountDownLatch(1);
@@ -267,7 +270,7 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                             .content(objectMapper.writeValueAsString(Map.of("outbound_enabled", true))))
                     .andExpect(status().isOk());
 
-            var hookResult = mockMvc.perform(post("/api/webhooks/outbound")
+            mockMvc.perform(post("/api/webhooks/outbound")
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
@@ -281,7 +284,6 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                             ))))
                     .andExpect(status().isCreated())
                     .andReturn();
-            UUID hookId = UUID.fromString(objectMapper.readTree(readBody(hookResult)).path("data").path("id").asText());
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("project_id", project.getId());
@@ -291,7 +293,12 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
             payload.put("launch_source", "run_console");
             payload.put("ai_session_mode", "isolated_attempt_sessions");
             payload.put("publish_mode", "local");
-            payload.put("outbound_hooks", java.util.List.of(Map.of("hook_id", hookId.toString())));
+            if (selection.equals("empty")) {
+                payload.put("outbound_hooks", java.util.List.of());
+            } else if (selection.equals("legacy")) {
+                // Old clients may still send a selection; it must not limit delivery.
+                payload.put("outbound_hooks", java.util.List.of(Map.of("hook_id", UUID.randomUUID().toString())));
+            }
 
             var runResult = mockMvc.perform(post("/api/runs")
                             .header("Authorization", "Bearer " + token)
