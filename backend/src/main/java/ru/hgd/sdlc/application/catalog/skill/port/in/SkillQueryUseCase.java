@@ -9,6 +9,8 @@ import java.util.List;
 public interface SkillQueryUseCase {
     List<SkillSummaryResult> listLatest();
 
+    List<SkillSummaryResult> listLatest(boolean includeDrafts);
+
     SkillCatalogPageResult queryLatestForCatalog(SkillCatalogQuery query);
 
     List<String> listTags();

@@ -1158,7 +1158,8 @@
     "nodesCount_other": "{{count}} узлов",
     "versionsCount_other": "{{count}} версий",
     "importedNodes_other": "Импортировано {{count}} узлов из YAML",
-    "catalogDraftSuffix": "черновик"
+    "catalogDraftSuffix": "черновик",
+    "valGateReworkTargetKind": "Rework гейта должен вести в ai- или command-ноду (сейчас {{kind}}): {{nodeId}} → {{target}}. Ветку «нет» собирайте на on_approve/on_submit"
   },
   "flowDebug": {
     "phSelectProject": "Выберите проект",

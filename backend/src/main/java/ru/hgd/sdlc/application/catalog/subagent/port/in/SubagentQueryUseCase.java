@@ -11,6 +11,8 @@ import java.util.List;
 public interface SubagentQueryUseCase {
     List<SubagentSummaryResult> listLatest();
 
+    List<SubagentSummaryResult> listLatest(boolean includeDrafts);
+
     SubagentCatalogPageResult queryLatestForCatalog(SubagentCatalogQuery query);
 
     List<String> listTags();

@@ -35,6 +35,14 @@ export {
   canEditProjectSettings,
   canEditCatalog,
   canViewCatalog,
+  projectSettingsDenialRoles,
+  CATALOG_EDITOR_ROLES,
+  CATALOG_VIEWER_ROLES,
+  BENCHMARK_ROLES,
+  PRODUCT_LAUNCH_ROLES,
+  RUN_CONSOLE_ROLES,
+  RUN_LIST_ROLES,
+  PROJECT_SETTINGS_ROLES,
 } from '@shared/rbac/roleModel';
 
 export {

@@ -10,6 +10,11 @@ import {
   canUseRunList,
   canUseBenchmark,
   canEditProjectSettings,
+  projectSettingsDenialRoles,
+  BENCHMARK_ROLES,
+  PRODUCT_LAUNCH_ROLES,
+  RUN_CONSOLE_ROLES,
+  RUN_LIST_ROLES,
 } from '@shared/rbac/roleModel';
 
 /**
@@ -22,6 +27,9 @@ import {
  * на /projects). Это было неотличимо от бага: пользователь кликал по элементу, который ему
  * показали, и без объяснений оказывался на другой странице. Теперь отказ виден и назван.
  * Скрывать недоступное нужно на уровне навигации и списков, а не редиректом из детали.
+ *
+ * Списки ролей для сообщения об отказе берутся из roleModel — рядом с предикатами,
+ * которыми guard'ы и гейтят. Хардкодить их здесь нельзя: разъедутся с правилом.
  *
  * 5 guard'ов сверх исходных (RequireProductLaunch/RunConsole/RunList/Benchmark/ProjectSettings)
  * добавлены здесь. Долгосрочно они могут быть упразднены в пользу декларативной таблицы
@@ -68,7 +76,7 @@ export function RequireAnyRole({ roles, children }: { roles: Role[]; children: R
 export function RequireProductLaunch({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseProductLaunch(user)) {
-    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER']} />;
+    return <AccessDenied requiredRoles={PRODUCT_LAUNCH_ROLES} />;
   }
   return children;
 }
@@ -76,7 +84,7 @@ export function RequireProductLaunch({ children }: { children: ReactNode }): Rea
 export function RequireRunConsole({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseRunConsole(user)) {
-    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER']} />;
+    return <AccessDenied requiredRoles={RUN_CONSOLE_ROLES} />;
   }
   return children;
 }
@@ -84,7 +92,7 @@ export function RequireRunConsole({ children }: { children: ReactNode }): ReactN
 export function RequireRunList({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseRunList(user)) {
-    return <AccessDenied />;
+    return <AccessDenied requiredRoles={RUN_LIST_ROLES} />;
   }
   return children;
 }
@@ -92,7 +100,7 @@ export function RequireRunList({ children }: { children: ReactNode }): ReactNode
 export function RequireBenchmark({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseBenchmark(user)) {
-    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR']} />;
+    return <AccessDenied requiredRoles={BENCHMARK_ROLES} />;
   }
   return children;
 }
@@ -100,7 +108,7 @@ export function RequireBenchmark({ children }: { children: ReactNode }): ReactNo
 export function RequireProjectSettings({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canEditProjectSettings(user)) {
-    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER']} />;
+    return <AccessDenied requiredRoles={projectSettingsDenialRoles(user)} />;
   }
   return children;
 }

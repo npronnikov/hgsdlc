@@ -97,8 +97,10 @@ export async function fetchVersions(
 }
 
 /** Query-список skills (GET /skills). */
+/** include_drafts=true: пикер ноды показывает и неопубликованные версии — их можно
+ *  выбрать в черновике флоу и обкатать на прогоне (публикацию отклонит бэкенд). */
 export async function querySkills(): Promise<CatalogItem[]> {
-  const data = await apiRequest<Array<Record<string, unknown>>>('/skills');
+  const data = await apiRequest<Array<Record<string, unknown>>>('/skills?include_drafts=true');
   return data.map((skill) => ({
     key: String(skill.skill_id ?? ''),
     name: String(skill.name ?? skill.skill_id ?? ''),
@@ -115,7 +117,7 @@ export async function querySkills(): Promise<CatalogItem[]> {
 
 /** Query-список subagents (GET /subagents). */
 export async function querySubagents(): Promise<CatalogItem[]> {
-  const data = await apiRequest<Array<Record<string, unknown>>>('/subagents');
+  const data = await apiRequest<Array<Record<string, unknown>>>('/subagents?include_drafts=true');
   return data.map((subagent) => ({
     key: String(subagent.subagent_id ?? ''),
     name: String(subagent.name ?? subagent.subagent_id ?? ''),

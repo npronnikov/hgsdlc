@@ -775,12 +775,16 @@ class FlowValidatorTest {
                 .nodes(List.of(executor, approval, end))
                 .build();
 
-        // Терминальная нода не имеет checkpoint'а, откатываться некуда — цель rework недопустима.
-        List<String> errors = validator.validate(flow);
+        // Сохранение черновика проходит: иначе уже существующий флоу с такой целью нельзя
+        // было бы даже сохранить, включая правку, которая его чинит.
+        Assertions.assertTrue(validator.validate(flow).isEmpty(),
+                "Expected no save-time errors but got: " + validator.validate(flow));
+        // Терминальная нода не имеет checkpoint'а, откатываться некуда — публикация отбраковывается.
+        List<String> publishErrors = validator.validateForPublish(flow);
         Assertions.assertTrue(
-                errors.stream().anyMatch((err) ->
+                publishErrors.stream().anyMatch((err) ->
                         err.contains("human_approval gate on_rework must target an ai or command node")),
-                "Expected on_rework target kind error but got: " + errors);
+                "Expected on_rework target kind error but got: " + publishErrors);
     }
 
     @Test
@@ -822,6 +826,8 @@ class FlowValidatorTest {
 
         List<String> errors = validator.validate(flow);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+        Assertions.assertTrue(validator.validateForPublish(flow).isEmpty(),
+                "Expected no publish errors but got: " + validator.validateForPublish(flow));
     }
 
     @Test
@@ -861,12 +867,14 @@ class FlowValidatorTest {
                 .nodes(List.of(executor, approval, end, noImport))
                 .build();
 
-        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(validator.validate(flow).isEmpty(),
+                "Expected no save-time errors but got: " + validator.validate(flow));
+        List<String> publishErrors = validator.validateForPublish(flow);
         Assertions.assertTrue(
-                errors.stream().anyMatch((err) ->
+                publishErrors.stream().anyMatch((err) ->
                         err.contains("human_approval gate on_rework must target an ai or command node")
                                 && err.contains("approval -> no-import")),
-                "Expected on_rework target kind error but got: " + errors);
+                "Expected on_rework target kind error but got: " + publishErrors);
     }
 
     @Test
@@ -916,11 +924,11 @@ class FlowValidatorTest {
                 .nodes(List.of(producer, input, approval, end))
                 .build();
 
-        List<String> errors = validator.validate(flow);
+        List<String> publishErrors = validator.validateForPublish(flow);
         Assertions.assertTrue(
-                errors.stream().anyMatch((err) ->
+                publishErrors.stream().anyMatch((err) ->
                         err.contains("human_input gate on_rework must target an ai or command node")),
-                "Expected on_rework target kind error but got: " + errors);
+                "Expected on_rework target kind error but got: " + publishErrors);
     }
 
     @Test

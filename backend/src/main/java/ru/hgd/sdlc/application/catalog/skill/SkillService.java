@@ -60,6 +60,17 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional(readOnly = true)
     public List<SkillSummaryResult> listLatest() {
+        return listLatest(false);
+    }
+
+    /**
+     * По одному элементу на skillId, published выигрывает у draft.
+     * <p>{@code includeDrafts} дополнительно отдаёт актуальный черновик рядом с опубликованной
+     * версией — нужно пикеру флоу-редактора, чтобы автор мог обкатать неопубликованную версию
+     * скилла на прогоне. Публикацию флоу с draft-ссылкой отбраковывает FlowService.
+     */
+    @Transactional(readOnly = true)
+    public List<SkillSummaryResult> listLatest(boolean includeDrafts) {
         List<SkillVersion> all = repository.findAllByOrderBySavedAtDesc();
         Map<String, SkillVersion> latestPublished = new LinkedHashMap<>();
         Map<String, SkillVersion> latestDraft = new LinkedHashMap<>();
@@ -78,7 +89,16 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
             SkillVersion published = latestPublished.get(version.getSkillId());
             latestBySkill.put(version.getSkillId(), published != null ? published : latestDraft.get(version.getSkillId()));
         }
-        return new ArrayList<>(latestBySkill.values()).stream()
+        List<SkillVersion> result = new ArrayList<>(latestBySkill.values());
+        if (includeDrafts) {
+            for (Map.Entry<String, SkillVersion> entry : latestDraft.entrySet()) {
+                SkillVersion selected = latestBySkill.get(entry.getKey());
+                if (selected != null && !selected.getId().equals(entry.getValue().getId())) {
+                    result.add(entry.getValue());
+                }
+            }
+        }
+        return result.stream()
                 .map(SkillSummaryResult::new)
                 .toList();
     }

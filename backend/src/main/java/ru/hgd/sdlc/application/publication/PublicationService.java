@@ -26,6 +26,8 @@ import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationJobStatus;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -303,12 +305,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     @Override
     @Transactional
     public SkillVersion withdrawSkillPublication(String skillId, String version, User user) {
-        PublicationRequest request = requirePendingRequest(PublicationEntityType.SKILL, skillId, version, "skill");
-        requestAuthorOrApprover(request, user);
+        PublicationRequest request = requireWithdrawableRequest(
+                PublicationEntityType.SKILL, skillId, version, "skill", user);
         SkillVersion skill = skillRepository
                 .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skillId, version)
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
-        withdrawRequest(request);
+        withdrawRequest(request, user);
         skill.setStatus(SkillStatus.DRAFT);
         skill.setApprovalStatus(SkillApprovalStatus.DRAFT);
         skill.setPublicationStatus(PublicationStatus.DRAFT);
@@ -321,13 +323,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     @Override
     @Transactional
     public SubagentVersion withdrawSubagentPublication(String subagentId, String version, User user) {
-        PublicationRequest request = requirePendingRequest(
-                PublicationEntityType.SUBAGENT, subagentId, version, "subagent");
-        requestAuthorOrApprover(request, user);
+        PublicationRequest request = requireWithdrawableRequest(
+                PublicationEntityType.SUBAGENT, subagentId, version, "subagent", user);
         SubagentVersion subagent = subagentRepository
                 .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
                 .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
-        withdrawRequest(request);
+        withdrawRequest(request, user);
         subagent.setStatus(SubagentStatus.DRAFT);
         subagent.setApprovalStatus(SubagentApprovalStatus.DRAFT);
         subagent.setPublicationStatus(PublicationStatus.DRAFT);
@@ -340,12 +341,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     @Override
     @Transactional
     public FlowVersion withdrawFlowPublication(String flowId, String version, User user) {
-        PublicationRequest request = requirePendingRequest(PublicationEntityType.FLOW, flowId, version, "flow");
-        requestAuthorOrApprover(request, user);
+        PublicationRequest request = requireWithdrawableRequest(
+                PublicationEntityType.FLOW, flowId, version, "flow", user);
         FlowVersion flow = workflowRepository
                 .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
                 .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
-        withdrawRequest(request);
+        withdrawRequest(request, user);
         flow.setStatus(FlowStatus.DRAFT);
         flow.setApprovalStatus(FlowApprovalStatus.DRAFT);
         flow.setPublicationStatus(PublicationStatus.DRAFT);
@@ -486,35 +487,74 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         publicationRepository.saveRequest(request);
     }
 
-    private PublicationRequest requirePendingRequest(
-            PublicationEntityType type, String entityId, String version, String label) {
+    /**
+     * Заявка под отзыв: сначала права, потом состояние.
+     * <p>Порядок важен: если сперва сообщить «заявки нет», посторонний по разнице 404/403
+     * перечислит, какие версии каталога ждут аппрува. Поэтому отсутствующая заявка для
+     * не-аппрувера неотличима от чужой — обе дают 403.
+     */
+    private PublicationRequest requireWithdrawableRequest(
+            PublicationEntityType type, String entityId, String version, String label, User user) {
+        requireAuthenticated(user);
         PublicationRequest request = publicationRepository
                 .findRequestByEntityTypeAndEntityIdAndVersion(type, entityId, version)
-                .orElseThrow(() -> new NotFoundException(
-                        "Publication request not found for " + label + ": " + entityId + "@" + version));
+                .orElse(null);
+        if (request == null) {
+            requireApproverForbidden(user);
+            throw new NotFoundException(
+                    "Publication request not found for " + label + ": " + entityId + "@" + version);
+        }
+        if (!user.getUsername().equals(request.getAuthor())) {
+            requireApproverForbidden(user);
+        }
         if (request.getStatus() != PublicationStatus.PENDING_APPROVAL) {
             throw new ValidationException("Publication request is not pending approval: " + entityId + "@" + version);
         }
         return request;
     }
 
-    // Отозвать заявку может тот, кто её подал, либо аппрувер (у него уже есть reject).
-    private void requestAuthorOrApprover(PublicationRequest request, User user) {
+    private void requireAuthenticated(User user) {
         if (user == null || user.getUsername() == null || user.getUsername().isBlank()) {
             throw new ValidationException("Authenticated user is required");
         }
-        if (user.getUsername().equals(request.getAuthor())) {
-            return;
-        }
-        requireApprover(user);
     }
 
-    // Возврат в DRAFT, а не REJECTED: заявку снял автор, отказа рецензента не было.
-    private void withdrawRequest(PublicationRequest request) {
+    // Отзыв — операция по правам, а не по данным: 403, а не 400 (как у approve/reject через
+    // AuthorizationService.requirePublicationAccess).
+    private void requireApproverForbidden(User user) {
+        if (!user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN)) {
+            throw new ForbiddenException("Only the request author or an approver can withdraw a publication request");
+        }
+    }
+
+    /**
+     * Возврат в DRAFT, а не REJECTED: заявку снял автор, отказа рецензента не было.
+     * <p>Переход атомарный и защищён текущим статусом — иначе withdraw, прочитавший
+     * PENDING_APPROVAL до коммита параллельного approve, перетёр бы APPROVED и оставил
+     * сущность черновиком, пока пайплайн её публикует.
+     */
+    private void withdrawRequest(PublicationRequest request, User user) {
+        Instant now = Instant.now();
+        int withdrawn = publicationRepository.transitionIfCurrent(
+                request.getId(),
+                now,
+                List.of(PublicationStatus.PENDING_APPROVAL),
+                PublicationStatus.DRAFT);
+        if (withdrawn == 0) {
+            throw new ConflictException("Publication request is no longer pending approval");
+        }
         request.setStatus(PublicationStatus.DRAFT);
-        request.setUpdatedAt(Instant.now());
+        request.setUpdatedAt(now);
         request.setLastError(null);
-        publicationRepository.saveRequest(request);
+        // След в аудите: без него аппрувер видит только, что элемент исчез из очереди.
+        publicationRepository.saveApproval(PublicationApproval.builder()
+                .id(UUID.randomUUID())
+                .requestId(request.getId())
+                .approver(user.getUsername())
+                .decision(PublicationDecision.WITHDRAW)
+                .comment("withdrawn by " + user.getUsername())
+                .createdAt(now)
+                .build());
     }
 
     private void rejectRequest(PublicationRequest request, User approver, String reason) {

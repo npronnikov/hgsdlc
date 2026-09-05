@@ -400,7 +400,6 @@ public class FlowValidator {
                 errors.add("human_input gate requires on_rework: " + node.getId());
             } else {
                 assertTarget(node.getId(), TransitionName.ON_REWORK, onReworkTarget, nodesById, errors);
-                assertGateReworkTargetKind(node.getId(), NodeKind.HUMAN_INPUT, onReworkTarget, nodesById, errors);
             }
             if (node.getInstruction() == null || node.getInstruction().isBlank()) {
                 errors.add("human_input gate requires instruction: " + node.getId());
@@ -423,9 +422,37 @@ public class FlowValidator {
                 errors.add("human_approval gate requires on_rework: " + node.getId());
             } else {
                 assertTarget(node.getId(), TransitionName.ON_REWORK, onReworkTarget, nodesById, errors);
-                assertGateReworkTargetKind(node.getId(), NodeKind.HUMAN_APPROVAL, onReworkTarget, nodesById, errors);
             }
         }
+    }
+
+    /**
+     * Проверки, обязательные только при публикации (в отличие от validate, который гоняется
+     * на каждом сохранении черновика — иначе уже существующий флоу с битым on_rework стало бы
+     * невозможно даже сохранить, включая правку, которая его чинит).
+     */
+    public List<String> validateForPublish(FlowModel flow) {
+        List<String> errors = new ArrayList<>();
+        if (flow == null || flow.getNodes() == null) {
+            return errors;
+        }
+        Map<String, NodeModel> nodesById = new HashMap<>();
+        for (NodeModel node : flow.getNodes()) {
+            if (node != null && node.getId() != null && !node.getId().isBlank()) {
+                nodesById.putIfAbsent(node.getId(), node);
+            }
+        }
+        for (NodeModel node : nodesById.values()) {
+            String nodeKind = normalizeNodeKind(node);
+            if (!NodeKind.HUMAN_INPUT.equals(nodeKind) && !NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
+                continue;
+            }
+            String onReworkTarget = node.getHandlerTransition(TransitionName.ON_REWORK);
+            if (onReworkTarget != null && !onReworkTarget.isBlank()) {
+                assertGateReworkTargetKind(node.getId(), nodeKind, onReworkTarget, nodesById, errors);
+            }
+        }
+        return errors;
     }
 
     /**
@@ -442,7 +469,7 @@ public class FlowValidator {
     ) {
         NodeModel targetNode = nodesById.get(target);
         if (targetNode == null) {
-            return; // отсутствие цели уже сообщил assertTarget
+            return; // отсутствие цели уже сообщил assertTarget в validate()
         }
         String targetKind = normalizeNodeKind(targetNode);
         if (NodeKind.AI.equals(targetKind) || NodeKind.COMMAND.equals(targetKind)) {

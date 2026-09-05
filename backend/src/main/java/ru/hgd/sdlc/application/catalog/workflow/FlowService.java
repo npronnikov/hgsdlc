@@ -270,6 +270,12 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         if (!validationErrors.isEmpty()) {
             throw new ValidationException(validationErrors.getFirst(), validationErrors);
         }
+        if (publish) {
+            List<String> publishErrors = flowValidator.validateForPublish(model);
+            if (!publishErrors.isEmpty()) {
+                throw new ValidationException(publishErrors.getFirst(), publishErrors);
+            }
+        }
         if (publish && lifecycleStatus == FlowLifecycleStatus.ACTIVE) {
             validateReferences(model, codingAgent);
         }

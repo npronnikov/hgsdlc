@@ -52,6 +52,13 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional(readOnly = true)
     public List<SubagentSummaryResult> listLatest() {
+        return listLatest(false);
+    }
+
+    /** См. SkillService.listLatest(boolean): includeDrafts нужен пикеру флоу-редактора. */
+    @Override
+    @Transactional(readOnly = true)
+    public List<SubagentSummaryResult> listLatest(boolean includeDrafts) {
         List<SubagentVersion> all = repository.findAllByOrderBySavedAtDesc();
         Map<String, SubagentVersion> latestPublished = new LinkedHashMap<>();
         Map<String, SubagentVersion> latestDraft = new LinkedHashMap<>();
@@ -70,7 +77,16 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
             SubagentVersion published = latestPublished.get(version.getSubagentId());
             latestBySubagent.put(version.getSubagentId(), published != null ? published : latestDraft.get(version.getSubagentId()));
         }
-        return latestBySubagent.values().stream().map(SubagentSummaryResult::new).toList();
+        List<SubagentVersion> result = new ArrayList<>(latestBySubagent.values());
+        if (includeDrafts) {
+            for (Map.Entry<String, SubagentVersion> entry : latestDraft.entrySet()) {
+                SubagentVersion selected = latestBySubagent.get(entry.getKey());
+                if (selected != null && !selected.getId().equals(entry.getValue().getId())) {
+                    result.add(entry.getValue());
+                }
+            }
+        }
+        return result.stream().map(SubagentSummaryResult::new).toList();
     }
 
     @Override

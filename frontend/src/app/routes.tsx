@@ -9,6 +9,8 @@ import {
   RequireRunList,
   RequireBenchmark,
   RequireProjectSettings,
+  CATALOG_EDITOR_ROLES,
+  CATALOG_VIEWER_ROLES,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
@@ -82,12 +84,6 @@ const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then(
 const AutonomyPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.AutonomyPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
 
-// Держать в соответствии с canEditCatalog/canViewCatalog из @shared/rbac/roleModel —
-// оттуда же гейтятся пункты меню в AppShell. Расхождение этих двух списков и приводило
-// к «пункт видно, а карточка выкидывает».
-const CATALOG_EDITOR_ROLES = ['ADMIN', 'FLOW_CONFIGURATOR'] as const;
-const CATALOG_VIEWER_ROLES = [...CATALOG_EDITOR_ROLES, 'PRODUCT_OWNER', 'TEAM_MEMBER'] as const;
-
 /**
  * Декларативные редиректы из App.jsx. Контракт сохранён дословно.
  */
@@ -130,7 +126,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flows"
           element={
-            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
               <FlowsPage />
             </RequireAnyRole>
           }
@@ -138,7 +134,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flows/create"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <FlowEditorPage />
             </RequireAnyRole>
           }
@@ -146,7 +142,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flows/:flowId"
           element={
-            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
               <FlowEditorPage />
             </RequireAnyRole>
           }
@@ -154,7 +150,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flow-editor"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <FlowEditorPage />
             </RequireAnyRole>
           }
@@ -164,7 +160,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="skills"
           element={
-            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
               <SkillsPage />
             </RequireAnyRole>
           }
@@ -172,7 +168,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="skills/create"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <SkillEditorPage />
             </RequireAnyRole>
           }
@@ -180,7 +176,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="skills/:skillId"
           element={
-            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
               <SkillEditorPage />
             </RequireAnyRole>
           }
@@ -188,7 +184,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="skill-editor"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <SkillEditorPage />
             </RequireAnyRole>
           }
@@ -196,7 +192,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="subagents"
           element={
-            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
               <SubagentsPage />
             </RequireAnyRole>
           }
@@ -204,7 +200,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="subagents/create"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <SubagentEditorPage />
             </RequireAnyRole>
           }
@@ -212,7 +208,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="subagents/:subagentId"
           element={
-            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
               <SubagentEditorPage />
             </RequireAnyRole>
           }
@@ -220,7 +216,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="subagent-editor"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <SubagentEditorPage />
             </RequireAnyRole>
           }
@@ -228,7 +224,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="requests"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <RequestsPage />
             </RequireAnyRole>
           }
@@ -305,7 +301,7 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flow-debug"
           element={
-            <RequireAnyRole roles={[...CATALOG_EDITOR_ROLES]}>
+            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
               <FlowDebuggerPage />
             </RequireAnyRole>
           }
