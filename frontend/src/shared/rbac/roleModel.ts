@@ -101,6 +101,11 @@ export function canEditCatalog(user: RoleHaver): boolean {
   return isPlatformOperator(user);
 }
 
+/**
+ * Просмотр каталога. TEAM_MEMBER включён намеренно: он запускает флоу и должен иметь
+ * возможность посмотреть, что именно запускает. Редактировать по-прежнему может только
+ * платформенный оператор (canEditCatalog).
+ */
 export function canViewCatalog(user: RoleHaver): boolean {
-  return canEditCatalog(user) || isProductOwner(user);
+  return canEditCatalog(user) || isProductOwner(user) || isTeamMember(user);
 }

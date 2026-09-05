@@ -82,8 +82,11 @@ const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then(
 const AutonomyPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.AutonomyPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
 
+// Держать в соответствии с canEditCatalog/canViewCatalog из @shared/rbac/roleModel —
+// оттуда же гейтятся пункты меню в AppShell. Расхождение этих двух списков и приводило
+// к «пункт видно, а карточка выкидывает».
 const CATALOG_EDITOR_ROLES = ['ADMIN', 'FLOW_CONFIGURATOR'] as const;
-const CATALOG_VIEWER_ROLES = [...CATALOG_EDITOR_ROLES, 'PRODUCT_OWNER'] as const;
+const CATALOG_VIEWER_ROLES = [...CATALOG_EDITOR_ROLES, 'PRODUCT_OWNER', 'TEAM_MEMBER'] as const;
 
 /**
  * Декларативные редиректы из App.jsx. Контракт сохранён дословно.
@@ -124,7 +127,14 @@ export function AppRoutes(): JSX.Element {
             </RequireProjectSettings>
           }
         />
-        <Route path="flows" element={<FlowsPage />} />
+        <Route
+          path="flows"
+          element={
+            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+              <FlowsPage />
+            </RequireAnyRole>
+          }
+        />
         <Route
           path="flows/create"
           element={
@@ -151,7 +161,14 @@ export function AppRoutes(): JSX.Element {
         />
         <Route path="rules/*" element={<Navigate to="/overview" replace />} />
         <Route path="rule-editor" element={<Navigate to="/overview" replace />} />
-        <Route path="skills" element={<SkillsPage />} />
+        <Route
+          path="skills"
+          element={
+            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+              <SkillsPage />
+            </RequireAnyRole>
+          }
+        />
         <Route
           path="skills/create"
           element={
@@ -176,7 +193,14 @@ export function AppRoutes(): JSX.Element {
             </RequireAnyRole>
           }
         />
-        <Route path="subagents" element={<SubagentsPage />} />
+        <Route
+          path="subagents"
+          element={
+            <RequireAnyRole roles={[...CATALOG_VIEWER_ROLES]}>
+              <SubagentsPage />
+            </RequireAnyRole>
+          }
+        />
         <Route
           path="subagents/create"
           element={

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Spin } from 'antd';
 import { useAuth, type Role } from '@shared/auth/AuthContext';
+import { AccessDenied } from '@shared/rbac/AccessDenied';
 import {
   hasAnyRole,
   canUseProductLaunch,
@@ -12,10 +13,15 @@ import {
 } from '@shared/rbac/roleModel';
 
 /**
- * Маршрутные guard'ы — порт frontend/src/App.jsx. Поведение сохранено дословно:
+ * Маршрутные guard'ы — порт frontend/src/App.jsx.
  *   loading  → центрированный Spin;
  *   no user  → /login;
- *   no permission → /overview (или /projects для RequireProjectSettings, дословно).
+ *   no permission → экран AccessDenied.
+ *
+ * Раньше отказ по правам делал молчаливый redirect на /overview (для RequireProjectSettings —
+ * на /projects). Это было неотличимо от бага: пользователь кликал по элементу, который ему
+ * показали, и без объяснений оказывался на другой странице. Теперь отказ виден и назван.
+ * Скрывать недоступное нужно на уровне навигации и списков, а не редиректом из детали.
  *
  * 5 guard'ов сверх исходных (RequireProductLaunch/RunConsole/RunList/Benchmark/ProjectSettings)
  * добавлены здесь. Долгосрочно они могут быть упразднены в пользу декларативной таблицы
@@ -46,7 +52,7 @@ export function RequireAuth({ children }: { children: ReactNode }): ReactNode {
 export function RequireRole({ role, children }: { role: Role; children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!hasAnyRole(user, [role])) {
-    return <Navigate to="/overview" replace />;
+    return <AccessDenied requiredRoles={[role]} />;
   }
   return children;
 }
@@ -54,7 +60,7 @@ export function RequireRole({ role, children }: { role: Role; children: ReactNod
 export function RequireAnyRole({ roles, children }: { roles: Role[]; children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!hasAnyRole(user, roles)) {
-    return <Navigate to="/overview" replace />;
+    return <AccessDenied requiredRoles={roles} />;
   }
   return children;
 }
@@ -62,7 +68,7 @@ export function RequireAnyRole({ roles, children }: { roles: Role[]; children: R
 export function RequireProductLaunch({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseProductLaunch(user)) {
-    return <Navigate to="/overview" replace />;
+    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER']} />;
   }
   return children;
 }
@@ -70,7 +76,7 @@ export function RequireProductLaunch({ children }: { children: ReactNode }): Rea
 export function RequireRunConsole({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseRunConsole(user)) {
-    return <Navigate to="/overview" replace />;
+    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER']} />;
   }
   return children;
 }
@@ -78,7 +84,7 @@ export function RequireRunConsole({ children }: { children: ReactNode }): ReactN
 export function RequireRunList({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseRunList(user)) {
-    return <Navigate to="/overview" replace />;
+    return <AccessDenied />;
   }
   return children;
 }
@@ -86,7 +92,7 @@ export function RequireRunList({ children }: { children: ReactNode }): ReactNode
 export function RequireBenchmark({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canUseBenchmark(user)) {
-    return <Navigate to="/overview" replace />;
+    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR']} />;
   }
   return children;
 }
@@ -94,7 +100,7 @@ export function RequireBenchmark({ children }: { children: ReactNode }): ReactNo
 export function RequireProjectSettings({ children }: { children: ReactNode }): ReactNode {
   const { user } = useAuth();
   if (!canEditProjectSettings(user)) {
-    return <Navigate to="/projects" replace />;
+    return <AccessDenied requiredRoles={['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER']} />;
   }
   return children;
 }

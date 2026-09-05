@@ -30,6 +30,7 @@ import {
   canUseProductLaunch,
   canUseRunList,
   canUseRunConsole,
+  canViewCatalog,
   canViewPublicationQueue,
   getUserRoles,
   useAuth,
@@ -75,12 +76,16 @@ function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
   if (items.length > 0) {
     items.push({ key: 'nav-run-section-divider', type: 'divider' });
   }
-  items.push(
-    { key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') },
-    { key: '/flows', icon: <ApartmentOutlined />, label: t('nav.flows') },
-    { key: '/skills', icon: <RobotOutlined />, label: t('nav.skills') },
-    { key: '/subagents', icon: <UserSwitchOutlined />, label: t('nav.subagents') },
-  );
+  items.push({ key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
+  // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
+  // кликает по видимому пункту и упирается в отказ по правам.
+  if (canViewCatalog({ roles: userRoles })) {
+    items.push(
+      { key: '/flows', icon: <ApartmentOutlined />, label: t('nav.flows') },
+      { key: '/skills', icon: <RobotOutlined />, label: t('nav.skills') },
+      { key: '/subagents', icon: <UserSwitchOutlined />, label: t('nav.subagents') },
+    );
+  }
   if (canUseBenchmark({ roles: userRoles })) {
     items.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
   }

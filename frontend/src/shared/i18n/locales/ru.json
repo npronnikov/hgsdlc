@@ -84,6 +84,12 @@
     "tagline": "Центр управления",
     "logoFallback": "HG"
   },
+  "accessDenied": {
+    "title": "Нет доступа",
+    "subtitle": "У вашей роли нет прав на этот раздел.",
+    "subtitleWithRoles": "Раздел доступен только ролям: {{roles}}.",
+    "backToOverview": "Вернуться на обзор"
+  },
   "nav": {
     "overview": "Обзор",
     "projects": "Проекты",

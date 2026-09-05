@@ -82,6 +82,12 @@
     "tagline": "Control Tower",
     "logoFallback": "HG"
   },
+  "accessDenied": {
+    "title": "Access denied",
+    "subtitle": "Your role has no access to this section.",
+    "subtitleWithRoles": "This section is available only to roles: {{roles}}.",
+    "backToOverview": "Back to overview"
+  },
   "nav": {
     "overview": "Overview",
     "projects": "Projects",

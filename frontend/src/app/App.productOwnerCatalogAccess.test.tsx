@@ -64,6 +64,12 @@ function setLoading(): void {
   authState.loading = true;
 }
 
+// AccessDenied рендерит antd <Result status="403">. Проверяем по классу, а не по тексту,
+// чтобы тест не зависел от активной локали i18n.
+function expectAccessDenied(container: HTMLElement): void {
+  expect(container.querySelector('.ant-result-403')).toBeInTheDocument();
+}
+
 // Семантический обёрточный компонент (нужен потому, что RequireAuth в routes.tsx обёрнут вокруг
 // AppShell, внутри которого живут вложенные маршруты; эмулируем ту же иерархию через Outlet).
 function CatalogSection(): ReactNode {
@@ -88,7 +94,7 @@ function renderAt(initialPath: string): ReturnType<typeof render> {
           <Route
             path="skills/:skillId"
             element={
-              <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER']}>
+              <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER']}>
                 <div>Skill detail page</div>
               </RequireAnyRole>
             }
@@ -104,7 +110,7 @@ function renderAt(initialPath: string): ReturnType<typeof render> {
           <Route
             path="flows/:flowId"
             element={
-              <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER']}>
+              <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER']}>
                 <div>Flow detail page</div>
               </RequireAnyRole>
             }
@@ -163,20 +169,44 @@ describe('Catalog access RBAC (v2 guards)', () => {
 
     it('is NOT allowed on the skill create route (catalog editor only)', () => {
       setUser(['PRODUCT_OWNER']);
-      renderAt('/skills/create');
+      const { container } = renderAt('/skills/create');
 
-      // RequireAnyRole редиректит на /overview при недостатке прав
-      expect(screen.getByText('Overview page')).toBeInTheDocument();
+      // RequireAnyRole показывает экран отказа, а не молча редиректит на /overview
+      expectAccessDenied(container);
       expect(screen.queryByText('Skill create page')).not.toBeInTheDocument();
+      expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
     });
 
-    it('cannot open project settings (redirected)', () => {
+    it('cannot open project settings (access denied)', () => {
       setUser(['PRODUCT_OWNER']);
-      renderAt('/projects/project-1/settings');
+      const { container } = renderAt('/projects/project-1/settings');
 
-      // RequireRole редиректит на /overview при недостатке прав
-      expect(screen.getByText('Overview page')).toBeInTheDocument();
+      expectAccessDenied(container);
       expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('TEAM_MEMBER', () => {
+    it('can open a skill detail route (read-only catalog access)', () => {
+      setUser(['TEAM_MEMBER']);
+      renderAt('/skills/sample-skill');
+
+      expect(screen.getByText('Skill detail page')).toBeInTheDocument();
+    });
+
+    it('can open a flow detail route (read-only catalog access)', () => {
+      setUser(['TEAM_MEMBER']);
+      renderAt('/flows/sample-flow');
+
+      expect(screen.getByText('Flow detail page')).toBeInTheDocument();
+    });
+
+    it('is NOT allowed on the skill create route', () => {
+      setUser(['TEAM_MEMBER']);
+      const { container } = renderAt('/skills/create');
+
+      expectAccessDenied(container);
+      expect(screen.queryByText('Skill create page')).not.toBeInTheDocument();
     });
   });
 
@@ -204,18 +234,18 @@ describe('Catalog access RBAC (v2 guards)', () => {
   });
 
   describe('flow-debug route guard (план 0.2)', () => {
-    it('redirects PRODUCT_OWNER to overview', () => {
+    it('denies PRODUCT_OWNER', () => {
       setUser(['PRODUCT_OWNER']);
-      renderAt('/flow-debug');
+      const { container } = renderAt('/flow-debug');
       expect(screen.queryByText('Flow debug page')).toBeNull();
-      expect(screen.getByText('Overview page')).toBeInTheDocument();
+      expectAccessDenied(container);
     });
 
-    it('redirects TEAM_MEMBER to overview', () => {
+    it('denies TEAM_MEMBER', () => {
       setUser(['TEAM_MEMBER']);
-      renderAt('/flow-debug');
+      const { container } = renderAt('/flow-debug');
       expect(screen.queryByText('Flow debug page')).toBeNull();
-      expect(screen.getByText('Overview page')).toBeInTheDocument();
+      expectAccessDenied(container);
     });
 
     it.each<[string, Role[]]>([
@@ -264,9 +294,9 @@ describe('Catalog access RBAC (v2 guards)', () => {
       expect(canEditCatalog(fc)).toBe(true);
     });
 
-    it('TEAM_MEMBER has no catalog access', () => {
+    it('TEAM_MEMBER can view but cannot edit catalog', () => {
       const tm = { roles: ['TEAM_MEMBER'] as Role[] };
-      expect(canViewCatalog(tm)).toBe(false);
+      expect(canViewCatalog(tm)).toBe(true);
       expect(canEditCatalog(tm)).toBe(false);
     });
   });
