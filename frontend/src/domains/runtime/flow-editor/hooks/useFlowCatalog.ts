@@ -60,12 +60,15 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
       (skill) => (!codingAgent || skill.codingAgent === codingAgent)
         && (skill.lifecycleStatus == null || skill.lifecycleStatus === 'active'),
     );
+    // Черновики выбирать МОЖНО: иначе автор скилла не может обкатать его на прогоне,
+    // пока скилл не опубликован. Публикацию флоу с draft-ссылкой отбраковывает бэкенд
+    // (FlowService.validateReferences), а Problems bar подсвечивает это заранее.
     return filtered.map((skill) => ({
       value: skill.canonical,
-      label: `${skill.name} · ${skill.version}${skill.scope === 'team' ? ' (team)' : ''}`,
-      disabled: skill.status !== 'published',
+      label: `${skill.name} · ${skill.version}${skill.scope === 'team' ? ' (team)' : ''}`
+        + (skill.status === 'published' ? '' : ` · ${t('flowEditor.catalogDraftSuffix')}`),
     }));
-  }, [skillsCatalog, codingAgent]);
+  }, [skillsCatalog, codingAgent, t]);
 
   const subagentOptions = useMemo<SelectOption[]>(() => {
     const filtered = subagentsCatalog.filter(
@@ -74,10 +77,10 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
     );
     return filtered.map((subagent) => ({
       value: subagent.canonical,
-      label: `${subagent.name} · ${subagent.version}${subagent.scope === 'team' ? ' (team)' : ''}`,
-      disabled: subagent.status !== 'published',
+      label: `${subagent.name} · ${subagent.version}${subagent.scope === 'team' ? ' (team)' : ''}`
+        + (subagent.status === 'published' ? '' : ` · ${t('flowEditor.catalogDraftSuffix')}`),
     }));
-  }, [subagentsCatalog, codingAgent]);
+  }, [subagentsCatalog, codingAgent, t]);
 
   const mcpServerOptions = useMemo<SelectOption[]>(() => (
     mcpServersCatalog.map((server) => ({

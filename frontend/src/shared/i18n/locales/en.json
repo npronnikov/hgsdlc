@@ -1079,10 +1079,10 @@
     "valSubagentRefsAiOnly": "subagent_refs are allowed only for AI nodes: {{nodeId}}",
     "valMcpRefsAiOnly": "mcp_refs are allowed only for AI nodes: {{nodeId}}",
     "valSkillRefNotFound": "Skill ref not found: {{ref}}",
-    "valSkillRefNotPublished": "Skill ref not published: {{ref}}",
+    "valSkillRefNotPublished": "Skill is not published — the flow cannot be published with this ref: {{ref}}",
     "valSkillRefAgentMismatch": "Skill ref does not match coding_agent: {{ref}}",
     "valSubagentRefNotFound": "Subagent ref not found: {{ref}}",
-    "valSubagentRefNotPublished": "Subagent ref not published: {{ref}}",
+    "valSubagentRefNotPublished": "Subagent is not published — the flow cannot be published with this ref: {{ref}}",
     "valSubagentRefAgentMismatch": "Subagent ref does not match coding_agent: {{ref}}",
     "valExecutionContextNotSet": "execution_context is not set: {{nodeId}}",
     "valContextTypeNotSet": "execution_context type is not set: {{nodeId}}",
@@ -1150,7 +1150,8 @@
     "valGlobForbidden": "{{list}} glob in file name is forbidden: {{nodeId}} -> {{path}}",
     "valScopeUnsupported": "Unsupported {{label}} scope: {{nodeId}}",
     "valMultiRepoAliasRequired": "multirepository project path must use alias:path: {{path}}",
-    "valSingleRepoNoAliasPath": "single-repository project path must not use alias:path: {{path}}"
+    "valSingleRepoNoAliasPath": "single-repository project path must not use alias:path: {{path}}",
+    "catalogDraftSuffix": "draft"
   },
   "flowDebug": {
     "phSelectProject": "Select project",
