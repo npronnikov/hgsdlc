@@ -400,6 +400,7 @@ public class FlowValidator {
                 errors.add("human_input gate requires on_rework: " + node.getId());
             } else {
                 assertTarget(node.getId(), TransitionName.ON_REWORK, onReworkTarget, nodesById, errors);
+                assertGateReworkTargetKind(node.getId(), NodeKind.HUMAN_INPUT, onReworkTarget, nodesById, errors);
             }
             if (node.getInstruction() == null || node.getInstruction().isBlank()) {
                 errors.add("human_input gate requires instruction: " + node.getId());
@@ -422,8 +423,35 @@ public class FlowValidator {
                 errors.add("human_approval gate requires on_rework: " + node.getId());
             } else {
                 assertTarget(node.getId(), TransitionName.ON_REWORK, onReworkTarget, nodesById, errors);
+                assertGateReworkTargetKind(node.getId(), NodeKind.HUMAN_APPROVAL, onReworkTarget, nodesById, errors);
             }
         }
+    }
+
+    /**
+     * Rework на гейте — это возврат к уже выполненной ai/command-ноде (см. gate_decision/spec.md, REQ-003),
+     * а не ветка «нет» на бинарном гейте. Рантайм (RevisitOrchestrationService.revisitGateRework) отвергает
+     * любую другую цель, поэтому такой флоу обязан отбраковываться на публикации, а не на живом прогоне.
+     */
+    private void assertGateReworkTargetKind(
+            String nodeId,
+            String gateKind,
+            String target,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
+        NodeModel targetNode = nodesById.get(target);
+        if (targetNode == null) {
+            return; // отсутствие цели уже сообщил assertTarget
+        }
+        String targetKind = normalizeNodeKind(targetNode);
+        if (NodeKind.AI.equals(targetKind) || NodeKind.COMMAND.equals(targetKind)) {
+            return;
+        }
+        errors.add(gateKind + " gate on_rework must target an ai or command node, got " + targetKind
+                + ": " + nodeId + " -> " + target
+                + ". Rework returns the run to an already executed node; to route a gate decision forward"
+                + " use on_approve/on_submit.");
     }
 
     private void assertTarget(
