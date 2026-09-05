@@ -15,7 +15,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, toRussianError } from '@shared/index';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
 import {
   fetchSubagentVersion,
@@ -23,6 +23,7 @@ import {
   listSubagentVersions,
   loadSubagent,
   saveSubagent,
+  withdrawSubagentPublication,
 } from '../api/subagentApi';
 import type {
   CatalogVersionEntry,
@@ -82,6 +83,8 @@ export interface SubagentEditorApi extends SubagentEditorState {
   releaseVersion: string;
   hasPublicationRequest: boolean;
   canEditCurrentDraft: boolean;
+  canWithdrawPublication: boolean;
+  withdrawPublication: () => Promise<void>;
   setName: (v: string) => void;
   setDescription: (v: string) => void;
   setSubagentId: (v: string) => void;
@@ -318,6 +321,27 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
   // (потребители subagent отдельные, но единый источник определений здесь).
   void LOCKED_PUBLICATION_STATUSES;
 
+  // === withdrawPublication (T1: автор отзывает собственную заявку) ==========
+  const withdrawPublication = useCallback(async (): Promise<void> => {
+    const targetId = core.selectedResourceId;
+    const version = core.versionNumber;
+    if (!targetId || !version) return;
+    Modal.confirm({
+      title: t('catalog.withdrawPublicationTitle'),
+      content: t('catalog.withdrawPublicationContent', { id: targetId, version }),
+      okText: t('catalog.withdrawPublication'), cancelText: t('common.cancel'),
+      onOk: async () => {
+        try {
+          await withdrawSubagentPublication(targetId, version);
+          message.success(t('catalog.publicationWithdrawn'));
+          core.applySnapshot(await loadSubagent(targetId));
+        } catch (err) {
+          message.error(toRussianError((err as Error)?.message, t('catalog.withdrawPublicationFailed')));
+        }
+      },
+    });
+  }, [core, t]);
+
   return {
     selectedSubagentId: core.selectedResourceId,
     resourceVersion: core.resourceVersion,
@@ -355,6 +379,8 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     releaseVersion: core.releaseVersion,
     hasPublicationRequest: core.hasPublicationRequest,
     canEditCurrentDraft: core.canEditCurrentDraft,
+    canWithdrawPublication: core.canWithdrawPublication,
+    withdrawPublication,
     setName: core.setName,
     setDescription: core.setDescription,
     setSubagentId: core.setResourceId,

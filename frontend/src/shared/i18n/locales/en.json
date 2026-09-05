@@ -791,7 +791,12 @@
     "statusPublished": "Published",
     "statusFailed": "Failed",
     "statusRejected": "Rejected",
-    "rejectDefaultReason": "Rejected by approver"
+    "rejectDefaultReason": "Rejected by approver",
+    "withdrawPublication": "Withdraw request",
+    "withdrawPublicationTitle": "Withdraw the publication request?",
+    "withdrawPublicationContent": "The publication request for {{id}}@{{version}} will be withdrawn and the draft becomes editable again.",
+    "publicationWithdrawn": "Publication request withdrawn",
+    "withdrawPublicationFailed": "Failed to withdraw the publication request"
   },
   "flowEditor": {
     "libDescAi": "Run an AI instruction",

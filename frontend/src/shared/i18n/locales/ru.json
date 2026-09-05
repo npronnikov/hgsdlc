@@ -793,7 +793,12 @@
     "statusPublished": "Опубликовано",
     "statusFailed": "Не удалось",
     "statusRejected": "Отклонено",
-    "rejectDefaultReason": "Отклонено утверждающим"
+    "rejectDefaultReason": "Отклонено утверждающим",
+    "withdrawPublication": "Отозвать заявку",
+    "withdrawPublicationTitle": "Отозвать заявку на публикацию?",
+    "withdrawPublicationContent": "Заявка на публикацию {{id}}@{{version}} будет снята, черновик снова станет редактируемым.",
+    "publicationWithdrawn": "Заявка на публикацию отозвана",
+    "withdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
   "flowEditor": {
     "libDescAi": "Выполнить инструкцию AI",

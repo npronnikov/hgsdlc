@@ -23,6 +23,7 @@ import {
   listVersions,
   loadSkill,
   saveSkill,
+  withdrawSkillPublication,
 } from '../api/skillApi';
 import type {
   CatalogVersionEntry,
@@ -382,6 +383,27 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     });
   }, [core, reloadSkillData, t]);
 
+  // === withdrawPublication (T1: автор отзывает собственную заявку) ==========
+  const withdrawPublication = useCallback(async (): Promise<void> => {
+    const targetId = core.selectedResourceId;
+    const version = core.versionNumber;
+    if (!targetId || !version) return;
+    Modal.confirm({
+      title: t('catalog.withdrawPublicationTitle'),
+      content: t('catalog.withdrawPublicationContent', { id: targetId, version }),
+      okText: t('catalog.withdrawPublication'), cancelText: t('common.cancel'),
+      onOk: async () => {
+        try {
+          await withdrawSkillPublication(targetId, version);
+          message.success(t('catalog.publicationWithdrawn'));
+          await reloadSkillData(targetId);
+        } catch (err) {
+          message.error(toRussianError((err as Error)?.message, t('catalog.withdrawPublicationFailed')));
+        }
+      },
+    });
+  }, [core.selectedResourceId, core.versionNumber, reloadSkillData, t]);
+
   // === Skill-specific derived ===============================================
   const publishLabel = t('catalog.publishVersionLabel', { version: core.publishVersion });
   const releaseLabel = t('catalog.breakingUpdateMajorLabel', { version: core.releaseVersion });
@@ -411,6 +433,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     releaseVersion: core.releaseVersion, releaseLabel,
     hasPublicationRequest: core.hasPublicationRequest,
     canEditCurrentDraft: core.canEditCurrentDraft, canDeleteDraft,
+    canWithdrawPublication: core.canWithdrawPublication, withdrawPublication,
     setName: core.setName, setDescription: core.setDescription,
     setSkillId: core.setResourceId, setCodingAgentWithConfirm,
     setTeamCode: core.setTeamCode, setScope: core.setScope,

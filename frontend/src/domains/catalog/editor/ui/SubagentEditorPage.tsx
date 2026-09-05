@@ -49,6 +49,10 @@ export function SubagentEditorPage(): JSX.Element {
           isEditing={editor.isEditing}
           currentStatus={editor.currentStatus}
           canEditCurrentDraft={editor.canEditCurrentDraft}
+          canWithdrawPublication={editor.canWithdrawPublication}
+          onWithdrawPublication={() => {
+            void editor.withdrawPublication();
+          }}
           scope={editor.scope}
           saving={editor.saving}
           nextDraftVersion={editor.nextDraftVersion}

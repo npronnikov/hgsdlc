@@ -212,6 +212,11 @@ export function useCatalogEditor<Snapshot>(
   const publicationStatusValue = (publicationStatus || '').toLowerCase();
   const hasPublicationRequest = LOCKED_PUBLICATION_STATUSES.has(publicationStatusValue);
   const canEditCurrentDraft = canManageCatalog && currentStatus === 'draft' && !hasPublicationRequest;
+  // Отозвать можно только собственную незакрытую заявку: approved/publishing/published уже
+  // ушли в пайплайн, их откатывает не автор.
+  const canWithdrawPublication = canManageCatalog
+    && currentStatus === 'draft'
+    && publicationStatusValue === 'pending_approval';
 
   // === save flow =======================================================
   const saveInternal = useCallback(async (
@@ -323,6 +328,7 @@ export function useCatalogEditor<Snapshot>(
     scope, platformCode, tags, tagOptions, lifecycleStatus, publicationStatus, forkedFrom,
     isNew, isEditing, latestPublishedVersion, nextDraftVersion, publishVersion,
     maxPublishedMajor, releaseVersion, hasPublicationRequest, canEditCurrentDraft,
+    canWithdrawPublication,
     publishDialogOpen, publishVariant,
     setName, setDescription, setResourceId: handleResourceIdChange, setCodingAgent,
     setTeamCode, setScope: handleScopeChange, setPlatformCode, setTags, setLifecycleStatus,

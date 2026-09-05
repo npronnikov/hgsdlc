@@ -153,3 +153,8 @@ export async function saveSubagent(subagentId: string, draft: SubagentDraft): Pr
   });
   return mapSnapshot(raw);
 }
+
+/** Отзыв заявки на публикацию автором: PENDING_APPROVAL → DRAFT, черновик снова редактируем. */
+export async function withdrawSubagentPublication(subagentId: string, version: string): Promise<void> {
+  await apiRequest(`/publications/subagents/${subagentId}/versions/${version}/withdraw`, { method: 'POST' });
+}

@@ -53,6 +53,8 @@ export interface SkillEditorApi extends SkillEditorState {
   releaseLabel: string;
   hasPublicationRequest: boolean;
   canEditCurrentDraft: boolean;
+  canWithdrawPublication: boolean;
+  withdrawPublication: () => Promise<void>;
   canDeleteDraft: boolean;
   setName: (v: string) => void;
   setDescription: (v: string) => void;
