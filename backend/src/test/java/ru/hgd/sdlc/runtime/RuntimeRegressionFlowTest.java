@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -243,6 +245,105 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
             }
         }
         Assertions.assertTrue(hasFailureTransition, "Expected implicit_failure transition for invalid command summary");
+    }
+
+    @Test
+    void humanInputGateReadsMarkdownCopiedFromPreviousAiNode() throws Exception {
+        String flowId = "ai-feature-intent-input";
+        String yaml = humanInputFlowYaml(flowId)
+                .replace("draft-questions", "ai-clarify-feature")
+                .replace("answer-questions", "human-clarify-feature")
+                .replace("questions.md", "feature-intent.md")
+                .replace("type: command", "type: ai");
+        var flow = createPublishedFlow(flowId, yaml, "ai-clarify-feature");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Clarify feature intent");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        Assertions.assertEquals("human-clarify-feature", gate.getNodeId());
+
+        String sourcePath = ".hgsdlc/nodes/ai-clarify-feature/attempt-1/feature-intent.md";
+        String gatePath = ".hgsdlc/nodes/human-clarify-feature/attempt-1/feature-intent.md";
+        Path runRoot = Path.of(run.getWorkspaceRoot());
+        String sourceContent = Files.readString(runRoot.resolve(sourcePath));
+        Assertions.assertFalse(sourceContent.isBlank(), "AI node must produce a non-empty Markdown artifact");
+        Assertions.assertEquals(sourceContent, Files.readString(runRoot.resolve(gatePath)),
+                "Opening the human gate must copy the AI artifact into the human node directory");
+
+        JsonNode payload = parseJson(gate.getPayloadJson());
+        Assertions.assertEquals(gatePath, payload.path("human_input_artifacts").get(0).path("workspace_path").asText());
+        Assertions.assertEquals(runRoot.resolve(sourcePath).toString(),
+                payload.path("human_input_artifacts").get(0).path("source_path").asText());
+        Assertions.assertEquals(1, payload.path("run_scope_changes").size());
+        Assertions.assertEquals("nodes/ai-clarify-feature/attempt-1/feature-intent.md",
+                payload.path("run_scope_changes").get(0).path("path").asText());
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .param("path", gatePath))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.modified_content").value(sourceContent));
+    }
+
+    @Test
+    void humanInputValidationFailurePreservesFilesAndAllowsResubmission() throws Exception {
+        var flow = createPublishedFlow("human-input-validation-retry",
+                humanInputFlowYaml("human-input-validation-retry"), "draft-questions");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Correct input after validation");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        JsonNode originalPayload = parseJson(gate.getPayloadJson());
+        String path = ".hgsdlc/nodes/answer-questions/attempt-1/questions.md";
+        String content = Files.readString(Path.of(run.getWorkspaceRoot()).resolve(path));
+
+        // An unchanged required artifact fails validation but must remain readable for correction.
+        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", gate.getResourceVersion(),
+                                "comment", "First submission",
+                                "artifacts", List.of(Map.of(
+                                        "artifact_key", "questions",
+                                        "path", "questions.md",
+                                        "scope", "run",
+                                        "content_base64", encodeBase64(content)
+                                ))
+                        ))))
+                .andExpect(status().isUnprocessableEntity());
+
+        GateInstanceEntity failedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.FAILED_VALIDATION, failedGate.getStatus());
+        JsonNode failedPayload = parseJson(failedGate.getPayloadJson());
+        Assertions.assertEquals(originalPayload.path("human_input_artifacts"), failedPayload.path("human_input_artifacts"));
+        Assertions.assertEquals(originalPayload.path("run_scope_changes"), failedPayload.path("run_scope_changes"));
+        Assertions.assertEquals(originalPayload.path("user_instructions"), failedPayload.path("user_instructions"));
+        Assertions.assertEquals("First submission", failedPayload.path("comment").asText());
+        Assertions.assertFalse(failedPayload.path("validation_errors").isEmpty());
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .param("path", path))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.modified_content").value(content));
+
+        String corrected = content + "\nClarifications supplied.\n";
+        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", failedGate.getResourceVersion(),
+                                "comment", "Corrected submission",
+                                "artifacts", List.of(Map.of(
+                                        "artifact_key", "questions",
+                                        "path", "questions.md",
+                                        "scope", "run",
+                                        "content_base64", encodeBase64(corrected)
+                                ))
+                        ))))
+                .andExpect(status().isOk());
+        Assertions.assertEquals(RunStatus.COMPLETED,
+                waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED).getStatus());
+        Assertions.assertEquals(corrected, Files.readString(Path.of(run.getWorkspaceRoot()).resolve(path)));
     }
 
     @Test

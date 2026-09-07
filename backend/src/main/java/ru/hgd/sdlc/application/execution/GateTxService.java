@@ -114,7 +114,7 @@ public class GateTxService {
             List<String> validationErrors
     ) {
         GateInstanceEntity gate = getGate(gateId);
-        Map<String, Object> payload = new LinkedHashMap<>();
+        Map<String, Object> payload = jsonPayloads.parseMap(gate.getPayloadJson());
         payload.put("comment", comment);
         payload.put("validation_errors", validationErrors);
         gate.setStatus(GateStatus.FAILED_VALIDATION);
