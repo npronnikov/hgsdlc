@@ -476,6 +476,8 @@ class AcpClientSideConnectionTest {
         private final PipedOutputStream clientToAgent = new PipedOutputStream();
         private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
         private final PipedInputStream stderr = new PipedInputStream();
+        // Connect before starting either thread so the client cannot read an unconnected pipe.
+        private final PipedOutputStream stderrSink = new PipedOutputStream(stderr);
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private final Thread agentThread;
         private final String promptResult;
@@ -515,7 +517,7 @@ class AcpClientSideConnectionTest {
         }
 
         private void servePrompt() {
-            try (PipedOutputStream stderrSink = new PipedOutputStream(stderr);
+            try (stderrSink;
                  BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
                  BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
                 String line = reader.readLine();
