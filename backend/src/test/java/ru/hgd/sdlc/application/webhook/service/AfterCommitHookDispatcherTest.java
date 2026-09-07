@@ -16,10 +16,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 class AfterCommitHookDispatcherTest {
     private final HookDispatchService hookDispatchService = mock(HookDispatchService.class);
-    private final AfterCommitHookDispatcher dispatcher = new AfterCommitHookDispatcher(hookDispatchService);
+    private final RunWorkflowLockService workflowLock = new RunWorkflowLockService();
+    private final AfterCommitHookDispatcher dispatcher = new AfterCommitHookDispatcher(hookDispatchService, workflowLock);
 
     @AfterEach
     void clearTransactionSynchronization() {
@@ -89,6 +91,24 @@ class AfterCommitHookDispatcherTest {
 
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.RUN_STARTED);
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.RUN_COMPLETED);
+    }
+
+    @Test
+    void committedHookWaitsForUnlockButRolledBackHookIsDiscarded() {
+        UUID runId = UUID.randomUUID();
+        workflowLock.withLock(runId, () -> {
+            beginTransactionSynchronization();
+            dispatcher.dispatch(runId, WebhookEvent.GATE_WAITING);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            clearTransactionSynchronization();
+            verify(hookDispatchService, never()).dispatch(runId, WebhookEvent.GATE_WAITING);
+            beginTransactionSynchronization();
+            dispatcher.dispatch(runId, WebhookEvent.GATE_DECIDED);
+            completeSynchronizations(TransactionSynchronization.STATUS_ROLLED_BACK);
+            clearTransactionSynchronization();
+        });
+        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_WAITING);
+        verify(hookDispatchService, never()).dispatch(runId, WebhookEvent.GATE_DECIDED);
     }
 
     private void beginTransactionSynchronization() {

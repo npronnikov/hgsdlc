@@ -1,7 +1,11 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,16 +20,44 @@ import java.util.function.Supplier;
  */
 @Component
 public class RunWorkflowLockService {
+    private static final Logger log = LoggerFactory.getLogger(RunWorkflowLockService.class);
     private final ConcurrentMap<UUID, LockHolder> locks = new ConcurrentHashMap<>();
+    private final ThreadLocal<List<Runnable>> afterUnlockActions = new ThreadLocal<>();
 
     public <T> T withLock(UUID runId, Supplier<T> action) {
         Objects.requireNonNull(runId, "runId");
         Objects.requireNonNull(action, "action");
         LockHolder holder = acquire(runId);
+        boolean outermost = afterUnlockActions.get() == null;
+        if (outermost) {
+            afterUnlockActions.set(new ArrayList<>());
+        }
         try {
             return action.get();
         } finally {
             release(runId, holder);
+            if (outermost) {
+                List<Runnable> actions = afterUnlockActions.get();
+                afterUnlockActions.remove();
+                for (Runnable callback : actions) {
+                    try {
+                        callback.run();
+                    } catch (RuntimeException ex) {
+                        log.error("Action after workflow unlock failed", ex);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Runs after this thread releases all nested workflow locks, or immediately if none are held. */
+    public void afterUnlock(Runnable action) {
+        Objects.requireNonNull(action, "action");
+        List<Runnable> actions = afterUnlockActions.get();
+        if (actions == null) {
+            action.run();
+        } else {
+            actions.add(action);
         }
     }
 

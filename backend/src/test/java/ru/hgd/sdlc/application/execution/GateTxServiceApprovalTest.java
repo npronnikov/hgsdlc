@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -41,7 +42,8 @@ class GateTxServiceApprovalTest {
             executionRepository,
             gateRepository,
             auditRepository,
-            new JsonPayloads(new ObjectMapper())
+            new JsonPayloads(new ObjectMapper()),
+            Mockito.mock(AfterCommitHookDispatcher.class)
     );
 
     private RunEntity run;

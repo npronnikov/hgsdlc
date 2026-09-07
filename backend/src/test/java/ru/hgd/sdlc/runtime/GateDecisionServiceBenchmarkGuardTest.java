@@ -5,9 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
@@ -122,8 +120,6 @@ class GateDecisionServiceBenchmarkGuardTest {
         runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         GateTxService gateTxService = Mockito.mock(GateTxService.class);
-        NodeExecutionTxService nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
-        AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
         IdentityPort identityPort = Mockito.mock(IdentityPort.class);
         Mockito.when(identityPort.resolveActorId(Mockito.any())).thenAnswer(invocation -> {
             User user = invocation.getArgument(0);
@@ -141,8 +137,6 @@ class GateDecisionServiceBenchmarkGuardTest {
                 gateRepository,
                 gateTxService,
                 Mockito.mock(RunStateTxService.class),
-                nodeExecutionTxService,
-                auditTxService,
                 identityPort,
                 new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()),
                 Mockito.mock(GateStepSummaryBuilder.class),

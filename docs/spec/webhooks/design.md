@@ -1,13 +1,13 @@
 ---
 version: "1.0"
-last_updated: 2026-09-04
+last_updated: 2026-09-07
 ---
 
 # Дизайн: Webhooks (Вебхуки)
 
 ## Обзор
 
-Исходящая диспетчеризация выполняется `HookDispatchService`, который вызывается в каждой точке события в `RunStateTxService`, сервисах принятия решений по гейтам и сервисах публикации. Обработка входящих вызовов выполняется `InboundWebhookReceiverController` → `HookReceiverService`. Все конфигурации хуков управляются через `HookManagementService`.
+Исходящая диспетчеризация выполняется через `AfterCommitHookDispatcher` → `HookDispatchService`. `RunStateTxService`, `GateTxService` и `PublishPipelineTxService` регистрируют отправку после commit транзакции. Для input состояние гейта, ноды, запуска и аудит сохраняются одной транзакцией `submitGateInputDecision()`. Если текущая операция удерживает workflow-блокировки, отправка ждёт освобождения всех вложенных блокировок через `RunWorkflowLockService.afterUnlock()`. Обработка входящих вызовов выполняется `InboundWebhookReceiverController` → `HookReceiverService`. Все конфигурации хуков управляются через `HookManagementService`.
 
 ---
 
@@ -16,6 +16,7 @@ last_updated: 2026-09-04
 | Класс | Ответственность |
 |-------|----------------|
 | `HookManagementService` | CRUD для конфигураций `outbound_hook` и `inbound_hook` |
+| `AfterCommitHookDispatcher` | Отправка после commit и освобождения workflow-блокировок текущего потока. Ошибка доставки не меняет сохранённое состояние |
 | `HookDispatchService` | `dispatch(runId, event)` — отправляет все исходящие хуки каталога, соответствующие событию |
 | `InboundWebhookReceiverController` | REST-обработчик: `POST /api/webhooks/in/{name}` |
 | `HookReceiverService` | `receive()` — обрабатывает входящий payload, обновляет `run_inbound_hook`, разблокирует гейт |

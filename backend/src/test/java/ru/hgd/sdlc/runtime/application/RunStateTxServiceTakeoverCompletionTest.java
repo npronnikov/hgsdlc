@@ -75,6 +75,9 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     @MockBean
     private HookDispatchService hookDispatchService;
 
+    @Autowired
+    private ru.hgd.sdlc.application.execution.support.RunWorkflowLockService workflowLock;
+
     private UUID runId;
     private UUID gateId;
     private UUID nodeExecutionId;
@@ -152,6 +155,74 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 .closedAt(initialClosedAt)
                 .build());
         gateVersion = gate.getResourceVersion();
+    }
+
+    @Test
+    void inputSubmissionRollsBackAllStateAndHookOnLateConflict() {
+        var command = prepareInputSubmission();
+        org.mockito.Mockito.doThrow(new OptimisticLockingFailureException("late submit conflict"))
+                .when(spiedRunRepository).flush();
+
+        assertThrows(ConflictException.class, () -> runStateTxService.submitGateInputDecision(command));
+
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals("review", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals(GateStatus.AWAITING_INPUT, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.WAITING_GATE, nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
+        assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
+        assertEquals(0L, auditEventRepository.countByRunId(runId));
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.never()).dispatch(runId, WebhookEvent.GATE_DECIDED);
+    }
+
+    @Test
+    void inputSubmissionRejectsReplayedVersionAndSendsOneCommittedDecision() {
+        var command = prepareInputSubmission();
+        AtomicReference<String> observed = new AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            observed.set(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
+            return null;
+        }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_DECIDED);
+
+        runStateTxService.submitGateInputDecision(command);
+        assertThrows(ConflictException.class, () -> runStateTxService.submitGateInputDecision(command));
+
+        assertEquals("RUNNING", observed.get());
+        assertEquals(GateStatus.SUBMITTED, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals("next", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
+    }
+
+    @Test
+    void inputSubmissionCannotOverwriteConcurrentCancellation() {
+        var command = prepareInputSubmission();
+        runStateTxService.cancelRun(runId, "reviewer");
+
+        assertThrows(ConflictException.class, () -> runStateTxService.submitGateInputDecision(command));
+
+        assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.CANCELLED, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.CANCELLED, nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.never()).dispatch(runId, WebhookEvent.GATE_DECIDED);
+    }
+
+    private RunStateTxService.GateInputTransitionCommand prepareInputSubmission() {
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        run.setStatus(RunStatus.WAITING_GATE);
+        run = runRepository.save(run);
+        GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
+        gate.setGateKind(GateKind.HUMAN_INPUT);
+        gate.setStatus(GateStatus.AWAITING_INPUT);
+        gate.setClosedAt(null);
+        gate = gateInstanceRepository.save(gate);
+        NodeExecutionEntity execution = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
+        execution.setNodeKind("human_input");
+        execution = nodeExecutionRepository.save(execution);
+        RunScheduleEntity schedule = runScheduleRepository.findById(scheduleId).orElseThrow();
+        schedule.setLastRunStatus("waiting_gate");
+        runScheduleRepository.save(schedule);
+        return new RunStateTxService.GateInputTransitionCommand(runId, gateId, nodeExecutionId, "review",
+                gate.getResourceVersion(), gate.getStatus(), run.getResourceVersion(), execution.getResourceVersion(),
+                "reviewer", "Answer", "{}", "next");
     }
 
     @Test
@@ -386,6 +457,11 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
     @Test
     void returnHumanTakeoverToGateCommitsRunGateAndSingleCompletionAuditAtomically() throws Exception {
+        AtomicReference<String> observed = new AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            observed.set(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
+            return null;
+        }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_WAITING);
         Map<String, Object> completedPayload = Map.of(
                 "takeover_mode", "ide",
                 "takeover_completion_mode", "return_to_gate"
@@ -402,6 +478,9 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 auditPayload
         );
 
+        assertEquals("WAITING_GATE", observed.get());
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.times(1))
+                .dispatch(runId, WebhookEvent.GATE_WAITING);
         RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
         NodeExecutionEntity persistedNode = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();
@@ -437,6 +516,25 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     }
 
     @Test
+    void returnedGateWebhookAllowsActionBeforeAcknowledgement() {
+        AtomicReference<String> observed = new AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            observed.set(CompletableFuture.supplyAsync(() -> workflowLock.withLock(runId, () ->
+                    jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId)))
+                    .get(2, TimeUnit.SECONDS));
+            return null;
+        }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_WAITING);
+
+        workflowLock.withLock(runId, () -> runStateTxService.returnHumanTakeoverToGate(
+                runId, gateId, nodeExecutionId, gateVersion,
+                Map.of("takeover_completion_mode", "return_to_gate"), "reviewer", Map.of()));
+
+        assertEquals("WAITING_GATE", observed.get());
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.times(1))
+                .dispatch(runId, WebhookEvent.GATE_WAITING);
+    }
+
+    @Test
     void returnHumanTakeoverToGateRollsBackEverythingWhenGateVersionIsStale() {
         long auditCountBefore = auditEventRepository.countByRunId(runId);
 
@@ -453,6 +551,8 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 )
         );
 
+        org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.never())
+                .dispatch(runId, WebhookEvent.GATE_WAITING);
         RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
         NodeExecutionEntity persistedNode = nodeExecutionRepository.findById(nodeExecutionId).orElseThrow();

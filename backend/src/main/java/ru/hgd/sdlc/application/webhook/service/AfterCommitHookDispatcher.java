@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 /**
  * Schedules best-effort webhook delivery without exposing uncommitted aggregate state.
@@ -16,14 +17,16 @@ public class AfterCommitHookDispatcher {
     private static final Logger log = LoggerFactory.getLogger(AfterCommitHookDispatcher.class);
 
     private final HookDispatchService hookDispatchService;
+    private final RunWorkflowLockService workflowLockService;
 
-    public AfterCommitHookDispatcher(HookDispatchService hookDispatchService) {
+    public AfterCommitHookDispatcher(HookDispatchService hookDispatchService, RunWorkflowLockService workflowLockService) {
         this.hookDispatchService = hookDispatchService;
+        this.workflowLockService = workflowLockService;
     }
 
     public void dispatch(UUID runId, WebhookEvent event) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            dispatchBestEffort(runId, event);
+            dispatchAfterUnlock(runId, event);
             return;
         }
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -34,9 +37,13 @@ public class AfterCommitHookDispatcher {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                dispatchBestEffort(runId, event);
+                dispatchAfterUnlock(runId, event);
             }
         });
+    }
+
+    private void dispatchAfterUnlock(UUID runId, WebhookEvent event) {
+        workflowLockService.afterUnlock(() -> dispatchBestEffort(runId, event));
     }
 
     private void dispatchBestEffort(UUID runId, WebhookEvent event) {

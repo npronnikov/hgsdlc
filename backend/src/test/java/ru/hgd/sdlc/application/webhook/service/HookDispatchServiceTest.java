@@ -62,6 +62,34 @@ class HookDispatchServiceTest {
         server.stop(0);
     }
 
+    @Test
+    void waitingHookConsumerCanDecideGateBeforeAcknowledging() {
+        var workflowLock = new ru.hgd.sdlc.application.execution.support.RunWorkflowLockService();
+        RunEntity run = run();
+        run.setStatus(RunStatus.WAITING_GATE);
+        var hook = hook(WebhookEvent.GATE_WAITING);
+        hook.setUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/gate-action");
+        when(hooks.findAllOutboundHooks()).thenReturn(List.of(hook));
+        server.createContext("/gate-action", exchange -> {
+            // Models the synchronous approve/rework call made by a webhook consumer.
+            workflowLock.withLock(run.getId(), () -> {
+                try {
+                    exchange.sendResponseHeaders(204, -1);
+                } catch (java.io.IOException ignored) {
+                    // The caller may have timed out while waiting for the workflow lock.
+                } finally {
+                    exchange.close();
+                }
+            });
+        });
+        var dispatcher = new AfterCommitHookDispatcher(service, workflowLock);
+
+        // HumanTakeoverService retains this lock during the afterCommit callback.
+        workflowLock.withLock(run.getId(), () -> dispatcher.dispatch(run.getId(), WebhookEvent.GATE_WAITING));
+
+        assertThat(records.getFirst().getHttpStatus()).isEqualTo(204);
+    }
+
     @ParameterizedTest
     @EnumSource(WebhookEvent.class)
     void sendsAllMatchingHooksForRunsFromDifferentProjects(WebhookEvent event) throws Exception {
