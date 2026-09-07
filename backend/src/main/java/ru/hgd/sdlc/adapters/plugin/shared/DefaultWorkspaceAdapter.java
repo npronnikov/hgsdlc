@@ -242,9 +242,10 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
             );
         }
         if (Platform.isLinux() && Platform.isARM() && Platform.is64Bit()) {
+            // Linux AArch64 uses different O_NOFOLLOW/O_DIRECTORY values from x86-64.
             return new NativeOpenFlags(
-                    0x0000 | 0x00000800 | 0x00020000 | 0x00080000,
-                    0x0000 | 0x00020000 | 0x00010000 | 0x00080000,
+                    0x0000 | 0x00000800 | 0x00008000 | 0x00080000,
+                    0x0000 | 0x00008000 | 0x00004000 | 0x00080000,
                     16L,
                     Integer.BYTES,
                     512L
