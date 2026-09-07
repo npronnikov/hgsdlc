@@ -78,6 +78,22 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
     }
 
     @Test
+    void retryFailedPublishDispatchesWaitingHookOnceAfterCommit() {
+        publishPipelineTxService.markPublishFailed(runId, "push", "PUSH_FAILED", "Try again");
+        List<String> observed = new ArrayList<>();
+        doAnswer(invocation -> {
+            observed.add(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
+            return null;
+        }).when(hookDispatchService).dispatch(runId, WebhookEvent.WAITING_PUBLISH);
+
+        publishPipelineTxService.resetPublishForRetry(runId, "reviewer");
+        publishPipelineTxService.resetPublishForRetry(runId, "reviewer");
+
+        assertEquals(List.of("WAITING_PUBLISH"), observed);
+        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.WAITING_PUBLISH);
+    }
+
+    @Test
     void publishCompletedWebhookIsDroppedWhenTransactionRollsBackAfterRegistration() {
         doAnswer(invocation -> {
             invocation.callRealMethod();

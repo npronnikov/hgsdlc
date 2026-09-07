@@ -384,6 +384,37 @@ def process_webhook(
         return forward_payload(
             target_url, map_payload(incoming, teams, run_console_url, peer), opener=opener
         )
+    except urllib.error.HTTPError as error:
+        try:
+            response_body = error.read(MAX_TARGET_RESPONSE_BYTES)
+            charset = (
+                error.headers.get_content_charset()
+                if error.headers is not None
+                else None
+            )
+            try:
+                response_text = response_body.decode(
+                    charset or "utf-8", errors="replace"
+                )
+            except LookupError:
+                response_text = response_body.decode("utf-8", errors="replace")
+        except Exception as body_error:
+            response_text = (
+                "<response body unavailable: "
+                f"{type(body_error).__name__}: {body_error}>"
+            )
+        finally:
+            try:
+                error.close()
+            except Exception:
+                pass
+        LOGGER.exception(
+            "Target request failed: HTTP %s %s; response body: %r",
+            error.code,
+            error.reason,
+            response_text,
+        )
+        return json_response(502, "Target request failed")
     except (
         urllib.error.URLError,
         http.client.HTTPException,

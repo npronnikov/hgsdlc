@@ -250,6 +250,7 @@ public class PublishPipelineTxService {
             return run;
         }
         String failedStep = run.getPublishErrorStep();
+        boolean enteringWaitingPublish = run.getStatus() == RunStatus.PUBLISH_FAILED;
         run.setStatus(RunStatus.WAITING_PUBLISH);
         run.setPublishStatus(RunPublishStatus.PENDING);
         run.setPublishErrorStep(null);
@@ -267,6 +268,9 @@ public class PublishPipelineTxService {
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
                 jsonPayloads.mapOf("failed_step", failedStep)
         );
+        if (enteringWaitingPublish) {
+            hookDispatcher.dispatch(runId, WebhookEvent.WAITING_PUBLISH);
+        }
         return run;
     }
 

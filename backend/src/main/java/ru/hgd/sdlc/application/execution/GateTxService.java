@@ -12,6 +12,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -44,19 +46,22 @@ public class GateTxService {
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
+    private final AfterCommitHookDispatcher hookDispatcher;
 
     public GateTxService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionAuditEventRepository auditEventRepository,
-            JsonPayloads jsonPayloads
+            JsonPayloads jsonPayloads,
+            AfterCommitHookDispatcher hookDispatcher
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
+        this.hookDispatcher = hookDispatcher;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -129,21 +134,6 @@ public class GateTxService {
                 "runtime",
                 Map.of("errors", validationErrors)
         );
-        return gate;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public GateInstanceEntity submitGateInput(
-            UUID runId,
-            UUID gateId,
-            UUID nodeExecutionId,
-            String comment
-    ) {
-        GateInstanceEntity gate = getGate(gateId);
-        gate.setStatus(GateStatus.SUBMITTED);
-        gate.setClosedAt(Instant.now());
-        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf("comment", comment)));
-        gateInstanceRepository.save(gate);
         return gate;
     }
 
@@ -354,6 +344,8 @@ public class GateTxService {
                 .build();
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
+        WebhookEvent.fromAuditEvent(eventType)
+                .ifPresent(webhookEvent -> hookDispatcher.dispatch(runId, webhookEvent));
         return saved;
     }
 

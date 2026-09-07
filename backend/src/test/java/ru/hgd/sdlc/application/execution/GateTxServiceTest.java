@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -166,7 +167,8 @@ class GateTxServiceTest {
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 gateRepository,
                 Mockito.mock(ExecutionAuditEventRepository.class),
-                jsonPayloads
+                jsonPayloads,
+                Mockito.mock(AfterCommitHookDispatcher.class)
         );
     }
 }

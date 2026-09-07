@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-05-31
+last_updated: 2026-09-07
 ---
 
 # Дизайн: Gate Decision (Решение гейта)
@@ -18,7 +18,8 @@ last_updated: 2026-05-31
 | `GateDecisionService` | Точка входа: `approveGate()`, `requestRework()`, `submitInput()` |
 | `GateDecisionPolicyService` | `resolveReworkPlan()` — определяет целевую ноду, keepChanges, sessionPolicy |
 | `RevisitOrchestrationService` | Откат рабочего пространства + аннулирование downstream checkpoint'ов + `applyTransition()` |
-| `GateTxService` | Атомарные мутации гейта (`openGate`, `approveGate`, `requestRework`, `submitGateInput`, `markGateValidationFailed`) |
+| `GateTxService` | Мутации состояния гейта (`openGate`, `approveGate`, `requestRework`, `markGateValidationFailed`) |
+| `RunStateTxService.submitGateInputDecision` | Атомарное принятие input: проверка версий гейта/ноды/запуска, сохранение решения, перехода и аудита |
 | `GateApproveCommitService` | Идемпотентный `git add -A` + approval commit с operation trailer; безопасный reuse чистого HEAD при retry |
 | `GateSubmissionValidator` | Валидирует и применяет версии артефактов human_input к рабочему пространству |
 | `GateStepSummaryBuilder` | Формирует step summary JSON для выполнений нод гейта |
@@ -101,17 +102,20 @@ GateDecisionService.requestRework(gateId, ReworkGateCommand, user)
 
 ```
 GateDecisionService.submitInput(gateId, SubmitInputCommand, user)
-  1. Проверить: статус гейта = AWAITING_INPUT
+  1. Под workflow-блокировкой запуска проверить роль, версию и статус гейта
+     (AWAITING_INPUT или FAILED_VALIDATION), заранее проверить переход ON_SUBMIT
   2. GateSubmissionValidator.applyAndValidateHumanInputSubmission():
        применить версии артефактов из формы к рабочему пространству
        если невалидно → GateTxService.markGateValidationFailed()
                         status = FAILED_VALIDATION → возврат (гейт остаётся открытым)
-  3. Аудит: gate_input_submitted
-  4. GateTxService.submitGateInput(): status = SUBMITTED, closedAt = now
-  5. finalizeGateDecision():
-       node_execution.status = SUCCEEDED
-       GateTransitionService.applyTransition(обработчик ON_SUBMIT)
-       run.status = RUNNING
+  3. Сформировать step summary
+  4. RunStateTxService.submitGateInputDecision() — одна транзакция:
+       повторно проверить версии/связи и статус WAITING_GATE
+       gate.status = SUBMITTED, node_execution.status = SUCCEEDED
+       run.status = RUNNING, currentNodeId = целевой узел ON_SUBMIT
+       сохранить аудит gate_input_submitted, node_execution_succeeded, transition_applied
+       при конфликте откатить всё; устаревший или отменённый submit → Conflict
+  5. После commit и освобождения workflow-блокировок отправить GATE_DECIDED
 ```
 
 ---

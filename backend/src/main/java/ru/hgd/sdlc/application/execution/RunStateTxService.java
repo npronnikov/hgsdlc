@@ -565,6 +565,55 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateActionResult submitGateInputDecision(GateInputTransitionCommand command) {
+        RunEntity run = getRun(command.runId());
+        GateInstanceEntity gate = getGate(command.gateId());
+        NodeExecutionEntity execution = getNodeExecution(command.runId(), command.nodeExecutionId());
+        if (command.expectedGateStatus() != GateStatus.AWAITING_INPUT
+                && command.expectedGateStatus() != GateStatus.FAILED_VALIDATION) {
+            throw new ConflictException("Gate is not accepting input");
+        }
+        validateOrdinaryGateDecisionContext(
+                command.runId(), command.gateId(), command.nodeExecutionId(), command.nodeId(),
+                command.expectedGateVersion(), command.expectedGateStatus(), GateKind.HUMAN_INPUT,
+                command.expectedRunVersion(), command.expectedNodeExecutionVersion(), NodeKind.HUMAN_INPUT,
+                run, gate, execution, "input submission"
+        );
+        if (TextUtil.trimToNull(command.transitionTargetNodeId()) == null) {
+            throw new ConflictException("Input submission transition target is missing");
+        }
+        try {
+            Instant now = clockPort.now();
+            gate.setStatus(GateStatus.SUBMITTED);
+            gate.setClosedAt(now);
+            gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf("comment", command.comment())));
+            gateInstanceRepository.save(gate);
+            execution.setStatus(NodeExecutionStatus.SUCCEEDED);
+            execution.setFinishedAt(now);
+            execution.setStepSummaryJson(command.stepSummaryJson());
+            nodeExecutionRepository.save(execution);
+            run.setStatus(RunStatus.RUNNING);
+            run.setCurrentNodeId(command.transitionTargetNodeId());
+            runRepository.save(run);
+            syncScheduleLastRunStatus(run);
+            appendAuditInternal(command.runId(), command.nodeExecutionId(), command.gateId(),
+                    AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN, command.actorId(),
+                    jsonPayloads.mapOf("comment", command.comment()));
+            appendAuditInternal(command.runId(), command.nodeExecutionId(), null,
+                    "node_execution_succeeded", ActorType.SYSTEM, "runtime",
+                    Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
+            appendAuditInternal(command.runId(), null, command.gateId(),
+                    "transition_applied", ActorType.SYSTEM, "runtime",
+                    jsonPayloads.mapOf("transition", TransitionName.ON_SUBMIT,
+                            "target_node_id", command.transitionTargetNodeId()));
+            runRepository.flush();
+            return new GateActionResult(gate, run);
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("Gate input submission conflicted with another update");
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity applyTransition(
             UUID runId,
             UUID nodeExecutionId,
@@ -1025,6 +1074,7 @@ public class RunStateTxService {
                 auditPayload
         );
         flushTakeoverCompletion();
+        hookDispatcher.dispatch(runId, WebhookEvent.GATE_WAITING);
         return new GateActionResult(gate, run);
     }
 
@@ -1367,6 +1417,22 @@ public class RunStateTxService {
             long expectedRunVersion,
             long expectedNodeExecutionVersion,
             String expectedNodeKind
+    ) {
+    }
+
+    public record GateInputTransitionCommand(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String nodeId,
+            long expectedGateVersion,
+            GateStatus expectedGateStatus,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            String actorId,
+            String comment,
+            String stepSummaryJson,
+            String transitionTargetNodeId
     ) {
     }
 

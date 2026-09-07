@@ -1,6 +1,7 @@
 import base64
 import importlib
 import inspect
+import io
 import json
 import ssl
 import tempfile
@@ -306,6 +307,80 @@ class NotificationAdapterTest(unittest.TestCase):
             },
             json.loads(request.data),
         )
+
+    def test_logs_target_http_error_response_body(self):
+        response_headers = Message()
+        response_headers["Content-Type"] = "application/json; charset=utf-8"
+
+        def rejecting_target(request, timeout, **kwargs):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                400,
+                "Bad Request",
+                response_headers,
+                io.BytesIO('{"message":"Некорректный peer"}'.encode("utf-8")),
+            )
+
+        incoming = {
+            "event": "RUN_STARTED",
+            "runId": "31dad3a0-e3bb-44b5-9d83-6ac46b42a2a3",
+            "flowId": "flow@1",
+            "projectName": "project1",
+            "targetBranch": "main",
+            "workBranch": "feature/example",
+            "triggeredBy": "member1",
+        }
+
+        with self.assertLogs(self.adapter.LOGGER, level="ERROR") as captured:
+            response = self.process_webhook(
+                "/webhook",
+                json.dumps(incoming).encode("utf-8"),
+                "https://notifications.example.test/events",
+                opener=rejecting_target,
+            )
+
+        log = "\n".join(captured.output)
+        self.assertEqual(502, response.status)
+        self.assertIn("HTTP 400 Bad Request", log)
+        self.assertIn('{"message":"Некорректный peer"}', log)
+
+    def test_returns_502_when_target_error_body_cannot_be_read(self):
+        class UnreadableBody:
+            def read(self, size=-1):
+                raise OSError("failed to read response body")
+
+            def close(self):
+                pass
+
+        def rejecting_target(request, timeout, **kwargs):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                400,
+                "Bad Request",
+                Message(),
+                UnreadableBody(),
+            )
+
+        incoming = {
+            "event": "RUN_STARTED",
+            "runId": "31dad3a0-e3bb-44b5-9d83-6ac46b42a2a3",
+            "flowId": "flow@1",
+            "projectName": "project1",
+            "targetBranch": "main",
+            "workBranch": "feature/example",
+            "triggeredBy": "member1",
+        }
+
+        with self.assertLogs(self.adapter.LOGGER, level="ERROR") as captured:
+            response = self.process_webhook(
+                "/webhook",
+                json.dumps(incoming).encode("utf-8"),
+                "https://notifications.example.test/events",
+                opener=rejecting_target,
+            )
+
+        self.assertEqual(502, response.status)
+        self.assertIn("failed to read response body", "\n".join(captured.output))
 
     def test_processes_only_valid_webhook_requests(self):
         self.assertTrue(
