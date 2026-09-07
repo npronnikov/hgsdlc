@@ -69,20 +69,25 @@ class NotificationAdapterTest(unittest.TestCase):
             json.dumps(teams, ensure_ascii=False), encoding="utf-8"
         )
 
-    def map_payload(self, incoming, teams=TEST_TEAMS):
+    def map_payload(
+        self, incoming, teams=TEST_TEAMS, run_console_url="http://myservice", **kwargs
+    ):
         parameters = inspect.signature(self.adapter.map_payload).parameters
         self.assertIn("teams", parameters)
-        return self.adapter.map_payload(incoming, teams)
+        self.assertIn("run_console_url", parameters)
+        return self.adapter.map_payload(incoming, teams, run_console_url, **kwargs)
 
     def process_webhook(self, path, body, target_url, opener=urllib.request.urlopen):
         parameters = inspect.signature(self.adapter.process_webhook).parameters
         self.assertIn("teams_config_path", parameters)
+        self.assertIn("run_console_url", parameters)
         return self.adapter.process_webhook(
             path,
             body,
             target_url,
             opener=opener,
             teams_config_path=self.teams_config_path,
+            run_console_url="http://myservice",
         )
 
     def test_maps_current_webhook_contract_to_explicit_target_fields(self):
@@ -106,7 +111,7 @@ class NotificationAdapterTest(unittest.TestCase):
 
         self.assertEqual(
             {
-                "peer": "20b35cace2d611ef",
+                "peer": "114b2db6a6df11f1",
                 "status": "SUCCESS",
                 "text": (
                     "Команда: DEMO1\n"
@@ -144,8 +149,38 @@ class NotificationAdapterTest(unittest.TestCase):
         )
 
         self.assertIn("peer", mapped)
-        self.assertEqual("20b35cace2d611ef", mapped["peer"])
+        self.assertEqual("114b2db6a6df11f1", mapped["peer"])
         self.assertEqual([], mapped["to"])
+
+    def test_uses_configured_peer_and_normalizes_console_base_in_both_links(self):
+        incoming = {
+            "event": "RUN_COMPLETED",
+            "runId": "f566a922-21b4-4509-a919-7a768e0f45b0",
+            "projectName": "project1",
+            "workBranch": "feature/example",
+            "targetBranch": "main",
+            "triggeredBy": "member1",
+        }
+        for base_url in (
+            "https://other-service:8443",
+            "https://other-service:8443/",
+            "https://other-service:8443///",
+        ):
+            with self.subTest(base_url=base_url):
+                mapped = self.map_payload(
+                    incoming, run_console_url=base_url, peer="custom-peer"
+                )
+                self.assertEqual("custom-peer", mapped["peer"])
+                self.assertEqual(
+                    "https://other-service:8443/#/run-console?runId="
+                    "f566a922-21b4-4509-a919-7a768e0f45b0&=/777/",
+                    mapped["url"],
+                )
+                self.assertIn(
+                    "[Ссылка на запуск] (https://other-service:8443/#/run-console?runId="
+                    "f566a922-21b4-4509-a919-7a768e0f45b0)",
+                    base64.b64decode(mapped["text"]).decode("utf-8").splitlines(),
+                )
 
     def test_maps_all_events_to_target_and_russian_text(self):
         expected_statuses = {

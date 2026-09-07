@@ -1,11 +1,15 @@
 """Small HTTP adapter for HG SDLC outgoing webhooks."""
 
+from __future__ import annotations
+
+import argparse
 import base64
 import http.client
 import json
 import logging
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -14,15 +18,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-HOST = "127.0.0.1"
-PORT = 8081
+HOST = "0.0.0.0"
+DEFAULT_PORT = 8081
 MAX_REQUEST_BYTES = 1_048_576
 MAX_TARGET_RESPONSE_BYTES = 65_536
 TARGET_TIMEOUT_SECONDS = 10
 TEAMS_CONFIG_PATH = Path(__file__).with_name("teams.json")
-
-# Replace this value with the URL that must receive the mapped request.
-TARGET_URL = ""
 
 WEBHOOK_EVENTS = frozenset(
     {
@@ -65,7 +66,7 @@ class TeamsConfigError(ValueError):
     """Raised when teams.json cannot be read or has an ambiguous structure."""
 
 
-PEER = "20b35cace2d611ef"
+DEFAULT_PEER = "114b2db6a6df11f1"
 
 # Both the target status and the Russian message status are derived from event.
 EVENT_TO_TARGET = {
@@ -96,7 +97,7 @@ EVENT_TO_RUSSIAN = {
     "PUBLISH_FAILED": "ошибка публикации",
 }
 
-RUN_CONSOLE_URL = "http://myservice/#/run-console?runId="
+RUN_CONSOLE_PATH = "/#/run-console?runId="
 
 
 def reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -220,7 +221,10 @@ def project_emails(teams: dict[str, Any], project_name: Any) -> list[str] | None
 
 
 def map_payload(
-    incoming: dict[str, Any], teams: dict[str, Any]
+    incoming: dict[str, Any],
+    teams: dict[str, Any],
+    run_console_url: str,
+    peer: str = DEFAULT_PEER,
 ) -> dict[str, Any]:
     """Build the target request body from an HG SDLC webhook payload."""
     # Fields currently sent by HookDispatchService in the incoming event payload:
@@ -249,19 +253,22 @@ def map_payload(
     selected_team = team_for_project(teams, project_name)
     team_name = selected_team[0] if selected_team is not None else None
     triggered_by_email = email_for_login(teams, triggered_by)
+    run_url = (
+        f"{run_console_url.rstrip('/')}{RUN_CONSOLE_PATH}{incoming.get('runId')}"
+    )
     message = (
         f"Команда: {team_name}\n"
         f"Проект: {project_name}\n"
         f"Ветка: {incoming.get('workBranch')} → {incoming.get('targetBranch')}\n"
         f"Статус запуска: {EVENT_TO_RUSSIAN.get(event)}\n"
         f"Запущено пользователем: {triggered_by} ({triggered_by_email})\n"
-        f"[Ссылка на запуск] ({RUN_CONSOLE_URL}{incoming.get('runId')})"
+        f"[Ссылка на запуск] ({run_url})"
     )
     return {
-        "peer": PEER,
+        "peer": peer,
         "status": EVENT_TO_TARGET.get(event),
         "text": base64.b64encode(message.encode("utf-8")).decode("ascii"),
-        "url": f"{RUN_CONSOLE_URL}{incoming.get('runId')}&=/777/",
+        "url": f"{run_url}&=/777/",
         "in_utf8": False,
         "to": project_emails(teams, project_name) or [],
     }
@@ -350,11 +357,14 @@ def process_webhook(
     target_url: str,
     opener: Callable[..., Any] = urllib.request.urlopen,
     teams_config_path: Path = TEAMS_CONFIG_PATH,
+    *,
+    run_console_url: str,
+    peer: str = DEFAULT_PEER,
 ) -> ForwardResponse:
     if path != "/webhook":
         return json_response(404, "Not found")
     if not target_url:
-        return json_response(503, "TARGET_URL is not configured")
+        return json_response(503, "Target URL is not configured")
 
     try:
         incoming = json.loads(body)
@@ -371,7 +381,9 @@ def process_webhook(
         return json_response(400, "Request body does not match the webhook contract")
 
     try:
-        return forward_payload(target_url, map_payload(incoming, teams), opener=opener)
+        return forward_payload(
+            target_url, map_payload(incoming, teams, run_console_url, peer), opener=opener
+        )
     except (
         urllib.error.URLError,
         http.client.HTTPException,
@@ -385,6 +397,8 @@ def process_webhook(
 
 class NotificationServer(ThreadingHTTPServer):
     target_url: str
+    run_console_url: str
+    peer: str
 
 
 class WebhookHandler(BaseHTTPRequestHandler):
@@ -403,6 +417,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 self.path,
                 body,
                 self.server.target_url,
+                run_console_url=self.server.run_console_url,
+                peer=self.server.peer,
             )
         self.send_response(response.status)
         self.send_header("Content-Type", response.content_type)
@@ -415,17 +431,79 @@ def create_server(
     host: str,
     port: int,
     target_url: str,
+    run_console_url: str,
+    peer: str = DEFAULT_PEER,
 ) -> NotificationServer:
     server = NotificationServer((host, port), WebhookHandler)
     server.target_url = target_url
+    server.run_console_url = run_console_url
+    server.peer = peer
     return server
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Forward HG SDLC webhooks as mapped notifications.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Listening TCP port")
+    parser.add_argument("--target_url", required=True, help="Target HTTP(S) endpoint")
+    parser.add_argument("--peer", default=DEFAULT_PEER, help="Peer in outgoing notifications")
+    parser.add_argument(
+        "--run_console_url",
+        required=True,
+        help="Application base URL, e.g. http://myservice (without the console path)",
+    )
+    args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    if not args.peer.strip():
+        parser.error("--peer must not be empty")
+
+    for name in ("target_url", "run_console_url"):
+        value = getattr(args, name)
+        try:
+            parsed = urllib.parse.urlsplit(value)
+            if (
+                parsed.scheme not in ("http", "https")
+                or not parsed.hostname
+                or any(
+                    character.isspace() or ord(character) < 32 or ord(character) == 127
+                    for character in value
+                )
+                or any(character in '\\<>"{}|^`' for character in parsed.netloc)
+                or (parsed.port is not None and not 1 <= parsed.port <= 65535)
+            ):
+                raise ValueError("invalid HTTP(S) URL")
+        except ValueError:
+            parser.error(
+                f"--{name} must be a valid HTTP(S) URL with a hostname and optional port"
+            )
+        if name == "run_console_url" and (
+            parsed.path.strip("/")
+            or "?" in value
+            or "#" in value
+            or parsed.username is not None
+        ):
+            parser.error(
+                "--run_console_url must contain only scheme, hostname and optional port"
+            )
+
+    args.run_console_url = args.run_console_url.rstrip("/")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     logging.basicConfig(level=logging.INFO)
-    server = create_server(HOST, PORT, TARGET_URL)
-    print(f"Notification adapter listening on http://{HOST}:{PORT}/webhook")
-    server.serve_forever()
+    with create_server(
+        HOST, args.port, args.target_url, args.run_console_url, args.peer
+    ) as server:
+        print(
+            f"Notification adapter listening on http://{HOST}:{args.port}/webhook",
+            flush=True,
+        )
+        server.serve_forever()
 
 
 if __name__ == "__main__":
