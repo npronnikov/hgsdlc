@@ -27,7 +27,6 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -79,7 +78,6 @@ public class RunLifecycleService {
     private final RevisitWorkspaceService revisitWorkspaceService;
     private final ProjectRepository projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
-    private final HookDispatchService hookDispatchService;
     private final AuthorizationService authorizationService;
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
@@ -342,10 +340,6 @@ public class RunLifecycleService {
                         .updatedAt(createdAt)
                         .build())
                 .toList());
-        hookDispatchService.registerRunHooks(
-                run.getId(),
-                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
-        );
         return run;
     }
 

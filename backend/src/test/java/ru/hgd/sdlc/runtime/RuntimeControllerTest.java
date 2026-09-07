@@ -2730,17 +2730,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.gate_mode").value("require_po_gates_only"))
                 .andExpect(jsonPath("$.data.debug_mode").value(false))
                 .andExpect(jsonPath("$.data.env.ticket").value("ABC-1"))
-                .andExpect(jsonPath("$.data.outbound_hooks[0]").value(hookId.toString()))
-                .andExpect(jsonPath("$.data.outbound_hooks", hasSize(1)))
                 .andExpect(jsonPath("$.data.repository_aliases[0]").value("api"))
                 .andExpect(jsonPath("$.data.repository_aliases", hasSize(1)))
                 .andExpect(jsonPath("$.data.flow_repository_alias").value("api"))
                 .andExpect(jsonPath("$.data.repository_branch_overrides.api").value("release/api"));
         if (storedSnapshot) {
-            response.andExpect(jsonPath("$.data.repository_alias_mapping").exists())
+            response.andExpect(jsonPath("$.data.outbound_hooks[0]").value(hookId.toString()))
+                    .andExpect(jsonPath("$.data.outbound_hooks", hasSize(1)))
+                    .andExpect(jsonPath("$.data.repository_alias_mapping").exists())
                     .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
         } else {
-            response.andExpect(jsonPath("$.data.repository_alias_mapping").doesNotExist());
+            response.andExpect(jsonPath("$.data.outbound_hooks").isEmpty())
+                    .andExpect(jsonPath("$.data.repository_alias_mapping").doesNotExist());
         }
     }
 

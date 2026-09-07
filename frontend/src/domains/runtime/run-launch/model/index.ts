@@ -5,7 +5,6 @@ export type {
   RunLaunchParams,
   ParsedFlowYaml,
   LaunchConfig,
-  OutboundHook,
   NamedOption,
   FlowOption,
   PipelineProjectLite,

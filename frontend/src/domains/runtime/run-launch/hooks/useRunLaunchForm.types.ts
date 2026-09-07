@@ -10,7 +10,6 @@ import type {
   LaunchConfig,
   NamedOption,
   FlowOption,
-  OutboundHook,
   RepositoryAliasMapping,
 } from '../model';
 
@@ -33,7 +32,6 @@ export interface UseRunLaunchFormResult {
   // data
   projects: PipelineProject[];
   flows: PipelineFlow[];
-  outboundHooks: OutboundHook[];
   launchConfig: LaunchConfig;
   requiredEnvVars: string[];
   // selectors

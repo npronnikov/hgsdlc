@@ -9,7 +9,6 @@
  *   - GET /flows                          — список flow'ов
  *   - GET /flows/:id                      — детали flow'а (для parsing env-vars/skills/subagents)
  *   - GET /settings/runtime               — runtime coding agent (для фильтрации flows)
- *   - GET /webhooks/outbound              — outbound hooks для селекта
  *   - POST /runs (idempotency)            — старт прогона
  */
 
@@ -19,7 +18,6 @@ import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
 import { buildEnvObject } from '@shared/lib/envVariables';
 import type { PipelineFlow, PipelineProject } from '@domains/project/pipeline';
 import type {
-  OutboundHook,
   RunLaunchFormValues,
   RunLaunchParams,
   RepositoryAliasMapping,
@@ -44,10 +42,6 @@ export function fetchFlowDetails(flowId: string): Promise<PipelineFlow> {
 
 export function fetchRuntimeSettings<T = unknown>(): Promise<T | null> {
   return fetchRuntimeSettingsLookup<T>().catch(() => null);
-}
-
-export function fetchOutboundHooks(): Promise<OutboundHook[]> {
-  return apiRequest<OutboundHook[]>('/webhooks/outbound').catch(() => []);
 }
 
 /**
@@ -127,7 +121,6 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
     pr_commit_strategy:
       values.publish_mode === 'pr' ? values.pr_commit_strategy || 'squash' : undefined,
     env: buildEnvObject(values.env || {}),
-    outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
     run_model: values.run_model,
     confirm_model_replacements: Boolean(confirmModelReplacements),
     confirmed_model_replacements: confirmedModelReplacements || [],
