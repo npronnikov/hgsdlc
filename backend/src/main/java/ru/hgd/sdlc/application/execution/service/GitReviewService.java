@@ -459,7 +459,15 @@ public class GitReviewService {
                 .filter(Objects::nonNull)
                 .filter(entry -> relative.equals(canonicalRunScopePath(entry.path()).orElse(null)))
                 .findFirst()
-                .orElseThrow(() -> new NotFoundException("File not found: " + path));
+                .orElse(null);
+        // Current human_input outputs are editable but excluded from the snapshot of completed steps.
+        boolean editableInputArtifact = gate.getGateKind() == GateKind.HUMAN_INPUT
+                && extractHumanInputEditableWorkspacePaths(gate.getPayloadJson()).stream()
+                .filter(this::isRunScopeReviewPath)
+                .anyMatch(editablePath -> relative.equals(canonicalRunScopePath(editablePath).orElse(null)));
+        if (reviewEntry == null && !editableInputArtifact) {
+            throw new NotFoundException("File not found: " + path);
+        }
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot).toAbsolutePath().normalize();
         Path resolved = runScopeRoot.resolve(relative).normalize();
@@ -467,7 +475,7 @@ public class GitReviewService {
             throw new ValidationException("path escapes run scope root");
         }
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
-            if ("deleted".equalsIgnoreCase(TextUtil.trimToNull(reviewEntry.status()))) {
+            if (reviewEntry != null && "deleted".equalsIgnoreCase(TextUtil.trimToNull(reviewEntry.status()))) {
                 return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, false, true);
             }
             throw new NotFoundException("File not found: " + path);

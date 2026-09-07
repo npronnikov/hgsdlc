@@ -52,6 +52,69 @@ class GitReviewServiceRunScopeDiffTest {
     @TempDir
     Path tempDir;
 
+    @ParameterizedTest
+    @ValueSource(strings = {"question body", ""})
+    void buildGateDiffReadsHumanInputArtifactAbsentFromRunScopeChanges(String content) throws Exception {
+        Assumptions.assumeTrue(supportsNativeOpenAt());
+        String path = ".hgsdlc/nodes/human-clarify-feature/attempt-1/feature-intent.md";
+        TestFixture fixture = fixture(Map.of(
+                "human_input_artifacts", List.of(Map.of("workspace_path", path)),
+                "run_scope_changes", List.of()
+        ), GateStatus.AWAITING_DECISION, List.of(), GateKind.HUMAN_INPUT);
+        Path file = fixture.runRoot.resolve(path);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content);
+
+        GateDiffResult result = fixture.service.buildGateDiff(fixture.gateId, path, null, fixture.admin);
+
+        Assertions.assertEquals(content, result.modifiedContent());
+        Assertions.assertFalse(result.deleted());
+        Assertions.assertFalse(result.binary());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            ".hgsdlc/nodes/review-node/attempt-1/other.md",
+            "nodes/review-node/attempt-1/questions.md"
+    })
+    void buildGateDiffDoesNotAuthorizeUnlistedRunScopeFileThroughHumanInputArtifact(String declaredPath) throws Exception {
+        String path = ".hgsdlc/nodes/review-node/attempt-1/questions.md";
+        TestFixture fixture = fixture(Map.of(
+                "human_input_artifacts", List.of(Map.of("workspace_path", declaredPath))
+        ), GateStatus.AWAITING_DECISION, List.of(), GateKind.HUMAN_INPUT);
+        Path file = fixture.runRoot.resolve(path);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "not authorized");
+
+        Assertions.assertThrows(NotFoundException.class,
+                () -> fixture.service.buildGateDiff(fixture.gateId, path, null, fixture.admin));
+    }
+
+    @Test
+    void buildGateDiffDoesNotUseHumanInputArtifactsForApprovalGate() throws Exception {
+        String path = ".hgsdlc/nodes/review-node/attempt-1/questions.md";
+        TestFixture fixture = fixture(Map.of(
+                "human_input_artifacts", List.of(Map.of("workspace_path", path))
+        ));
+        Path file = fixture.runRoot.resolve(path);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "not authorized");
+
+        Assertions.assertThrows(NotFoundException.class,
+                () -> fixture.service.buildGateDiff(fixture.gateId, path, null, fixture.admin));
+    }
+
+    @Test
+    void buildGateDiffStillRejectsMissingHumanInputArtifact() throws Exception {
+        String path = ".hgsdlc/nodes/review-node/attempt-1/questions.md";
+        TestFixture fixture = fixture(Map.of(
+                "human_input_artifacts", List.of(Map.of("workspace_path", path))
+        ), GateStatus.AWAITING_DECISION, List.of(), GateKind.HUMAN_INPUT);
+
+        Assertions.assertThrows(NotFoundException.class,
+                () -> fixture.service.buildGateDiff(fixture.gateId, path, null, fixture.admin));
+    }
+
     @Test
     void buildGateDiffReadsRunScopeArtifactWithoutGitDiff() throws Exception {
         UUID gateId = UUID.randomUUID();
@@ -1263,6 +1326,15 @@ class GitReviewServiceRunScopeDiffTest {
             GateStatus gateStatus,
             List<RunScopeChangeEntry> currentRunScopeChanges
     ) throws Exception {
+        return fixture(gatePayload, gateStatus, currentRunScopeChanges, GateKind.HUMAN_APPROVAL);
+    }
+
+    private TestFixture fixture(
+            Map<String, Object> gatePayload,
+            GateStatus gateStatus,
+            List<RunScopeChangeEntry> currentRunScopeChanges,
+            GateKind gateKind
+    ) throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         ObjectMapper objectMapper = new ObjectMapper();
@@ -1309,7 +1381,7 @@ class GitReviewServiceRunScopeDiffTest {
                 .id(gateId)
                 .runId(runId)
                 .nodeId("review-node")
-                .gateKind(GateKind.HUMAN_APPROVAL)
+                .gateKind(gateKind)
                 .status(gateStatus)
                 .payloadJson(gatePayload.isEmpty() ? null : objectMapper.writeValueAsString(gatePayload))
                 .openedAt(Instant.now())
