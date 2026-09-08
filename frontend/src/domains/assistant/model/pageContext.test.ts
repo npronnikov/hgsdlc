@@ -33,7 +33,6 @@ describe('deriveAssistantScreen (pure)', () => {
     ['/audit-review', AssistantScreen.AuditReview],
     ['/prompt-package', AssistantScreen.PromptPackage],
     ['/artifacts', AssistantScreen.Artifacts],
-    ['/autonomy', AssistantScreen.Autonomy],
     ['/delta-summary', AssistantScreen.DeltaSummary],
     ['/users', AssistantScreen.Users],
     ['/flow-debug', AssistantScreen.FlowDebug],
@@ -65,8 +64,9 @@ describe('deriveAssistantScreen (pure)', () => {
     expect(deriveAssistantScreen('/projects/p-1/settings')).toBe(AssistantScreen.ProjectSettings);
   });
 
-  it('prefix ladder: /projects/:id/autonomy -> Autonomy', () => {
-    expect(deriveAssistantScreen('/projects/p-1/autonomy')).toBe(AssistantScreen.Autonomy);
+  it('removed autonomy routes have no screen mapping', () => {
+    expect(deriveAssistantScreen('/projects/p-1/autonomy')).toBe(AssistantScreen.Unknown);
+    expect(deriveAssistantScreen('/autonomy')).toBe(AssistantScreen.Unknown);
   });
 
   it('unknown route -> Unknown', () => {
@@ -164,12 +164,12 @@ describe('derivePageContext (pure)', () => {
     });
   });
 
-  it('project autonomy -> edit + PROJECT entity', () => {
+  it('removed project autonomy route has no PROJECT context', () => {
     expect(derivePageContext('/projects/p-1/autonomy', '')).toEqual({
-      screen: AssistantScreen.Autonomy,
+      screen: AssistantScreen.Unknown,
       route: '/projects/p-1/autonomy',
-      mode: 'edit',
-      entity_ids: [{ type: 'PROJECT', id: 'p-1' }],
+      mode: 'view',
+      entity_ids: [],
     });
   });
 
@@ -308,8 +308,8 @@ describe('deriveContextKey (pure)', () => {
     expect(keyOf('/projects/p-1/settings')).toBe('project-settings:p-1');
   });
 
-  it('/projects/:id/autonomy -> project-autonomy key', () => {
-    expect(keyOf('/projects/p-1/autonomy')).toBe('project-autonomy:p-1');
+  it('removed autonomy route has no conversation key', () => {
+    expect(keyOf('/projects/p-1/autonomy')).toBeNull();
   });
 
   it('/projects list -> screen key', () => {
@@ -326,5 +326,19 @@ describe('deriveContextKey (pure)', () => {
 
   it('runId on an unknown screen still binds the run (entity beats screen fallback)', () => {
     expect(keyOf('/nope', '?runId=r-9')).toBe('run:r-9');
+  });
+});
+
+
+describe('analytics autonomy context', () => {
+  it('keeps existing project conversations and separates projects', () => {
+    const first = derivePageContext('/analytics', '?tab=autonomy&project_id=p1&period=7d');
+    const second = derivePageContext('/analytics', '?tab=autonomy&project_id=p2&period=90d');
+    expect(first.screen).toBe(AssistantScreen.Autonomy);
+    expect(first.entity_ids).toEqual([{ type: 'PROJECT', id: 'p1' }]);
+    expect(first).toMatchObject({ tab: '7d', mode: 'view' });
+    expect(deriveContextKey(first)).toBe('project-autonomy:p1');
+    expect(deriveContextKey(second)).toBe('project-autonomy:p2');
+    expect(deriveContextKey(derivePageContext('/analytics', '?tab=teams&project_id=p1'))).toBe('screen:ANALYTICS');
   });
 });

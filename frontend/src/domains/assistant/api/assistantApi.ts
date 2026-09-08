@@ -260,6 +260,7 @@ export function buildChatContext(
       screen: pageCtx.screen,
       route: pageCtx.route,
       ...(pageCtx.mode ? { mode: pageCtx.mode } : {}),
+      ...(pageCtx.tab ? { tab: pageCtx.tab } : {}),
     },
     entity_ids: pageCtx.entity_ids,
     changes,

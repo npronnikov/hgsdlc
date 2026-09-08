@@ -15,6 +15,8 @@ export type Role =
 export interface AuthUser {
   username: string;
   roles: Role[];
+  teamId?: string | null;
+  teamName?: string | null;
   [key: string]: unknown;
 }
 

@@ -1,6 +1,8 @@
+import { derivePageContext } from '../model/pageContext';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  buildChatContext,
   createConversation,
   fetchAssistantChatModels,
   fetchCurrentGateId,
@@ -189,5 +191,14 @@ describe('fetchCurrentGateId', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(null)));
     await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();
+  });
+});
+
+
+describe('autonomy chat context', () => {
+  it('sends selected project and period to the context resolver', () => {
+    const payload = buildChatContext('Explain', derivePageContext('/analytics', '?tab=autonomy&project_id=p1&period=7d'));
+    expect(payload.ui).toMatchObject({ screen: 'AUTONOMY', tab: '7d' });
+    expect(payload.entity_ids).toEqual([{ type: 'PROJECT', id: 'p1' }]);
   });
 });

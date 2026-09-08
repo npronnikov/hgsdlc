@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 // fromString is lenient: unknown/blank collapses to UNKNOWN and never throws.
 @JsonIgnoreProperties(ignoreUnknown = true)
 public enum AssistantScreen {
+    ANALYTICS,
     OVERVIEW,
     PROJECTS,
     PROJECT_SETTINGS,

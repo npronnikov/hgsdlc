@@ -80,7 +80,6 @@ vi.mock('@domains/project', () => ({
   ProjectSettingsPage: page('Project settings page'),
   UsersPage: page('Users page'),
   ProductPipelinePage: page('Product pipeline page'),
-  AutonomyPage: page('Autonomy page'),
 }));
 vi.mock('@domains/platform', () => ({ SettingsPage: page('Settings page') }));
 

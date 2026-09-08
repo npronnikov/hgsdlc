@@ -1,21 +1,6 @@
 /**
- * Витрина lib-слоя project-домена: чистые функции/типы для autonomy.
+ * Витрина lib-слоя project-домена: чистые функции и типы проекта.
  */
-
-export {
-  buildProjectAutonomyPath,
-  buildProjectAutonomyCompareLabel,
-  type AutonomyPeriod,
-} from './projectAutonomy';
-
-export {
-  ACTUAL_GATES_TOOLTIP,
-  WAIT_TIME_TOOLTIP,
-  buildGateSummary,
-  buildGateDeltaSummary,
-  buildWaitSummary,
-  buildWaitTotalSummary,
-} from './autonomyTableCopy';
 
 export {
   calculateDelta,

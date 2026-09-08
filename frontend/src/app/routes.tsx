@@ -81,7 +81,7 @@ const ProjectsPage = lazyWithRetry(() => import('@domains/project').then((m) => 
 const ProjectSettingsPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProjectSettingsPage })));
 const UsersPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.UsersPage })));
 const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProductPipelinePage })));
-const AutonomyPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.AutonomyPage })));
+const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) => ({ default: m.AnalyticsPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
 
 /**
@@ -113,6 +113,7 @@ export function AppRoutes(): JSX.Element {
       >
         <Route index element={<Navigate to="/overview" replace />} />
         <Route path="overview" element={<OverviewPage />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId/rules" element={<LegacyProjectRulesRedirect />} />
         <Route
@@ -263,8 +264,6 @@ export function AppRoutes(): JSX.Element {
         <Route path="audit-review" element={<AuditReviewPage />} />
         <Route path="prompt-package" element={<PromptPackagePage />} />
         <Route path="artifacts" element={<ArtifactsPage />} />
-        <Route path="autonomy" element={<Navigate to="/projects" replace />} />
-        <Route path="projects/:projectId/autonomy" element={<AutonomyPage />} />
         <Route path="delta-summary" element={<DeltaSummaryPage />} />
         <Route
           path="product-pipeline"

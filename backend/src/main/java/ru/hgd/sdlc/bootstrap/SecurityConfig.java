@@ -47,6 +47,8 @@ public class SecurityConfig {
                         .requestMatchers("/h2-console/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/api/external/v1/**").hasRole("API_KEY")
+                        .requestMatchers("/api/analytics/**")
+                        .hasAnyRole("ADMIN", "FLOW_CONFIGURATOR", "PRODUCT_OWNER", "TEAM_MEMBER")
                         .anyRequest().authenticated()
                 )
                 .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))

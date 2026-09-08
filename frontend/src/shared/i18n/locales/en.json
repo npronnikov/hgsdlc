@@ -1,4 +1,30 @@
 {
+  "analytics": {
+    "automation": "Automation",
+    "title": "Results with AI",
+    "subtitle": "Team results and human involvement in workflow execution",
+    "teamsTab": "Team results", "autonomyTab": "Autonomy",
+    "period": "Period", "days": "{{count}} days", "team": "Team", "project": "Project",
+    "allTeams": "All accessible teams", "allProjects": "All projects", "chooseProject": "Select a project",
+    "successful": "Successful runs", "successRate": "Success rate", "errors": "Errors", "cancelled": "Cancelled",
+    "activeMembers": "Result authors", "rosterCount": "Current team roster: {{count}}",
+    "previousDelta": "{{delta}} vs previous period · previously {{count}}", "rateDelta": "{{delta}} pp vs previous period",
+    "noComparison": "Not enough data to compare", "cancelledCount": "Cancelled separately: {{count}}",
+    "teamMember": "Team / member", "outsideRoster": "Outside roster",
+    "duration": "Time, min.sec", "tokens": "Tokens", "run": "Run / project", "status": "Status", "finished": "Finished",
+    "averageAiExecution": "AI execution per run", "averageHumanWait": "User wait per run",
+    "aiExecution": "AI execution", "humanWait": "User wait", "minutesValue": "{{value}} min.sec",
+    "timingCoverage": "Calculated for {{count}} of {{total}} runs", "incompleteTiming": "Incomplete timing; only completed intervals are included.",
+    "aiExecutionDefinition": "Average total duration of completed AI node attempts per run. Parallel node durations are summed.",
+    "humanWaitDefinition": "Average total wait for user input and approval per run.",
+    "rateDefinition": "Successful / (successful + errors). Errors include crashes. Cancellations are excluded.",
+    "durationDefinition": "Median successful run duration from start to finish, including waits.",
+    "tokenCoverage": "Complete usage known for {{count}} of {{total}} runs. * — only known values are summed.",
+    "periodComparison": "{{from}} — {{to}} · compared with {{previousFrom}} — {{previousTo}} · full UTC days, excluding today",
+    "memberDefinition": "Member runs for the selected period. ≥ marks an incomplete timing based only on completed intervals.",
+    "noTeams": "No accessible teams", "noRuns": "No finished runs in the selected period",
+    "failedLoad": "Could not load analytics", "invalidScope": "The selected team or project is unavailable. Change the filters."
+  },
   "common": {
     "cancel": "Cancel",
     "copy": "Copy",
@@ -89,6 +115,7 @@
     "backToOverview": "Back to overview"
   },
   "nav": {
+    "analytics": "Analytics",
     "overview": "Overview",
     "projects": "Projects",
     "flows": "Flows",
@@ -105,6 +132,7 @@
     "debug": "Debug"
   },
   "route": {
+    "analytics": "Analytics",
     "overview": "Overview",
     "projects": "Projects",
     "flows": "Flows",

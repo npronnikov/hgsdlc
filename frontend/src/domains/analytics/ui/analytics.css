@@ -1,0 +1,18 @@
+.analytics-page { min-width: 0; }
+.analytics-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
+.analytics-heading h3 { margin-top: 0; margin-bottom: 4px; }
+.analytics-filters { width: 100%; }
+.analytics-filters label { display: flex; flex-direction: column; gap: 6px; }
+.analytics-filters .ant-select { min-width: 210px; max-width: 300px; }
+.analytics-period { margin-top: 16px; }
+.analytics-member-name { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; padding-inline-start: 16px; }
+.analytics-member-name .ant-btn { flex: 0 1 auto; min-width: 0; padding-inline: 0; justify-content: flex-start; }
+.analytics-member-name .ant-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analytics-member-name .ant-tag { flex: 0 0 auto; margin-inline-end: 0; white-space: nowrap; }
+.analytics-timing-cards { margin-top: 12px; }
+.analytics-timing-cards h4.ant-typography { margin: 4px 0; }
+@media (max-width: 600px) {
+  .analytics-heading { align-items: flex-start; }
+  .analytics-filters .ant-space-item { width: 100%; }
+  .analytics-filters .ant-select { width: 100%; max-width: none; min-width: 0; }
+}

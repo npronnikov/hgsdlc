@@ -100,8 +100,12 @@ public class RunContextFetcher {
                 case "PROJECT" -> {
                     UUID projectId = AssistantContextRender.parseUuid(rawId);
                     if (projectId != null) {
-                        authorized.projectsById.computeIfAbsent(
-                                projectId, pid -> authorizationService.requireProjectView(pid, user));
+                        // Autonomy is shared analytics. Its resolver loads the aggregate;
+                        // generic project configuration still requires project access.
+                        if (context.ui() == null || context.ui().screen() != AssistantScreen.AUTONOMY) {
+                            authorized.projectsById.computeIfAbsent(
+                                    projectId, pid -> authorizationService.requireProjectView(pid, user));
+                        }
                     }
                 }
                 default -> {
