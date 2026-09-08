@@ -21,6 +21,7 @@ import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
@@ -181,6 +182,8 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(request));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-b", "2.0"))
                 .thenReturn(Optional.of(skill));
+        Mockito.when(publicationRepository.transitionIfCurrent(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(1);
         Mockito.when(publicationRepository.saveRequest(Mockito.any()))
                 .thenAnswer(inv -> inv.getArgument(0));
         Mockito.when(publicationRepository.saveApproval(Mockito.any()))
@@ -190,9 +193,36 @@ class PublicationServiceTest {
 
         service.rejectSkillPublication("skill-b", "2.0", approver, "Not ready yet");
 
+        // Отказ переводит заявку CAS-ом, гарантированно из PENDING_APPROVAL.
+        Mockito.verify(publicationRepository).transitionIfCurrent(
+                Mockito.eq(request.getId()), Mockito.any(),
+                Mockito.eq(List.of(PublicationStatus.PENDING_APPROVAL)),
+                Mockito.eq(PublicationStatus.REJECTED));
         Assertions.assertEquals(PublicationStatus.REJECTED, request.getStatus());
         Assertions.assertEquals("Not ready yet", request.getLastError());
         Assertions.assertEquals(PublicationStatus.REJECTED, skill.getPublicationStatus());
+    }
+
+    @Test
+    void rejectSkillPublicationLosingRaceWithWithdrawConflicts() {
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+        PublicationRequest request = pendingRequest("skill-c", "2.0", PublicationEntityType.SKILL, "alice");
+
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.SKILL, "skill-c", "2.0"
+        )).thenReturn(Optional.of(request));
+        Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-c", "2.0"))
+                .thenReturn(Optional.of(publishedSkill("skill-c", "2.0")));
+        // Автор успел отозвать заявку — CAS не находит PENDING_APPROVAL.
+        Mockito.when(publicationRepository.transitionIfCurrent(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(0);
+
+        Assertions.assertThrows(
+                ConflictException.class,
+                () -> service.rejectSkillPublication("skill-c", "2.0", approver, "Not ready yet"));
+        // Без CAS слепой save вернул бы отозванную заявку в очередь как REJECTED.
+        Mockito.verify(publicationRepository, Mockito.never()).saveRequest(Mockito.any());
+        Mockito.verify(skillRepository, Mockito.never()).save(Mockito.any());
     }
 
     @Test
