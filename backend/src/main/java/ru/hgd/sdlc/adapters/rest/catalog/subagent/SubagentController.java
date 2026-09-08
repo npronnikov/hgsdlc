@@ -30,9 +30,10 @@ public class SubagentController {
 
     @GetMapping
     public List<SubagentSummaryResponse> list(
-            @RequestParam(name = "include_drafts", required = false, defaultValue = "false") boolean includeDrafts
+            @RequestParam(name = "include_drafts", required = false, defaultValue = "false") boolean includeDrafts,
+            @AuthenticationPrincipal User user
     ) {
-        return mapper.toSubagentSummaryResponseList(subagentQueryUseCase.listLatest(includeDrafts));
+        return mapper.toSubagentSummaryResponseList(subagentQueryUseCase.listLatest(includeDrafts, user));
     }
 
     @GetMapping("/query")

@@ -1082,10 +1082,10 @@
     "valSubagentRefsAiOnly": "subagent_refs разрешены только для AI-узлов: {{nodeId}}",
     "valMcpRefsAiOnly": "mcp_refs разрешены только для AI-узлов: {{nodeId}}",
     "valSkillRefNotFound": "Skill не найден: {{ref}}",
-    "valSkillRefNotPublished": "Skill не опубликован — флоу нельзя опубликовать с этой ссылкой: {{ref}}",
+    "valSkillRefNotPublished": "Skill не опубликован — Flow нельзя опубликовать с этой ссылкой: {{ref}}",
     "valSkillRefAgentMismatch": "Skill не соответствует coding_agent: {{ref}}",
     "valSubagentRefNotFound": "Субагент не найден: {{ref}}",
-    "valSubagentRefNotPublished": "Субагент не опубликован — флоу нельзя опубликовать с этой ссылкой: {{ref}}",
+    "valSubagentRefNotPublished": "Субагент не опубликован — Flow нельзя опубликовать с этой ссылкой: {{ref}}",
     "valSubagentRefAgentMismatch": "Субагент не соответствует coding_agent: {{ref}}",
     "valExecutionContextNotSet": "execution_context не задан: {{nodeId}}",
     "valContextTypeNotSet": "тип execution_context не задан: {{nodeId}}",
@@ -1159,7 +1159,10 @@
     "versionsCount_other": "{{count}} версий",
     "importedNodes_other": "Импортировано {{count}} узлов из YAML",
     "catalogDraftSuffix": "черновик",
-    "valGateReworkTargetKind": "Rework гейта должен вести в ai- или command-ноду (сейчас {{kind}}): {{nodeId}} → {{target}}. Ветку «нет» собирайте на on_approve/on_submit"
+    "valGateReworkTargetKind": "on_rework Gate должен вести в ai- или command-ноду (сейчас {{kind}}): {{nodeId}} → {{target}}. Ветку «нет» собирайте на on_approve/on_submit",
+    "btnWithdrawPublication": "Отозвать заявку",
+    "toastPublicationWithdrawn": "Заявка на публикацию отозвана",
+    "toastWithdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
   "flowDebug": {
     "phSelectProject": "Выберите проект",

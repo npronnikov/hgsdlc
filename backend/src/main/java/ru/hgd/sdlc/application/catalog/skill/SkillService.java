@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.*;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
@@ -60,7 +61,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional(readOnly = true)
     public List<SkillSummaryResult> listLatest() {
-        return listLatest(false);
+        return listLatest(false, null);
     }
 
     /**
@@ -70,7 +71,12 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
      * скилла на прогоне. Публикацию флоу с draft-ссылкой отбраковывает FlowService.
      */
     @Transactional(readOnly = true)
-    public List<SkillSummaryResult> listLatest(boolean includeDrafts) {
+    public List<SkillSummaryResult> listLatest(boolean includeDrafts, User user) {
+        if (includeDrafts && !isPrivilegedUser(user)) {
+            // Каталог глобально читаем, но неопубликованные версии — рабочая кухня команды.
+            // Флаг нужен только редактору флоу, а тот и так доступен лишь оператору платформы.
+            throw new ForbiddenException("include_drafts requires ADMIN or FLOW_CONFIGURATOR");
+        }
         List<SkillVersion> all = repository.findAllByOrderBySavedAtDesc();
         Map<String, SkillVersion> latestPublished = new LinkedHashMap<>();
         Map<String, SkillVersion> latestDraft = new LinkedHashMap<>();
@@ -807,9 +813,11 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         return user != null && user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN);
     }
 
+    // Отказ по роли — 403, а не 400: то же, что делает AuthorizationService.requirePublicationAccess
+    // на эндпоинтах /api/publications. Клиент отличает «нет прав» от «плохой запрос» по коду.
     private void requireApprover(User user) {
         if (!isApprover(user)) {
-            throw new ValidationException("Approver role is required");
+            throw new ForbiddenException("Approver role is required");
         }
     }
 

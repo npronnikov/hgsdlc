@@ -1157,7 +1157,10 @@
     "valMultiRepoAliasRequired": "multirepository project path must use alias:path: {{path}}",
     "valSingleRepoNoAliasPath": "single-repository project path must not use alias:path: {{path}}",
     "catalogDraftSuffix": "draft",
-    "valGateReworkTargetKind": "Gate on_rework must target an ai or command node (got {{kind}}): {{nodeId}} → {{target}}. Route a \"no\" decision forward via on_approve/on_submit"
+    "valGateReworkTargetKind": "Gate on_rework must target an ai or command node (got {{kind}}): {{nodeId}} → {{target}}. Route a \"no\" decision forward via on_approve/on_submit",
+    "btnWithdrawPublication": "Withdraw request",
+    "toastPublicationWithdrawn": "Publication request withdrawn",
+    "toastWithdrawPublicationFailed": "Failed to withdraw the publication request"
   },
   "flowDebug": {
     "phSelectProject": "Select project",

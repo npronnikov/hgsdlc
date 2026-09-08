@@ -32,9 +32,10 @@ public class SkillController {
 
     @GetMapping
     public List<SkillSummaryResponse> list(
-            @RequestParam(name = "include_drafts", required = false, defaultValue = "false") boolean includeDrafts
+            @RequestParam(name = "include_drafts", required = false, defaultValue = "false") boolean includeDrafts,
+            @AuthenticationPrincipal User user
     ) {
-        return mapper.toSkillSummaryResponseList(skillQueryUseCase.listLatest(includeDrafts));
+        return mapper.toSkillSummaryResponseList(skillQueryUseCase.listLatest(includeDrafts, user));
     }
 
     @GetMapping("/query")

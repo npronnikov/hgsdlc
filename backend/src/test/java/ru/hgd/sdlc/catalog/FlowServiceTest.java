@@ -5,12 +5,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.application.catalog.workflow.FlowService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.command.SaveFlowCommand;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -22,6 +25,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 
 class FlowServiceTest {
@@ -31,6 +35,8 @@ class FlowServiceTest {
     private FlowValidator mockFlowValidator;
     private PublicationService mockPublicationService;
     private ClockPort mockClock;
+    private SkillRepository mockSkillRepository;
+    private SubagentRepository mockSubagentRepository;
     private FlowService service;
 
     @BeforeEach
@@ -40,9 +46,12 @@ class FlowServiceTest {
         mockFlowValidator = Mockito.mock(FlowValidator.class);
         mockPublicationService = Mockito.mock(PublicationService.class);
         mockClock = Mockito.mock(ClockPort.class);
+        mockSkillRepository = Mockito.mock(SkillRepository.class);
+        mockSubagentRepository = Mockito.mock(SubagentRepository.class);
         service = new FlowService(
                 repository,
-                Mockito.mock(SkillRepository.class),
+                mockSkillRepository,
+                mockSubagentRepository,
                 mockFlowYamlParser,
                 mockFlowValidator,
                 mockPublicationService,
@@ -194,6 +203,79 @@ class FlowServiceTest {
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
+
+    // ── Проводка validateForPublish и проверка ссылок на публикации ──────────
+
+    @Test
+    void publishRunsValidateForPublishAndDraftSaveDoesNot() {
+        setupValidFlowMocks("my-flow");
+        Mockito.when(mockFlowValidator.validateForPublish(Mockito.any())).thenReturn(List.of());
+
+        service.save(saveCommand("my-flow", "some-yaml", false));
+        // Черновик сохраняется без publish-проверок: иначе уже существующий флоу с битым
+        // on_rework нельзя было бы даже сохранить, включая правку, которая его чинит.
+        Mockito.verify(mockFlowValidator, Mockito.never()).validateForPublish(Mockito.any());
+
+        service.save(saveCommand("my-flow", "some-yaml", true));
+        Mockito.verify(mockFlowValidator).validateForPublish(Mockito.any());
+    }
+
+    @Test
+    void publishFailsWhenValidateForPublishReportsErrors() {
+        setupValidFlowMocks("my-flow");
+        Mockito.when(mockFlowValidator.validateForPublish(Mockito.any()))
+                .thenReturn(List.of("human_approval gate on_rework must target an ai or command node"));
+
+        ValidationException thrown = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.save(saveCommand("my-flow", "some-yaml", true)));
+        Assertions.assertTrue(thrown.getMessage().contains("on_rework must target an ai or command node"));
+    }
+
+    @Test
+    void publishRejectsUnpublishedSubagentRef() {
+        setupValidFlowMocksWithNode("my-flow", NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .subagentRefs(List.of("reviewer@1.0"))
+                .build());
+        Mockito.when(mockFlowValidator.validateForPublish(Mockito.any())).thenReturn(List.of());
+        Mockito.when(mockSubagentRepository.findFirstByCanonicalNameAndStatus(
+                        "reviewer@1.0", SubagentStatus.PUBLISHED))
+                .thenReturn(Optional.empty());
+
+        // Без этой проверки черновик субагента уезжал в опубликованный флоу, а после его
+        // удаления все прогоны падали SUBAGENT_NOT_FOUND уже в рантайме.
+        ValidationException thrown = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.save(saveCommand("my-flow", "some-yaml", true)));
+        Assertions.assertTrue(
+                thrown.getMessage().contains("Referenced subagents not published: reviewer@1.0"),
+                "unexpected message: " + thrown.getMessage());
+    }
+
+    private static SaveFlowCommand saveCommand(String flowId, String yaml, boolean publish) {
+        return new SaveFlowCommand(
+                flowId, flowId, "claude", null, "BACK",
+                null, null, null, "organization", null,
+                null, null, null, null, yaml,
+                publish, false, null, 0L,
+                User.builder().id(UUID.randomUUID()).username("fc-user")
+                        .roles(Set.of(Role.FLOW_CONFIGURATOR)).build()
+        );
+    }
+
+    private void setupValidFlowMocksWithNode(String flowId, NodeModel node) {
+        setupValidFlowMocks(flowId);
+        FlowModel model = FlowModel.builder()
+                .id(flowId)
+                .title("My Flow")
+                .startNodeId("start")
+                .failureNodeId("fail")
+                .nodes(List.of(node))
+                .build();
+        Mockito.when(mockFlowYamlParser.parse(Mockito.any())).thenReturn(model);
+    }
 
     private void setupValidFlowMocks(String flowId) {
         FlowModel model = FlowModel.builder()

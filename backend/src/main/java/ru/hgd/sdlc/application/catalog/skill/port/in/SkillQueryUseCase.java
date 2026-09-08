@@ -4,12 +4,14 @@ import ru.hgd.sdlc.application.catalog.skill.query.ListPendingPublicationQuery;
 import ru.hgd.sdlc.application.catalog.skill.query.SkillCatalogQuery;
 import ru.hgd.sdlc.application.catalog.skill.result.*;
 
+import ru.hgd.sdlc.domain.auth.User;
+
 import java.util.List;
 
 public interface SkillQueryUseCase {
     List<SkillSummaryResult> listLatest();
 
-    List<SkillSummaryResult> listLatest(boolean includeDrafts);
+    List<SkillSummaryResult> listLatest(boolean includeDrafts, User user);
 
     SkillCatalogPageResult queryLatestForCatalog(SkillCatalogQuery query);
 

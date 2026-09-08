@@ -247,3 +247,8 @@ export function flowResponseToMetaPatch(
       : prev.responseSchema,
   };
 }
+
+/** Отзыв заявки на публикацию автором: PENDING_APPROVAL → DRAFT, черновик снова редактируем. */
+export async function withdrawFlowPublication(flowId: string, version: string): Promise<void> {
+  await apiRequest(`/publications/flows/${flowId}/versions/${version}/withdraw`, { method: 'POST' });
+}

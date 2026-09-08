@@ -557,8 +557,21 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .build());
     }
 
+    /**
+     * Отказ так же CAS-защищён, как approve и withdraw: слепой save перезаписал бы заявку,
+     * которую автор уже отозвал (или которую параллельно забрал approve), вернув её в очередь
+     * уже как REJECTED.
+     */
     private void rejectRequest(PublicationRequest request, User approver, String reason) {
         Instant now = Instant.now();
+        int rejected = publicationRepository.transitionIfCurrent(
+                request.getId(),
+                now,
+                List.of(PublicationStatus.PENDING_APPROVAL),
+                PublicationStatus.REJECTED);
+        if (rejected == 0) {
+            throw new ConflictException("Publication request is no longer pending approval");
+        }
         request.setStatus(PublicationStatus.REJECTED);
         request.setUpdatedAt(now);
         request.setLastError(reason);

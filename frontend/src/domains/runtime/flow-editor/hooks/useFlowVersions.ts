@@ -69,6 +69,7 @@ export interface UseFlowVersionsResult {
   flowVersionLabel: string;
   canEditCurrentDraft: boolean;
   canDeleteDraft: boolean;
+  canWithdrawPublication: boolean;
   hasPublicationRequest: boolean;
   // handlers
   handleVersionSelect: (value: string, opts?: { keepEditing?: boolean; shouldApply?: () => boolean }) => Promise<boolean>;
@@ -149,6 +150,14 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
   const hasPublicationRequest = currentStatus === 'draft'
     && LOCKED_PUBLICATION_STATUSES.has(publicationStatusValue);
   const canEditCurrentDraft = canManageCatalog && currentStatus === 'draft' && !hasPublicationRequest;
+  // Отозвать можно только собственную незакрытую заявку: approved/publishing/published
+  // уже ушли в пайплайн, их откатывает не автор.
+  const canWithdrawPublication = canManageCatalog
+    && !isCreateMode
+    && !!flowMeta.flowId
+    && !!flowVersion
+    && currentStatus === 'draft'
+    && publicationStatusValue === 'pending_approval';
   const canDeleteDraft = canManageCatalog
     && !isCreateMode
     && !!flowMeta.flowId
@@ -347,6 +356,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     flowVersionLabel,
     canEditCurrentDraft,
     canDeleteDraft,
+    canWithdrawPublication,
     hasPublicationRequest,
     handleVersionSelect,
     startDraftFromPublished,

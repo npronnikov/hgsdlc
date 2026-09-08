@@ -64,7 +64,7 @@ execution_context:               # потребитель (ai или гейт) �
 - Glob в сегменте-КАТАЛОГЕ разрешён не только у expected_mutations, но и в `produced_artifacts`/`artifact_ref` (когда имя каталога агент выбирает в рантайме); потребитель повторяет ТОТ ЖЕ glob + `node_id` — рантайм требует ровно одного совпадения, иначе `MISSING_EXECUTION_CONTEXT`.
 - Многофайловый glob (напр. `specs/*/spec.md`) как artifact_ref не резолвится (мультисовпадение → `MISSING_EXECUTION_CONTEXT`): продюсер дополнительно эмитит индекс-артефакт (`specs-index.md`), потребитель ссылается на него как на единственный scalar-вход; сами файлы остаются в `produced_artifacts` для аудита.
 - `required: false` у artifact_ref — опциональный вход: отсутствующий файл молча пропускается (loop-carried контекст — артефакт появляется со 2-й итерации цикла).
-- `skill_refs`/`subagent_refs`/`mcp_refs` (только ai): формат `canonical_name@version`, напр. `my-skill@1.0`. Каталог проверяется ТОЛЬКО на publish (скилл PUBLISHED+ACTIVE, coding_agent скилла == агент флоу) — драфт с битым skill_ref сохраняется молча; subagent_refs ломаются только в рантайме. Неопубликованный скилл в пикере выбрать МОЖНО (помечен «черновик») — это штатный способ обкатать свой скилл на прогоне до публикации; публикацию такого флоу бэкенд отклонит («Referenced skills not published»).
+- `skill_refs`/`subagent_refs`/`mcp_refs` (только ai): формат `canonical_name@version`, напр. `my-skill@1.0`. Каталог проверяется ТОЛЬКО на publish (PUBLISHED+ACTIVE, coding_agent записи == агент флоу) — и для `skill_refs`, и для `subagent_refs`; драфт с битой ссылкой сохраняется молча. Неопубликованную запись в пикере выбрать МОЖНО (помечена «черновик») — это штатный способ обкатать её на прогоне до публикации; публикацию такого флоу бэкенд отклонит («Referenced skills/subagents not published»).
 - `execution_context: []` на ai/гейте — валидный analysis-режим (агент видит весь workspace, вход через `${run.feature_request}`); REQUIRED = поле присутствует, не «список непуст».
 
 ## Специфика command
@@ -115,7 +115,9 @@ version: "0.1"
 canonical_name: example-flow@0.1
 title: "Пример: пять видов нод"
 start_node_id: generate        # любая нода
-failure_node_id: failed         # обязательный terminal
+failure_node_id: finish         # обязательный terminal; обычно тот же, что и штатный конец —
+                                # отдельной ноды-«отказа» не сделать: executor запрещает on_failure,
+                                # а гейт не может вести on_rework в terminal
 nodes:
   - id: generate
     title: "Сгенерировать"
@@ -124,7 +126,19 @@ nodes:
     execution_context:
       - { type: directory_ref, path: src, scope: project, required: true }
     instruction: "Сгенерируй код"
-    on_success: { transition: review }
+    produced_artifacts:          # продюсер артефакта, который правит human_input ниже
+      - { path: params.json, scope: run, required: true }
+    on_success: { transition: collect_input }
+  - id: collect_input
+    title: "Ввод параметров"
+    type: human_input
+    instruction: "Уточни параметры"        # human_input: instruction обязателен
+    execution_context:                     # жёсткий контракт human_input: modifiable-ref
+      - { type: artifact_ref, path: params.json, scope: run, required: true, modifiable: true, node_id: generate, transfer_mode: by_ref }
+    produced_artifacts:                    # обязан совпадать с modifiable-множеством выше
+      - { path: params.json, scope: run, required: true }
+    on_submit: { transition: review }
+    on_rework: { transition: generate }    # цель rework — ai/command-нода, к которой откатываемся
   - id: review
     title: "Ревью"
     type: human_approval
@@ -132,18 +146,8 @@ nodes:
       - { type: directory_ref, path: src, scope: project, required: true }
     instruction: "Проверь результат"
     allowed_roles: [FLOW_CONFIGURATOR]
-    on_approve: { transition: collect_input }
-    on_rework:   { transition: failed }   # handler гейта = только transition
-  - id: collect_input
-    title: "Ввод параметров"
-    type: human_input
-    instruction: "Уточни параметры"        # human_input: instruction обязателен
-    execution_context:                     # жёсткий контракт human_input:
-      - { type: artifact_ref, path: params.json, scope: run, required: true, modifiable: true, node_id: generate, transfer_mode: by_ref }
-    produced_artifacts:                    # обязан совпадать с modifiable-множеством выше
-      - { path: params.json, scope: run, required: true }
-    on_submit: { transition: build }
-    on_rework: { transition: failed }
+    on_approve: { transition: build }
+    on_rework:   { transition: generate }  # handler гейта = только transition; не terminal
   - id: build
     title: "Сборка"
     type: command
@@ -152,10 +156,6 @@ nodes:
     success_exit_codes: [0]
   - id: finish
     title: "Готово"
-    type: terminal
-    execution_context: []
-  - id: failed
-    title: "Отказ"
     type: terminal
     execution_context: []
 ```
