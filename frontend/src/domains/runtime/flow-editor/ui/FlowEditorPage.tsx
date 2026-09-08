@@ -196,6 +196,8 @@ export function FlowEditorPage(): JSX.Element {
     validationErrors,
     monacoTheme,
     canEditCurrentDraft,
+    canWithdrawPublication,
+    withdrawPublication,
     canManageCatalog,
     nextDraftVersion, currentStatus, draftForMajor,
     getRouteOptions, applyConnection, removeConnection,
@@ -880,6 +882,11 @@ export function FlowEditorPage(): JSX.Element {
                   ) : (
                     <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
                       {t('flowEditor.btnRequestPublication')}
+                    </Button>
+                  )}
+                  {canWithdrawPublication && (
+                    <Button type="default" onClick={() => void withdrawPublication()}>
+                      {t('flowEditor.btnWithdrawPublication')}
                     </Button>
                   )}
                 </>

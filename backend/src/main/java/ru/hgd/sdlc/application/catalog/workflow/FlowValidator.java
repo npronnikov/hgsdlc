@@ -426,6 +426,65 @@ public class FlowValidator {
         }
     }
 
+    /**
+     * Проверки, обязательные только при публикации (в отличие от validate, который гоняется
+     * на каждом сохранении черновика — иначе уже существующий флоу с битым on_rework стало бы
+     * невозможно даже сохранить, включая правку, которая его чинит).
+     */
+    public List<String> validateForPublish(FlowModel flow) {
+        List<String> errors = new ArrayList<>();
+        if (flow == null || flow.getNodes() == null) {
+            return errors;
+        }
+        Map<String, NodeModel> nodesById = new HashMap<>();
+        for (NodeModel node : flow.getNodes()) {
+            if (node != null && node.getId() != null && !node.getId().isBlank()) {
+                nodesById.putIfAbsent(node.getId(), node);
+            }
+        }
+        // Ограничение общее для ЛЮБОГО on_rework, а не только гейтового: RevisitOrchestrationService
+        // (и revisit(), и revisitGateRework()) принимает только ai/command-цель. У ai-ноды
+        // on_rework — это route из step-summary, и он падает на живом прогоне ровно так же.
+        for (NodeModel node : nodesById.values()) {
+            String nodeKind = normalizeNodeKind(node);
+            String onReworkTarget = node.getHandlerTransition(TransitionName.ON_REWORK);
+            if (onReworkTarget == null || onReworkTarget.isBlank()) {
+                continue;
+            }
+            assertReworkTargetKind(node.getId(), nodeKind, onReworkTarget, nodesById, errors);
+        }
+        return errors;
+    }
+
+    /**
+     * Rework на гейте — это возврат к уже выполненной ai/command-ноде (см. gate_decision/spec.md, REQ-003),
+     * а не ветка «нет» на бинарном гейте. Рантайм (RevisitOrchestrationService.revisitGateRework) отвергает
+     * любую другую цель, поэтому такой флоу обязан отбраковываться на публикации, а не на живом прогоне.
+     */
+    private void assertReworkTargetKind(
+            String nodeId,
+            String nodeKind,
+            String target,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
+        NodeModel targetNode = nodesById.get(target);
+        if (targetNode == null) {
+            return; // отсутствие цели уже сообщил assertTarget в validate()
+        }
+        String targetKind = normalizeNodeKind(targetNode);
+        if (NodeKind.AI.equals(targetKind) || NodeKind.COMMAND.equals(targetKind)) {
+            return;
+        }
+        String subject = (NodeKind.HUMAN_INPUT.equals(nodeKind) || NodeKind.HUMAN_APPROVAL.equals(nodeKind))
+                ? nodeKind + " gate on_rework"
+                : nodeKind + " node on_rework";
+        errors.add(subject + " must target an ai or command node, got " + targetKind
+                + ": " + nodeId + " -> " + target
+                + ". Rework returns the run to an already executed node; to route a decision forward"
+                + " use on_approve/on_submit/on_success.");
+    }
+
     private void assertTarget(
             String nodeId,
             String route,

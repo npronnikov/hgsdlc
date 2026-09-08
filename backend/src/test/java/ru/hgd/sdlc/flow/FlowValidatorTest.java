@@ -775,8 +775,16 @@ class FlowValidatorTest {
                 .nodes(List.of(executor, approval, end))
                 .build();
 
-        List<String> errors = validator.validate(flow);
-        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+        // Сохранение черновика проходит: иначе уже существующий флоу с такой целью нельзя
+        // было бы даже сохранить, включая правку, которая его чинит.
+        Assertions.assertTrue(validator.validate(flow).isEmpty(),
+                "Expected no save-time errors but got: " + validator.validate(flow));
+        // Терминальная нода не имеет checkpoint'а, откатываться некуда — публикация отбраковывается.
+        List<String> publishErrors = validator.validateForPublish(flow);
+        Assertions.assertTrue(
+                publishErrors.stream().anyMatch((err) ->
+                        err.contains("human_approval gate on_rework must target an ai or command node")),
+                "Expected on_rework target kind error but got: " + publishErrors);
     }
 
     @Test
@@ -818,6 +826,109 @@ class FlowValidatorTest {
 
         List<String> errors = validator.validate(flow);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+        Assertions.assertTrue(validator.validateForPublish(flow).isEmpty(),
+                "Expected no publish errors but got: " + validator.validateForPublish(flow));
+    }
+
+    @Test
+    void humanApprovalReworkToTerminalFailsValidation() {
+        NodeModel executor = NodeModel.builder()
+                .id("executor")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .handlers(Map.of("on_success", hc("approval")))
+                .build();
+        NodeModel approval = NodeModel.builder()
+                .id("approval")
+                .type("human_approval")
+                .executionContext(List.of())
+                .handlers(humanApprovalHandlers("end", "no-import"))
+                .producedArtifacts(List.of())
+                .expectedMutations(List.of())
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        NodeModel noImport = NodeModel.builder()
+                .id("no-import")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("executor")
+                .failureNodeId("end")
+                .nodes(List.of(executor, approval, end, noImport))
+                .build();
+
+        Assertions.assertTrue(validator.validate(flow).isEmpty(),
+                "Expected no save-time errors but got: " + validator.validate(flow));
+        List<String> publishErrors = validator.validateForPublish(flow);
+        Assertions.assertTrue(
+                publishErrors.stream().anyMatch((err) ->
+                        err.contains("human_approval gate on_rework must target an ai or command node")
+                                && err.contains("approval -> no-import")),
+                "Expected on_rework target kind error but got: " + publishErrors);
+    }
+
+    @Test
+    void humanInputReworkToGateFailsValidation() {
+        NodeModel producer = NodeModel.builder()
+                .id("producer")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .handlers(Map.of("on_success", hc("input")))
+                .build();
+        NodeModel input = NodeModel.builder()
+                .id("input")
+                .type("human_input")
+                .instruction("Fill the form")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .type("artifact_ref")
+                                .scope("run")
+                                .path("questions.md")
+                                .required(true)
+                                .build()))
+                .handlers(humanInputHandlers("approval", "approval"))
+                .producedArtifacts(List.of())
+                .expectedMutations(List.of())
+                .build();
+        NodeModel approval = NodeModel.builder()
+                .id("approval")
+                .type("human_approval")
+                .executionContext(List.of())
+                .handlers(humanApprovalHandlers("end", "producer"))
+                .producedArtifacts(List.of())
+                .expectedMutations(List.of())
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("producer")
+                .failureNodeId("end")
+                .nodes(List.of(producer, input, approval, end))
+                .build();
+
+        List<String> publishErrors = validator.validateForPublish(flow);
+        Assertions.assertTrue(
+                publishErrors.stream().anyMatch((err) ->
+                        err.contains("human_input gate on_rework must target an ai or command node")),
+                "Expected on_rework target kind error but got: " + publishErrors);
     }
 
     @Test

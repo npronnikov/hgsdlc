@@ -13,6 +13,8 @@ export interface SkillPublicationActionsProps {
   currentStatus: string;
   canEditCurrentDraft: boolean;
   canDeleteDraft: boolean;
+  canWithdrawPublication: boolean;
+  onWithdrawPublication: () => void;
   scope: string;
   nextDraftVersion: string;
   onCreateNewVersion: () => void;

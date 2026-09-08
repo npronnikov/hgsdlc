@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.catalog.workflow;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.catalog.workflow.command.DeleteFlowDraftCommand;
 import ru.hgd.sdlc.application.catalog.workflow.command.RequestFlowDeprecationCommand;
@@ -19,6 +20,8 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -45,6 +48,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
 
     private final WorkflowRepository repository;
     private final SkillRepository skillRepository;
+    private final SubagentRepository subagentRepository;
     private final FlowYamlParser flowYamlParser;
     private final FlowValidator flowValidator;
     private final PublicationService publicationService;
@@ -53,6 +57,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     public FlowService(
             WorkflowRepository repository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             FlowYamlParser flowYamlParser,
             FlowValidator flowValidator,
             PublicationService publicationService,
@@ -60,6 +65,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     ) {
         this.repository = repository;
         this.skillRepository = skillRepository;
+        this.subagentRepository = subagentRepository;
         this.flowYamlParser = flowYamlParser;
         this.flowValidator = flowValidator;
         this.publicationService = publicationService;
@@ -269,6 +275,12 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         List<String> validationErrors = flowValidator.validate(model);
         if (!validationErrors.isEmpty()) {
             throw new ValidationException(validationErrors.getFirst(), validationErrors);
+        }
+        if (publish) {
+            List<String> publishErrors = flowValidator.validateForPublish(model);
+            if (!publishErrors.isEmpty()) {
+                throw new ValidationException(publishErrors.getFirst(), publishErrors);
+            }
         }
         if (publish && lifecycleStatus == FlowLifecycleStatus.ACTIVE) {
             validateReferences(model, codingAgent);
@@ -498,6 +510,36 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                 }
             }
         }
+        List<String> brokenSubagents = new ArrayList<>();
+        List<String> deprecatedSubagents = new ArrayList<>();
+        List<String> mismatchedSubagents = new ArrayList<>();
+        for (NodeModel node : model.getNodes()) {
+            if (node.getSubagentRefs() == null || node.getSubagentRefs().isEmpty()) {
+                continue;
+            }
+            for (String subagentRef : node.getSubagentRefs()) {
+                if (subagentRef == null || subagentRef.isBlank()) {
+                    continue;
+                }
+                var subagent = subagentRepository
+                        .findFirstByCanonicalNameAndStatus(subagentRef, SubagentStatus.PUBLISHED)
+                        .orElse(null);
+                if (subagent == null) {
+                    brokenSubagents.add(subagentRef);
+                    continue;
+                }
+                if (subagent.getLifecycleStatus() != null
+                        && subagent.getLifecycleStatus() != SubagentLifecycleStatus.ACTIVE) {
+                    deprecatedSubagents.add(subagentRef);
+                    continue;
+                }
+                if (subagent.getCodingAgent() != null
+                        && !codingAgent.equals(subagent.getCodingAgent().name().toLowerCase())) {
+                    mismatchedSubagents.add(subagentRef);
+                }
+            }
+        }
+
         List<String> referenceErrors = new ArrayList<>();
         if (!brokenSkills.isEmpty()) {
             referenceErrors.add("Referenced skills not published: " + String.join(", ", brokenSkills));
@@ -507,6 +549,15 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         }
         if (!mismatchedSkills.isEmpty()) {
             referenceErrors.add("Referenced skills mismatch coding_agent: " + String.join(", ", mismatchedSkills));
+        }
+        if (!brokenSubagents.isEmpty()) {
+            referenceErrors.add("Referenced subagents not published: " + String.join(", ", brokenSubagents));
+        }
+        if (!deprecatedSubagents.isEmpty()) {
+            referenceErrors.add("Referenced subagents are deprecated: " + String.join(", ", deprecatedSubagents));
+        }
+        if (!mismatchedSubagents.isEmpty()) {
+            referenceErrors.add("Referenced subagents mismatch coding_agent: " + String.join(", ", mismatchedSubagents));
         }
         if (!referenceErrors.isEmpty()) {
             throw new ValidationException(referenceErrors.getFirst(), referenceErrors);

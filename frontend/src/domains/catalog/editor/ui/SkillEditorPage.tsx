@@ -50,6 +50,10 @@ export function SkillEditorPage(): JSX.Element {
           currentStatus={editor.currentStatus}
           canEditCurrentDraft={editor.canEditCurrentDraft}
           canDeleteDraft={editor.canDeleteDraft}
+          canWithdrawPublication={editor.canWithdrawPublication}
+          onWithdrawPublication={() => {
+            void editor.withdrawPublication();
+          }}
           scope={editor.scope}
           nextDraftVersion={editor.nextDraftVersion}
           onCreateNewVersion={editor.startDraftFromPublished}

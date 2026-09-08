@@ -218,4 +218,9 @@ export async function deleteSkillDraft(skillId: string, version: string): Promis
   await apiRequest(`/skills/${skillId}/versions/${version}/draft`, { method: 'DELETE' });
 }
 
+/** Отзыв заявки на публикацию автором: PENDING_APPROVAL → DRAFT, черновик снова редактируем. */
+export async function withdrawSkillPublication(skillId: string, version: string): Promise<void> {
+  await apiRequest(`/publications/skills/${skillId}/versions/${version}/withdraw`, { method: 'POST' });
+}
+
 export { LOCKED_PUBLICATION_STATUSES };

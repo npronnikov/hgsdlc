@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.catalog.skill.TagEntity;
 import ru.hgd.sdlc.domain.catalog.subagent.*;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -52,6 +53,17 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional(readOnly = true)
     public List<SubagentSummaryResult> listLatest() {
+        return listLatest(false, null);
+    }
+
+    /** См. SkillService.listLatest(boolean): includeDrafts нужен пикеру флоу-редактора. */
+    @Override
+    @Transactional(readOnly = true)
+    public List<SubagentSummaryResult> listLatest(boolean includeDrafts, User user) {
+        if (includeDrafts && (user == null || !user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN))) {
+            // См. SkillService.listLatest: черновики отдаём только оператору платформы.
+            throw new ForbiddenException("include_drafts requires ADMIN or FLOW_CONFIGURATOR");
+        }
         List<SubagentVersion> all = repository.findAllByOrderBySavedAtDesc();
         Map<String, SubagentVersion> latestPublished = new LinkedHashMap<>();
         Map<String, SubagentVersion> latestDraft = new LinkedHashMap<>();
@@ -70,7 +82,16 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
             SubagentVersion published = latestPublished.get(version.getSubagentId());
             latestBySubagent.put(version.getSubagentId(), published != null ? published : latestDraft.get(version.getSubagentId()));
         }
-        return latestBySubagent.values().stream().map(SubagentSummaryResult::new).toList();
+        List<SubagentVersion> result = new ArrayList<>(latestBySubagent.values());
+        if (includeDrafts) {
+            for (Map.Entry<String, SubagentVersion> entry : latestDraft.entrySet()) {
+                SubagentVersion selected = latestBySubagent.get(entry.getKey());
+                if (selected != null && !selected.getId().equals(entry.getValue().getId())) {
+                    result.add(entry.getValue());
+                }
+            }
+        }
+        return result.stream().map(SubagentSummaryResult::new).toList();
     }
 
     @Override
@@ -504,9 +525,10 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
         return user.getUsername();
     }
 
+    // См. SkillService.requireApprover: отказ по роли — 403, а не 400.
     private void requireApprover(User user) {
         if (user == null || !user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN)) {
-            throw new ValidationException("Approver role is required");
+            throw new ForbiddenException("Approver role is required");
         }
     }
 

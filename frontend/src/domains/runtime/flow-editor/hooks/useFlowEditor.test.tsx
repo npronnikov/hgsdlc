@@ -115,10 +115,10 @@ describe('useFlowEditor', () => {
   beforeEach(() => {
     vi.mocked(apiRequest).mockReset();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills') {
+      if (path.startsWith('/skills')) {
         return [];
       }
-      if (path === '/subagents') {
+      if (path.startsWith('/subagents')) {
         return [];
       }
       if (path === '/settings/mcp-servers') {
@@ -203,7 +203,7 @@ describe('useFlowEditor', () => {
     { label: 'explicit empty', includeVersion: true, version: '', expected: '' },
   ])('uses presence semantics for $label version on a full load', async ({ includeVersion, version, expected }) => {
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path === '/flows/version-presence/versions') return [];
       if (path === '/flows/version-presence') {
         const response: Record<string, unknown> = {
@@ -278,10 +278,10 @@ nodes:
 `;
     vi.mocked(apiRequest).mockReset();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills') {
+      if (path.startsWith('/skills')) {
         return [];
       }
-      if (path === '/subagents') {
+      if (path.startsWith('/subagents')) {
         return [];
       }
       if (path === '/settings/mcp-servers') {
@@ -380,10 +380,10 @@ nodes:
 `;
     vi.mocked(apiRequest).mockReset();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills') {
+      if (path.startsWith('/skills')) {
         return [];
       }
-      if (path === '/subagents') {
+      if (path.startsWith('/subagents')) {
         return [];
       }
       if (path === '/settings/mcp-servers') {
@@ -441,7 +441,7 @@ nodes:
   });
   it('escapes YAML special characters so buildFlowYaml() output round-trips', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') {
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') {
         return [];
       }
       if (path === '/flows/escaping-flow') {
@@ -517,7 +517,7 @@ nodes:
     const flowA = deferred<Record<string, unknown>>();
     const flowB = deferred<Record<string, unknown>>();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return flowA.promise;
       if (path === '/flows/flow-b') return flowB.promise;
@@ -555,7 +555,7 @@ nodes:
   it('does not apply a route load after switching into create mode', async () => {
     const flowA = deferred<Record<string, unknown>>();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return flowA.promise;
       throw new Error(`Unexpected API path: ${path}`);
@@ -586,7 +586,7 @@ nodes:
     const loads = [initial, older, newer];
     let loadIndex = 0;
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return loads[loadIndex++]?.promise;
       throw new Error(`Unexpected API path: ${path}`);
@@ -631,7 +631,7 @@ nodes:
     const pending = deferred<Record<string, unknown>>();
     const errorSpy = vi.spyOn(message, 'errorFrom');
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/skills' || path === '/subagents' || path === '/settings/mcp-servers') return [];
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return pending.promise;
       throw new Error(`Unexpected API path: ${path}`);

@@ -22,6 +22,7 @@ description: "Что отбраковывает флоу и почему. Схе
 - `on_failure` ЗАПРЕЩЁН на ai/command (executor nodes) — валидатор отбрасывает. Unrecoverable-ошибка исполнителья идёт неявно в `failure_node_id` (terminal), не через `on_failure`.
 - ai `static` = ровно один `on_success`; `dynamic` = ≥1 route-handler: рекомендуются кастомные `on_*` (имя с `on_`, не системное), но `on_success`/`on_rework` тоже удовлетворяют и фронт, и бэк.
 - `human_input` ОБЯЗАТЕЛЬНО `on_submit` + `on_rework`; `human_approval` — `on_approve` + `on_rework`.
+- `on_rework` ГЕЙТА обязан вести в `ai`- или `command`-ноду. Rework — это возврат к уже выполненной ноде (к её checkpoint'у), а не ветка «нет»: цель `terminal`/гейт отбраковывается на публикации («gate on_rework must target an ai or command node»). Развилку «да/нет» вперёд собирай на `on_approve`/`on_submit`, а не на `on_rework`.
 - Стартовый ai-узел обязан иметь `instruction`.
 
 ## Циклы и reentry-поля

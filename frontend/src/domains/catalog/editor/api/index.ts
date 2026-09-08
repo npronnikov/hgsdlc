@@ -19,6 +19,7 @@ export {
   fetchSkillTemplate,
   saveSkill,
   deleteSkillDraft,
+  withdrawSkillPublication,
 } from './skillApi';
 
 export {
@@ -27,4 +28,5 @@ export {
   fetchSubagentVersion,
   listSubagentTags,
   saveSubagent,
+  withdrawSubagentPublication,
 } from './subagentApi';

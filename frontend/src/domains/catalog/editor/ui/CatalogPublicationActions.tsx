@@ -34,6 +34,9 @@ export interface CatalogPublicationActionsProps {
   saving?: boolean;
   // skill-only
   canDeleteDraft?: boolean;
+  // отзыв собственной заявки на публикацию (pending_approval)
+  canWithdrawPublication?: boolean;
+  onWithdrawPublication?: () => void;
   // create-new-version
   nextDraftVersion: string;
   onCreateNewVersion: () => void;
@@ -71,6 +74,8 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
     publishedPrUrl,
     saving,
     canDeleteDraft,
+    canWithdrawPublication,
+    onWithdrawPublication,
     nextDraftVersion,
     onCreateNewVersion,
     onBeginEdit,
@@ -116,6 +121,11 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
                 ) : (
                   <Button color="primary" variant="outlined" onClick={onOpenPublishDialog} disabled={!canEditCurrentDraft}>
                     {t('catalog.requestPublication')}
+                  </Button>
+                )}
+                {canWithdrawPublication && (
+                  <Button type="default" onClick={onWithdrawPublication}>
+                    {t('catalog.withdrawPublication')}
                   </Button>
                 )}
                 {canDeleteDraft && (
@@ -166,6 +176,11 @@ export function CatalogPublicationActions(props: CatalogPublicationActionsProps)
                       disabled={!canEditCurrentDraft}
                     >
                       {t('catalog.requestPublication')}
+                    </Button>
+                  )}
+                  {canWithdrawPublication && (
+                    <Button type="default" onClick={onWithdrawPublication}>
+                      {t('catalog.withdrawPublication')}
                     </Button>
                   )}
                 </>

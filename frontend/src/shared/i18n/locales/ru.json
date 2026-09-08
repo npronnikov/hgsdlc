@@ -84,6 +84,12 @@
     "tagline": "Центр управления",
     "logoFallback": "HG"
   },
+  "accessDenied": {
+    "title": "Нет доступа",
+    "subtitle": "У вашей роли нет прав на этот раздел.",
+    "subtitleWithRoles": "Раздел доступен только ролям: {{roles}}.",
+    "backToOverview": "Вернуться на обзор"
+  },
   "nav": {
     "overview": "Обзор",
     "projects": "Проекты",
@@ -787,7 +793,12 @@
     "statusPublished": "Опубликовано",
     "statusFailed": "Не удалось",
     "statusRejected": "Отклонено",
-    "rejectDefaultReason": "Отклонено утверждающим"
+    "rejectDefaultReason": "Отклонено утверждающим",
+    "withdrawPublication": "Отозвать заявку",
+    "withdrawPublicationTitle": "Отозвать заявку на публикацию?",
+    "withdrawPublicationContent": "Заявка на публикацию {{id}}@{{version}} будет снята, черновик снова станет редактируемым.",
+    "publicationWithdrawn": "Заявка на публикацию отозвана",
+    "withdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
   "flowEditor": {
     "libDescAi": "Выполнить инструкцию AI",
@@ -1071,10 +1082,10 @@
     "valSubagentRefsAiOnly": "subagent_refs разрешены только для AI-узлов: {{nodeId}}",
     "valMcpRefsAiOnly": "mcp_refs разрешены только для AI-узлов: {{nodeId}}",
     "valSkillRefNotFound": "Skill не найден: {{ref}}",
-    "valSkillRefNotPublished": "Skill не опубликован: {{ref}}",
+    "valSkillRefNotPublished": "Skill не опубликован — Flow нельзя опубликовать с этой ссылкой: {{ref}}",
     "valSkillRefAgentMismatch": "Skill не соответствует coding_agent: {{ref}}",
     "valSubagentRefNotFound": "Субагент не найден: {{ref}}",
-    "valSubagentRefNotPublished": "Субагент не опубликован: {{ref}}",
+    "valSubagentRefNotPublished": "Субагент не опубликован — Flow нельзя опубликовать с этой ссылкой: {{ref}}",
     "valSubagentRefAgentMismatch": "Субагент не соответствует coding_agent: {{ref}}",
     "valExecutionContextNotSet": "execution_context не задан: {{nodeId}}",
     "valContextTypeNotSet": "тип execution_context не задан: {{nodeId}}",
@@ -1146,7 +1157,12 @@
     "problemsCount_other": "{{count}} проблем",
     "nodesCount_other": "{{count}} узлов",
     "versionsCount_other": "{{count}} версий",
-    "importedNodes_other": "Импортировано {{count}} узлов из YAML"
+    "importedNodes_other": "Импортировано {{count}} узлов из YAML",
+    "catalogDraftSuffix": "черновик",
+    "valGateReworkTargetKind": "on_rework Gate должен вести в ai- или command-ноду (сейчас {{kind}}): {{nodeId}} → {{target}}. Ветку «нет» собирайте на on_approve/on_submit",
+    "btnWithdrawPublication": "Отозвать заявку",
+    "toastPublicationWithdrawn": "Заявка на публикацию отозвана",
+    "toastWithdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
   "flowDebug": {
     "phSelectProject": "Выберите проект",

@@ -16,4 +16,5 @@ export {
   buildDraftSaveBody,
   deleteDraft,
   flowResponseToMetaPatch,
+  withdrawFlowPublication,
 } from './flowApi';

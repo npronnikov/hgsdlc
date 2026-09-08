@@ -18,7 +18,7 @@ import { useAuth } from '@shared/index';
 import { useThemeMode, getMonacoThemeName } from '@shared/index';
 import { fetchRuntimeSettings } from '@shared/api/lookups';
 
-import { loadFlow as loadFlowApi } from '../api';
+import { loadFlow as loadFlowApi, withdrawFlowPublication } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
 import { emptyFlow } from '../model';
 import { parseFlowYaml, validateFlow } from '../../lib';
@@ -77,6 +77,8 @@ export interface UseFlowEditorResult {
   draftForMajor: ReturnType<typeof useFlowVersions>['draftForMajor'];
   canEditCurrentDraft: boolean;
   canDeleteDraft: boolean;
+  canWithdrawPublication: boolean;
+  withdrawPublication: () => Promise<void>;
   handleVersionSelect: ReturnType<typeof useFlowVersions>['handleVersionSelect'];
   startDraftFromPublished: () => Promise<void>;
   beginEditDraft: () => Promise<void>;
@@ -285,6 +287,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     canDeleteDraft: versionsSlice.canDeleteDraft,
   });
 
+
   // ---- validation (derived) ----
   const validationErrors = useMemo(
     () => validateFlow(nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t),
@@ -334,6 +337,20 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       return false;
     }
   }, [editorOwner, graphDirection, nodesSlice, versionsSlice, yamlSlice, t]);
+
+  // ---- withdrawPublication: автор снимает собственную заявку ----
+  const withdrawPublication = useCallback(async (): Promise<void> => {
+    const targetId = flowMeta.flowId;
+    const version = versionsSlice.flowVersion;
+    if (!targetId || !version) return;
+    try {
+      await withdrawFlowPublication(targetId, version);
+      message.success(t('flowEditor.toastPublicationWithdrawn'));
+      await loadFlow(targetId);
+    } catch (err: unknown) {
+      message.errorFrom(err, t('flowEditor.toastWithdrawPublicationFailed'));
+    }
+  }, [flowMeta.flowId, versionsSlice.flowVersion, loadFlow, t]);
 
   // ---- loadFlow on flowId/create-mode change ----
   useEffect(() => {
@@ -444,6 +461,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     draftForMajor: versionsSlice.draftForMajor,
     canEditCurrentDraft: versionsSlice.canEditCurrentDraft,
     canDeleteDraft: versionsSlice.canDeleteDraft,
+    canWithdrawPublication: versionsSlice.canWithdrawPublication,
+    withdrawPublication,
     handleVersionSelect: versionsSlice.handleVersionSelect,
     startDraftFromPublished: versionsSlice.startDraftFromPublished,
     beginEditDraft: versionsSlice.beginEditDraft,

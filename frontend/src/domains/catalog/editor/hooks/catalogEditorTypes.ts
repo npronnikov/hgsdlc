@@ -162,6 +162,7 @@ export interface CatalogEditorCoreApi<Snapshot> {
   releaseVersion: string;
   hasPublicationRequest: boolean;
   canEditCurrentDraft: boolean;
+  canWithdrawPublication: boolean;
   publishDialogOpen: boolean;
   publishVariant: PublishVariant;
   setName: (v: string) => void;

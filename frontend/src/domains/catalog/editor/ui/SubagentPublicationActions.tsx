@@ -13,6 +13,8 @@ export interface SubagentPublicationActionsProps {
   isEditing: boolean;
   currentStatus: string;
   canEditCurrentDraft: boolean;
+  canWithdrawPublication: boolean;
+  onWithdrawPublication: () => void;
   scope: string;
   saving: boolean;
   nextDraftVersion: string;

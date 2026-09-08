@@ -6,10 +6,14 @@ import ru.hgd.sdlc.application.catalog.subagent.result.SubagentCatalogPageResult
 import ru.hgd.sdlc.application.catalog.subagent.result.SubagentResult;
 import ru.hgd.sdlc.application.catalog.subagent.result.SubagentSummaryResult;
 
+import ru.hgd.sdlc.domain.auth.User;
+
 import java.util.List;
 
 public interface SubagentQueryUseCase {
     List<SubagentSummaryResult> listLatest();
+
+    List<SubagentSummaryResult> listLatest(boolean includeDrafts, User user);
 
     SubagentCatalogPageResult queryLatestForCatalog(SubagentCatalogQuery query);
 
