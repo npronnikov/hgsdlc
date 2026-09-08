@@ -225,6 +225,7 @@ def map_payload(
     teams: dict[str, Any],
     run_console_url: str,
     peer: str = DEFAULT_PEER,
+    individual: bool = False,
 ) -> dict[str, Any]:
     """Build the target request body from an HG SDLC webhook payload."""
     # Fields currently sent by HookDispatchService in the incoming event payload:
@@ -262,15 +263,19 @@ def map_payload(
         f"Ветка: {incoming.get('workBranch')} → {incoming.get('targetBranch')}\n"
         f"Статус запуска: {EVENT_TO_RUSSIAN.get(event)}\n"
         f"Запущено пользователем: {triggered_by} ({triggered_by_email})\n"
-        f"[Ссылка на запуск] ({run_url})"
+        f"[Ссылка на запуск]({run_url})"
     )
+    if individual:
+        recipients = [triggered_by_email] if triggered_by_email is not None else []
+    else:
+        recipients = project_emails(teams, project_name) or []
     return {
         "peer": peer,
         "status": EVENT_TO_TARGET.get(event),
         "text": base64.b64encode(message.encode("utf-8")).decode("ascii"),
         "url": f"{run_url}&=/777/",
         "in_utf8": False,
-        "to": project_emails(teams, project_name) or [],
+        "to": recipients,
     }
 
 
@@ -360,6 +365,7 @@ def process_webhook(
     *,
     run_console_url: str,
     peer: str = DEFAULT_PEER,
+    individual: bool = False,
 ) -> ForwardResponse:
     if path != "/webhook":
         return json_response(404, "Not found")
@@ -382,7 +388,9 @@ def process_webhook(
 
     try:
         return forward_payload(
-            target_url, map_payload(incoming, teams, run_console_url, peer), opener=opener
+            target_url,
+            map_payload(incoming, teams, run_console_url, peer, individual=individual),
+            opener=opener,
         )
     except urllib.error.HTTPError as error:
         try:
@@ -430,6 +438,7 @@ class NotificationServer(ThreadingHTTPServer):
     target_url: str
     run_console_url: str
     peer: str
+    individual: bool
 
 
 class WebhookHandler(BaseHTTPRequestHandler):
@@ -450,6 +459,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 self.server.target_url,
                 run_console_url=self.server.run_console_url,
                 peer=self.server.peer,
+                individual=self.server.individual,
             )
         self.send_response(response.status)
         self.send_header("Content-Type", response.content_type)
@@ -464,11 +474,13 @@ def create_server(
     target_url: str,
     run_console_url: str,
     peer: str = DEFAULT_PEER,
+    individual: bool = False,
 ) -> NotificationServer:
     server = NotificationServer((host, port), WebhookHandler)
     server.target_url = target_url
     server.run_console_url = run_console_url
     server.peer = peer
+    server.individual = individual
     return server
 
 
@@ -480,6 +492,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Listening TCP port")
     parser.add_argument("--target_url", required=True, help="Target HTTP(S) endpoint")
     parser.add_argument("--peer", default=DEFAULT_PEER, help="Peer in outgoing notifications")
+    parser.add_argument(
+        "--individual",
+        action="store_true",
+        help="Send notifications only to the run author instead of the entire team",
+    )
     parser.add_argument(
         "--run_console_url",
         required=True,
@@ -528,7 +545,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     with create_server(
-        HOST, args.port, args.target_url, args.run_console_url, args.peer
+        HOST, args.port, args.target_url, args.run_console_url, args.peer,
+        individual=args.individual,
     ) as server:
         print(
             f"Notification adapter listening on http://{HOST}:{args.port}/webhook",

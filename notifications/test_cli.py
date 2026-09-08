@@ -32,11 +32,13 @@ class NotificationCliTest(unittest.TestCase):
         self.assertEqual("114b2db6a6df11f1", args.peer)
         self.assertEqual("https://target.example/bot", args.target_url)
         self.assertEqual("http://myservice", args.run_console_url)
+        self.assertFalse(args.individual)
 
     def test_cli_overrides(self):
         args = self.parse_args([
             "--port", "9091",
             "--peer", "custom-peer",
+            "--individual",
             "--target_url", "http://target.example:9090/bot?channel=1",
             "--run_console_url", "https://other-service:8443///",
         ])
@@ -44,6 +46,7 @@ class NotificationCliTest(unittest.TestCase):
         self.assertEqual("custom-peer", args.peer)
         self.assertEqual("http://target.example:9090/bot?channel=1", args.target_url)
         self.assertEqual("https://other-service:8443", args.run_console_url)
+        self.assertTrue(args.individual)
 
     def test_cli_requires_both_urls(self):
         for args in (
@@ -95,7 +98,7 @@ class NotificationCliTest(unittest.TestCase):
             capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(0, result.returncode, result.stderr)
-        for flag in ("--port", "--target_url", "--peer", "--run_console_url"):
+        for flag in ("--port", "--target_url", "--peer", "--run_console_url", "--individual"):
             self.assertIn(flag, result.stdout)
 
     def test_cli_settings_reach_outgoing_http_request(self):
@@ -126,14 +129,18 @@ class NotificationCliTest(unittest.TestCase):
                 (Path(directory) / "teams.json").write_text(json.dumps({
                     "TEST": {
                         "projects": ["project1"],
-                        "members": [{"login": "member1", "email": "member1@example.com"}],
+                        "members": [
+                            {"login": "member1", "email": "member1@example.com"},
+                            {"login": "member2", "email": "member2@example.com"},
+                        ],
                     },
                 }), encoding="utf-8")
-                for peer_flags, expected_peer in (
-                    ([], "114b2db6a6df11f1"),
-                    (["--peer", "custom-peer"], "custom-peer"),
+                for cli_flags, expected_peer, expected_recipients in (
+                    ([], "114b2db6a6df11f1", ["member1@example.com", "member2@example.com"]),
+                    (["--peer", "custom-peer"], "custom-peer", ["member1@example.com", "member2@example.com"]),
+                    (["--individual"], "114b2db6a6df11f1", ["member1@example.com"]),
                 ):
-                    with self.subTest(peer=expected_peer):
+                    with self.subTest(flags=cli_flags):
                         with socket.socket() as reservation:
                             reservation.bind(("127.0.0.1", 0))
                             port = reservation.getsockname()[1]
@@ -142,7 +149,7 @@ class NotificationCliTest(unittest.TestCase):
                              "--port", str(port),
                              "--target_url", f"http://127.0.0.1:{target.server_port}/bot",
                              "--run_console_url", "https://console.example:8443/",
-                             *peer_flags],
+                             *cli_flags],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             cwd=directory,
                             env={**os.environ, "NO_PROXY": "127.0.0.1,localhost",
@@ -179,6 +186,7 @@ class NotificationCliTest(unittest.TestCase):
                             path, payload = captured.get(timeout=5)
                             self.assertEqual("/bot", path)
                             self.assertEqual(expected_peer, payload["peer"])
+                            self.assertEqual(expected_recipients, payload["to"])
                             self.assertEqual("SUCCESS", payload["status"])
                             self.assertEqual(
                                 "https://console.example:8443/#/run-console?runId="
@@ -186,7 +194,7 @@ class NotificationCliTest(unittest.TestCase):
                                 payload["url"],
                             )
                             self.assertIn(
-                                "[Ссылка на запуск] (https://console.example:8443/#/run-console?runId="
+                                "[Ссылка на запуск](https://console.example:8443/#/run-console?runId="
                                 "31dad3a0-e3bb-44b5-9d83-6ac46b42a2a3)",
                                 base64.b64decode(payload["text"]).decode("utf-8").splitlines(),
                             )

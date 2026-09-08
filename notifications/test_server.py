@@ -78,7 +78,7 @@ class NotificationAdapterTest(unittest.TestCase):
         self.assertIn("run_console_url", parameters)
         return self.adapter.map_payload(incoming, teams, run_console_url, **kwargs)
 
-    def process_webhook(self, path, body, target_url, opener=urllib.request.urlopen):
+    def process_webhook(self, path, body, target_url, opener=urllib.request.urlopen, **kwargs):
         parameters = inspect.signature(self.adapter.process_webhook).parameters
         self.assertIn("teams_config_path", parameters)
         self.assertIn("run_console_url", parameters)
@@ -89,7 +89,61 @@ class NotificationAdapterTest(unittest.TestCase):
             opener=opener,
             teams_config_path=self.teams_config_path,
             run_console_url="http://myservice",
+            **kwargs,
         )
+
+    def test_individual_webhook_only_notifies_author_even_from_another_team(self):
+        for login in ("member1", "member3"):
+            with self.subTest(login=login):
+                captured_payloads = []
+
+                def fake_open(request, timeout, **kwargs):
+                    captured_payloads.append(json.loads(request.data))
+                    return FakeTargetResponse()
+
+                response = self.process_webhook(
+                    "/webhook",
+                    json.dumps({
+                        "event": "RUN_COMPLETED",
+                        "runId": "31dad3a0-e3bb-44b5-9d83-6ac46b42a2a3",
+                        "flowId": "flow@1",
+                        "projectName": "project1",
+                        "workBranch": "feature/test",
+                        "targetBranch": "main",
+                        "triggeredBy": login,
+                    }).encode("utf-8"),
+                    "https://notifications.example.test/events",
+                    opener=fake_open,
+                    individual=True,
+                )
+
+                self.assertEqual(202, response.status)
+                self.assertEqual(1, len(captured_payloads))
+                self.assertEqual([f"{login}@example.com"], captured_payloads[0]["to"])
+
+    def test_individual_webhook_rejects_missing_or_unknown_author_without_sending(self):
+        def unexpected_open(*args, **kwargs):
+            self.fail("Webhook with an invalid author must not be forwarded")
+
+        for author_fields in ({}, {"triggeredBy": None}, {"triggeredBy": "unknown-login"}):
+            with self.subTest(author_fields=author_fields):
+                response = self.process_webhook(
+                    "/webhook",
+                    json.dumps({
+                        "event": "RUN_COMPLETED",
+                        "runId": "31dad3a0-e3bb-44b5-9d83-6ac46b42a2a3",
+                        "flowId": "flow@1",
+                        "projectName": "project1",
+                        "workBranch": "feature/test",
+                        "targetBranch": "main",
+                        **author_fields,
+                    }).encode("utf-8"),
+                    "https://notifications.example.test/events",
+                    opener=unexpected_open,
+                    individual=True,
+                )
+
+                self.assertEqual(400, response.status)
 
     def test_maps_current_webhook_contract_to_explicit_target_fields(self):
         self.assertIsNotNone(self.adapter, "notifications.server is not implemented")
@@ -120,7 +174,7 @@ class NotificationAdapterTest(unittest.TestCase):
                     "Ветка: feature/example → main\n"
                     "Статус запуска: завершён успешно\n"
                     "Запущено пользователем: member1 (member1@example.com)\n"
-                    "[Ссылка на запуск] (http://myservice/#/run-console?runId="
+                    "[Ссылка на запуск](http://myservice/#/run-console?runId="
                     "f566a922-21b4-4509-a919-7a768e0f45b0)"
                 ),
                 "url": (
@@ -178,7 +232,7 @@ class NotificationAdapterTest(unittest.TestCase):
                     mapped["url"],
                 )
                 self.assertIn(
-                    "[Ссылка на запуск] (https://other-service:8443/#/run-console?runId="
+                    "[Ссылка на запуск](https://other-service:8443/#/run-console?runId="
                     "f566a922-21b4-4509-a919-7a768e0f45b0)",
                     base64.b64decode(mapped["text"]).decode("utf-8").splitlines(),
                 )
