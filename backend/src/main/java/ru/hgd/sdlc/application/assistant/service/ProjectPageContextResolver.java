@@ -95,7 +95,6 @@ public class ProjectPageContextResolver implements PageContextResolver {
         if (projectId == null) {
             return List.of();
         }
-        authorizationService.requireProjectView(projectId, user);
         String periodKey = normalizePeriod(context.ui() == null ? null : context.ui().tab());
         ProjectAutonomyResult result = projectAutonomyQueryUseCase.getAutonomy(new GetProjectAutonomyQuery(projectId, periodKey));
         Map<String, Object> root = new LinkedHashMap<>();

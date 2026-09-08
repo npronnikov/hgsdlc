@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
 import {
   ApartmentOutlined,
+  BarChartOutlined,
   BulbOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
@@ -61,6 +62,7 @@ interface NavT {
 
 function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
   const items: (NavItem | NavDivider)[] = [];
+  const analytics = { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') };
   if (canUseRunConsole({ roles: userRoles })) {
     items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
   }
@@ -76,7 +78,7 @@ function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
   if (items.length > 0) {
     items.push({ key: 'nav-run-section-divider', type: 'divider' });
   }
-  items.push({ key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
+  items.push(analytics, { key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
   // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
   // кликает по видимому пункту и упирается в отказ по правам.
   if (canViewCatalog({ roles: userRoles })) {
@@ -126,7 +128,6 @@ export function AppShell(): JSX.Element {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
   const [benchmarkLabProjectLabel, setBenchmarkLabProjectLabel] = useState<string | null>(null);
-  const [autonomyProjectLabel, setAutonomyProjectLabel] = useState<string | null>(null);
   const [settingsProjectLabel, setSettingsProjectLabel] = useState<string | null>(null);
   const [logoAnimation, setLogoAnimation] = useState<'fill' | null>(null);
   const [entering, setEntering] = useState<boolean>(() => consumeJustLoggedIn());
@@ -147,9 +148,7 @@ export function AppShell(): JSX.Element {
   const isSubagentEditorRoute = location.pathname.startsWith('/subagents/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
-  const isProjectAutonomyRoute = /^\/projects\/[^/]+\/autonomy$/.test(location.pathname);
   const isProjectSettingsRoute = /^\/projects\/[^/]+\/settings$/.test(location.pathname);
-  const projectIdFromAutonomyPath = isProjectAutonomyRoute ? location.pathname.split('/')[2] : null;
   const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
@@ -167,7 +166,6 @@ export function AppShell(): JSX.Element {
           ? t('route.humanInputGate')
           : t('route.humanGate');
   const meta = routeMeta[location.pathname]
-    || (isProjectAutonomyRoute ? { title: 'route.projectAutonomy', menuKey: '/projects' } : null)
     || (isProjectSettingsRoute ? { title: 'route.projectSettings', menuKey: '/projects' } : null)
     || (isSkillEditorRoute ? { title: 'route.skills', menuKey: '/skills' } : null)
     || (isSubagentEditorRoute ? { title: 'route.subagents', menuKey: '/subagents' } : null)
@@ -236,29 +234,6 @@ export function AppShell(): JSX.Element {
     void loadBenchmarkCaseProject();
     return () => { active = false; };
   }, [isBenchmarkLabRoute, benchmarkCaseIdFromPath]);
-
-  useEffect(() => {
-    if (!isProjectAutonomyRoute || !projectIdFromAutonomyPath) {
-      setAutonomyProjectLabel(null);
-      return;
-    }
-    let active = true;
-    const loadProjectLabel = async (): Promise<void> => {
-      try {
-        const projects = await apiRequest<Array<{ id?: string; name?: string }>>('/projects');
-        if (!active) return;
-        const project = Array.isArray(projects)
-          ? projects.find((item) => item?.id === projectIdFromAutonomyPath)
-          : null;
-        setAutonomyProjectLabel(project?.name || projectIdFromAutonomyPath);
-      } catch {
-        if (!active) return;
-        setAutonomyProjectLabel(projectIdFromAutonomyPath);
-      }
-    };
-    void loadProjectLabel();
-    return () => { active = false; };
-  }, [isProjectAutonomyRoute, projectIdFromAutonomyPath]);
 
   useEffect(() => {
     if (!isProjectSettingsRoute || !projectIdFromSettingsPath) {
@@ -470,16 +445,6 @@ export function AppShell(): JSX.Element {
                     <span>/</span>
                     <button type="button" onClick={() => navigate(location.pathname + location.search)}>
                       {humanGateTitle}
-                    </button>
-                  </>
-                ) : isProjectAutonomyRoute ? (
-                  <>
-                    <button type="button" onClick={() => navigate('/projects')}>
-                      {autonomyProjectLabel || projectIdFromAutonomyPath || t('route.projectFallback')}
-                    </button>
-                    <span>/</span>
-                    <button type="button" onClick={() => navigate(location.pathname + location.search)}>
-                      {t('route.autonomyDashboard')}
                     </button>
                   </>
                 ) : isProjectSettingsRoute ? (

@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.authz;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+
+import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -31,6 +33,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
 public class AuthorizationService implements AuthorizeUseCase {
     private final ProjectRepository projectRepository;
     private final ExecutionRunRepository runRepository;
@@ -38,22 +41,6 @@ public class AuthorizationService implements AuthorizeUseCase {
     private final ExecutionGateInstanceRepository gateRepository;
     private final ExecutionRunScheduleRepository scheduleRepository;
     private final TeamRepository teamRepository;
-
-    public AuthorizationService(
-            ProjectRepository projectRepository,
-            ExecutionRunRepository runRepository,
-            ExecutionAuditEventRepository auditEventRepository,
-            ExecutionGateInstanceRepository gateRepository,
-            ExecutionRunScheduleRepository scheduleRepository,
-            TeamRepository teamRepository
-    ) {
-        this.projectRepository = projectRepository;
-        this.runRepository = runRepository;
-        this.auditEventRepository = auditEventRepository;
-        this.gateRepository = gateRepository;
-        this.scheduleRepository = scheduleRepository;
-        this.teamRepository = teamRepository;
-    }
 
     @Override
     public void requireUsersManage(User user) {

@@ -30,7 +30,7 @@ import {
   canEditProjectSettings,
   useAuth,
 } from '@shared/index';
-import { buildProjectAutonomyPath, validateRepositoryMatchesProvider } from '../../lib';
+import { validateRepositoryMatchesProvider } from '../../lib';
 import {
   useProjects,
   useFilteredProjects,
@@ -304,8 +304,6 @@ export function ProjectsPage(): JSX.Element {
                 <Card
                   key={project.id}
                   className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
-                  hoverable
-                  onClick={() => navigate(buildProjectAutonomyPath(project.id))}
                   data-testid={TESTIDS.project.card}
                 >
                   <div className="resource-card-header">

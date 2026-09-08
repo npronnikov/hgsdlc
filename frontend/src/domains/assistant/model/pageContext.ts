@@ -1,6 +1,7 @@
 // Pure page-context model (no React/api). AssistantScreen values are the canonical contract with the backend.
 
 export enum AssistantScreen {
+  Analytics = 'ANALYTICS',
   Overview = 'OVERVIEW',
   Projects = 'PROJECTS',
   ProjectSettings = 'PROJECT_SETTINGS',
@@ -74,6 +75,7 @@ export interface ChatContext {
 
 // URL-derived; mode is optional so subset-readers stay valid.
 export interface DerivedPageContext {
+  tab?: string;
   screen: AssistantScreen;
   route: string;
   mode?: 'view' | 'edit' | 'create';
@@ -82,6 +84,7 @@ export interface DerivedPageContext {
 
 // route→screen contract; routeMeta.parity.test.ts enforces sync with routeMeta (dynamic editor routes use the prefix ladder below).
 export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
+  '/analytics': AssistantScreen.Analytics,
   '/overview': AssistantScreen.Overview,
   '/projects': AssistantScreen.Projects,
   '/flows': AssistantScreen.Flows,
@@ -106,7 +109,6 @@ export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
   '/audit-review': AssistantScreen.AuditReview,
   '/prompt-package': AssistantScreen.PromptPackage,
   '/artifacts': AssistantScreen.Artifacts,
-  '/autonomy': AssistantScreen.Autonomy,
   '/delta-summary': AssistantScreen.DeltaSummary,
   '/users': AssistantScreen.Users,
   '/flow-debug': AssistantScreen.FlowDebug,
@@ -122,15 +124,15 @@ export function deriveAssistantScreen(pathname: string): AssistantScreen {
   if (pathname.startsWith('/flows/')) return AssistantScreen.FlowEditor;
   if (pathname.startsWith('/benchmark/')) return AssistantScreen.BenchmarkLab;
   if (/^\/projects\/[^/]+\/settings$/.test(pathname)) return AssistantScreen.ProjectSettings;
-  if (/^\/projects\/[^/]+\/autonomy$/.test(pathname)) return AssistantScreen.Autonomy;
 
   return AssistantScreen.Unknown;
 }
 
 // PURE: editor ids from pathname SEG2, run/gate from query params; "create"/"lab" are route keywords, not ids.
 export function derivePageContext(pathname: string, search: string): DerivedPageContext {
-  const screen = deriveAssistantScreen(pathname);
   const params = new URLSearchParams(search);
+  const analyticsAutonomy = pathname === '/analytics' && params.get('tab') === 'autonomy';
+  const screen = analyticsAutonomy ? AssistantScreen.Autonomy : deriveAssistantScreen(pathname);
   const entity_ids: EntityId[] = [];
   let mode: 'view' | 'edit' | 'create' = 'view';
 
@@ -164,9 +166,13 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
       mode = 'edit';
       entity_ids.push({ type: 'BENCHMARK_CASE', id: seg2 });
     }
-  } else if (root === 'projects' && seg2 && (seg3 === 'settings' || seg3 === 'autonomy')) {
+  } else if (root === 'projects' && seg2 && seg3 === 'settings') {
     mode = 'edit';
     entity_ids.push({ type: 'PROJECT', id: seg2 });
+  }
+
+  if (analyticsAutonomy && params.get('project_id')) {
+    entity_ids.push({ type: 'PROJECT', id: params.get('project_id')! });
   }
 
   const runId = params.get('runId');
@@ -183,7 +189,10 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
     }
   }
 
-  return { screen, route: pathname, mode, entity_ids };
+  const period = params.get('period') ?? '30d';
+  return { screen, route: pathname, mode, entity_ids,
+    ...(analyticsAutonomy ? { tab: ['7d', '30d', '90d'].includes(period) ? period : '30d' } : {}),
+  };
 }
 
 // PURE: context_key — приоритет GATE > RUN > entity-редактора (по экрану) > screen:{SCREEN};

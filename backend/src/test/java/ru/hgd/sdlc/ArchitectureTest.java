@@ -98,6 +98,19 @@ class ArchitectureTest {
     }
 
     @Test
+    void analyticsAdaptersUsePortsAndOwnTheirTransportModels() {
+        noClasses().that().resideInAPackage("ru.hgd.sdlc.adapters.rest.analytics..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "ru.hgd.sdlc.adapters.rest.project..",
+                        "ru.hgd.sdlc.application.analytics",
+                        "ru.hgd.sdlc.application.project.service..")
+                .check(CLASSES);
+        noClasses().that().resideInAPackage("ru.hgd.sdlc.application.analytics.result..")
+                .should().dependOnClassesThat().resideInAnyPackage("com.fasterxml..")
+                .check(CLASSES);
+    }
+
+    @Test
     void codebaseMustNotDependOnLegacyPackages() {
         noClasses()
                 .that()

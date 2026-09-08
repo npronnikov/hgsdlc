@@ -43,9 +43,9 @@ describe('routeMeta ↔ ROUTE_SCREEN_MAP parity (#23)', () => {
  * least makes any FE-side rename/removal an explicit, visible break.
  */
 describe('AssistantScreen enum is stable', () => {
-  it('exposes the canonical 29 values (UNKNOWN included)', () => {
+  it('exposes the canonical 30 values (UNKNOWN included)', () => {
     const expected = [
-      'OVERVIEW', 'PROJECTS', 'PROJECT_SETTINGS', 'AUTONOMY', 'FLOWS',
+      'OVERVIEW', 'ANALYTICS', 'PROJECTS', 'PROJECT_SETTINGS', 'AUTONOMY', 'FLOWS',
       'FLOW_EDITOR', 'FLOW_DEBUG', 'SKILLS', 'SKILL_EDITOR', 'SUBAGENTS',
       'SUBAGENT_EDITOR', 'REQUESTS', 'PRODUCT_PIPELINE', 'RUN_LAUNCH',
       'SCHEDULE', 'RUN_CONSOLE', 'GATES_INBOX', 'HUMAN_GATE', 'AUDIT_RUNTIME',

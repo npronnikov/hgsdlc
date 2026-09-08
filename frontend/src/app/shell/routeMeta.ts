@@ -10,6 +10,7 @@ export interface RouteMetaEntry {
 }
 
 export const routeMeta: Record<string, RouteMetaEntry> = {
+  '/analytics': { title: 'route.analytics', menuKey: '/analytics' },
   '/overview': { title: 'route.overview', menuKey: '/overview' },
   '/projects': { title: 'route.projects', menuKey: '/projects' },
   '/flows': { title: 'route.flows', menuKey: '/flows' },
@@ -34,7 +35,6 @@ export const routeMeta: Record<string, RouteMetaEntry> = {
   '/audit-review': { title: 'route.auditReview', menuKey: '/run-console' },
   '/prompt-package': { title: 'route.promptPackage', menuKey: '/run-console' },
   '/artifacts': { title: 'route.artifacts', menuKey: '/run-console' },
-  '/autonomy': { title: 'route.autonomy', menuKey: '/autonomy' },
   '/delta-summary': { title: 'route.deltaSummary', menuKey: '/run-console' },
   '/users': { title: 'route.users', menuKey: '/users' },
   '/flow-debug': { title: 'route.flowDebug', menuKey: '/flows' },
