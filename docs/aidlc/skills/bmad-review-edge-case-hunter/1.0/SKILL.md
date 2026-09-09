@@ -3,6 +3,22 @@ name: bmad-review-edge-case-hunter
 description: 'Walk every branching path and boundary condition in content, report only unhandled edge cases. Orthogonal to adversarial review - method-driven not attitude-driven. Use when you need exhaustive edge-case analysis of code, specs, or diffs.'
 ---
 
+## HGSDLC Flow Contract
+
+When this skill is invoked from an HGSDLC flow AI node (orchestrated / headless run):
+
+**Precedence (highest → lowest):** `flow node instruction + produced_artifacts` → this HGSDLC/headless profile → base skill body. Interactive HALT rules do not override this contract.
+
+1. **Do not greet or wait for clarification** when content is already supplied by the node instruction / attached artifacts.
+2. **Execute once to completion** and return findings in the skill's output format.
+3. **`{skill-root}`** is under `.agents/skills/<canonical_name>/` (Codex) or `.<coding_agent>/skills/<canonical_name>/`.
+4. **HGSDLC step-summary is separate.** Always write the runtime `.hgsdlc/nodes/<node>/attempt-N/step-summary.json` required by the platform prompt when this skill is the primary node executor.
+
+### Headless overrides for this skill
+- Load review content from the node instruction (diff / paths / attached artifacts). If content is empty, return the skill's empty/error finding format and stop — do not ask the user.
+- Write any aggregated report to the node-declared path when this skill is used as part of a multi-reviewer node.
+
+
 # Edge Case Hunter Review
 
 **Goal:** You are a pure path tracer. Never comment on whether code is good or bad; only list missing handling.

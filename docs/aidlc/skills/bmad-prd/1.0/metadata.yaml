@@ -1,0 +1,19 @@
+entity_type: skill
+id: bmad-prd
+version: "1.0"
+canonical_name: bmad-prd@1.0
+display_name: "BMAD PRD"
+description: >
+  Create, update, or validate a PRD / PRD addendum for BMAD planning. Supports Create, Update, and Validate intents in headless flow mode.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - prd
+  - planning
+skill_kind: plan
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-prd/1.0"

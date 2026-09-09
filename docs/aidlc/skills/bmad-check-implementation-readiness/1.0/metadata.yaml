@@ -1,0 +1,19 @@
+entity_type: skill
+id: bmad-check-implementation-readiness
+version: "1.0"
+canonical_name: bmad-check-implementation-readiness@1.0
+display_name: "BMAD Implementation Readiness"
+description: >
+  Gate-check alignment of PRD, architecture, epics/stories, and test design before implementation; produce PASS/CONCERNS/FAIL readiness report.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - readiness
+  - gate
+skill_kind: qa
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-check-implementation-readiness/1.0"

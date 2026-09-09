@@ -3,6 +3,22 @@ name: bmad-review-adversarial-general
 description: 'Perform a Cynical Review and produce a findings report. Use when the user requests a critical review of something'
 ---
 
+## HGSDLC Flow Contract
+
+When this skill is invoked from an HGSDLC flow AI node (orchestrated / headless run):
+
+**Precedence (highest → lowest):** `flow node instruction + produced_artifacts` → this HGSDLC/headless profile → base skill body. Interactive HALT rules do not override this contract.
+
+1. **Do not greet or wait for clarification** when content is already supplied by the node instruction / attached artifacts.
+2. **Execute once to completion** and return findings in the skill's output format.
+3. **`{skill-root}`** is under `.agents/skills/<canonical_name>/` (Codex) or `.<coding_agent>/skills/<canonical_name>/`.
+4. **HGSDLC step-summary is separate.** Always write the runtime `.hgsdlc/nodes/<node>/attempt-N/step-summary.json` required by the platform prompt when this skill is the primary node executor.
+
+### Headless overrides for this skill
+- Load review content from the node instruction (diff / paths / attached artifacts). If content is empty, return the skill's empty/error finding format and stop — do not ask the user.
+- Write any aggregated report to the node-declared path when this skill is used as part of a multi-reviewer node.
+
+
 # Adversarial Review (General)
 
 **Goal:** Cynically review content and produce findings.

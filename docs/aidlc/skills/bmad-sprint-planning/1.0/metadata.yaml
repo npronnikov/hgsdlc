@@ -1,0 +1,20 @@
+entity_type: skill
+id: bmad-sprint-planning
+version: "1.0"
+canonical_name: bmad-sprint-planning@1.0
+display_name: "BMAD Sprint Planning"
+description: >
+  Check implementation readiness and generate, inspect, validate, or repair
+  sprint-status.yaml from BMAD epics and stories.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - sprint
+  - planning
+skill_kind: plan
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-sprint-planning/1.0"

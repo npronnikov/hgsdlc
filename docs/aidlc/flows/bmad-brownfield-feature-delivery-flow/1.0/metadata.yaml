@@ -1,0 +1,30 @@
+entity_type: flow
+id: bmad-brownfield-feature-delivery-flow
+version: "1.0"
+canonical_name: bmad-brownfield-feature-delivery-flow@1.0
+display_name: "BMAD v6 · Brownfield Feature Delivery"
+description: >
+  Реализация фичи в существующем проекте по методологии BMAD v6. Человек
+  сначала выбирает эпик(и) спринта в работу; флоу проходит их stories по
+  одной за цикл: готовит story и приёмочные сценарии, пишет код, проводит
+  code review, расширяет автотесты, проверяет покрытие и NFR. Затем один
+  интеграционный отчёт и один гейт мержа на весь батч выбранных эпиков —
+  не на каждую story отдельно. Человек одобряет story перед разработкой,
+  принимает батч перед мержем и даёт добро на релиз спринта; все операции
+  с Git — только вручную. Завершается ретроспективой спринта.
+coding_agent: opencode
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - brownfield
+  - delivery
+  - implementation
+  - testing
+flow_kind: delivery
+risk_level: high
+scope: organization
+approval_status: draft
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/flows/bmad-brownfield-feature-delivery-flow/1.0"

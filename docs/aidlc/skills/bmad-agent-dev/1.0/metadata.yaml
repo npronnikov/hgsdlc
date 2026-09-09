@@ -1,0 +1,19 @@
+entity_type: skill
+id: bmad-agent-dev
+version: "1.0"
+canonical_name: bmad-agent-dev@1.0
+display_name: "BMAD Agent Dev (Amelia)"
+description: >
+  Senior software engineer persona for story execution: test-first discipline and code implementation in headless flow mode.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - dev
+  - persona
+skill_kind: code
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-agent-dev/1.0"

@@ -1,0 +1,2004 @@
+id: bmad-brownfield-feature-planning-flow
+version: "1.0"
+canonical_name: bmad-brownfield-feature-planning-flow@1.0
+title: BMAD v6 · Brownfield Feature Planning
+description: >
+  Планирование фичи в существующем проекте по методологии BMAD v6. Из описания
+  фичи агент готовит полный пакет для разработки: оценивает влияние на продукт,
+  обновляет существующий PRD (с optional addendum для supporting depth),
+  проектирует изменения архитектуры
+  (дельту поверх текущей системы, а не с нуля), разбивает работу на эпики и
+  stories, готовит тест-дизайн, проверяет готовность к реализации и составляет
+  план спринта. Ключевые документы (требования, PRD, архитектура, план спринта)
+  утверждает человек на гейтах; операции с Git — только вручную. На выходе —
+  утверждённый план спринта (sprint-status) и пакет передачи (brownfield-handoff),
+  с которыми запускается delivery-флоу.
+start_node_id: command-init-git-submodules
+failure_node_id: terminal-complete
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: false
+coding_agent: opencode
+
+nodes:
+
+  - id: command-init-git-submodules
+    title: "Инициализировать Git submodules"
+    type: command
+    routing_type: static
+    execution_context: []
+    instruction: |
+      if [ -f .gitmodules ]; then
+        GIT_TERMINAL_PROMPT=0 git submodule update --init --recursive ||
+          printf '%s\n' 'WARNING: Git submodules initialization failed; continuing with available sources. See Git errors above.' >&2
+      fi
+    produced_artifacts: []
+    expected_mutations: []
+    idempotent: true
+    on_success:
+      transition: ai-analyze-feature
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 1 · Feature / requirements / impact / PRD
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-analyze-feature
+    title: "Проанализировать фичу и её влияние на продукт"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-confirm-feature-analysis
+        path: feature-analysis.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      <#assign humanConfirm = step["human-confirm-feature-analysis"]!{} />
+      <#if humanConfirm.comment?has_content>
+      Комментарий human gate: ${humanConfirm.comment}
+      </#if>
+      <#if humanConfirm.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${humanConfirm.rework_instruction}
+      </#if>
+      Сохрани подтверждённые человеком правки из приложенного feature-analysis.md, если он есть.
+
+      <#if (run.feature_request)?? && run.feature_request?has_content>
+      Запрос / Feature Intent:
+      ${run.feature_request}
+      </#if>
+
+      Это brownfield: не создавай новый PRD и не принимай новые технические
+      решения. До анализа изменения прочитай выбранный существующий PRD,
+      применимые AGENTS.md / правила репозитория и project-context.md, если он есть.
+      Project context содержит conventions и ограничения, но не доказывает AS-IS.
+      Проследи затронутый пользовательский сценарий по доступному коду: точки входа,
+      бизнес-правила, хранение данных и интеграции; сверь API/событийные контракты,
+      схемы/миграции и существующие тесты там, где они относятся к изменению.
+      Читай связанные документы и реализации только в затронутых областях.
+      Не полагайся на загрузку через persistent_facts: прочитай источники явно.
+      Отсутствие project-context.md само по себе не блокер и не повод его создавать.
+      Инициализация submodules выполняется best-effort. При наличии .gitmodules
+      проверь git submodule status --recursive; недоступные submodules перечисли
+      как ограничение проверки и продолжи по доступным источникам. Сам факт
+      ошибки инициализации не является blocking prerequisite.
+      Если PRD, необходимый репозиторий или контракт недоступен либо выбор PRD
+      неоднозначен, запиши blocking prerequisite в анализе; не выдумывай AS-IS.
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-agent-analyst@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-agent-analyst@1.0/SKILL.md`
+      - intent: feature_analysis
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и в одном headless-прогоне подготовь `feature-analysis.md`:
+      1. Точный project-relative путь к существующему `prd.md`. Допустим PRD
+         в корне проекта или в любом вложенном каталоге. Не копируй и не переноси
+         документ. Если найдено несколько PRD и выбор нельзя доказать по scope
+         фичи и содержимому документов, отметь это как blocking prerequisite.
+      2. Бизнес-цель и краткое описание функциональной дельты.
+      3. Scope / out of scope / что не должно измениться.
+      4. Требования, бизнес-правила, Acceptance Criteria, edge и negative cases.
+      5. Product impact: сценарии, процессы, роли и внешние участники.
+      6. Предположительно затронутые системы и интеграции, зависимости,
+         compliance/NFR concerns и regression-гипотезы.
+      7. Ограничения и assumptions.
+      8. Открытые бизнес-вопросы для PRODUCT_OWNER.
+      9. Открытые технические вопросы для architecture delta.
+      10. AS-IS и источники: для каждого существенного вывода о текущем поведении
+          укажи project-relative путь и символ/секцию (при необходимости строку).
+          Отдели наблюдаемые факты, нормативные ограничения и assumptions.
+          Отметь противоречия кода, PRD и архитектуры: текущее поведение кода
+          не отменяет утверждённые требования и ограничения. Наличие теста
+          не означает успешный запуск; явно укажи, что проверено чтением,
+          что запускалось и какие области/интеграции проверить не удалось.
+      При rework перепроверь источники для изменившихся выводов.
+
+      Бизнес-вопросы оформляй только так:
+
+        **N. <текст вопроса>**
+        - <вариант А>
+        - <вариант Б>
+        - Свой вариант: ___
+
+      Технические вопросы (API/контракты, БД/миграции, события, технологии,
+      способ реализации) в **N.** не оформляй: перечисли их обычным списком в
+      секции `## Открытые технические вопросы (для architecture delta)`.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): feature-analysis.md
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-agent-analyst@1.0
+    produced_artifacts:
+      - scope: run
+        path: feature-analysis.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-confirm-feature-analysis
+
+  - id: human-confirm-feature-analysis
+    title: "Подтвердить анализ фичи"
+    type: human_input
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-analyze-feature
+        path: feature-analysis.md
+        scope: run
+        required: true
+        modifiable: true
+        transfer_mode: by_ref
+    instruction: |
+      Открой feature-analysis.md и проверь бизнес-цель, scope, требования,
+      Acceptance Criteria, продуктовое влияние и точный путь к существующему PRD.
+      Submit допустим, только если выбран один существующий `prd.md` и в анализе
+      записан его точный project-relative путь. PRD может находиться в корне
+      проекта или во вложенном каталоге; перенос в BMAD workspace не требуется.
+      Проверь AS-IS и источники: что уже реализовано, что меняется и какие
+      предположения ещё требуют проверки. При blocking prerequisites (нет нужного
+      PRD/кода/контракта) обеспечь доступ и выбери Rework для повторного анализа;
+      Submit не заменяет отсутствующие факты. Противоречия нормативным документам
+      должны иметь явное решение или быть отмечены как блокирующие.
+      Ответь на бизнес-вопросы в формате **N.** прямо в файле. Технические
+      вопросы оставь архитектурному шагу. Нерешённые бизнес-вопросы, без которых
+      нельзя безопасно обновить PRD, требуют ответа в файле до Submit; комментарий
+      к Submit не заменяет согласованные требования в feature-analysis.md.
+
+      Submit → обновить PRD; addendum создаётся только как optional companion.
+      Rework → аналитик пересобирает единый анализ с учётом замечаний.
+    produced_artifacts:
+      - scope: run
+        path: feature-analysis.md
+        required: true
+    expected_mutations: []
+    on_submit:
+      transition: ai-update-prd
+    on_rework:
+      transition: ai-analyze-feature
+
+  - id: ai-update-prd
+    title: "Обновить PRD по согласованной фиче"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-confirm-feature-analysis
+        path: feature-analysis.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-validate-prd
+        path: "**/validation-report.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approvePrd = step["human-approve-prd-draft"]!{} />
+      <#if approvePrd.comment?has_content>
+      Комментарий human gate: ${approvePrd.comment}
+      </#if>
+      <#if approvePrd.rework_instruction?has_content>
+      ВАЖНО! Учти замечание PRD-gate: ${approvePrd.rework_instruction}
+      Разбери findings из `validation-report.md` в текущем PRD workspace.
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-prd@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-prd@1.0/SKILL.md`
+      - intent: Update
+      - auto_advance: true
+      - ask_nothing: true
+      - follow: references/headless.md
+
+      Открой SKILL.md и выполни headless Update в Fast path. Existing PRD path
+      возьми только из подтверждённого feature-analysis.md, а сам анализ используй
+      как change signal. Не выбирай PRD по glob.
+
+      Обнови `prd.md` как единственный нормативный источник требований: все новые
+      и изменённые FR/NFR, бизнес-правила, Acceptance Criteria, ограничения и
+      out of scope должны быть в нём. `addendum.md` создавай или меняй только если
+      в подтверждённом человеком входе уже есть supporting depth, которому не
+      место в PRD (например, rejected alternatives, sizing или implementation
+      context). Не создавай addendum из предположений или открытых технических
+      вопросов feature-analysis.md, не дублируй туда требования и не проектируй
+      architecture delta.
+
+      Это draft-этап внешнего flow: оставь `status: draft`, не запускай Reviewer
+      Gate и Close. Их выполняют `ai-validate-prd`, human gate и `ai-finalize-prd`.
+
+      Если source PRD по подтверждённому пути отсутствует либо выбор остался
+      неоднозначным, верни blocked. Обновляй документ на месте и не создавай
+      candidate-копию в другом каталоге.
+
+      SINGLE WORKSPACE RULE:
+      - doc_workspace всегда равен каталогу подтверждённого `prd.md`;
+      - при rework не переключайся на другой PRD и не создавай второй workspace;
+      - glob в artifact contract служит только runtime-проверке результата:
+        документ выбирай по точному пути из feature-analysis.md.
+
+      HGSDLC artifact contract:
+      - doc_workspace: каталог подтверждённого `prd.md`
+      - обязательный основной выход (project):
+        `**/prd.md`
+        (status: draft до внешнего human gate)
+      - опциональный companion (project):
+        `**/addendum.md`
+      - обязательная память (project):
+        `**/.memlog.md`
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-prd@1.0
+    produced_artifacts:
+      - scope: project
+        path: "**/prd.md"
+        required: true
+      - scope: project
+        path: "**/addendum.md"
+        required: false
+      - scope: project
+        path: "**/.memlog.md"
+        required: true
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: ai-validate-prd
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # (продолжение фаз 1–2) · Project Context (старт) и спецификация
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-validate-prd
+    title: "Проверить PRD / Addendum на полноту и противоречия"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/.memlog.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: human-confirm-feature-analysis
+        path: feature-analysis.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-prd@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-prd@1.0/SKILL.md`
+      - intent: Validate
+      - auto_advance: true
+      - ask_nothing: true
+      - follow: references/headless.md
+
+      Открой SKILL.md и выполни headless Validate для приложенного `prd.md`;
+      feature-analysis.md используй как original input для проверки полноты.
+      Validate = critique only: НЕ меняй prd.md / addendum.md / .memlog.md.
+
+      HGSDLC artifact contract:
+      - определи doc_workspace как каталог приложенного `prd.md`; не создавай
+        другой workspace и не переноси PRD
+      - обязательный выход скилла рядом с PRD:
+        `**/validation-report.md`
+      - обязательный выход скилла рядом с PRD:
+        `**/validation-report.html`
+
+      После Validate всегда передай PRD, optional addendum и полный отчёт на
+      внешний human gate. Решение за человека не принимай.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-prd@1.0
+    produced_artifacts:
+      - scope: project
+        path: "**/validation-report.md"
+        required: true
+      - scope: project
+        path: "**/validation-report.html"
+        required: true
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-prd-draft
+
+  - id: human-approve-prd-draft
+    title: "Гейт «PRD проверен и готов к финализации»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-validate-prd
+        path: "**/validation-report.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Approve утверждает документ в текущем виде. Новые ответы или условия,
+      меняющие требования, решения или AC, передай через Rework для внесения
+      в документ и повторной проверки. Блокирующие вопросы нельзя закрыть
+      одним Approve; неблокирующие отложенные вопросы должны иметь owner
+      и условие возврата в самом документе.
+
+      Если Close вернул flow на этот gate через on_blocked, открой результат
+      последней попытки ai-finalize-prd и разбери blocker_reason. Содержательные
+      изменения внеси через Rework; недостающее обоснование принятого риска
+      добавь в комментарий Approve.
+
+      Проверь вместе PRD, optional addendum и validation report. Убедись, что
+      все FR/NFR/Acceptance Criteria находятся в prd.md; addendum содержит
+      только supporting depth и не заменяет PRD.
+
+      Approve → зафиксировать PRD как final и перейти к architecture delta.
+      Если Grade = Poor, есть broken dimensions или critical findings, Approve
+      означает явный waiver: укажи принятые риски и обоснование в комментарии
+      гейта; финализатор сохранит waiver в memlog. Waiver допустим только для
+      принятых рисков и не заменяет решений по phase-blockers.
+      Rework → обновить PRD/addendum по замечаниям и повторить Validate.
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-finalize-prd
+    on_rework:
+      transition: ai-update-prd
+
+  - id: ai-finalize-prd
+    title: "Финализировать утверждённый PRD"
+    type: ai
+    routing_type: dynamic
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/.memlog.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-validate-prd
+        path: "**/validation-report.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approvePrd = step["human-approve-prd-draft"]!{} />
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-prd@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-prd@1.0/SKILL.md`
+      - intent: Update
+      - phase: Finalize step 7 (Close only)
+      - auto_advance: true
+      - ask_nothing: true
+
+      Это продолжение уже выполненного и утверждённого Update. Открой SKILL.md.
+      Перед Close прочитай PRD, memlog и validation-report. Не переписывай
+      требования и не запускай reviewer повторно. Если остаются phase-blockers
+      (нет решений для безопасного перехода к UX/architecture/epics), либо
+      комментарий Approve требует содержательных изменений, Close запрещён.
+      При Grade = Poor, broken dimensions или critical findings нужен явный
+      waiver с перечислением принятых рисков и обоснованием; пустой или общий
+      комментарий не является waiver. Не придумывай обоснование за человека.
+      Комментарий human gate: `${approvePrd.comment!""}`.
+
+      При блокировке не меняй PRD/memlog; сохрани step-summary.json с
+      route: on_blocked и строкой blocker_reason с причиной и требуемым действием.
+      Flow вернётся на PRD-gate для обоснования waiver либо Rework документа.
+      Иначе выполни только Finalize step 7 (Close): установи `status: final`
+      и актуальную дату `updated`, добавь через memlog.py событие
+      `PRD finalized by external human gate` и обоснованный waiver, если нужен.
+      Сохрани step-summary.json с route: on_success только после успешного Close.
+
+      HGSDLC artifact contract:
+      - mutation только при on_success (project):
+        `**/prd.md`
+      - mutation только при on_success (project):
+        `**/.memlog.md`
+
+      Не спрашивай подтверждений и не показывай меню skill — human gate уже пройден.
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-prd@1.0
+    produced_artifacts: []
+    expected_mutations:
+      - scope: project
+        path: "**/prd.md"
+        required: false
+      - scope: project
+        path: "**/.memlog.md"
+        required: false
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: ai-architecture-delta
+    on_blocked:
+      transition: human-approve-prd-draft
+      max_loop_count: 3
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 2 · Архитектура и декомпозиция
+  # ════════════════════════════════════════════════════════════════════════════
+
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 2 · Architecture / test design / epics / readiness
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-architecture-delta
+    title: "Собрать техническую карту влияния и архитектурную дельту"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: human-confirm-feature-analysis
+        path: feature-analysis.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+    instruction: |
+      <#assign approveArch = step["human-approve-architecture-delta"]!{} />
+      <#if approveArch.comment?has_content>
+      Комментарий human gate: ${approveArch.comment}
+      </#if>
+      <#if approveArch.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveArch.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-architecture@1.0
+      - intent: delta
+      - working_mode: Fast path
+      - auto_advance: true
+      - ask_nothing: true
+      - follow: references/headless.md
+
+      Открой SKILL.md и выполни headless brownfield delta в Fast path. Финальный
+      PRD задаёт scope; addendum и feature-analysis.md дают supporting context и
+      технические вопросы и источники AS-IS. Прочитай применимые правила
+      репозитория и project-context.md, если он есть, как conventions/ограничения.
+      До проектирования проверь по коду фактические границы и вызовы затронутых
+      сервисов, существующие API/события, схемы данных, миграции, тесты и способы
+      изоляции зависимостей.
+      Начни с источников из feature-analysis.md, расширяй проверку по зависимостям;
+      переиспользуй существующие механизмы, если они покрывают требования.
+      В delta отдели подтверждённое AS-IS от предлагаемых изменений и приведи
+      ссылки на проверенные файлы и символы. Не подменяй неизвестное реализацией
+      по предположению; недоступные источники и конфликты вынеси в blockers.
+      Найди и прочитай применимые ARCHITECTURE-SPINE.md в
+      `_bmad-output/planning-artifacts/architecture/`. Зафиксируй в delta их точные
+      project-relative пути и область применимости либо отсутствие spine.
+      Не выбирай документ только по дате; неоднозначность выбора и конфликты
+      вынеси в blockers для human gate. Инварианты spine считай binding и read-only;
+      расхождения с кодом явно покажи, не отменяй инварианты молча.
+
+      Подготовь только feature-level `architecture-delta.md`: затронутые границы,
+      сервисы, контракты, данные и интеграции; изменения относительно AS-IS;
+      ограничения и порядок для implementation; миграции, rollout/rollback,
+      observability; risks, assumptions и open questions. Не регенерируй общую
+      архитектуру, не создавай и не изменяй ARCHITECTURE-SPINE.md и не запускай
+      его Reviewer Gate.
+
+      Создай или переиспользуй ровно один BMAD architecture workspace текущей
+      фичи: `_bmad-output/planning-artifacts/architecture/architecture-<project>-<date>/`.
+      <#if (approveArch.decision!"") == "rework">
+      Это rework: продолжай работу в уже созданном workspace, не создавай новый.
+      </#if>
+
+      HGSDLC artifact contract:
+      - doc_workspace = `_bmad-output/planning-artifacts/architecture/architecture-*`
+      - обязательный выход (project):
+        `_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md`
+      НЕ создавай run-копию дельты и не создавай более одного matching workspace.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-architecture@1.0
+    produced_artifacts:
+      - scope: project
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        required: true
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-architecture-delta
+
+  - id: human-approve-architecture-delta
+    title: "Гейт «Архитектурная дельта готова»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Approve утверждает документ в текущем виде. Новые ответы или условия,
+      меняющие требования, решения или AC, передай через Rework для внесения
+      в документ и повторной проверки. Блокирующие вопросы нельзя закрыть
+      одним Approve; неблокирующие отложенные вопросы должны иметь owner
+      и условие возврата в самом документе.
+
+      Проверь, как фича вписывается в существующую архитектуру. Это не полная
+      архитектура заново — только дельта поверх AS-IS.
+
+      Что посмотреть в architecture-delta.md:
+      - AS-IS подтверждён ссылками на код/контракты; предлагаемые изменения
+        отделены от существующего поведения, пробелы проверки обозначены.
+      - Inherited Invariants — не нарушает ли дельта то, что уже зафиксировано
+        в Architecture Spine.
+      - Technical Impact Map — какие сервисы/модули затронуты, изменения
+        API/контрактов, данных/БД, событий, интеграций, зоны регрессии.
+      - Downstream constraints — требования для будущих stories, зависимости,
+        миграции/contract-тесты, NFR/security.
+      - Delivery mechanics — feature flags, миграции, откат, observability.
+      - Risks / assumptions / open_questions.
+
+      Approve → перейти к system-level test design.
+      Rework → доработать дельту.
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-test-design
+    on_rework:
+      transition: ai-architecture-delta
+
+  - id: ai-test-design
+    title: "Спроектировать тест-план на уровне системы"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approveTd = step["human-approve-test-design"]!{} />
+      <#if approveTd.comment?has_content>
+      Комментарий human gate: ${approveTd.comment}
+      </#if>
+      <#if approveTd.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveTd.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-testarch-test-design@1.0
+      - persona_skill: bmad-tea@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-testarch-test-design@1.0/SKILL.md`
+      - persona_path: `.<coding_agent>/skills/bmad-tea@1.0/SKILL.md`
+      - intent: Create
+      - design_mode: system-level
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой оба SKILL.md; выполни `bmad-testarch-test-design` в headless flow mode
+      под персоной Master Test Architect (Murat) из `bmad-tea` — используй её
+      risk-based принципы и подбор knowledge-фрагментов, но приветствие и меню
+      TEA-агента НЕ показывай (HGSDLC Flow Contract побеждает).
+      Запусти test-design строго в System-Level режиме BMAD TEA (Phase 3):
+      testability review изменения и затронутых сервисов на основе PRD +
+      architecture delta (+ spine, если есть). Декомпозиция на epics ещё НЕ
+      выполнена — она произойдёт следующим шагом на основе твоего handoff
+      (канонический порядок BMAD TEA: test design → create-epics-and-stories).
+      НЕ переключайся в Epic-Level и не жди `sprint-status.yaml` — режим задан
+      явно (`design_mode: system-level`). BMAD TEA знает только System-Level и
+      Epic-Level; уровня «feature» не существует.
+      Сгенерируй два канонических system-level документа согласно
+      test-design-architecture-template.md и test-design-qa-template.md.
+
+      Прочитай ARCHITECTURE-SPINE.md по путям из architecture delta, если они указаны.
+      Недоступность указанных источников, неоднозначность выбора или конфликт
+      инвариантов отметь как blocker; не подменяй их другими spine-документами.
+
+      HGSDLC artifact contract (канонические system-level имена BMAD TEA):
+      - обязательный выход (project): `_bmad-output/test-artifacts/test-design-architecture.md`
+      - обязательный выход (project): `_bmad-output/test-artifacts/test-design-qa.md`
+      - обязательный выход (project): `_bmad-output/test-artifacts/test-design/handoff.md`
+        (TEA → BMAD handoff по test-design-handoff-template.md — канонический
+        вход для create-epics-and-stories; HGSDLC фиксирует имя `handoff.md`
+        вместо `{project_name}-handoff.md`; при rework переиспользуй этот файл)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-tea@1.0
+      - bmad-testarch-test-design@1.0
+    produced_artifacts:
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-test-design
+
+  - id: human-approve-test-design
+    title: "Гейт «Тест-план на уровне системы готов»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Approve утверждает документ в текущем виде. Новые ответы или условия,
+      меняющие требования, решения или AC, передай через Rework для внесения
+      в документ и повторной проверки. Блокирующие вопросы нельзя закрыть
+      одним Approve; неблокирующие отложенные вопросы должны иметь owner
+      и условие возврата в самом документе.
+
+      Проверь два системных документа тест-плана (это ещё не тест-план по
+      конкретным stories — они появятся при декомпозиции на epics, для
+      которой этот тест-план станет входом):
+      - test-design-architecture.md — testability gaps, NFR-требования.
+      - test-design-qa.md — план покрытия, приоритеты, regression, rollback.
+      - handoff.md — сводка для декомпозиции epics: testability concerns
+        и риск-приоритеты, которые должны перейти в AC и порядок stories.
+
+      Approve → декомпозиция на epics и stories.
+      Rework → доработать test-design.
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-decompose-epics
+    on_rework:
+      transition: ai-test-design
+
+  - id: ai-decompose-epics
+    title: "Разбить фичу на epics и stories"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-confirm-feature-analysis
+        path: feature-analysis.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approveEpics = step["human-approve-epics"]!{} />
+      <#if approveEpics.comment?has_content>
+      Комментарий human gate: ${approveEpics.comment}
+      </#if>
+      <#if approveEpics.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveEpics.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-create-epics-and-stories@1.0
+      - intent: create
+      - auto_advance: true
+      - ask_nothing: true
+      - confirmed_inputs: node-attached PRD change + architecture delta + TEA test-design handoff (+ UX if present)
+
+      Открой SKILL.md и выполни его в headless flow mode.
+      AS-IS и ссылки на код бери из подтверждённого feature-analysis.md и
+      architecture delta. Прочитай применимые правила репозитория и
+      project-context.md из проекта, если он есть, как conventions/ограничения.
+      При уточнении границ stories проверяй указанные исходники; не планируй уже реализованное
+      поведение заново. Не полагайся на persistent_facts для загрузки файлов.
+      Если есть UX contract в planning-artifacts — включи его.
+      Организуй epics по самостоятельной пользовательской ценности, а не по сервисам
+      или техническим слоям. Границы сервисов из architecture delta и project-context
+      учитывай при нарезке stories, зависимостях и implementation notes.
+      Приложенный TEA handoff (system-level test design) — канонический вход
+      декомпозиции: перенеси testability concerns, risk-приоритеты и
+      pre-implementation blockers в AC, зависимости и порядок stories.
+      Каждая story должна помещаться в контекст одного dev-агента и не зависеть
+      от будущих stories внутри того же epic.
+      SLUG RULE: для новых stories используй заголовок BMAD
+      `### Story <epic>.<story>: <slug>`, где slug — короткий латинский kebab-case
+      `[a-z0-9]+(-[a-z0-9]+)*` (2–5 слов). Например:
+        ### Story 1.1: user-login
+        Название: Вход пользователя
+      Русское название и описание пиши под заголовком. Sprint-парсер берёт slug
+      именно из заголовка, отдельное поле slug он не читает. При rework сохраняй
+      номер и slug оставшейся story, даже если её русское название изменилось.
+      Перед записью прочитай существующий epics.md, если он есть; не заменяй
+      документ пустым шаблоном. Для текущей фичи добавляй новые epics со stories,
+      помечая каждый новый epic сразу под заголовком комментарием
+      `<!-- planning-run: ${run.id} -->`. Метка определяет принадлежность epic
+      и его stories текущему run; не добавляй её к ранее существовавшим эпикам.
+      При rework или retry редактируй уже созданный черновик с этой меткой,
+      не добавляй его повторно. Разрешено менять scope, AC, зависимости и нарезку,
+      добавлять и удалять черновые stories; сохраняй ID оставшихся epics/stories.
+      Обновляй соответствующие Requirements Inventory, FR Coverage Map и Epic List.
+      Epics/stories без метки текущего run и их требования/связи сохраняй без
+      изменений. Если sprint-status.yaml уже существует, не меняй подготовленные,
+      начатые или завершённые stories (статус отличается от backlog), даже с меткой
+      текущего run. Если принадлежность черновика неоднозначна или замечание требует
+      менять защищённую работу, зафиксируй блокер вместо правки или дублирования.
+
+      Прочитай ARCHITECTURE-SPINE.md по путям из architecture delta, если они указаны.
+      Недоступность указанных источников, неоднозначность выбора или конфликт
+      инвариантов отметь как blocker; не подменяй их другими spine-документами.
+
+      HGSDLC artifact contract (canonical BMAD whole-document epics.md):
+      - обязательный выход (project): `_bmad-output/planning-artifacts/epics.md`
+        строго по шаблону BMAD (единый документ, не sharded index)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-create-epics-and-stories@1.0
+    produced_artifacts:
+      - scope: project
+        path: _bmad-output/planning-artifacts/epics.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-epics
+
+  - id: human-approve-epics
+    title: "Гейт «Epics и stories готовы к разработке»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-decompose-epics
+        path: _bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Approve утверждает документ в текущем виде. Новые ответы или условия,
+      меняющие требования, решения или AC, передай через Rework для внесения
+      в документ и повторной проверки. Блокирующие вопросы нельзя закрыть
+      одним Approve; неблокирующие отложенные вопросы должны иметь owner
+      и условие возврата в самом документе.
+
+      Проверь декомпозицию в epics.md:
+      - Покрыты ли все функциональные и нефункциональные требования, есть ли
+        Acceptance Criteria и зависимости между stories.
+      - Epics нарезаны по пользовательской ценности, а не по сервисам или
+        техническим слоям.
+      - Каждая story по размеру помещается в контекст одного dev-агента и не
+        зависит от ещё не сделанных stories того же epic.
+      - Testability concerns и риск-приоритеты из TEA handoff учтены в AC и
+        порядке stories.
+      - Черновик текущего run исправлен без дубликатов; ранее существовавшие
+        epics/stories и работа со статусом выше backlog сохранены.
+
+      Approve → gate-check готовности к разработке (Implementation Readiness).
+      Rework → агент исправит черновую декомпозицию текущего run по замечаниям.
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-gate-check
+    on_rework:
+      transition: ai-decompose-epics
+
+  - id: ai-gate-check
+    title: "Проверить готовность к разработке (Implementation Readiness)"
+    type: ai
+    routing_type: dynamic
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-decompose-epics
+        path: _bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-apply-change-proposal
+        path: correct-course-apply-summary.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      <#assign approveReady = step["human-approve-readiness"]!{} />
+      <#if approveReady.comment?has_content>
+      Комментарий human gate: ${approveReady.comment}
+      </#if>
+      <#if approveReady.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveReady.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-sprint-planning@1.0
+      - intent: readiness
+      - auto_advance: true
+      - ask_nothing: true
+      - confirmed_inputs: node-attached PRD/architecture/epics/test-design
+
+      Открой SKILL.md и выполни headless intent `readiness`; загрузи
+      `references/readiness-gate.md` и не создавай sprint-status.yaml.
+      Проверь согласованность PRD, architecture delta (+ spine если есть), epics/stories
+      и test-design: regression scope, риски/зависимости, rollback, открытые вопросы.
+      После Correct Course прочитай correct-course-apply-summary.md и указанные
+      в нём актуальные отчёты проверок; сверь их с текущими project-файлами.
+      Проверь, что TEA handoff согласован с test-design и epics. Неприменённые
+      пункты proposal, устаревшие зависимые документы, незакрытые phase-blockers
+      или PRD со статусом draft после Correct Course означают FAIL.
+      Включи в readiness-report результаты повторных проверок, ссылки на отчёты
+      и оставшиеся findings, чтобы человек принимал решение по обновлённому пакету.
+      Незакрытые phase-blockers означают FAIL и до Correct Course. Для
+      неблокирующих отложенных вопросов проверь owner и условие возврата;
+      не выдавай отсутствие обязательного решения за принятый риск.
+      Каждый вопрос пользователю или открытый вопрос оформляй строго в формате:
+
+        **N. <текст вопроса>**
+        - <вариант А>
+        - <вариант Б>
+        - Свой вариант: ___
+
+      Прочитай ARCHITECTURE-SPINE.md по путям из architecture delta, если они указаны.
+      Недоступность указанных источников, неоднозначность выбора или конфликт
+      инвариантов отметь как blocker; не подменяй их другими spine-документами.
+
+      HGSDLC artifact contract (переопределяет dated planning-artifacts report):
+      - обязательный выход (run): readiness-report.md
+      - обязательный архив (project): `_bmad-output/planning-artifacts/readiness/run-${run.id}/implementation-readiness-report.md`
+        (скопируй туда тот же отчёт; путь с run.id сохраняет вердикты между итерациями
+        и между запусками без перезаписи дневного имени)
+      - verdict vocabulary: PASS | CONCERNS | FAIL (и чеклист)
+
+      <#assign appliedCourse = step["ai-apply-change-proposal"]!{} />
+      <#if (approveReady.decision!"") == "rework" &&
+           (approveReady.attempt!0) gt (appliedCourse.readiness_rework_attempt!0)>
+      После записи обоих отчётов сохрани step-summary.json с route: on_correct_course.
+      Это новый Rework readiness-gate: передай пакет в Correct Course даже при
+      PASS/CONCERNS. Не исправляй planning-артефакты на этом шаге.
+      <#else>
+      После записи обоих отчётов сохрани step-summary.json с route: on_success.
+      Верни пакет человеку при любом verdict, включая FAIL. Предыдущий Rework,
+      если он был, уже обработан apply; остаточные findings требуют нового решения гейта.
+      </#if>
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-sprint-planning@1.0
+    produced_artifacts:
+      - scope: run
+        path: readiness-report.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: _bmad-output/planning-artifacts/readiness/run-*/implementation-readiness-report.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-readiness
+    on_correct_course:
+      transition: ai-prepare-correct-course
+
+  - id: human-approve-readiness
+    title: "Гейт «Готовность к разработке» (Implementation Readiness)"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-gate-check
+        path: readiness-report.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: _bmad-output/planning-artifacts/architecture/**/ARCHITECTURE-SPINE.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-decompose-epics
+        path: _bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-apply-change-proposal
+        path: correct-course-apply-summary.md
+        scope: run
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      Финальная проверка перед тем, как отдавать фичу в разработку. Посмотри
+      readiness-report.md — сводную проверку согласованности PRD, architecture
+      delta, epics/stories и test-design (регрессия, риски/зависимости,
+      rollback, открытые вопросы), и его вердикт: PASS / CONCERNS / FAIL.
+
+      После Correct Course проверь также apply-summary и результаты повторных
+      проверок в readiness-report. Approve не заменяет отсутствующие проверки
+      и не закрывает нерешённые phase-blockers.
+      - PASS → Approve, идём в sprint planning.
+      - CONCERNS → Approve только с перечислением принятых рисков и обоснованием
+        в комментарии; owner и условие возврата должны быть указаны в документах.
+      - FAIL, нерешённые blockers или новые решения, меняющие документы, → Rework,
+        даже если отчёт имеет PASS/CONCERNS. Запускается Correct Course (готовит Sprint Change
+        Proposal → отдельный гейт его утверждения → применение правок →
+        повторная проверка readiness).
+
+      Что сделать вручную в Git до Approve, если ещё не сделано:
+      - Пройти чеклист подготовки ветки (solution → feature).
+      - При необходимости открыть PR preparation → develop (ссылку можно
+        оставить в комментарии к решению).
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-sprint-planning
+    on_rework:
+      transition: ai-gate-check
+
+  - id: ai-prepare-correct-course
+    title: "Подготовить решение о корректировке курса"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-gate-check
+        path: readiness-report.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+    instruction: |
+      <#assign approveReady = step["human-approve-readiness"]!{} />
+      <#if approveReady.rework_instruction?has_content>
+      Замечание readiness-gate: ${approveReady.rework_instruction}
+      </#if>
+      <#if approveReady.comment?has_content>
+      Комментарий readiness-gate: ${approveReady.comment}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-correct-course@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-correct-course@1.0/SKILL.md`
+      - intent: seed_correct_course_decision
+      - auto_advance: true
+      - ask_nothing: true
+
+      Создай run-артефакт `correct-course-decision.md` — decision seed для Correct Course.
+      Не применяй правки к planning-артефактам и не генерируй Sprint Change Proposal.
+      Не выполняй checklist / propose / apply — только seed decision-файла.
+
+      В `correct-course-decision.md` обязательно:
+      1. Сохрани исходный verdict readiness-report.md и перечисли findings.
+         Отдельно перенеси rework_instruction и comment readiness-gate без потери
+         решений и ограничений. Они являются основанием изменений и при
+         исходном PASS/CONCERNS; не придумывай FAIL-причины вместо замечаний человека.
+      2. Режим фиксирован flow: batch (пакетный Sprint Change Proposal).
+         - [x] batch
+         - incremental не предлагай и не оставляй как вариант выбора.
+      3. Явно напиши: «Режим batch зафиксирован flow; human mode gate отсутствует».
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): correct-course-decision.md
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-correct-course@1.0
+    produced_artifacts:
+      - scope: run
+        path: correct-course-decision.md
+        required: true
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: ai-generate-change-proposal
+
+  - id: ai-generate-change-proposal
+    title: "Correct Course — собрать план правок (Sprint Change Proposal)"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-gate-check
+        path: readiness-report.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-prepare-correct-course
+        path: correct-course-decision.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-decompose-epics
+        path: _bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approveProposal = step["human-approve-change-proposal"]!{} />
+      <#if approveProposal.comment?has_content>
+      Комментарий human gate: ${approveProposal.comment}
+      </#if>
+      <#if approveProposal.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveProposal.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-correct-course@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-correct-course@1.0/SKILL.md`
+      - intent: propose
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и выполни Correct Course в headless intent `propose`.
+      Триггер изменений — findings readiness-report.md и замечания человека
+      из correct-course-decision.md, в том числе при исходном PASS/CONCERNS.
+      Для каждого замечания покажи соответствующую правку или обоснование отказа;
+      нехватку обязательного решения явно укажи как blocker для proposal-gate.
+      Режим всегда batch (из correct-course-decision.md / зафиксирован flow);
+      не спрашивай режим и не жди approve внутри skill.
+      Пройди checklist.md (секции 1–5) без интерактивных ask; в proposal зафиксируй
+      статусы пунктов и конкретные before/after правки по PRD, architecture-delta,
+      epics/stories, test-design (и spine только если нужно).
+      Включи в proposal все зависимые правки: изменённые требования/решения должны
+      согласованно перейти в test-design, test-design/handoff.md и epics.md.
+      Для каждого затронутого документа укажи повторную проверку его скиллом.
+      Обновление memlog, validation reports и Close изменённого PRD после успешной
+      проверки входят в применение proposal; перечисли эти операции явно.
+
+      Прочитай ARCHITECTURE-SPINE.md по путям из architecture delta, если они указаны.
+      Недоступность указанных источников, неоднозначность выбора или конфликт
+      инвариантов отметь как blocker; не подменяй их другими spine-документами.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): sprint-change-proposal.md
+      - обязательный архив (project): `_bmad-output/planning-artifacts/change-proposals/run-${run.id}/sprint-change-proposal.md`
+      - в intent `propose` НЕ мутируй planning/project артефакты — только proposal.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-correct-course@1.0
+    produced_artifacts:
+      - scope: run
+        path: sprint-change-proposal.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: _bmad-output/planning-artifacts/change-proposals/run-*/sprint-change-proposal.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-change-proposal
+
+  - id: human-approve-change-proposal
+    title: "Гейт «Correct Course — план правок»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-generate-change-proposal
+        path: sprint-change-proposal.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-prepare-correct-course
+        path: correct-course-decision.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-gate-check
+        path: readiness-report.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Approve утверждает документ в текущем виде. Новые ответы или условия,
+      меняющие требования, решения или AC, передай через Rework для внесения
+      в документ и повторной проверки. Блокирующие вопросы нельзя закрыть
+      одним Approve; неблокирующие отложенные вопросы должны иметь owner
+      и условие возврата в самом документе.
+
+      Ты здесь после Rework readiness-гейта: из-за FAIL или замечаний человека. Агент собрал
+      sprint-change-proposal.md — какие правки нужны в PRD, architecture-delta,
+      epics/stories, test-design (и spine, если требуется), чтобы устранить
+      findings из readiness-report.md и замечания из correct-course-decision.md.
+
+      Проверь предложенные правки (before/after) — это ещё только план, ничего
+      в project-артефактах пока не изменено.
+
+      Approve → применить перечисленные правки, обновить зависимые артефакты
+        и выполнить повторные проверки. Изменённый PRD финализируется только
+        после успешной проверки; затем весь пакет снова проходит readiness.
+      Rework → доработать proposal; опиши в комментарии, что поправить —
+        вернётся на генерацию нового варианта.
+
+      Режим Correct Course зафиксирован флоу как batch (все правки одним
+      пакетом); отдельного гейта выбора режима (batch/incremental) нет.
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-apply-change-proposal
+    on_rework:
+      transition: ai-generate-change-proposal
+
+  - id: ai-apply-change-proposal
+    title: "Correct Course — применить одобренные правки"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-generate-change-proposal
+        path: sprint-change-proposal.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-prepare-correct-course
+        path: correct-course-decision.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-gate-check
+        path: readiness-report.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-decompose-epics
+        path: _bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-correct-course@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-correct-course@1.0/SKILL.md`
+      - supporting_skills:
+        - bmad-prd@1.0
+        - bmad-architecture@1.0
+        - bmad-create-epics-and-stories@1.0
+        - bmad-testarch-test-design@1.0
+      - intent: apply
+      - auto_advance: true
+      - ask_nothing: true
+
+      В step-summary.json обязательно сохрани числовое поле
+      readiness_rework_attempt: ${step["human-approve-readiness"].attempt?c}
+      Оно связывает эту попытку apply с исходным решением readiness-gate,
+      в том числе при частичном применении proposal. Повторная readiness-проверка
+      должна вернуть остаточные findings человеку, а не повторить старый Rework.
+
+      Открой SKILL.md и выполни Correct Course в headless intent `apply`.
+      Примени только одобренные Detailed Change Proposals из sprint-change-proposal.md.
+      Разрешено менять PRD/addendum, architecture-delta, ARCHITECTURE-SPINE (только
+      пункты из proposal), epics.md, test-design-*, test-design/handoff.md и sprint-status
+      если proposal это требует (checklist 6.4).
+      Не расширяй scope за пределы одобренного proposal.
+
+      Применяй правки в порядке зависимостей: PRD → architecture → test-design
+      и TEA handoff → epics → sprint-status (только если указан в proposal).
+      Supporting skills используй только для одобренных правок и проверок;
+      не запускай полную генерацию документов поверх существующих.
+      Следующие действия выполняй только для затронутых документов:
+      - PRD/addendum: при изменении установи PRD status: draft, запиши изменения
+        через memlog.py в его workspace. После применения выполни bmad-prd
+        intent Validate (references/validate.md): critique only, обнови оба
+        validation-report.md и validation-report.html рядом с этим PRD.
+        Если нет phase-blockers, critical findings и broken dimensions, выполни
+        только Finalize step 7 (Close): status: final, updated и событие в memlog
+        со ссылкой на project-архив одобренного proposal. Non-blocking findings
+        сохрани с owner и revisit condition; не скрывай их от readiness gate.
+        Иначе оставь draft и перечисли блокеры в apply-summary. Предыдущий waiver
+        автоматически на изменённый PRD не переносится.
+      - Architecture delta: проверь изменённые решения по bmad-architecture
+        против PRD и inherited invariants; не создавай новый spine. Если proposal
+        меняет существующий spine, выполни его Reviewer Gate, включая lint_spine.py,
+        сохрани стабильные AD ID и журнал решений через memlog.py.
+      - Test-design: обнови оба системных документа и handoff в пределах proposal;
+        выполни bmad-testarch-test-design intent Validate (steps-v/step-01-validate.md)
+        для актуального набора. Переопредели outputFile на
+        `_bmad-output/test-artifacts/test-design-validation/validation-<UTC timestamp>/report.md`;
+        используй timestamp с миллисекундами и exclusive-create по правилам скилла,
+        не перезаписывай отчёты предыдущих проверок.
+      - Epics: сохраняй номер и slug существующих stories; для новых используй
+        `### Story <epic>.<story>: <ascii-slug>`, русское название пиши под заголовком.
+        После правок выполни только steps/step-04-final-validation.md из
+        bmad-create-epics-and-stories, включая coverage и зависимости.
+      Проверяй также документы, затронутые изменением их входов. Если нужная
+      зависимая правка не включена в proposal, не выполняй её самовольно:
+      укажи её как блокер для следующего Correct Course.
+      При retry учитывай уже применённые пункты proposal; не дублируй сущности.
+      Если затронутый proposal PRD остался draft, повтори Validate и условный Close,
+      даже если текстовые правки уже применены предыдущей попыткой.
+      Apply-summary должен перечислять выполненные и невыполненные пункты proposal,
+      точные project-relative пути документов и актуальных отчётов проверок,
+      PRD status, результаты каждой проверки и остаточные blockers/findings.
+      Findings не исправляй за пределами proposal; передай их повторному readiness.
+
+      Прочитай ARCHITECTURE-SPINE.md по путям из architecture delta, если они указаны.
+      Недоступность указанных источников, неоднозначность выбора или конфликт
+      инвариантов отметь как blocker; не подменяй их другими spine-документами.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): correct-course-apply-summary.md
+      - опциональные mutations (project):
+        - `**/prd.md`
+        - `**/addendum.md`
+        - `**/.memlog.md`
+        - `**/validation-report.md`
+        - `**/validation-report.html`
+        - `_bmad-output/planning-artifacts/architecture/architecture-*/.memlog.md`
+        - `_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md`
+        - `_bmad-output/planning-artifacts/architecture/**/ARCHITECTURE-SPINE.md`
+        - `_bmad-output/planning-artifacts/epics.md`
+        - `_bmad-output/test-artifacts/test-design-architecture.md`
+        - `_bmad-output/test-artifacts/test-design-qa.md`
+        - `_bmad-output/test-artifacts/test-design/handoff.md`
+        - `_bmad-output/implementation-artifacts/sprint-status.yaml`
+      - опциональный выход (project): `_bmad-output/test-artifacts/test-design-validation/validation-*/report.md`
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-correct-course@1.0
+      - bmad-prd@1.0
+      - bmad-architecture@1.0
+      - bmad-create-epics-and-stories@1.0
+      - bmad-testarch-test-design@1.0
+    produced_artifacts:
+      - scope: run
+        path: correct-course-apply-summary.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design-validation/validation-*/report.md
+        required: false
+    expected_mutations:
+      - scope: project
+        path: "**/prd.md"
+        required: false
+      - scope: project
+        path: "**/addendum.md"
+        required: false
+      - scope: project
+        path: "**/.memlog.md"
+        required: false
+      - scope: project
+        path: "**/validation-report.md"
+        required: false
+      - scope: project
+        path: "**/validation-report.html"
+        required: false
+      - scope: project
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/.memlog.md
+        required: false
+      - scope: project
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        required: false
+      - scope: project
+        path: "_bmad-output/planning-artifacts/architecture/**/ARCHITECTURE-SPINE.md"
+        required: false
+      - scope: project
+        path: _bmad-output/planning-artifacts/epics.md
+        required: false
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        required: false
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        required: false
+      - scope: project
+        path: _bmad-output/test-artifacts/test-design/handoff.md
+        required: false
+      - scope: project
+        path: _bmad-output/implementation-artifacts/sprint-status.yaml
+        required: false
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: ai-gate-check
+      max_loop_count: 3
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 3 · Sprint planning
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-sprint-planning
+    title: "Спланировать спринт — собрать sprint-status и handoff в разработку"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/prd.md"
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-update-prd
+        path: "**/addendum.md"
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-architecture-delta
+        path: _bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-decompose-epics
+        path: _bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-test-design
+        path: _bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-gate-check
+        path: readiness-report.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-apply-change-proposal
+        path: correct-course-apply-summary.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      <#assign approveReady = step["human-approve-readiness"]!{} />
+      <#if approveReady.comment?has_content>
+      Комментарий утверждения readiness: ${approveReady.comment}
+      </#if>
+      <#assign approveSprint = step["human-approve-sprint-plan"]!{} />
+      <#if approveSprint.comment?has_content>
+      Комментарий human gate: ${approveSprint.comment}
+      </#if>
+      <#if approveSprint.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveSprint.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-sprint-planning@1.0
+      - intent: sprint-planning
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и выполни его в headless flow mode.
+      Приложенный readiness-report.md уже принят внешним human gate: не повторяй
+      readiness check, загрузи `references/generate-tracking.md` и создай tracking.
+      Если приложен correct-course-apply-summary.md — учти применённые Correct Course правки.
+      KEY RULE: story-ключи development_status получай только через sprint_plan.py
+      из заголовков `### Story <epic>.<story>: <slug>` в epics.md. Slug — латинский
+      kebab-case `[a-z0-9]+(-[a-z0-9]+)*`; не транслитерируй и не переименовывай ключи
+      после генерации. Ключи epics и retrospectives сохраняй в формате скилла.
+      Сначала выполни generate с --dry-run. Если есть dropped_orphans, illegal,
+      warnings о непарсируемых/дублирующихся заголовках или не-ASCII story-ключи
+      новых stories текущего run,
+      верни blocked с причинами, не записывай sprint-status и не создавай handoff.
+      Существующие legacy story-ключи, включая не-ASCII, сохраняй дословно,
+      если парсер распознаёт их и сохраняет прогресс; не переименовывай их
+      ради нового slug-правила.
+      Исправление старых ключей требует отдельного согласованного сопоставления;
+      не угадывай его и не сбрасывай статусы. При чистом dry-run выполни generate
+      с теми же входами без --dry-run, --fresh и --set: сохрани существующий прогресс.
+      Пути PRD/addendum и architecture delta для handoff возьми из приложенных
+      artifact_ref текущего run, не ищи документы заново по glob или дате.
+
+      HGSDLC artifact contract:
+      - обязательный выход (project): `_bmad-output/implementation-artifacts/sprint-status.yaml`
+      - обязательный выход (project): `_bmad-output/implementation-artifacts/brownfield-handoff.yaml`
+        (манифест handoff для delivery-flow) строго по схеме:
+
+          feature: <краткий id/название фичи>
+          scope: <одно-два предложения>
+          prd: <путь к prd.md>
+          prd_addendum: <путь к addendum.md | null>
+          architecture_delta: <путь к architecture-delta.md>
+          architecture_spine: <путь к ARCHITECTURE-SPINE.md | null>
+          epics: _bmad-output/planning-artifacts/epics.md
+          test_design_architecture: _bmad-output/test-artifacts/test-design-architecture.md
+          test_design_qa: _bmad-output/test-artifacts/test-design-qa.md
+          sprint_status: _bmad-output/implementation-artifacts/sprint-status.yaml
+
+        Добавь YAML-комментарии с verdict readiness и комментарием его утверждения,
+        включая принятые риски и обоснование. Каждую строку текста префиксуй `# `;
+        комментарий не должен менять значения полей handoff или требования.
+        Все пути — относительно `{project-root}`, без alias-префиксов.
+        Перед success фактически распарсь brownfield-handoff.yaml YAML-парсером:
+        top-level mapping должен содержать ровно перечисленные десять ключей,
+        `scope` должен быть строкой, а каждый ненулевой путь — относительным
+        к project-root, без `main/`, и указывать на существующий файл.
+        Синтаксически невалидный handoff исправь до завершения узла.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant:
+      - `{project-root}` — единственный неизменяемый корень проекта; запрещено
+        переименовывать, переносить или создавать альтернативный корень.
+      - `main` и любой выбранный repository alias — только физическая деталь
+        run workspace, не часть канонического пути проекта.
+      - в содержимом BMAD-артефактов, frontmatter и ссылках храни только пути
+        относительно `{project-root}` (например `_bmad-output/...`), без
+        префикса `main/` или другого alias.
+      - для физического чтения/записи alias-префикс допустим, но перед
+        сохранением ссылки в документ его нужно удалить.
+      - `_bmad-output/...` всегда относится к существующему `{project-root}`;
+        нельзя создавать одноимённый каталог рядом с ним в run root.
+      - В `_bmad-output/` не ссылайся на пути `.hgsdlc/`.
+
+    skill_refs:
+      - bmad-sprint-planning@1.0
+    produced_artifacts:
+      - scope: project
+        path: _bmad-output/implementation-artifacts/sprint-status.yaml
+        required: true
+      - scope: project
+        path: _bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - ACP_TIMEOUT
+        - NODE_VALIDATION_FAILED
+    on_success:
+      transition: human-approve-sprint-plan
+
+  - id: human-approve-sprint-plan
+    title: "Гейт «Спринт спланирован, можно передавать в разработку» (финал planning)"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-sprint-planning
+        path: _bmad-output/implementation-artifacts/sprint-status.yaml
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-sprint-planning
+        path: _bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Последний гейт planning-flow. Проверь:
+      - sprint-status.yaml — все epics/stories на месте; новые stories без
+        story-файлов имеют статус backlog, существующий прогресс сохранён.
+        Ключи стабильны, порядок и зависимости логичны.
+      - brownfield-handoff.yaml — манифест-мостик к delivery-flow: пути к PRD,
+        architecture-delta, epics, test-design и sprint-status собраны верно.
+
+      Approve → planning-flow завершается. Дальше вручную запусти
+        bmad-brownfield-feature-delivery-flow на этом же project workspace —
+        он продолжит с первой story через brownfield-handoff.yaml.
+      Rework → агент перегенерирует sprint-status/handoff.
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: terminal-complete
+    on_rework:
+      transition: ai-sprint-planning
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Terminals
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: terminal-complete
+    title: Flow завершён
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

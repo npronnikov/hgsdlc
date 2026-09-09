@@ -1,0 +1,19 @@
+entity_type: skill
+id: bmad-agent-pm
+version: "1.0"
+canonical_name: bmad-agent-pm@1.0
+display_name: "BMAD Agent PM (John)"
+description: >
+  Product Manager persona for BMAD planning: feature intent, PRD format decisions, and orchestration of PRD-related workflows in headless flow mode.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - pm
+  - planning
+skill_kind: plan
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-agent-pm/1.0"
