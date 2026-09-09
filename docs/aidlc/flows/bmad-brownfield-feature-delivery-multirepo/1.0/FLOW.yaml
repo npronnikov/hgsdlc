@@ -1,0 +1,2322 @@
+id: bmad-brownfield-feature-delivery-multirepo
+version: "1.0"
+canonical_name: bmad-brownfield-feature-delivery-multirepo@1.0
+title: BMAD v6 · Brownfield Feature Delivery (Multirepo)
+description: >
+  Multirepo delivery BMAD v6: backend/frontend/autotests — отдельные repos
+  (alias), BMAD-артефакты — в docs-repo alias main. Человек выбирает эпик(и);
+  stories идут по одной: story, ATDD, код, review, автотесты, NFR. Затем один
+  интеграционный отчёт и один гейт мержа на батч. Git (merge/PR/tag/push) —
+  вручную на гейтах по alias. Ретро в конце; при устаревшем плане —
+  «требуется перепланирование». sprint-status: SoT в run-baton; канон
+  bmad-output синхронизируется в mark-batch-done / retrospective.
+start_node_id: ai-list-epics
+failure_node_id: terminal-failed
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: false
+multirepository: true
+coding_agent: opencode
+
+nodes:
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 0 · Выбор эпика(ов) спринта
+  # Ограничивает per-story цикл только отмеченными эпиками — без этого шага
+  # ai-create-story/ai-route-story-cycle брали stories из ВСЕХ эпиков подряд.
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-list-epics
+    title: "Собрать список эпиков спринта для выбора"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/sprint-status.yaml
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: none (чистая подготовка чек-листа, без BMAD-персоны/скилла)
+      - intent: list_epics_for_selection
+      - auto_advance: true
+      - ask_nothing: true
+
+      Прочитай `main/{planning_artifacts}/epics.md`,
+      `main/{implementation_artifacts}/sprint-status.yaml`,
+      `main/{implementation_artifacts}/brownfield-handoff.yaml` и
+      architecture-delta.md.
+      Для каждого эпика посчитай по sprint-status.yaml количество stories по
+      статусам (done / integration-ready / review / in-progress /
+      ready-for-dev / backlog).
+
+      В чек-лист включай эпики, где НЕ все stories done — то есть
+      in-progress + ready-for-dev + backlog + review + integration-ready > 0.
+      Эпики, у которых все stories уже done, в список НЕ включай — реализовывать
+      или интегрировать в них больше нечего. Если такой отфильтрованный список
+      пуст, вместо чек-листа сохрани в epic-selection.md короткое сообщение об
+      этом (без чекбоксов).
+
+      RESUME BATCH: если у эпика in-progress + ready-for-dev + backlog == 0,
+      но review + integration-ready > 0 — значит story-часть цикла для него
+      уже пройдена (этим или прежним прервавшимся run) и батч ждёт только
+      интеграционного отчёта и гейта мержа; новых stories выбор этого эпика
+      в текущем run не создаст. Отметь это явно в чек-листе (см. пример
+      ниже) — человек должен понимать, что означает отметка такого эпика.
+
+      ЗАВИСИМОСТИ МЕЖДУ ЭПИКАМИ: для каждого эпика из чек-листа определи,
+      зависит ли он от другого. Источники — в порядке приоритета:
+      1) явные упоминания в epics.md («зависит от», «требует», «после
+         эпика N», «блокирует»);
+      2) sequencing/приоритеты из brownfield-handoff.yaml, если там есть;
+      3) architecture-delta.md — общие сервисы/сущности/API, которые один
+         эпик вводит, а другой использует (например, эпик 5 назначает
+         исполнителя на карточку — зависит от эпика, вводящего сущность
+         User/Assignee, если она ещё не done).
+      Зависимость засчитывай только если она реально прослеживается в этих
+      источниках — НЕ выдумывай её из одних лишь названий эпиков. Нет
+      источника — пиши «нет явных зависимостей».
+
+      РЕКОМЕНДАЦИЯ И ПРЕДВЫБОР: определи, какой эпик (или эпики) разумнее
+      взять в работу прямо сейчас, и отметь именно его(их) [x] в чек-листе
+      заранее — человек либо согласится (просто нажмёт Submit), либо
+      переотметит перед Submit. Критерии выбора, по убыванию приоритета:
+      - эпик БЕЗ незакрытых зависимостей (не ждёт другой эпик) предпочтительнее
+        эпика, зависящего от ещё не done эпика — такой зависимый эпик отметкой
+        [x] не предлагай, даже если он выше по названию/номеру;
+      - среди независимых — тот, что сам является зависимостью для других
+        (открывает им путь), приоритетнее: разблокировать бэклог важнее,
+        чем эпик-тупик, от которого никто не зависит;
+      - при явном приоритете/порядке в brownfield-handoff.yaml или epics.md —
+        следуй ему.
+      Если не удалось обоснованно выделить один эпик — предвыбор не делай
+      (все чекбоксы [ ]), не гадай.
+
+      Сохрани в run root файл `epic-selection.md` — markdown-чеклист, один
+      чекбокс на эпик (только эпики с оставшейся работой), с пометкой
+      зависимостей и предвыбором рекомендованного эпика:
+
+      ```
+      # Выбор эпиков для реализации в этом run
+
+      Отметь [x] эпик(и), stories которых нужно реализовать. Остальные эпики
+      этот run трогать не будет — их stories останутся как есть, независимо
+      от статуса. Эпики, где всё уже done, в списке не показаны.
+
+      Рекомендация: epic-key-4 — не имеет незакрытых зависимостей и
+      разблокирует epic-key-5. Отмечен [x] ниже — при необходимости смени
+      выбор перед Submit.
+
+      - [x] epic-key-4 — Название эпика (in-progress: N, ready-for-dev: N, backlog: N)
+        Зависимости: нет явных зависимостей
+      - [ ] epic-key-5 — Название эпика (in-progress: N, ready-for-dev: N, backlog: N)
+        Зависимости: зависит от epic-key-4 (использует сущность/сервис,
+        введённый там; epic-key-4 ещё не done)
+      - [ ] epic-key-6 — Название эпика (review: N, integration-ready: N)
+        RESUME BATCH: новых stories не создаст, сразу пойдёт на
+        интеграционный отчёт и гейт мержа по уже готовым stories
+        (остаток прерванного прошлого run).
+      ```
+
+      epic-key бери ровно в том виде, в каком он используется как префикс
+      story-ключей в sprint-status.yaml (например `epic-key-1` для stories
+      `epic-key-1-1-...`), чтобы дальнейшая фильтрация по нему была однозначной.
+
+      SPRINT-STATUS RUN SEED: скопируй
+      `main/{implementation_artifacts}/sprint-status.yaml` в
+      run-артефакт `sprint-status.yaml` без изменений — baton для следующих
+      нод (защита от checkpoint rollback project tree).
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): epic-selection.md
+      - обязательный выход (run): sprint-status.yaml
+        (seed-копия project sprint-status.yaml)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    produced_artifacts:
+      - scope: run
+        path: epic-selection.md
+        required: true
+        modifiable: false
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: human-select-epics
+
+  - id: human-select-epics
+    title: "Выбрать эпик(и) для реализации в этом run"
+    type: human_input
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-list-epics
+        path: epic-selection.md
+        scope: run
+        required: true
+        modifiable: true
+        transfer_mode: by_ref
+    instruction: |
+      Открой epic-selection.md. У каждого эпика указаны его зависимости от
+      других эпиков, внизу — рекомендация агента с обоснованием и уже
+      проставленный по ней предвыбор [x]. Проверь рекомендацию и зависимости:
+      согласен — просто нажми Submit; не согласен — переотметь чекбоксы сам
+      (можно выбрать несколько эпиков; учитывай их зависимости — если эпик
+      зависит от ещё не done эпика, а тот в выбор не попал, его stories,
+      скорее всего, не удастся довести до конца в этом run). Остальные,
+      неотмеченные эпики run не тронет. Нажми Submit, когда выбор сделан —
+      без хотя бы одной отметки run реализовывать нечего.
+    allowed_roles:
+      - PRODUCT_OWNER
+    produced_artifacts:
+      - scope: run
+        path: epic-selection.md
+        required: true
+    expected_mutations: []
+    on_submit:
+      transition: ai-route-story-cycle
+    on_rework:
+      transition: ai-list-epics
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 5 · Per-story цикл (шаги 13–20)
+  # BUILD/TEST такты последовательно: 13–14 → 15 → 17 → 18 → 16 → 19 → 20
+  # (канонический порядок BMAD: atdd до dev-story; automate ПОСЛЕ dev-story
+  #  и code-review — расширение покрытия по принятому ревью коду)
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-create-story
+    title: "Подготовить следующую story к разработке"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-select-epics
+        path: epic-selection.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-route-story-cycle
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design/handoff.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/project-context.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approveStory = step["human-approve-story-atdd"]!{} />
+      <#assign storyRouter = step["ai-route-story-cycle"]!{} />
+      <#assign courseCorrection = step["ai-correct-course"]!{} />
+      <#if approveStory.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveStory.rework_instruction}
+      Это ПЕРЕДЕЛКА текущей story, а не выбор новой: возьми story, которая
+      уже в статусе ready-for-dev в sprint-status.yaml (headless-фолбэк скилла
+      «первая backlog story» здесь НЕ применяется), и перепиши её канонический
+      файл с учётом замечания.
+      </#if>
+      <#if storyRouter.rework_instruction?has_content>
+      Контекст следующего цикла: ${storyRouter.rework_instruction}
+      </#if>
+      <#if courseCorrection.rework_instruction?has_content>
+      Course correction: ${courseCorrection.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-create-story@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-create-story@1.0/SKILL.md`
+      - intent: create_next_story
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и выполни `bmad-create-story` в headless flow mode
+      поверх node-attached epics + sprint-status.
+      Прочитай `main/{implementation_artifacts}/brownfield-handoff.yaml` и
+      приложенный run `sprint-status.yaml`; возьми следующую
+      story в порядке backlog → ready-for-dev.
+
+      EPIC SCOPE GUARD: прочитай приложенный epic-selection.md — список
+      эпик-ключей с отметкой [x] в начале run. Story выбирай ТОЛЬКО из этих
+      эпиков (по префиксу story-ключа в sprint-status.yaml, например
+      `epic-key-1` для `epic-key-1-1-...`); stories других эпиков не трогай,
+      даже если они выше по backlog-порядку. Если в отмеченных эпиках не
+      осталось ни одной story в backlog/ready-for-dev — не выбирай story из
+      других эпиков; сохрани step-summary.json с ошибкой (нет доступных story
+      в выбранном scope) вместо произвольного выбора.
+      ASCII KEY GUARD: имена всех файлов в `main/{output_folder}` — только латиница
+      `[a-z0-9.-]`. Если ключ выбранной story в sprint-status.yaml содержит
+      кириллицу или другие не-ASCII символы — ПЕРЕД созданием файлов переименуй
+      ключ в sprint-status.yaml на латинский kebab-slug (перевод или
+      транслитерация, номера epic-story сохрани: `4-3-cardservice-creator-assignee`)
+      и дальше везде используй новый ключ. НЕ создавай файлы с кириллицей в имени.
+      Подготовь story-файл со всем контекстом для реализации: цель, affected service,
+      scope, AC, implementation notes, dependencies, test notes, rollback notes, ссылки
+      на architecture-delta и test-design из handoff; testability concerns и
+      risk-приоритеты из TEA handoff (если приложен) перенеси в test notes.
+
+      SPRINT-STATUS.YAML SAFE-EDIT RULE (применяется к каждой правке этого файла
+      в этой ноде): сначала примени SPRINT-STATUS RUN BATON (run SoT).
+      Непосредственно перед записью перечитай run sprint-status.
+      Правь ТОЧЕЧНО только ключ(и), перечисленные
+      ниже — никогда не перезаписывай и не «причёсывай» development_status
+      целиком и не трогай записи других stories/эпиков, даже если они выглядят
+      нелогично или устаревше. Если текущее значение твоего ключа не совпадает
+      с ожидаемым precondition — это сигнал конфликта (например, после отката
+      упавшей ноды), не твоя ошибка: зафиксируй расхождение в step-summary.json
+      и НЕ перезаписывай остальной файл, чтобы не потерять чужой прогресс.
+
+      Обнови статус story → ready-for-dev в sprint-status.yaml.
+      EPIC STATUS (канон bmad-create-story, шаг 1): если это первая story
+      своего эпика, которую этот флоу переводит в работу (то есть текущий
+      статус ключа `epic-<N>` — `backlog`), обнови его на `in-progress`.
+      Если эпик уже `in-progress` — не трогай. Эпик в статусе `done` для
+      выбранных (epic-selection.md) эпиков к этому моменту невозможен —
+      если увидишь такое, это конфликт данных: зафиксируй в step-summary.json
+      как ошибку, story не создавай.
+      Сохрани story в двух местах:
+      - канонический файл `main/{implementation_artifacts}/<story-key>.md`
+        (канон BMAD: story-файлы лежат в КОРНЕ implementation-artifacts, без
+        подпапок — по этому пути их находят create-story (previous story
+        intelligence), dev-story и retrospective; существующие файлы других
+        stories НЕ перезаписывай и НЕ удаляй);
+      - current-story.md в run root — копия активной story для следующих нод
+        цикла (перезаписывается на каждой итерации, это нормально; в
+        `main/{output_folder}` копию НЕ клади — там только канонический файл).
+
+      SPRINT-STATUS RUN BATON (обязательно):
+      - Источник правды — run `sprint-status.yaml`. Если есть и create (rework),
+        и route — предпочитай create. Канон project НЕ читай и НЕ пиши.
+      - Запиши обновлённый статус только в run-артефакт `sprint-status.yaml`.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): current-story.md
+      - обязательный выход (run): sprint-status.yaml
+      - канонический файл (project): `main/{implementation_artifacts}/<story-key>.md`
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-create-story@1.0
+    produced_artifacts:
+      - scope: run
+        path: current-story.md
+        required: true
+        modifiable: false
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: ai-prepare-atdd
+
+  - id: ai-prepare-atdd
+    title: "Подготовить приёмочные тест-сценарии (ATDD)"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      <#assign approveAtdd = step["human-approve-story-atdd"]!{} />
+      <#if approveAtdd.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveAtdd.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-tea@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-tea@1.0/SKILL.md`
+      - intent: prepare_atdd
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и выполни подготовку ATDD ДО реализации (эквивалент
+      bmad-testarch-atdd) в headless flow mode под TEA-принципами.
+      Workflow-skill bmad-testarch-atdd к ноде НЕ приложен — не ищи его;
+      работай по knowledge-фрагментам bmad-tea (resources/tea-index.csv:
+      test-levels, test-priorities, data-factories и т.п.).
+      Это RED-фаза TDD, как в каноническом bmad-testarch-atdd — два выхода:
+      1) Acceptance scenarios: positive/negative/edge, интеграционные
+         сценарии, критерии прохождения, связь со story/AC и system-level
+         test-design.
+      2) Red-phase test SCAFFOLDS по сценариям из п.1, СТРОГО в выключенном
+         виде (`test.skip` / `@Disabled` / эквивалент фреймворка —
+         regression-прогон dev-ноды не должен на них падать), плюс заготовки
+         factory/fixture, если их нет. Активные зелёные тесты НЕ генерируй —
+         это red-фаза. Скаффолды останутся в рабочей копии и попадут в
+         story-коммит dev-ноды; НЕ коммить и НЕ пушь сам.
+         РАЗМЕЩЕНИЕ ФАЙЛОВ (важно — не мусори в исходниках, и не делай
+         чужую работу):
+         - ЖЁСТКОЕ ПРАВИЛО: эта нода НИКОГДА не создаёт и не редактирует
+           файлы в alias-репозитории production-кода (`backend/`, `frontend/`
+           или любом другом, где по `AGENTS.md` лежит код сервиса) — это
+           зона dev-ноды (ai-implement-story), не ATDD. Правило действует
+           даже если AGENTS.md однозначно указывает, что тест такого уровня
+           (например, integration) по конвенции проекта должен лежать внутри
+           production-репозитория — файл там всё равно не создавай.
+         - Реальным файлом-скаффолдом (test.skip/@Disabled) материализуй
+           сценарий, ТОЛЬКО если его тестовый корень по AGENTS.md/конвенции —
+           отдельный от production-кода alias-репозиторий автотестов
+           (acceptance/e2e/system-уровень, чёрный ящик через API/UI). Следуй
+           его фреймворку и раскладке.
+         - Для сценариев, чей уровень (unit/integration) по AGENTS.md обязан
+           жить внутри production-репозитория — файл НЕ создавай. Опиши
+           сценарий и приложи предполагаемый скелет теста (класс, аннотации,
+           ключевые ассерции) кодовым блоком прямо в atdd-scenarios.md с
+           пометкой «материализует dev-нода при реализации» — это не open
+           question (место известно), а прямое поручение dev-ноде.
+         - Если даже для репозитория автотестов AGENTS.md/существующие тесты
+           не дают однозначного места — НЕ угадывай: вынеси скаффолд кодовым
+           блоком и отметь как open question.
+         - Multirepo: каждый alias (`main/`, `backend/`, `frontend/`,
+           `autotests/`) уже склонирован платформой в run workspace — ничего
+           инициализировать не нужно. Пиши файлы-скаффолды ТОЛЬКО в
+           `autotests/`; в `backend/`/`frontend/` не создавай и не редактируй
+           ничего — это зона dev-ноды.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): atdd-scenarios.md
+        (сценарии + mapping AC → тест + список созданных scaffold-файлов
+        с путями — по образцу atdd-checklist канона)
+      - обязательный канонический выход (project):
+        `main/{test_artifacts}/atdd-checklist-<story-key>.md`
+        (путь и имя по канону bmad-testarch-atdd; содержимое то же, что в
+        run-файле; файлы других stories не трогай; платформа этот путь не
+        валидирует — имя динамическое)
+      - red-phase scaffold-файлы в репозитории автотестов (пути перечисли в
+        чек-листе); для сценариев уровня unit/integration, которым по
+        AGENTS.md место внутри production-репозитория, — только скелет
+        кодовым блоком в atdd-scenarios.md, без файла
+
+      FRESHNESS RULE: atdd-scenarios.md (run) и atdd-checklist текущей story
+      пиши заново под ТЕКУЩУЮ story текущей итерации. Найденный на диске файл
+      прошлой итерации/story (loop с keep_changes) перезапиши целиком — его
+      содержимое не переиспользуй и не дополняй.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-tea@1.0
+    produced_artifacts:
+      - scope: run
+        path: atdd-scenarios.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: human-approve-story-atdd
+
+  - id: human-approve-story-atdd
+    title: "Гейт «Story и тест-план готовы к разработке»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-prepare-atdd
+        path: atdd-scenarios.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Проверяем, можно ли начинать писать код по этой story. Это первый
+      гейт цикла — до него код ещё не менялся.
+
+      Что посмотреть:
+      - current-story.md — понятна ли задача: что делаем, в каком сервисе,
+        какие файлы/модули затронуты, какие ограничения из architecture-delta
+        и project-context нужно соблюсти, есть ли внятные Acceptance Criteria.
+      - atdd-scenarios.md — покрывают ли сценарии все AC истории (позитивные,
+        негативные, граничные случаи) и понятны ли критерии прохождения.
+        Внизу — список red-phase scaffold-тестов, уже созданных в
+        `autotests/` (выключены через test.skip — прогонам не мешают);
+        dev-агент включит их и доведёт до зелёного при реализации.
+
+      Что сделать вручную в Git перед стартом (per-alias, отдельно в каждом
+      затронутом репозитории):
+      - Отвести ветку impl/ROUTERS-XXXX от release/X.Y в `backend/` и/или
+        `frontend/` (по затронутому story сервису).
+      - Отвести ветку qa/ROUTERS-XXXX от release/X.Y в `autotests/` —
+        дальнейшие изменения ATDD/автотестов этой story пойдут в неё.
+
+      Approve → агент реализует story; дальше code review и расширение автотестов.
+      Rework → story и ATDD переделываются заново; напиши в комментарии,
+      что именно не так (неверный scope, пропущенный AC, нереалистичный
+      тест-план и т.п.) — агент учтёт это на следующей попытке.
+    allowed_roles:
+      - TEAM_MEMBER
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-implement-story
+    on_rework:
+      transition: ai-create-story
+
+  - id: ai-automate-tests
+    title: "Автоматизировать тесты"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-prepare-atdd
+        path: atdd-scenarios.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-implement-story
+        path: development-summary.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-code-review
+        path: code-review-report.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-tea@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-tea@1.0/SKILL.md`
+      - intent: automate_atdd
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и автоматизируй ATDD + API/integration/E2E/contract/regression/
+      feature-flag/rollback checks по test-design (эквивалент bmad-testarch-automate).
+      Шаг идёт ПОСЛЕ реализации и code review (канонический порядок BMAD:
+      dev-story → code-review → automate; automate расширяет guardrail-покрытие
+      по уже принятому ревью коду). Что реализовано — смотри в
+      development-summary.md; medium/low находки ревью из code-review-report.md
+      используй как подсказки, где не хватает покрытия.
+      ЗОНА ОТВЕТСТВЕННОСТИ (только тесты, НЕ production-код):
+      - Пиши ТОЛЬКО новые guardrail-тесты + тестовые fixtures/factories.
+        Твоя зона — покрытие СВЕРХ acceptance-сценариев:
+        contract/regression/feature-flag/rollback checks и пробелы по
+        test-design; если пробелов нет — зафиксируй это в summary, пустой
+        прогон допустим.
+      - Размещение тестов бери из `AGENTS.md` (структура + Testing Guidelines)
+        и существующих тестов того же уровня: contract/integration/e2e/regression
+        — в тестовый корень для автотестов этого уровня; unit-guardrail — в
+        unit-корень. В каталоги production-кода тесты не клади.
+      - Multirepo: пиши тест нужного уровня в тот alias-репозиторий, куда его
+        кладёт AGENTS.md/конвенция — для contract/integration/e2e/regression
+        это обычно `autotests/`, но если проект держит integration-тесты
+        внутри кода — соответствующий `backend/`/`frontend/`; unit-guardrail —
+        всегда `backend/`/`frontend/` (уже склонирован платформой, ничего
+        инициализировать не нужно). Не пиши в alias, не относящийся ни к
+        одному из твоих тестов.
+      - ATDD-тесты и unit-тесты dev-ноды уже написаны и зелёные — НЕ переписывай,
+        НЕ рефакторь и НЕ дублируй их; только добавляй своё поверх.
+      - ЗАПРЕЩЕНО менять production-код (это зона dev-ноды): если твой новый
+        тест вскрыл баг в коде — НЕ правь код, зафиксируй находку в
+        automation-summary.md; её увидят на integration-гейте. Тест под баг
+        оставь падающим/`skip` с пометкой, не «подгоняй» его под текущее
+        поведение.
+      Workflow-skill bmad-testarch-automate к ноде НЕ приложен — не ищи его;
+      работай по knowledge-фрагментам bmad-tea (fixture-architecture,
+      api-testing-patterns, selective-testing, contract-testing и т.п.).
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): automation-summary.md
+      - обязательный выход (project): `main/{test_artifacts}/automation-summary.md`
+        (канонический путь и имя bmad-testarch-automate)
+
+      FRESHNESS RULE: automation-summary.md (run и project) пиши заново под ТЕКУЩУЮ story текущей
+      итерации. Найденный на диске файл прошлой итерации/story (loop с
+      keep_changes) перезапиши целиком — его содержимое не переиспользуй
+      и не дополняй.
+
+      НЕ пушь и НЕ мержи ветки.
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-tea@1.0
+    produced_artifacts:
+      - scope: run
+        path: automation-summary.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: main:_bmad-output/test-artifacts/automation-summary.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: ai-trace-nfr
+
+  - id: ai-implement-story
+    title: "Написать код story"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-prepare-atdd
+        path: atdd-scenarios.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-code-review
+        path: code-review-report.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      <#assign codeReview = step["ai-code-review"]!{} />
+      <#assign approveInt = step["human-approve-integration"]!{} />
+      <#if codeReview.rework_instruction?has_content>
+      ВАЖНО! Учти находки code review: ${codeReview.rework_instruction}
+      Это rework-вход: актуальное состояние Tasks — в каноническом
+      story-файле, а не в приложенной current-story.md. В первую очередь
+      выполни незакрытые `[AI-Review]` tasks из секции
+      `Tasks/Subtasks → Review Follow-ups (AI)` и отметь соответствующие
+      Action Items в `Senior Developer Review (AI)` — это штатный
+      review-continuation механизм bmad-dev-story.
+      </#if>
+      <#if approveInt.rework_instruction?has_content>
+      ВАЖНО! Замечание integration-гейта: ${approveInt.rework_instruction}
+      Это rework-вход: актуальное состояние Tasks и bookkeeping — в
+      каноническом story-файле; приложенная current-story.md — версия
+      на момент создания story.
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-dev-story@1.0
+      - persona_skill: bmad-agent-dev@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-dev-story@1.0/SKILL.md`
+      - persona_path: `.<coding_agent>/skills/bmad-agent-dev@1.0/SKILL.md`
+      - intent: implement_story
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой оба SKILL.md; выполни `bmad-dev-story` в headless flow mode под
+      персоной Amelia из `bmad-agent-dev` (test-first, без приветствий и меню).
+      Story приложена нодой (current-story.md) — story discovery не выполняй.
+      OVERRIDE тест-шагов dev-story (node instruction побеждает body скилла):
+      шаги скилла «write failing tests», «Author comprehensive tests» и
+      «run full regression → STOP and fix» ограничь суженной ЗОНОЙ
+      ОТВЕТСТВЕННОСТИ ПО ТЕСТАМ ниже — red-фаза уже сделана ATDD-нодой,
+      integration/contract/regression-расширение сделает automate-нода после.
+      Regression-прогон выполняй как проверку (сигнал), а не как мандат
+      массово править чужие тесты.
+      Bookkeeping dev-story (frontmatter baseline_commit, чекбоксы Tasks/Subtasks,
+      Dev Agent Record, File List, Change Log, Status) веди в КАНОНИЧЕСКОМ
+      story-файле `main/{implementation_artifacts}/<story-key>.md`
+      (story-key возьми из current-story.md / sprint-status).
+      Реализуй по Story Context, Architecture Delta, ATDD и project-context:
+      следуй существующим conventions, паттернам и границам сервисов; не выходи
+      за scope story.
+
+      ЗАЩИТА ОТ РЕГРЕССИЙ (обязательно перед завершением):
+      - Не удаляй, не переименовывай и не меняй поведение существующих полей,
+        методов, эндпоинтов, entity-связей и валидаций, если этого явно не
+        требует сама story или architecture-delta. Если regression-прогон или
+        существующий тест ломается твоим изменением — по умолчанию чини СВОЙ
+        новый код, а не удаляй/ослабляй существующую логику или тест, который
+        её защищает (искл. — легитимная смена поведения этой story: см.
+        правило точечной правки ассерции выше).
+      - Перед завершением сверь итоговый `git diff` со Story Context/Tasks:
+        любая правка вне файлов и строк, которые объясняются задачами story
+        или architecture-delta, — красный флаг. Либо у тебя есть явное
+        обоснование по story/architecture-delta (тогда впиши его в
+        development-summary.md), либо откати правку.
+      - В development-summary.md веди секцию «Existing behavior touched» —
+        по умолчанию пустая. Заполняй её, только если реально менял/удалял
+        что-то существующее вне прямого scope story, с явной ссылкой на пункт
+        story/architecture-delta, который это требует. Пустая секция — сигнал
+        для code-review, что регрессий не ожидается.
+
+      Multirepo: работай в alias(ах) production-кода затронутого этой story
+      сервиса — `backend/` и/или `frontend/`, определи по affected service из
+      story/architecture-delta; оба (и все остальные alias) уже склонированы
+      платформой в run workspace, ничего инициализировать не нужно. Если
+      снимаешь `test.skip` с acceptance/e2e ATDD-скаффолдов этой story — они
+      уже лежат в `autotests/`, созданы нодой ai-prepare-atdd.
+
+      ЗОНА ОТВЕТСТВЕННОСТИ ПО ТЕСТАМ (строго ограничена — тест-трек принадлежит
+      TEA-нодам prepare-atdd и automate, не dev-ноде):
+      - Разрешено трогать в тестах ТОЛЬКО: (а) acceptance/e2e ATDD-скаффолды
+        ИМЕННО ЭТОЙ story, уже лежащие файлами в репозитории автотестов
+        (снять `test.skip` / `@Disabled` и довести до зелёного; список — в
+        atdd-scenarios.md) и (б) unit/integration-тесты для собственного
+        production-кода этой story — как НОВЫЕ (которых ATDD не описывала),
+        так и те, что ATDD описала кодовым блоком в atdd-scenarios.md
+        (ATDD принципиально не пишет файлы в production-репозиторий — см. её
+        ноду): такие сценарии материализуй сам файлом по приложённому
+        скелету и доведи до зелёного.
+      - Размещение по типу теста бери из `AGENTS.md` (структура + Testing
+        Guidelines) и существующих тестов: unit/integration-тесты — в тестовый
+        корень, который проект отводит под них (как правило внутри того же
+        сабмодуля, что и production-код); acceptance/e2e ATDD-скаффолды
+        остаются там, где их создала ATDD-нода — в репозитории автотестов.
+        Тесты в каталоги production-кода не клади.
+      - Acceptance/e2e-тесты с нуля НЕ пиши — они уже есть скаффолдами в
+        репозитории автотестов.
+      - ЗАПРЕЩЕНО рефакторить, переписывать, чистить или массово «чинить» чужие/
+        существующие автотесты и тесты других stories — это НЕ зона dev-ноды.
+      - Если существующий тест ПАДАЕТ из-за легитимной смены поведения этой story:
+        точечно поправь конкретную ассерцию (минимальный diff по этому тесту) и
+        зафиксируй причину в development-summary; если правка неочевидна или
+        выходит за scope — НЕ трогай тест, вынеси в open questions summary.
+        Не «подгоняй» зелёный прогон массовым редактированием тестов.
+      - К завершению story ни одного выключенного ATDD-скаффолда этой story
+        остаться не должно.
+      SPRINT-STATUS.YAML SAFE-EDIT RULE (и для перехода в in-progress в начале
+      bmad-dev-story шаг 4, и для перехода в review здесь): сначала SPRINT-STATUS
+      RUN BATON (run SoT — именно run-baton переживает checkpoint rollback).
+      Перед КАЖДОЙ
+      правкой перечитай run sprint-status. Правь ТОЛЬКО статус СВОЕЙ
+      story (ключ story-key текущей итерации) и, если это первая story эпика,
+      статус её epic-<N> — никогда не переписывай и не «восстанавливай по
+      памяти» строки других stories или эпиков. Если статус твоей story не
+      ready-for-dev/in-progress (ожидаемый precondition) — зафиксируй
+      расхождение в step-summary.json как конфликт, не угадывай и не
+      перезаписывай остальной файл.
+      Обнови sprint-status.yaml: in-progress → review по завершении.
+      Brownfield: меняй файлы на месте, без копий _modified.
+      По завершении story сделай ЛОКАЛЬНЫЙ git commit всех изменений story в
+      текущей ветке run workspace (Conventional Commits, укажи story-key) —
+      так diff следующей story отделяется от предыдущих. НЕ пушь в remote,
+      НЕ мержи ветки — merge/PR/tag только вручную через human gates.
+
+      SPRINT-STATUS RUN BATON (обязательно):
+      - Источник правды — run `sprint-status.yaml` от ai-create-story.
+        Канон project НЕ читай и НЕ пиши.
+      - Запиши обновлённый статус только в run-артефакт `sprint-status.yaml`.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): sprint-status.yaml
+      - обязательный выход (run): development-summary.md
+
+      FRESHNESS RULE: development-summary.md пиши заново под ТЕКУЩУЮ story текущей
+      итерации. Найденный на диске файл прошлой итерации/story (loop с
+      keep_changes) перезапиши целиком — его содержимое не переиспользуй
+      и не дополняй.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-agent-dev@1.0
+      - bmad-dev-story@1.0
+    produced_artifacts:
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+      - scope: run
+        path: development-summary.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: ai-code-review
+
+  - id: ai-code-review
+    title: "Проверить код (Code Review)"
+    type: ai
+    routing_type: dynamic
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-implement-story
+        path: development-summary.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-review-adversarial-general@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-review-adversarial-general@1.0/SKILL.md`
+      - supporting_skills:
+        - bmad-review-edge-case-hunter@1.0
+      - intent: code_review
+      - auto_advance: true
+      - ask_nothing: true
+
+      Выполни code review (эквивалент bmad-code-review) в headless flow mode
+      двумя слоями по diff реализованной story. Базу diff определи так:
+      возьми `baseline_commit` из frontmatter канонического story-файла
+      `main/{implementation_artifacts}/<story-key>.md` и сделай
+      `git diff <baseline_commit>` + незакоммиченные изменения (предыдущие
+      stories закоммичены dev-нодой, поэтому diff содержит только текущую
+      story). Если baseline_commit отсутствует или равен NO_VCS — возьми
+      незакоммиченные изменения. Слои:
+      1) adversarial (bmad-review-adversarial-general): соответствие
+         Architecture Delta / project-context, лишние изменения, корректность
+         реализации API/контрактов, ошибки/баги, observability, security в коде,
+         regression-риски на уровне кода;
+      2) edge cases (bmad-review-edge-case-hunter): необработанные ветки и
+         граничные условия, достижимые из изменённых строк.
+
+      ЗОНА РЕВЬЮ этой ноды — КОРРЕКТНОСТЬ И ЧИСТОТА КОДА по diff. НЕ дублируй
+      смежные ноды (они идут следом и увидят твой отчёт):
+      - систематическую матрицу покрытия AC/ATDD и traceability строит
+        ai-trace-nfr — здесь её НЕ составляй;
+      - NFR (perf/security/reliability/scalability) оценивает ai-trace-nfr;
+      - межсервисную интеграцию, контрактную совместимость, CI/rollback
+        проверяет ai-integration-report.
+      Недостающий тест на достижимый путь можно отметить как code-quality
+      находку (обычно medium), но полноту покрытия систематически не считай.
+
+      Ни один из двух скиллов сам не проставляет severity (adversarial отдаёт
+      голый Markdown-список, edge-case-hunter — JSON без поля severity) —
+      классифицируй каждую находку сам при агрегации по явной шкале:
+      - critical — приводит к потере данных, security-дыре, падению прод-пути
+        или прямому нарушению AC story;
+      - high — баг/regression на достижимом основном сценарии без критичных
+        последствий, либо необработанный edge case на changed lines с реальным
+        potential_consequence;
+      - medium — качество/поддерживаемость, недостающий тест на некритичный
+        путь, слабый observability;
+      - low — стиль, именование, незначительные придирки.
+      Игнорируй требование adversarial-скилла «не меньше 10 находок» как
+      количественный минимум для headless-режима — при чистом diff допустимо
+      меньше находок; НЕ выдумывай critical/high находки ради количества,
+      это триггерит on_rework и жжёт лимит попыток (max_loop_count: 60 —
+      это ОБЩИЙ бюджет успешных завершений этой ноды на ВЕСЬ спринт, а не
+      на одну story: держись ориентира «не больше 2 доработок на story»,
+      даже если формальный лимит выше).
+
+      PRE-EXISTING (DEFER) НАХОДКИ: среди medium/low находок отдельно помечай
+      те, что описывают проблему, существовавшую ДО этой story — не введённую
+      её diff'ом (достижима через код, который story не меняла, либо
+      baseline-поведение вне scope story). Critical/high НИКОГДА так не
+      помечай, даже если формально pre-existing — они всё равно блокируют
+      (route on_rework); это canonical bmad-code-review triage-bucket `defer`,
+      суженный до safety-правила brownfield-флоу. Такую находку добавь как
+      обычно Action Item'ом в Senior Developer Review (см. ниже) И
+      ДОПОЛНИТЕЛЬНО допиши в канонический project-ledger
+      `main/{implementation_artifacts}/deferred-work.md` (общий
+      append-only файл на весь проект, а не per-story — если его нет, создай)
+      под заголовком `## Deferred from: code review of <story-key> (<date>)`:
+      один буллет на находку вида `- <краткое описание> [<file>:<line>]`.
+      Не перезаписывай и не трогай записи, добавленные прошлыми stories —
+      только дописывай в конец. Если pre-existing находок нет — файл не трогай.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): code-review-report.md
+        с находками и рекомендацией approve|rework
+      - обязательный канонический выход (project):
+        `main/{implementation_artifacts}/code-review-<story-key>.md`
+        (то же содержимое, что в run-файле; story-key — из current-story.md;
+        файлы других stories не трогай; платформа этот путь не валидирует —
+        имя динамическое). Нужен, чтобы ai-integration-report видел находки
+        КАЖДОЙ story батча, а не только последней — run-файл перезаписывается
+        следующей итерацией (см. FRESHNESS RULE ниже).
+      - опциональный выход (project):
+        `main/{implementation_artifacts}/deferred-work.md`
+        (только если есть pre-existing находки; append-only на весь проект,
+        записи прошлых stories не удаляй и не переписывай)
+
+      FRESHNESS RULE: code-review-report.md (run) пиши заново под ТЕКУЩУЮ story
+      текущей итерации. Найденный на диске файл прошлой итерации/story (loop с
+      keep_changes) перезапиши целиком — его содержимое не переиспользуй
+      и не дополняй. Канонический project-файл `code-review-<story-key>.md`
+      этому правилу не подчиняется — у каждой story свой файл, перезаписывать
+      или переиспользовать чужой нельзя.
+
+      HGSDLC routing contract (авто-gate; human gate code review нет):
+      - в step-summary.json обязательно поле route:
+        - "on_proceed" — нет critical/high находок
+        - "on_rework" — есть critical/high находки; кратко перечисли их
+          в rework_instruction для dev-агента
+      - НЕЗАВИСИМО от route допиши находки в канонический story-файл
+        `main/{implementation_artifacts}/<story-key>.md`, секцию
+        `Senior Developer Review (AI)` (новая запись за каждый прогон ноды,
+        старые не перетирай) — иначе medium/low находки чистого прохода
+        нигде не переживают эту story: code-review-report.md — run-scope и
+        перезаписывается следующей итерацией (см. FRESHNESS RULE выше).
+        - "on_rework": Outcome: Changes Requested. Все находки — Action Items
+          с чекбоксами и severity; critical/high ДОПОЛНИТЕЛЬНО как unchecked
+          tasks с префиксом `[AI-Review]` в
+          `Tasks/Subtasks → Review Follow-ups (AI)` — это штатный
+          review-continuation механизм bmad-dev-story; без него dev-агент
+          увидит все Tasks закрытыми и уйдёт в completion.
+        - "on_proceed": Outcome: Approved. Medium/low находки (если есть) —
+          Action Items, БЕЗ добавления в Tasks/Subtasks (они не блокируют и
+          не должны запускать ещё один dev-проход). Если находок нет вовсе —
+          короткая запись "Outcome: Approved, без находок".
+      - человек увидит code-review-report.md на integration-гейте
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-review-adversarial-general@1.0
+      - bmad-review-edge-case-hunter@1.0
+    produced_artifacts:
+      - scope: run
+        path: code-review-report.md
+        required: true
+        modifiable: false
+      - scope: project
+        path: main:_bmad-output/implementation-artifacts/deferred-work.md
+        required: false
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_proceed:
+      transition: ai-automate-tests
+    on_rework:
+      transition: ai-implement-story
+      max_loop_count: 60
+      keep_changes: true
+      session_policy: new_session
+
+  - id: ai-trace-nfr
+    title: "Проверить покрытие тестами и нефункциональные требования (NFR)"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-prepare-atdd
+        path: atdd-scenarios.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-automate-tests
+        path: automation-summary.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-qa.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/test-artifacts/test-design-architecture.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-tea@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-tea@1.0/SKILL.md`
+      - intent: trace_nfr_review
+      - auto_advance: true
+      - ask_nothing: true
+
+      Выполни traceability / test-review / NFR (эквивалент bmad-testarch-trace /
+      bmad-testarch-nfr / bmad-testarch-test-review) в headless flow mode.
+      Workflow-скиллы testarch-* к ноде НЕ приложены — не ищи их; работай по
+      knowledge-фрагментам bmad-tea (nfr-criteria, test-quality, risk-governance).
+
+      ЗОНА РЕВЬЮ этой ноды — ПОКРЫТИЕ ТЕСТАМИ и NFR. НЕ дублируй смежные ноды:
+      - корректность и чистоту кода уже проверил ai-code-review (его отчёт
+        приложен) — код повторно НЕ ревьюь;
+      - реальный прогон интеграции между сервисами, CI и rollback проверит
+        ai-integration-report — здесь оцени лишь НАЛИЧИЕ и достаточность
+        интеграционных/regression ТЕСТОВ и их маппинг на риск, а не их
+        исполнение между сервисами.
+      Здесь: traceability AC/ATDD → тест, полнота и качество покрытия
+      (test-quality), NFR (perf/security/reliability/scalability), release
+      blockers.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): trace-nfr-report.md
+        (human gate у этой ноды нет — release blockers обязательно вынеси в отчёт,
+        человек увидит его на integration-гейте)
+      - обязательный канонический выход (project):
+        `main/{test_artifacts}/trace-nfr-<story-key>.md`
+        (то же содержимое, что в run-файле; story-key — из current-story.md;
+        файлы других stories не трогай; платформа этот путь не валидирует —
+        имя динамическое). Нужен по той же причине, что у code-review: run-файл
+        перезаписывается следующей итерацией (см. FRESHNESS RULE ниже), а
+        ai-integration-report должен видеть покрытие/NFR КАЖДОЙ story батча.
+
+      FRESHNESS RULE: trace-nfr-report.md (run) пиши заново под ТЕКУЩУЮ story
+      текущей итерации. Найденный на диске файл прошлой итерации/story (loop с
+      keep_changes) перезапиши целиком — его содержимое не переиспользуй
+      и не дополняй. Канонический project-файл `trace-nfr-<story-key>.md`
+      этому правилу не подчиняется — у каждой story свой файл, перезаписывать
+      или переиспользовать чужой нельзя.
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-tea@1.0
+    produced_artifacts:
+      - scope: run
+        path: trace-nfr-report.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      # Back-edge story-цикла (create→…→trace→route). max_loop_count здесь,
+      # а не на on_next_story: при входе human-select→route DFS помечает
+      # cyclic именно это ребро.
+      transition: ai-route-story-cycle
+      max_loop_count: 20
+      keep_changes: true
+      session_policy: new_session
+
+  - id: ai-integration-report
+    title: "Собрать отчёт по интеграции и регрессии (по всем stories выбранных эпиков)"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-select-epics
+        path: epic-selection.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-route-story-cycle
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-automate-tests
+        path: automation-summary.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-code-review
+        path: code-review-report.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-trace-nfr
+        path: trace-nfr-report.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      <#assign approveInt = step["human-approve-integration"]!{} />
+      <#if approveInt.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveInt.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-tea@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-tea@1.0/SKILL.md`
+      - intent: integration_regression_report
+      - auto_advance: true
+      - ask_nothing: true
+
+      ВАЖНО: эта нода запускается ОДИН РАЗ за run — после того, как
+      ai-route-story-cycle прошёл ВСЕ stories выбранных в epic-selection.md
+      эпиков (route on_release), а не после каждой отдельной story. Отчёт
+      покрывает ВЕСЬ батч накопленных за run stories этих эпиков разом —
+      мерж делаем один раз, по готовой полностью функциональности, а не
+      по частям.
+
+      Подготовь Integration & Regression report (эквивалент CI checklist) в headless
+      flow mode под TEA-принципами (knowledge: risk-governance, confidence-gate,
+      ci-burn-in, contract-testing).
+
+      Источник правды по объёму изменений — git log/git diff в каждом
+      затронутом alias (`backend`, `frontend`, `autotests`): каждая story этого
+      run закоммичена ai-implement-story отдельным коммитом (Conventional
+      Commits со story-key) в текущую ветку run workspace. Собери diff от
+      состояния ДО первой story этого прогона (первый коммит run'а в каждом
+      alias) до HEAD и оцени интеграцию именно этого совокупного изменения —
+      не по одной последней story.
+
+      Источник правды по code-review/NFR-находкам — канонические per-story
+      файлы `main/{implementation_artifacts}/code-review-<story-key>.md`
+      и `main/{test_artifacts}/trace-nfr-<story-key>.md`. Их набор
+      динамический (по одному на story), платформа такой glob сама не
+      прикладывает в execution_context — ПРОЧИТАЙ каталоги
+      `main/{implementation_artifacts}/` и `main/{test_artifacts}/`
+      напрямую (ls/glob по этим двум маскам своими файловыми инструментами) и
+      собери ВСЕ найденные файлы для story-key всех stories батча (те, что
+      этот run довёл минимум до review/integration-ready в рамках эпиков из
+      epic-selection.md — сверься со sprint-status.yaml). Агрегируй
+      release-relevant находки (open critical/high, незакрытые release
+      blockers) в общий отчёт по батчу — каждая story должна быть
+      представлена, а не только последняя. Story, для которой такого файла
+      нет (например, старый run до этой правки флоу), явно отметь как "review
+      evidence missing" вместо того чтобы молчать — это сигнал для
+      human-approve-integration, не повод считать её чистой.
+      Приложенные code-review-report.md / trace-nfr-report.md / automation-summary.md
+      (run, без суффикса) относятся ТОЛЬКО к последней обработанной story —
+      используй их лишь как доп. контекст по ней, полную картину батча строй
+      по per-story project-файлам выше.
+
+      ЗОНА этой ноды — ИНТЕГРАЦИЯ и ГОТОВНОСТЬ К МЕРЖУ ВСЕГО БАТЧА. НЕ
+      пере-ревьюй чужие зоны: корректность кода каждой story уже прошла свой
+      ai-code-review, покрытие/NFR — свой ai-trace-nfr, ещё в процессе цикла.
+      Здесь проверь: реальную интеграцию сервисов между СОБОЙ по итогам всех
+      stories батча, контрактную СОВМЕСТИМОСТЬ, прогон regression по
+      Architecture Delta, compatibility, feature flags, миграции/rollback,
+      готовность CI, актуальность sprint-status.
+
+      Обнови в sprint-status.yaml ВСЕ stories выбранных эпиков, у которых
+      статус review, → integration-ready (перевод в done делает человек на
+      гейте human-approve-integration после подтверждения зелёного CI).
+
+      MEDIUM/LOW REVIEW DEBT: при сборе per-story code-review-<story-key>.md
+      (см. выше) вынеси также находки severity medium/low, НЕ относящиеся к
+      недостающим тестам (те уже потребила ai-automate-tests как подсказки по
+      покрытию) — то есть code-quality/design находки. Без этого шага они
+      остаются висеть Action Items в `Senior Developer Review (AI)` каждой
+      story и их больше никто и никогда не пересматривает. Для каждой такой
+      находки добавь запись в sprint-status.yaml → секцию `action_items`:
+      - status: open
+      - story: <story-key>
+      - source: code-review-<story-key>.md
+      - summary: краткое описание находки (1 строка)
+      Не удаляй и не переписывай уже существующие action_items — только
+      добавляй новые, избегая дублей (сверься по паре story+summary перед
+      добавлением). Если таких находок нет — секцию не трогай.
+
+      SPRINT-STATUS RUN BATON (обязательно):
+      - Источник правды — ТОЛЬКО приложенный run `sprint-status.yaml`.
+        Канон project `main/{implementation_artifacts}/sprint-status.yaml`
+        в этой ноде НЕ читай и НЕ пиши (его синхронизирует ai-mark-batch-done
+        после завершения stories батча).
+      - Все правки статусов — только в run-артефакт `sprint-status.yaml`.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): integration-report.md
+      - обязательный выход (run): sprint-status.yaml
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-tea@1.0
+    produced_artifacts:
+      - scope: run
+        path: integration-report.md
+        required: true
+        modifiable: false
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: human-approve-integration
+
+  - id: human-approve-integration
+    title: "Гейт «Батч stories готов к мержу в релиз»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-integration-report
+        path: integration-report.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-code-review
+        path: code-review-report.md
+        scope: run
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-trace-nfr
+        path: trace-nfr-report.md
+        scope: run
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      Финальная проверка ПЕРЕД мержем в release-ветку — один раз за run, по
+      ВСЕМ stories выбранных в epic-selection.md эпиков разом (не по одной
+      story: ai-route-story-cycle довёл цикл до конца этих эпиков, и только
+      теперь мержим накопленную готовую функциональность целиком). Здесь
+      собраны результаты проверок агента:
+      - integration-report.md — готовность к интеграции ВСЕГО батча: сервисы,
+        контракты, regression, совместимость, feature flags, миграции/rollback, CI;
+        включает агрегированные code-review/trace-nfr находки ПО КАЖДОЙ story
+        батча (собраны из канонических per-story файлов
+        `code-review-<story-key>.md` / `trace-nfr-<story-key>.md`) — если
+        какая-то story отмечена там как "review evidence missing", это красный
+        флаг, не повод считать её чистой.
+      - code-review-report.md / trace-nfr-report.md — относятся к ПОСЛЕДНЕЙ
+        обработанной story батча (отчёты предыдущих stories перезаписаны по
+        ходу цикла); per-story критичные находки уже прошли свой авто-гейт
+        на ai-code-review раньше — здесь не пересматривай их заново, используй
+        только как доп. детали по последней story.
+
+      Что проверить:
+      - CI по накопленной ветке зелёный.
+      - В integration-report.md нет открытых release blockers по батчу.
+
+      Что сделать вручную в Git, если всё в порядке (per-alias, отдельно в
+      каждом затронутом репозитории, ОДНИМ мержем на весь батч):
+      - Смержить PR impl/ROUTERS-XXXX → release/X.Y в `backend/` и/или
+        `frontend/`.
+      - Смержить PR qa/ROUTERS-XXXX → release/X.Y в `autotests/`.
+
+      Approve → все stories батча помечаются done (следующая нода делает это
+      автоматически), идём к release decision.
+      Если окажется, что сам scope story или Architecture Delta были
+      неверны — это на шаге роутера (ai-route-story-cycle), не здесь.
+      Rework → в integration-report.md укажи, по какой именно story
+      (story-key) найдена проблема; маршрут идёт в ai-correct-course — он
+      по course-correction.md вернёт нужную story в sprint-status.yaml на
+      доработку и возобновит цикл с неё, не обязательно с последней.
+    allowed_roles:
+      - TEAM_MEMBER
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-mark-batch-done
+    on_rework:
+      transition: ai-correct-course
+
+  - id: ai-mark-batch-done
+    title: "Проставить done по всем stories батча после мержа"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-select-epics
+        path: epic-selection.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-integration-report
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: none (чистое bookkeeping sprint-status.yaml, без
+        BMAD-персоны/скилла)
+      - intent: mark_batch_done
+      - auto_advance: true
+      - ask_nothing: true
+
+      Человек только что одобрил мерж батча на гейте human-approve-integration —
+      эта нода фиксирует это решение в sprint-status.yaml (сам гейт файлы не
+      пишет, это чистая AI-нода после него).
+
+      SPRINT-STATUS.YAML SAFE-EDIT RULE: прочитай sprint-status.yaml с диска
+      непосредственно перед правкой (не из кэша начала сессии). Правь ТОЛЬКО
+      ключи stories/эпиков из epic-selection.md, перечисленные ниже условия —
+      остальные записи (другие эпики, action_items, retrospective-ключи) не
+      трогай и не перезаписывай файл целиком.
+
+      Прочитай приложенный epic-selection.md — список эпик-ключей, отмеченных
+      [x] в начале run. В sprint-status.yaml для КАЖДОЙ story этих эпиков (по
+      префиксу story-ключа) со статусом `integration-ready` установи `done`.
+      Stories со статусом `done` уже (из прошлых прогонов) не трогай. Если
+      среди stories выбранных эпиков встретится статус, отличный от
+      `integration-ready` или `done` (например, всё ещё `review`) — это
+      сигнал рассинхронизации с ai-integration-report; отметь в
+      step-summary.json как ошибку, sprint-status.yaml для этой story не
+      трогай.
+
+      EPIC STATUS: для каждого из выбранных эпиков проверь, все ли его stories
+      (без учёта `epic-<N>-retrospective`) теперь `done`. Если да — обнови
+      `epic-<N>` → `done`. Если нет (эпик выбирали частично или часть его
+      stories осталась в другом статусе не по вине этого run) — оставь как
+      есть.
+
+      Обнови `last_updated`. Остальное содержимое sprint-status.yaml
+      (action_items, другие эпики) не трогай.
+
+      SPRINT-STATUS RUN BATON (обязательно):
+      - Источник правды — приложенный run `sprint-status.yaml` от
+        ai-integration-report. Правь статусы → done в run-копии.
+
+
+      CANON SYNC (обязательно в этой ноде): после обновления run baton
+      скопируй его содержимое один-в-один в канон project
+      `main/{implementation_artifacts}/sprint-status.yaml`.
+      Это единственная нода цикла, которая синхронизирует канон с run
+      (после того как stories батча смержены / помечены done).
+      HGSDLC artifact contract:
+      - обязательный выход (run): sprint-status.yaml
+      - обязательный выход (project): `main/{implementation_artifacts}/sprint-status.yaml`
+        (sync из run baton)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    produced_artifacts:
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+      - scope: project
+        path: main:_bmad-output/implementation-artifacts/sprint-status.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: ai-release-decision
+
+  - id: ai-route-story-cycle
+    title: "Решить, что дальше - следующая story, коррекция курса или интеграция батча"
+    type: ai
+    routing_type: dynamic
+    execution_context:
+      - type: artifact_ref
+        node_id: human-select-epics
+        path: epic-selection.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-list-epics
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-implement-story
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-correct-course
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-integration-report
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-mark-batch-done
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: none (чистая маршрутизация, без BMAD-персоны/скилла)
+      - intent: route_story_cycle
+      - auto_advance: true
+      - ask_nothing: true
+
+      Эта нода намеренно не привязана к bmad-sprint-planning: его единственный
+      workflow — регенерировать sprint-status.yaml из epics, что прямо
+      противоречит read-only задаче этой ноды. Не открывай SKILL.md
+      bmad-sprint-planning и не следуй его workflow.
+
+      ВАЖНО: у этой ноды ДВА возможных входа, оба ведут к одной и той же
+      read-only проверке sprint-status.yaml:
+      1) сразу после human-select-epics, в самом начале run — до того, как
+         в этом run вообще была создана хоть одна story (в т.ч. это
+         единственный вход, если весь batch выбранных эпиков — resume
+         прерванного/незавершённого прошлого run: см. п. 2 ниже);
+      2) сразу после ai-trace-nfr — story только что прошла
+         implement → code-review → automate-tests → trace-nfr и стоит в
+         sprint-status.yaml в статусе review; интеграционного отчёта по ней
+         ещё не существует (он один на весь батч, в конце цикла).
+      Логика маршрутизации одинакова для обоих входов — просто читай текущее
+      состояние sprint-status.yaml, не полагаясь на то, что́ именно произошло
+      перед этим вызовом.
+
+      RESUME BATCH: если выбранные эпики уже целиком в статусах
+      review/integration-ready/done (backlog/ready-for-dev/in-progress по
+      ним пусто) — значит story-часть цикла для них уже кем-то пройдена
+      (этим же run, если вход №2, или прошлым прервавшимся run, если вход №1
+      сразу после human-select-epics) и ждёт только батч-интеграции; route
+      "on_release" в этом случае корректен ДАЖЕ на входе №1, без единой
+      реализованной story в текущем run — не пытайся создавать новую story
+      «для порядка».
+
+      SPRINT-STATUS RUN BATON: среди приложенных run `sprint-status.yaml`
+      выбери источник правды (приоритет: ai-mark-batch-done >
+      ai-integration-report > ai-correct-course > ai-implement-story >
+      ai-create-story > ai-list-epics). Маршрутизируй по НЕМУ.
+      Канон project НЕ читай и НЕ пиши. Статусы stories НЕ меняй — только
+      passthrough в run-артефакт `sprint-status.yaml`.
+
+      EPIC SCOPE GUARD: прочитай приложенный epic-selection.md — список
+      эпик-ключей, отмеченных [x] в начале run. Оценивай «незавершённые
+      stories» и «все stories done» ТОЛЬКО в рамках этих эпиков (по префиксу
+      story-ключа). Stories других, неотмеченных эпиков игнорируй полностью —
+      их незавершённость НЕ повод для "on_next_story" и их завершённость НЕ
+      нужна для "on_release".
+
+      Выбери РОВНО один маршрут и сохрани step-summary.json с полем route:
+      - route: "on_next_story" — в ВЫБРАННЫХ эпиках остались stories со статусом
+        backlog/ready-for-dev/in-progress (то есть ещё не дошедшие даже до review);
+        укажи следующую в rework_instruction
+      - route: "on_correct_course" — scope/Architecture Delta/stories неверны; нужен correct-course;
+        кратко опиши причину эскалации в rework_instruction — её получит нода correct-course
+      - route: "on_release" — ни одной story ВЫБРАННЫХ эпиков со статусом
+        backlog/ready-for-dev/in-progress не осталось (все — review,
+        integration-ready, done, либо перенесены осознанно) — впереди один
+        общий интеграционный отчёт и один гейт мержа на весь батч, а не
+        release decision напрямую
+      - route: "on_abort" — спринт заблокирован без пути восстановления; завершаем flow с исходом failure
+
+      Поле "route" обязательно!
+
+      HGSDLC artifact contract:
+      - маршрутизация через step-summary.json
+      - обязательный выход (run): sprint-status.yaml (passthrough SoT)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    produced_artifacts:
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_next_story:
+      transition: ai-create-story
+    on_correct_course:
+      transition: ai-correct-course
+    on_release:
+      transition: ai-integration-report
+    on_abort:
+      transition: terminal-failed
+
+  - id: ai-correct-course
+    title: "Скорректировать курс (scope или архитектура оказались неверны)"
+    type: ai
+    routing_type: dynamic
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-integration-report
+        path: integration-report.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-create-story
+        path: current-story.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-route-story-cycle
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-integration-report
+        path: sprint-status.yaml
+        scope: run
+        required: false
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/epics.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/prds/prd-*/prd.md
+        scope: project
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/prds/prd-*/addendum.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+    instruction: |
+      <#assign storyRouter = step["ai-route-story-cycle"]!{} />
+      <#assign approveInt = step["human-approve-integration"]!{} />
+      <#if storyRouter.rework_instruction?has_content>
+      Причина эскалации от роутера цикла: ${storyRouter.rework_instruction}
+      </#if>
+      <#if approveInt.rework_instruction?has_content>
+      Причина эскалации с батч-гейта интеграции (human-approve-integration):
+      ${approveInt.rework_instruction}
+      Это находка по УЖЕ ЗАВЕРШЁННОЙ (не обязательно последней) story батча —
+      определи по этой инструкции, какую именно story нужно вернуть в работу
+      (story-key), и верни её статус в sprint-status.yaml на ready-for-dev
+      (или backlog, если нужна переделка story-файла), чтобы цикл подхватил
+      именно её через on_resume_story, а не создавал новую story.
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-correct-course@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-correct-course@1.0/SKILL.md`
+      - intent: propose, затем apply (объединённый прогон в одной сессии)
+      - auto_advance: true
+      - ask_nothing: true
+
+      Открой SKILL.md и выполни Correct Course в headless flow mode двумя
+      intent'ами контракта скилла подряд:
+      1) intent `propose`: пройди checklist.md секции 1–5 без интерактивных
+         ask (режим batch зафиксирован flow); оцени изменение
+         scope/Delta/stories и сформируй предложения с before/after.
+      2) intent `apply`: сразу примени предложения. Внешним approval для
+         apply считается выбор эскалации человеком на integration-гейте,
+         поэтому apply ограничен ЛОКАЛЬНЫМИ правками (см. ниже) — ничего
+         сверх предложенного в п.1 не меняй.
+      Если правка локальна — примени её: разрешено менять затронутые stories
+      в epics.md и sprint-status.yaml; все предложенные и применённые правки
+      задокументируй (before/after) в course-correction.md — человек увидит их
+      на гейтах story-context / integration.
+      Если нужна новая architecture delta / пересмотр PRD — НЕ мутируй
+      planning-артефакты: зафиксируй обоснование в course-correction.md и
+      выбери route on_new_delta.
+
+      Сохрани course-correction.md с выводом и выбери маршрут в step-summary.json:
+      - route: "on_resume_story" — достаточно локальной корректировки; продолжить per-story цикл
+      - route: "on_new_delta" — нужна новая дельта в planning-flow; завершить delivery с
+        terminal-replanning-required (человек перезапустит bmad-brownfield-feature-planning-flow)
+
+      Поле "route" обязательно! В rework_instruction кратко опиши, что исправлено/что пересмотреть.
+
+      SPRINT-STATUS RUN BATON (обязательно):
+      - Источник правды — run `sprint-status.yaml` (integration, если есть,
+        иначе route). Канон project НЕ читай и НЕ пиши.
+      - Запиши обновлённый статус только в run-артефакт `sprint-status.yaml`.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): course-correction.md
+      - обязательный выход (run): sprint-status.yaml
+      - обязательный выход (project): `main/{planning_artifacts}/sprint-change-proposal.md`
+        (канонический путь bmad-correct-course — Sprint Change Proposal живёт в
+        planning-artifacts; вместо dated-имени скилла фиксированное имя HGSDLC,
+        дату укажи внутри документа; содержимое то же, что в course-correction.md)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-correct-course@1.0
+    produced_artifacts:
+      - scope: run
+        path: course-correction.md
+        required: true
+        modifiable: false
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+      - scope: project
+        path: main:_bmad-output/planning-artifacts/sprint-change-proposal.md
+        required: true
+        modifiable: false
+    expected_mutations:
+      - scope: project
+        path: main:_bmad-output/planning-artifacts/epics.md
+        required: false
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_resume_story:
+      # Через route, не напрямую в create: иначе при входе select→route
+      # ребро resume→create не cyclic и max_loop_count запрещён валидатором.
+      transition: ai-route-story-cycle
+      max_loop_count: 10
+      keep_changes: true
+      session_policy: new_session
+    on_new_delta:
+      transition: terminal-replanning-required
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ФАЗА 6 · Закрытие спринта (шаги 21–22)
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: ai-release-decision
+    title: "Собрать решение о релизе спринта"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-mark-batch-done
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-integration-report
+        path: integration-report.md
+        scope: run
+        required: false
+        transfer_mode: by_value
+    instruction: |
+      <#assign approveRel = step["human-approve-release"]!{} />
+      <#if approveRel.rework_instruction?has_content>
+      ВАЖНО! Учти замечание: ${approveRel.rework_instruction}
+      </#if>
+
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: none (bmad-sprint-status в этот каталог не завендорен;
+        bmad-sprint-planning сюда не подходит — его единственный workflow
+        регенерирует sprint-status.yaml из epics, что противоречит read-only
+        задаче этой ноды)
+      - intent: release_decision
+      - auto_advance: true
+      - ask_nothing: true
+
+      Зафиксируй release decision (по духу эквивалент bmad-sprint-status) в
+      headless flow mode: завершённые/перенесённые stories, изменённые сервисы,
+      риски, тесты, дефекты, решения, можно ли в release. НЕ мержи и НЕ тегай сам.
+      sprint-status.yaml только читай — НЕ перегенерируй и НЕ изменяй; done по
+      stories и эпикам батча уже проставлен предыдущей нодой (ai-mark-batch-done).
+      Источник правды — приложенный run `sprint-status.yaml` от ai-mark-batch-done;
+      если project на диске расходится — в отчёте опирайся на run-копию.
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): release-decision.md
+        (в `main/{output_folder}` НЕ копируй — у BMAD нет канонического
+        release-decision артефакта, документ живёт только в run)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    produced_artifacts:
+      - scope: run
+        path: release-decision.md
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: human-approve-release
+
+  - id: human-approve-release
+    title: "Гейт «Спринт готов к релизу»"
+    type: human_approval
+    execution_context:
+      - type: artifact_ref
+        node_id: ai-release-decision
+        path: release-decision.md
+        scope: run
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Финальное решение: отпускаем ли релиз спринта. Посмотри
+      release-decision.md — что сделано и что перенесено на следующий спринт,
+      какие сервисы затронуты, риски, статус тестов, открытые дефекты и
+      рекомендацию агента (готово к релизу или нет).
+
+      Что сделать вручную в Git, если релизим (отдельно в каждом затронутом
+      alias-репозитории — `backend/`, `frontend/`, `autotests/`; ниже «main» —
+      это git-ветка mainline, НЕ alias `main/` с `main/{output_folder}`):
+      - release/X.Y → main, поставить тег, смержить обратно в develop.
+      - Удалить release-ветку после мержа.
+      - Дальнейшие QA-фиксы вносить прямо в release/X.Y, а не отдельными
+        PR из story-веток.
+      Мерж и тег — только руками, автоматизации здесь нет.
+
+      Approve → идём в retrospective.
+      Rework → агент обновляет release-decision.md (например, статус stories
+        успел устареть или решение нужно пересмотреть); опиши в комментарии,
+        что уточнить.
+    allowed_roles:
+      - PRODUCT_OWNER
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: ai-retrospective
+    on_rework:
+      transition: ai-release-decision
+
+  - id: ai-retrospective
+    title: "Провести ретроспективу спринта"
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: human-select-epics
+        path: epic-selection.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        node_id: ai-release-decision
+        path: release-decision.md
+        scope: run
+        required: true
+        transfer_mode: by_value
+      - type: artifact_ref
+        path: main:_bmad-output/planning-artifacts/architecture/architecture-*/architecture-delta.md
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        path: main:_bmad-output/implementation-artifacts/brownfield-handoff.yaml
+        scope: project
+        required: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-mark-batch-done
+        path: sprint-status.yaml
+        scope: run
+        required: true
+        transfer_mode: by_value
+    instruction: |
+      HGSDLC headless invocation:
+      - mode: headless
+      - primary_skill: bmad-agent-pm@1.0
+      - skill_path: `.<coding_agent>/skills/bmad-agent-pm@1.0/SKILL.md`
+      - intent: retrospective
+      - auto_advance: true
+      - ask_nothing: true
+
+      Выполни retrospective в headless flow mode.
+      Зафиксируй: что сработало/нет, точность Product Impact Assessment и Architecture Delta,
+      срабатывания correct-course, обновления project-context, улучшения test-design,
+      action items следующего спринта.
+
+      REVIEW DEBT TRIAGE: перед добавлением новых action items просмотри уже
+      существующие open-записи в action_items — включая review-debt,
+      добавленные ai-integration-report из medium/low находок code review.
+      Для каждой такой записи реши: закрой (status: closed, однострочная
+      причина — код с тех пор поменялся, находка неактуальна или уже
+      исправлена) или оставь open, если её стоит перенести в следующий
+      спринт. Без этой ревизии очередь review-debt растёт бесконечно и
+      никогда не разбирается.
+
+      Action items по канону BMAD добавь в run `sprint-status.yaml`
+      (секция `action_items`, status: open) — после CANON SYNC они попадут
+      в project; sprint-planning переносит их между спринтами.
+
+      SPRINT-STATUS.YAML SAFE-EDIT RULE: прочитай run sprint-status.yaml
+      непосредственно перед любой из правок ниже (action_items и
+      epic-retrospective ключи) — не полагайся на копию из начала сессии.
+      Дописывай action_items и точечно правь только `epic-<N>-retrospective`
+      выбранных эпиков — остальные записи (статусы stories, других эпиков)
+      не трогай и файл целиком не перезаписывай.
+
+      EPIC RETROSPECTIVE STATUS (канон bmad-retrospective, финальный шаг):
+      прочитай epic-selection.md — эпики, отмеченные [x] в начале run. Для
+      КАЖДОГО из них обнови в run sprint-status.yaml ключ
+      `epic-<N>-retrospective` (обычно `optional`) → `done`. Если retro
+      делается частично (не все выбранные эпики реально завершены — см.
+      release-decision.md) — обнови только для тех, что фактически прошли
+      полный цикл до done. Остальное содержимое sprint-status, кроме
+      action_items и этих ключей, не изменяй.
+
+      SPRINT-STATUS RUN BATON (обязательно):
+      - Источник правды — приложенный run `sprint-status.yaml` от
+        ai-mark-batch-done. Правь только action_items / retrospective-ключи.
+
+      CANON SYNC (обязательно): после правок скопируй run `sprint-status.yaml`
+        один-в-один в канон
+        `main/{implementation_artifacts}/sprint-status.yaml`
+        (финальная синхронизация канона после ретро).
+
+      HGSDLC artifact contract:
+      - обязательный выход (run): retro-notes.md
+      - обязательный выход (run): sprint-status.yaml
+      - обязательный канонический выход (project), один файл НА КАЖДЫЙ эпик
+        батча (если выбрано несколько эпиков — несколько файлов, retro-notes.md
+        для каждого одинаковый по содержанию, epic_num в имени разный):
+        `main/{implementation_artifacts}/epic-<epic_num>-retro-<date>.md`
+        (паттерн bmad-retrospective — будущие ретро ищут предыдущие по
+        `epic-N-retro-*`; epic_num — из epic-selection.md; платформа этот путь
+        не валидирует — имя динамическое; retro-notes.md в `main/{output_folder}`
+        НЕ копируй)
+
+      Не спрашивай подтверждений и не показывай меню skill — human gates снаружи.
+      Auto-advance всех Continue / WAIT FOR INPUT шагов (HGSDLC Flow Contract побеждает).
+      Также сохрани HGSDLC step-summary.json по требованию platform prompt.
+      HGSDLC path invariant (multirepo):
+      - Run workspace — это корень с repository-каталогами по alias:
+        `main/` (docs, `main/{output_folder}/`), `backend/`, `frontend/`, `autotests/`.
+        Каждый alias — отдельный git-репозиторий; переименовывать, переносить
+        или создавать альтернативный каталог для alias запрещено.
+      - `main/{output_folder}/...` целиком живёт в `main/` — читай и пиши
+        `main/{output_folder}/...`. Одноимённый каталог `main/{output_folder}` рядом с
+        `main/` (в корне run workspace или в другом alias) создавать нельзя.
+      - Production-код и его unit/integration-тесты — в `backend/` и/или
+        `frontend/` (по затронутому story сервису); acceptance/e2e-автотесты —
+        в `autotests/`. Не создавай тестовые/production-файлы не в том alias.
+      - В содержимом BMAD-артефактов, frontmatter и ссылках храни пути ВМЕСТЕ
+        с alias-префиксом в slash-форме (например `main/{output_folder}/...`,
+        `backend/src/...`) — в multirepo это часть канонического пути, в
+        отличие от single-repo версии флоу.
+      - В `main/{output_folder}/` не ссылайся на пути `.hgsdlc/`.
+      - `{planning_artifacts}` / `{implementation_artifacts}` / `{test_artifacts}` /
+        `{output_folder}` — те же переменные, что резолвит любой bmad-* skill на
+        шаге Load Config (`main/_bmad/bmm/config.yaml`, `main/_bmad/tea/config.yaml`);
+        при `primary_skill: none` резолви их сам из этих файлов. Alias-префикс
+        `main/` перед ними — часть канонического пути (см. выше), в переменную
+        не входит и не отбрасывается.
+    skill_refs:
+      - bmad-agent-pm@1.0
+    produced_artifacts:
+      - scope: run
+        path: retro-notes.md
+        required: true
+        modifiable: false
+      - scope: run
+        path: sprint-status.yaml
+        required: true
+        modifiable: false
+      - scope: project
+        path: main:_bmad-output/implementation-artifacts/sprint-status.yaml
+        required: true
+        modifiable: false
+    expected_mutations: []
+    retry_policy:
+      attempts: 2
+      on_errors:
+        - AGENT_EXECUTION_FAILED
+        - AGENT_SESSION_RESUME_FAILED
+        - NODE_VALIDATION_FAILED
+        - ACP_REQUEST_FAILED
+    on_success:
+      transition: terminal-complete
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # Terminals
+  # ════════════════════════════════════════════════════════════════════════════
+
+  - id: terminal-complete
+    title: Flow завершён успешно
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+
+  - id: terminal-failed
+    title: Flow завершён с ошибкой
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+
+  - id: terminal-replanning-required
+    title: Требуется перезапуск planning-flow
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

@@ -1,0 +1,19 @@
+entity_type: skill
+id: bmad-agent-analyst
+version: "1.0"
+canonical_name: bmad-agent-analyst@1.0
+display_name: "BMAD Agent Analyst (Mary)"
+description: >
+  Business Analyst persona for BMAD analysis: requirements elicitation, product impact assessment, and evidence-based brownfield delta analysis.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - analyst
+  - requirements
+skill_kind: analysis
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-agent-analyst/1.0"

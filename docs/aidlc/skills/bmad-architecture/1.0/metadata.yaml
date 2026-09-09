@@ -1,0 +1,19 @@
+entity_type: skill
+id: bmad-architecture
+version: "1.0"
+canonical_name: bmad-architecture@1.0
+display_name: "BMAD Architecture"
+description: >
+  Produce architecture spine / brownfield architecture delta: invariants, boundaries, and technical decisions that keep implementation consistent.
+coding_agent: codex
+team_code: HGDLC
+platform_code: BACK
+tags:
+  - bmad
+  - architecture
+  - brownfield
+skill_kind: plan
+scope: organization
+lifecycle_status: active
+source_ref: main
+source_path: "docs/aidlc/skills/bmad-architecture/1.0"
