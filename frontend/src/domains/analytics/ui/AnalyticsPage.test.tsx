@@ -17,7 +17,9 @@ vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: R
 const metrics = { successful: 4, failed: 1, cancelled: 0, previous_successful: 2, success_rate: 80,
   previous_success_rate: 50, median_duration_minutes: 12, known_tokens: null, token_coverage: 0,
   active_members: 1, current_members: 1, average_ai_execution_minutes: 18, ai_timing_coverage: 4,
-  average_human_wait_minutes: 7.5, human_wait_timing_coverage: 5 };
+  average_human_wait_minutes: 7.5, human_wait_timing_coverage: 5, rework_count: 2, completed_takeover_count: 1,
+  application_errors: 1, human_errors: 0, ai_node_count: 6, human_gate_count: 5, p90_average_human_wait_minutes: 20,
+  input_tokens: { value: 100, coverage: 5 }, output_tokens: { value: 50, coverage: 4 }, cache_hit_tokens: { value: 20, coverage: 5 } };
 const snapshot = {
   period: { current_from: '2026-08-09T00:00:00Z', current_to: '2026-09-08T00:00:00Z',
     previous_from: '2026-07-10T00:00:00Z', previous_to: '2026-08-09T00:00:00Z' },
@@ -42,7 +44,8 @@ describe('AnalyticsPage', () => {
     vi.mocked(getMemberRuns).mockResolvedValue({ runs: [{ id: 'r1', project_id: 'p1', project_name: 'API',
       flow: 'development@1', status: 'COMPLETED', finished_at: '2026-09-07T12:00:00Z',
       duration_minutes: 12, ai_execution_minutes: 3, ai_execution_complete: false,
-      human_wait_minutes: 2, human_wait_complete: true, known_tokens: null, error_code: null }] });
+      human_wait_minutes: 2, human_wait_complete: true, known_tokens: null, error_code: null,
+      average_ai_execution_minutes: 1.5, rework_count: 2, completed_takeover_count: 1 }] });
     vi.mocked(getAnalyticsAutonomy).mockResolvedValue({ flows: [] });
   });
 
@@ -52,7 +55,7 @@ describe('AnalyticsPage', () => {
     });
     mount();
     const row = (await screen.findByText('Automation')).closest('tr')!;
-    expect(within(row).getByText('9')).toBeInTheDocument();
+    expect(within(row).getByText('9 / 80%')).toBeInTheDocument();
     expect(within(row).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Anna' })).toBeInTheDocument();
   });
@@ -113,18 +116,80 @@ describe('AnalyticsPage', () => {
     expect(screen.getByLabelText('Location')).toHaveTextContent('team_id=t1&project_id=p1&period=7d');
   });
 
+  it('shows totals, combined success, interventions and timing without units in table cells', async () => {
+    mount();
+    const table = await screen.findByRole('table');
+    const headers = within(table).getAllByRole('columnheader').map(header => header.textContent);
+    expect(headers).toEqual(['Team / member', 'Total runs', 'Successful runs',
+      'rework/takeover', 'Average user wait time', 'User wait: p90', 'User errors', 'Cancelled',
+      'Average AI node execution time', 'Platform failures', 'Output tokens', 'Input tokens', 'Cache hits']);
+    expect(headers).not.toContain('Time, min.sec');
+    expect(within(table).getAllByText('4 / 80%').length).toBeGreaterThan(0);
+    expect(within(table).getAllByText('2 / 1').length).toBeGreaterThan(0);
+    expect(within(table).getAllByText('00:07:30').length).toBeGreaterThan(0);
+    expect(within(table).queryByText(/min.sec/)).not.toBeInTheDocument();
+    expect(within(table).getAllByText('50*').length).toBeGreaterThan(0);
+    expect(within(table).getAllByText('00:20:00').length).toBeGreaterThan(0);
+  });
+
+  it('shows separate error categories and shares of all runs', async () => {
+    const categorized = { ...metrics, successful: 4, failed: 3, cancelled: 1, success_rate: 50,
+      application_errors: 2, human_errors: 1 };
+    vi.mocked(getTeamAnalytics).mockResolvedValue({ ...snapshot, summary: categorized,
+      teams: [{ ...snapshot.teams[0]!, metrics: categorized, members: [] }] });
+    mount();
+    const table = await screen.findByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Platform failures' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'User errors' })).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: 'Errors' })).not.toBeInTheDocument();
+    const row = (await within(table).findByText('Platform')).closest('tr')!;
+    expect(within(row).getByText('2 / 25%')).toBeInTheDocument();
+    expect(within(row).getAllByText('1 / 12.5%')).toHaveLength(2);
+  });
+
+  it('shows a single dash for shares without runs and omits the total card explanation', async () => {
+    const empty = { ...metrics, successful: 0, failed: 0, cancelled: 0, success_rate: null,
+      application_errors: 0, human_errors: 0 };
+    vi.mocked(getTeamAnalytics).mockResolvedValue({ ...snapshot, summary: empty,
+      teams: [{ ...snapshot.teams[0]!, metrics: empty, members: [] }] });
+    mount();
+    const table = await screen.findByRole('table');
+    expect(within(table).queryByText('0 / —')).not.toBeInTheDocument();
+    const row = (await within(table).findByText('Platform')).closest('tr')!;
+    const cells = within(row).getAllByRole('cell');
+    expect([2, 6, 7, 9].map(index => cells[index]!.textContent)).toEqual(['—', '—', '—', '—']);
+    expect(screen.queryByText('All finished runs in the period, including failures and cancellations')).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, 0])('does not turn missing or inconsistent coverage totals into five of zero (%s)', async total => {
+    const partial = { ...metrics, ai_timing_coverage: 5, human_wait_timing_coverage: 5,
+      ai_node_count: total as unknown as number, human_gate_count: total as unknown as number };
+    vi.mocked(getTeamAnalytics).mockResolvedValue({ ...snapshot, teams: [{ ...snapshot.teams[0]!,
+      members: [{ ...snapshot.teams[0]!.members[0]!, metrics: partial }] }] });
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Anna' }));
+    const drawer = screen.getByRole('dialog');
+    expect(within(drawer).getAllByText('Timing coverage is unavailable')).toHaveLength(2);
+    expect(within(drawer).queryByText(/5 of 0/)).not.toBeInTheDocument();
+  });
+
   it('shows timing averages and marks a participant run with incomplete AI timing', async () => {
     const user = userEvent.setup();
     mount();
     await user.click(await screen.findByRole('button', { name: 'Anna' }));
     const drawer = screen.getByRole('dialog');
-    expect(within(drawer).getByText('AI execution per run')).toBeInTheDocument();
-    expect(within(drawer).getByText('User wait per run')).toBeInTheDocument();
-    expect(within(drawer).getByText('Calculated for 4 of 5 runs')).toBeInTheDocument();
-    expect(within(drawer).getByRole('columnheader', { name: 'AI execution' })).toBeInTheDocument();
+    expect(within(drawer).getByText('Average AI node execution time')).toBeInTheDocument();
+    expect(within(drawer).getByText('Average user wait time')).toBeInTheDocument();
+    expect(within(drawer).getByText('Calculated for 4 of 6 AI node executions')).toBeInTheDocument();
+    expect(within(drawer).getByRole('columnheader', { name: 'Total AI node execution time' })).toBeInTheDocument();
     expect(within(drawer).getByRole('columnheader', { name: 'User wait' })).toBeInTheDocument();
-    expect(within(drawer).getByText('≥ 3.00 min.sec')).toBeInTheDocument();
-    expect(within(drawer).getByText('2.00 min.sec')).toBeInTheDocument();
+    expect(within(drawer).getByText('≥ 00:03:00')).toBeInTheDocument();
+    expect(within(drawer).getByText('00:02:00')).toBeInTheDocument();
+    expect(within(drawer).getByRole('columnheader', { name: 'AI node: average time' })).toBeInTheDocument();
+    expect(within(drawer).getByText('00:01:30')).toBeInTheDocument();
+    expect(within(drawer).getByRole('columnheader', { name: 'rework/takeover' })).toBeInTheDocument();
+    expect(within(drawer).getByText('2 / 1')).toBeInTheDocument();
   });
 
   it('preserves project and period when switching to autonomy', async () => {

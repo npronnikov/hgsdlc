@@ -16,6 +16,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.team.Team;
 
+import ru.hgd.sdlc.application.analytics.result.AnalyticsNodeTokenUsage;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -38,7 +39,7 @@ class TeamAnalyticsServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TeamAnalyticsService(teams, projects, users, runs, new ObjectMapper());
+        service = new TeamAnalyticsService(teams, projects, users, runs, new ObjectMapper(), new AnalyticsErrorProperties());
         when(teams.findAllByOrderByNameAsc()).thenReturn(List.of(Team.builder().id(teamId).name("Platform").build()));
         when(projects.findAllByOrderByUpdatedAtDesc()).thenReturn(List.of(
                 Project.builder().id(projectId).teamId(teamId).name("API").build()));
@@ -48,7 +49,7 @@ class TeamAnalyticsServiceTest {
     }
 
     @Test
-    void countsOutcomesAndComparesEqualPeriodsWithoutTreatingCancellationAsFailure() {
+    void countsOutcomesAndComputesSuccessShareOfAllFinishedRuns() {
         when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
                 run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, "{\"known\":true,\"total_tokens\":120}"),
                 run("anna", RunStatus.COMPLETED, end.minusSeconds(120), 1200, null),
@@ -59,7 +60,7 @@ class TeamAnalyticsServiceTest {
         assertThat(result.summary().successful()).isEqualTo(2);
         assertThat(result.summary().failed()).isEqualTo(1);
         assertThat(result.summary().cancelled()).isEqualTo(1);
-        assertThat(result.summary().successRate()).isEqualTo(66.7);
+        assertThat(result.summary().successRate()).isEqualTo(50.0);
         assertThat(result.summary().previousSuccessful()).isEqualTo(1);
         assertThat(result.summary().medianDurationMinutes()).isEqualTo(15.0);
         assertThat(result.summary().knownTokens()).isEqualTo(120);
@@ -71,7 +72,7 @@ class TeamAnalyticsServiceTest {
     }
 
     @Test
-    void averagesOnlyCompleteTimingDataAndKeepsPartialRunTotalsVisible() {
+    void averagesAiExecutionsIndividuallyAndKeepsPartialRunTotalsVisible() {
         UUID completeRunId = UUID.randomUUID();
         UUID partialRunId = UUID.randomUUID();
         AnalyticsRun completeRun = run(completeRunId, "anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
@@ -89,19 +90,21 @@ class TeamAnalyticsServiceTest {
         ));
 
         var result = service.teams("7d", teamId, projectId);
-        assertThat(result.summary().averageAiExecutionMinutes()).isEqualTo(3.0);
-        assertThat(result.summary().aiTimingCoverage()).isEqualTo(1);
+        assertThat(result.summary().averageAiExecutionMinutes()).isCloseTo(4.0 / 3, within(1e-10));
+        assertThat(result.summary().aiTimingCoverage()).isEqualTo(3);
         assertThat(result.summary().averageHumanWaitMinutes()).isEqualTo(1.5);
         assertThat(result.summary().humanWaitTimingCoverage()).isEqualTo(2);
 
         var details = service.memberRuns("7d", teamId, projectId, "anna").runs();
         var complete = details.stream().filter(run -> run.id().equals(completeRunId)).findFirst().orElseThrow();
         assertThat(complete.aiExecutionMinutes()).isEqualTo(3.0);
+        assertThat(complete.averageAiExecutionMinutes()).isEqualTo(1.5);
         assertThat(complete.aiExecutionComplete()).isTrue();
         assertThat(complete.humanWaitMinutes()).isEqualTo(3.0);
         assertThat(complete.humanWaitComplete()).isTrue();
         var partial = details.stream().filter(run -> run.id().equals(partialRunId)).findFirst().orElseThrow();
         assertThat(partial.aiExecutionMinutes()).isEqualTo(1.0);
+        assertThat(partial.averageAiExecutionMinutes()).isEqualTo(1.0);
         assertThat(partial.aiExecutionComplete()).isFalse();
         assertThat(partial.humanWaitMinutes()).isZero();
         assertThat(partial.humanWaitComplete()).isTrue();
@@ -130,6 +133,102 @@ class TeamAnalyticsServiceTest {
         assertThat(detail.durationMinutes()).isCloseTo(expectedMinutes, within(1e-10));
         assertThat(detail.aiExecutionMinutes()).isCloseTo(expectedMinutes, within(1e-10));
         assertThat(detail.humanWaitMinutes()).isCloseTo(expectedMinutes, within(1e-10));
+    }
+
+    @Test
+    void runsWithoutAiAndInvalidIntervalsDoNotDiluteAiAverage() {
+        UUID runId = UUID.randomUUID();
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
+                run(runId, "anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(120), 600, null)));
+        when(runs.findAiNodeIntervals(anyCollection())).thenReturn(List.of(
+                interval(runId, 180, 120), interval(runId, 120, 0),
+                interval(runId, 60, null), interval(runId, 0, 30)));
+        var result = service.teams("7d", teamId, projectId);
+        assertThat(result.summary().averageAiExecutionMinutes()).isEqualTo(1.5);
+        assertThat(result.summary().aiTimingCoverage()).isEqualTo(2);
+        assertThat(result.summary().aiNodeCount()).isEqualTo(4);
+        when(runs.findAiNodeIntervals(anyCollection())).thenReturn(List.of(interval(runId, 60, null)));
+        assertThat(service.teams("7d", teamId, projectId).summary().averageAiExecutionMinutes()).isNull();
+        when(runs.findAiNodeIntervals(anyCollection())).thenReturn(List.of());
+        assertThat(service.teams("7d", teamId, projectId).summary().averageAiExecutionMinutes()).isNull();
+    }
+
+    @Test
+    void averagesIndividualHumanIntervalsAndReportsCoverage() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
+                run(first, "anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null),
+                run(second, "anna", RunStatus.CANCELLED, end.minusSeconds(120), 600, null)));
+        when(runs.findHumanWaitIntervals(anyCollection())).thenReturn(List.of(
+                interval(first, 60, 0), interval(first, 120, 0), interval(second, 300, 0),
+                interval(second, 30, null), interval(second, 0, 10)));
+        var summary = service.teams("7d", teamId, projectId).summary();
+        assertThat(summary.averageHumanWaitMinutes()).isCloseTo(8.0 / 3, within(1e-10));
+        assertThat(summary.humanWaitTimingCoverage()).isEqualTo(3);
+        assertThat(summary.humanGateCount()).isEqualTo(5);
+        when(runs.findHumanWaitIntervals(anyCollection())).thenReturn(List.of(interval(first, 30, null)));
+        assertThat(service.teams("7d", teamId, projectId).summary().averageHumanWaitMinutes()).isNull();
+    }
+
+    @Test
+    void aggregatesTokenComponentsWithIndependentCoverage() {
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600,
+                        "{\"known\":true,\"input_tokens\":100,\"output_tokens\":20,\"cached_input_tokens\":30,\"cache_read_input_tokens\":30,\"cache_creation_input_tokens\":500}"),
+                run("anna", RunStatus.FAILED, end.minusSeconds(60), 600,
+                        "{\"known\":true,\"input_tokens\":50,\"output_tokens\":0,\"cache_read_input_tokens\":10}"),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, "{\"known\":true,\"total_tokens\":1000}"),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600,
+                        "{\"known\":true,\"missing_node_executions\":1,\"input_tokens\":900}"),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, "invalid")));
+        var summary = service.teams("7d", teamId, projectId).summary();
+        assertThat(summary.inputTokens().value()).isEqualTo(150);
+        assertThat(summary.outputTokens().value()).isEqualTo(20);
+        assertThat(summary.cacheHitTokens().value()).isNull();
+        assertThat(summary.inputTokens().coverage()).isEqualTo(2);
+        assertThat(summary.outputTokens().coverage()).isEqualTo(2);
+        assertThat(summary.cacheHitTokens().coverage()).isZero();
+    }
+
+    @Test
+    void sumsCacheReadsAcrossExecutionsAfterDeduplicatingAliases() {
+        var mixed = run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600,
+                "{\"known\":true,\"cached_input_tokens\":100,\"cache_read_input_tokens\":80}");
+        var duplicate = run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
+        var unknown = run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(mixed, duplicate, unknown));
+        when(runs.findAiNodeTokenUsage(anyCollection())).thenReturn(List.of(
+                new AnalyticsNodeTokenUsage(mixed.id(), "{\"known\":true,\"cached_input_tokens\":100}"),
+                new AnalyticsNodeTokenUsage(mixed.id(), "{\"known\":true,\"cache_read_input_tokens\":80}"),
+                new AnalyticsNodeTokenUsage(duplicate.id(), "{\"known\":true,\"cached_input_tokens\":30,\"cache_read_input_tokens\":30,\"cache_creation_input_tokens\":500}"),
+                new AnalyticsNodeTokenUsage(unknown.id(), "{\"known\":true,\"cached_input_tokens\":900}"),
+                new AnalyticsNodeTokenUsage(unknown.id(), null)));
+        var result = service.teams("7d", teamId, projectId);
+        assertThat(result.summary().cacheHitTokens().value()).isEqualTo(210);
+        assertThat(result.summary().cacheHitTokens().coverage()).isEqualTo(2);
+        assertThat(result.teams().getFirst().metrics().cacheHitTokens()).isEqualTo(result.summary().cacheHitTokens());
+    }
+
+    @Test
+    void usesDatabasePercentilesAndPassesOnlyCurrentRunIds() {
+        var human = run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
+        var automated = run("system", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
+        var previous = run("anna", RunStatus.COMPLETED, end.minusSeconds(8 * 86400), 600, null);
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(human, automated, previous));
+        when(runs.findHumanWaitPercentiles(anyCollection())).thenReturn(List.of(
+                new ru.hgd.sdlc.application.analytics.result.AnalyticsHumanWaitPercentile("SUMMARY", null, null, 18.0),
+                new ru.hgd.sdlc.application.analytics.result.AnalyticsHumanWaitPercentile("TEAM", teamId, null, 18.0),
+                new ru.hgd.sdlc.application.analytics.result.AnalyticsHumanWaitPercentile("MEMBER", teamId, "anna", 12.0),
+                new ru.hgd.sdlc.application.analytics.result.AnalyticsHumanWaitPercentile("AUTOMATION", teamId, null, 20.0)));
+        var result = service.teams("7d", teamId, projectId);
+        assertThat(result.summary().p90AverageHumanWaitMinutes()).isEqualTo(18.0);
+        assertThat(result.teams().getFirst().metrics().p90AverageHumanWaitMinutes()).isEqualTo(18.0);
+        assertThat(result.teams().getFirst().automation().p90AverageHumanWaitMinutes()).isEqualTo(20.0);
+        assertThat(result.teams().getFirst().members().stream().filter(m -> m.username().equals("anna"))
+                .findFirst().orElseThrow().metrics().p90AverageHumanWaitMinutes()).isEqualTo(12.0);
+        verify(runs).findHumanWaitPercentiles(argThat(ids -> ids.size() == 2 && ids.contains(human.id()) && ids.contains(automated.id())));
     }
 
     @Test

@@ -10,7 +10,10 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.analytics.port.out.AnalyticsRunRepository;
 import ru.hgd.sdlc.application.analytics.port.in.TeamAnalyticsQueryUseCase;
 import ru.hgd.sdlc.application.analytics.result.AnalyticsRun;
+import ru.hgd.sdlc.application.analytics.result.AnalyticsNodeTokenUsage;
 import ru.hgd.sdlc.application.analytics.result.AnalyticsTimingInterval;
+import ru.hgd.sdlc.application.analytics.result.AnalyticsInterventionCounts;
+import ru.hgd.sdlc.application.analytics.result.AnalyticsHumanWaitPercentile;
 import ru.hgd.sdlc.application.analytics.result.TeamAnalyticsResult;
 import ru.hgd.sdlc.application.analytics.result.TeamAnalyticsResult.*;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
@@ -39,6 +42,7 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
     private final UserRepository users;
     private final AnalyticsRunRepository runs;
     private final ObjectMapper mapper;
+    private final AnalyticsErrorProperties errorProperties;
 
     @Override
     public Options options() {
@@ -53,6 +57,14 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
         Scope scope = scope(teamId, projectId);
         List<AnalyticsRun> allRuns = load(scope, period.previousFrom(), period.currentTo());
         TimingDataset timings = loadTimings(allRuns);
+        List<UUID> currentRunIds = allRuns.stream().filter(r -> !r.finishedAt().isBefore(period.currentFrom()))
+                .map(AnalyticsRun::id).toList();
+        Map<UUID, AnalyticsInterventionCounts> interventions = loadInterventions(currentRunIds);
+        Map<UUID, Long> cacheHits = loadCacheHits(currentRunIds);
+        Map<PercentileKey, Double> percentiles = currentRunIds.isEmpty() ? Map.of() :
+                runs.findHumanWaitPercentiles(currentRunIds).stream().filter(row -> row.value() != null)
+                        .collect(Collectors.toMap(row -> new PercentileKey(row.scopeKind(), row.teamId(), row.username()),
+                                AnalyticsHumanWaitPercentile::value));
         List<User> allUsers = users.findAllByOrderByCreatedAtAsc();
         Map<String, String> names = allUsers.stream().collect(Collectors.toMap(User::getUsername, User::getDisplayName));
         Map<UUID, UUID> projectTeams = scope.projects().stream().collect(Collectors.toMap(Project::getId, Project::getTeamId));
@@ -68,13 +80,17 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
             List<MemberRow> members = initiators.stream().map(name -> new MemberRow(name,
                     names.getOrDefault(name, name), roster.contains(name),
                     metrics(humanRuns.stream().filter(r -> name.equals(r.username())).toList(), period,
-                            roster.contains(name) ? 1 : 0, timings)))
+                            roster.contains(name) ? 1 : 0, timings, interventions, cacheHits,
+                            percentiles.get(new PercentileKey("MEMBER", team.getId(), name)))))
                     .toList();
-            rows.add(new TeamRow(team.getId(), team.getName(), metrics(teamRuns, period, roster.size(), timings), members,
-                    automatedRuns.isEmpty() ? null : metrics(automatedRuns, period, 0, timings)));
+            rows.add(new TeamRow(team.getId(), team.getName(), metrics(teamRuns, period, roster.size(), timings, interventions, cacheHits,
+                    percentiles.get(new PercentileKey("TEAM", team.getId(), null))), members,
+                    automatedRuns.isEmpty() ? null : metrics(automatedRuns, period, 0, timings, interventions, cacheHits,
+                            percentiles.get(new PercentileKey("AUTOMATION", team.getId(), null)))));
         }
         long rosterCount = rows.stream().mapToLong(t -> t.metrics().currentMembers()).sum();
-        return new TeamAnalyticsResult(period, metrics(allRuns, period, rosterCount, timings), rows);
+        return new TeamAnalyticsResult(period, metrics(allRuns, period, rosterCount, timings, interventions, cacheHits,
+                percentiles.get(new PercentileKey("SUMMARY", null, null))), rows);
     }
 
     @Override
@@ -89,11 +105,20 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
                 .filter(r -> !r.automated() && username.equals(r.username()))
                 .toList();
         TimingDataset timings = loadTimings(memberRuns);
+        Map<UUID, AnalyticsInterventionCounts> interventions = loadInterventions(memberRuns.stream().map(AnalyticsRun::id).toList());
         return new MemberRuns(memberRuns.stream()
                 .map(r -> new RunDetail(r.id(), r.projectId(), projectNames.get(r.projectId()), r.flow(), r.status().name(),
                         r.finishedAt(), durationMinutes(r), timings.get(r.id()).aiMinutes(), timings.get(r.id()).aiComplete(),
                         timings.get(r.id()).humanMinutes(), timings.get(r.id()).humanComplete(),
-                        tokens(r), r.errorCode())).toList());
+                        tokens(r), r.errorCode(),
+                        timings.get(r.id()).aiAverage(),
+                        interventions.getOrDefault(r.id(), new AnalyticsInterventionCounts(r.id(), 0, 0)).reworkCount(),
+                        interventions.getOrDefault(r.id(), new AnalyticsInterventionCounts(r.id(), 0, 0)).completedTakeoverCount())).toList());
+    }
+
+    private Map<UUID, AnalyticsInterventionCounts> loadInterventions(List<UUID> runIds) {
+        return runIds.isEmpty() ? Map.of() : runs.findInterventionCounts(runIds).stream()
+                .collect(Collectors.toMap(AnalyticsInterventionCounts::runId, value -> value));
     }
 
     private Scope scope(UUID teamId, UUID projectId) {
@@ -118,7 +143,8 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
         return ids.isEmpty() ? List.of() : runs.findFinished(ids, from, to);
     }
 
-    private Metrics metrics(List<AnalyticsRun> all, Period period, long rosterCount, TimingDataset timings) {
+    private Metrics metrics(List<AnalyticsRun> all, Period period, long rosterCount, TimingDataset timings,
+                            Map<UUID, AnalyticsInterventionCounts> interventions, Map<UUID, Long> cacheHits, Double p90HumanWaitAverage) {
         List<AnalyticsRun> current = all.stream().filter(r -> !r.finishedAt().isBefore(period.currentFrom())).toList();
         List<AnalyticsRun> previous = all.stream().filter(r -> r.finishedAt().isBefore(period.currentFrom())).toList();
         long successful = count(current, RunStatus.COMPLETED);
@@ -128,16 +154,32 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
         List<Double> durations = current.stream().filter(r -> r.status() == RunStatus.COMPLETED)
                 .map(this::durationMinutes).filter(Objects::nonNull).sorted().toList();
         List<Long> knownTokens = current.stream().map(this::tokens).filter(Objects::nonNull).toList();
-        List<Double> aiDurations = current.stream().map(r -> timings.get(r.id())).filter(RunTiming::aiComplete)
-                .map(RunTiming::aiMinutes).toList();
-        List<Double> humanWaits = current.stream().map(r -> timings.get(r.id())).filter(RunTiming::humanComplete)
-                .map(RunTiming::humanMinutes).toList();
+        long aiCoverage = current.stream().map(r -> timings.get(r.id())).mapToLong(RunTiming::aiCompletedCount).sum();
+        long aiNodeCount = current.stream().map(r -> timings.get(r.id())).mapToLong(RunTiming::aiNodeCount).sum();
+        double aiMinutes = current.stream().map(r -> timings.get(r.id())).mapToDouble(RunTiming::aiMinutes).sum();
+        long humanCoverage = current.stream().map(r -> timings.get(r.id())).mapToLong(RunTiming::humanCompletedCount).sum();
+        long humanGateCount = current.stream().map(r -> timings.get(r.id())).mapToLong(RunTiming::humanGateCount).sum();
+        double humanMinutes = current.stream().map(r -> timings.get(r.id())).mapToDouble(RunTiming::humanMinutes).sum();
         Double median = durations.isEmpty() ? null : (durations.get((durations.size() - 1) / 2) + durations.get(durations.size() / 2)) / 2;
-        return new Metrics(successful, failed, cancelled, previousSuccessful, rate(successful, failed),
-                rate(previousSuccessful, failures(previous)), median,
+        return new Metrics(successful, failed, cancelled, previousSuccessful, rate(successful, current.size()),
+                rate(previousSuccessful, previous.size()), median,
                 knownTokens.isEmpty() ? null : knownTokens.stream().mapToLong(Long::longValue).sum(), knownTokens.size(),
                 current.stream().filter(r -> !r.automated()).map(AnalyticsRun::username).distinct().count(), rosterCount,
-                average(aiDurations), aiDurations.size(), average(humanWaits), humanWaits.size());
+                aiCoverage == 0 ? null : aiMinutes / aiCoverage, aiCoverage,
+                humanCoverage == 0 ? null : humanMinutes / humanCoverage, humanCoverage,
+                current.stream().map(r -> interventions.get(r.id())).filter(Objects::nonNull)
+                        .mapToLong(AnalyticsInterventionCounts::reworkCount).sum(),
+                current.stream().map(r -> interventions.get(r.id())).filter(Objects::nonNull)
+                        .mapToLong(AnalyticsInterventionCounts::completedTakeoverCount).sum(),
+                countErrors(current, errorProperties.getApplicationErrorCodes()),
+                countErrors(current, errorProperties.getHumanErrorCodes()), aiNodeCount, humanGateCount,
+                tokenMetric(current, "input_tokens"), tokenMetric(current, "output_tokens"),
+                cacheHitMetric(current, cacheHits), p90HumanWaitAverage);
+    }
+
+    private long countErrors(List<AnalyticsRun> data, Set<String> codes) {
+        return data.stream().filter(run -> run.status() == RunStatus.FAILED || run.status() == RunStatus.CRASHED)
+                .filter(run -> codes.contains(AnalyticsErrorProperties.normalizeCode(run.errorCode()))).count();
     }
 
     private TimingDataset loadTimings(List<AnalyticsRun> data) {
@@ -150,7 +192,9 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
             IntervalTotal aiTotal = total(ai.getOrDefault(runId, List.of()));
             IntervalTotal humanTotal = total(human.getOrDefault(runId, List.of()));
             byRun.put(runId, new RunTiming(aiTotal.minutes(), aiTotal.complete(),
-                    humanTotal.minutes(), humanTotal.complete()));
+                    humanTotal.minutes(), humanTotal.complete(), aiTotal.completedCount(),
+                    ai.getOrDefault(runId, List.of()).size(), humanTotal.completedCount(),
+                    human.getOrDefault(runId, List.of()).size()));
         }
         return new TimingDataset(byRun);
     }
@@ -163,6 +207,7 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
     private IntervalTotal total(List<AnalyticsTimingInterval> intervals) {
         double minutes = 0;
         boolean complete = true;
+        long completedCount = 0;
         for (AnalyticsTimingInterval interval : intervals) {
             if (interval.startedAt() == null || interval.finishedAt() == null
                     || interval.finishedAt().isBefore(interval.startedAt())) {
@@ -170,12 +215,9 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
                 continue;
             }
             minutes += Duration.between(interval.startedAt(), interval.finishedAt()).toMillis() / 60000.0;
+            completedCount++;
         }
-        return new IntervalTotal(minutes, complete);
-    }
-
-    private Double average(List<Double> values) {
-        return values.isEmpty() ? null : values.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
+        return new IntervalTotal(minutes, complete, completedCount);
     }
 
     private long count(List<AnalyticsRun> data, RunStatus status) {
@@ -186,8 +228,8 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
         return count(data, RunStatus.FAILED) + count(data, RunStatus.CRASHED);
     }
 
-    private Double rate(long success, long failed) {
-        return success + failed == 0 ? null : round(100.0 * success / (success + failed));
+    private Double rate(long count, long total) {
+        return total == 0 ? null : round(100.0 * count / total);
     }
 
     private Double durationMinutes(AnalyticsRun run) {
@@ -208,6 +250,54 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
         }
     }
 
+    private Map<UUID, Long> loadCacheHits(List<UUID> runIds) {
+        if (runIds.isEmpty()) return Map.of();
+        Map<UUID, List<AnalyticsNodeTokenUsage>> byRun = runs.findAiNodeTokenUsage(runIds).stream()
+                .collect(Collectors.groupingBy(AnalyticsNodeTokenUsage::runId));
+        Map<UUID, Long> values = new HashMap<>();
+        byRun.forEach((runId, executions) -> {
+            long sum = 0;
+            for (AnalyticsNodeTokenUsage execution : executions) {
+                Long value = tokenComponent(execution.tokenUsageJson(), "cached_input_tokens", "cache_read_input_tokens");
+                // Coverage remains per run: an unknown execution makes its total unknown.
+                if (value == null) return;
+                sum += value;
+            }
+            values.put(runId, sum);
+        });
+        return values;
+    }
+
+    private TokenMetric cacheHitMetric(List<AnalyticsRun> data, Map<UUID, Long> cacheHits) {
+        List<Long> values = data.stream().map(run -> cacheHits.get(run.id())).filter(Objects::nonNull).toList();
+        return new TokenMetric(values.isEmpty() ? null : values.stream().mapToLong(Long::longValue).sum(), values.size());
+    }
+
+    private TokenMetric tokenMetric(List<AnalyticsRun> data, String field) {
+        List<Long> values = data.stream().map(run -> tokenComponent(run.tokenUsageJson(), field))
+                .filter(Objects::nonNull).toList();
+        return new TokenMetric(values.isEmpty() ? null : values.stream().mapToLong(Long::longValue).sum(), values.size());
+    }
+
+    private Long tokenComponent(String rawJson, String... fields) {
+        if (rawJson == null) return null;
+        try {
+            JsonNode usage = mapper.readTree(rawJson);
+            if (!usage.path("known").asBoolean(false) || usage.path("missing_node_executions").asInt(0) > 0) return null;
+            Long value = null;
+            for (String field : fields) {
+                JsonNode part = usage.path(field);
+                if (part.isIntegralNumber() && part.canConvertToLong() && part.longValue() >= 0) {
+                    // Cache aliases can overlap within one execution, never across executions.
+                    value = value == null ? part.longValue() : Math.max(value, part.longValue());
+                }
+            }
+            return value;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private double round(double value) { return Math.round(value * 10.0) / 10.0; }
 
     private Period period(String key) {
@@ -223,11 +313,15 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
     }
 
     private record Scope(List<Team> teams, List<Project> projects) {}
-    private record IntervalTotal(double minutes, boolean complete) {}
-    private record RunTiming(double aiMinutes, boolean aiComplete, double humanMinutes, boolean humanComplete) {}
+    private record PercentileKey(String scopeKind, UUID teamId, String username) {}
+    private record IntervalTotal(double minutes, boolean complete, long completedCount) {}
+    private record RunTiming(double aiMinutes, boolean aiComplete, double humanMinutes, boolean humanComplete,
+                             long aiCompletedCount, long aiNodeCount, long humanCompletedCount, long humanGateCount) {
+        private Double aiAverage() { return aiCompletedCount == 0 ? null : aiMinutes / aiCompletedCount; }
+    }
     private record TimingDataset(Map<UUID, RunTiming> byRun) {
         private RunTiming get(UUID runId) {
-            return byRun.getOrDefault(runId, new RunTiming(0, true, 0, true));
+            return byRun.getOrDefault(runId, new RunTiming(0, true, 0, true, 0, 0, 0, 0));
         }
     }
 }

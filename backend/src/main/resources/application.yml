@@ -91,6 +91,58 @@ catalog:
     default-branch: main
 
 runtime:
+  # Коды ошибок подготовки и выполнения flow, без REST API, чата и публикации.
+  # Классификация предварительная: для неоднозначных кодов учитывайте errorMessage и аудит.
+  # Комментарий «неоднозначный» сохраняет отметку из исходной классификации.
+  human_error_codes:
+    - CHECKOUT_FAILED # неоднозначный
+    - UNSUPPORTED_NODE_KIND
+    - INVALID_ROUTING_TYPE
+    - INVALID_TRANSITION
+    - TRANSITION_NOT_FOUND # неоднозначный
+    - MAX_LOOP_COUNT_EXCEEDED # неоднозначный
+    - RUNTIME_TICK_OVERFLOW # неоднозначный
+    - PATH_POLICY_VIOLATION
+    - GLOB_RESULT_TOO_LARGE
+    - MISSING_EXECUTION_CONTEXT # неоднозначный
+    - REWORK_BASELINE_MISSING # неоднозначный
+    - NODE_VALIDATION_FAILED # неоднозначный
+    - NODE_SUMMARY_VALIDATION_FAILED # неоднозначный
+    - TEMPLATE_SYNTAX_ERROR # неоднозначный
+    - TEMPLATE_VAR_UNRESOLVED
+    - CODING_AGENT_MISMATCH
+    - UNSUPPORTED_CODING_AGENT
+    - RUN_MODEL_UNAVAILABLE # неоднозначный
+    - SKILL_NOT_FOUND
+    - SKILL_PROVIDER_MISMATCH
+    - SKILL_PACKAGE_PATH_INVALID
+    - SUBAGENT_NOT_FOUND
+    - SUBAGENT_PROVIDER_MISMATCH
+    - SUBAGENT_FILE_PATH_INVALID
+    - COMMAND_EXECUTION_FAILED # неоднозначный
+
+  application_error_codes:
+    - RUNTIME_CRASHED
+    - RETRY_PATH_FAILED
+    - INVALID_FLOW_SNAPSHOT # неоднозначный
+    - ACP_PROCESS_START_FAILED # неоднозначный
+    - ACP_PROCESS_TERMINATED
+    - ACP_TIMEOUT # неоднозначный
+    - ACP_CALL_FAILED
+    - ACP_REQUEST_FAILED # неоднозначный
+    - ACP_IO_FAILED
+    - ACP_TURN_ALREADY_ACTIVE
+    - ACP_CALLBACK_WITHOUT_TURN
+    - ACP_FILE_READ_FAILED
+    - ACP_FILE_WRITE_FAILED
+    - ACP_PROMPT_READ_FAILED
+    - ACP_PATH_DENIED # неоднозначный
+    - AGENT_SESSION_RESUME_FAILED # неоднозначный
+    - AGENT_WORKSPACE_FAILED # неоднозначный
+    - CHECKPOINT_CREATION_FAILED # неоднозначный
+    - REVISIT_WORKSPACE_RESET_FAILED
+    - REWORK_BASELINE_COPY_FAILED
+    - MCP_CONFIG_MATERIALIZATION_FAILED # неоднозначный
   retryable-node-error-codes:
     - NODE_VALIDATION_FAILED
     - AGENT_EXECUTION_FAILED
