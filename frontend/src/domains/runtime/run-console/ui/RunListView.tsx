@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavigateFunction } from 'react-router-dom';
 import { Button, Card, Empty, Input, Select, Space, Table, Tooltip } from 'antd';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
@@ -12,16 +12,15 @@ import {
   useAuth,
 } from '@shared/index';
 import type { RoleHaver } from '@shared/rbac/roleModel';
-import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { ALL_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   formatDate,
-  normalizeSearch,
   resolveRunProjectName,
 } from '@domains/runtime/lib';
 import { useRunList } from '../hooks';
 
-const FAILED_GROUP_STATUSES = ['failed', 'publish_failed', 'cancelled', 'crashed'];
-const RUN_LIST_PAGE_SIZE = 10;
+const RUN_LIST_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+const RUN_LIST_SEARCH_DEBOUNCE_MS = 300;
 const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
 
 /** Debug-ран ведёт в flow-debug только платформенным операторам (ADMIN/FLOW_CONFIGURATOR);
@@ -52,10 +51,21 @@ export function RunListView({
 }: RunListViewProps): JSX.Element {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const { runs, projects, loading, reload } = useRunList();
-  const [searchText, setSearchText] = useState(initialSearchText || '');
-  const [statusFilter, setStatusFilter] = useState<string | null>(initialStatusFilter || null);
-  const [projectFilter, setProjectFilter] = useState<string | null>(initialProjectFilter || null);
+  const {
+    runs, projects, creators, loading, reload,
+    page, pageSize, total, stats, filters, applyFilters, onPageChange,
+  } = useRunList({ initialStatusFilter, initialProjectFilter, initialSearchText });
+  const [searchInput, setSearchInput] = useState(initialSearchText || '');
+
+  // поиск уходит на сервер с дебаунсом — не дёргаем API на каждый символ
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (searchInput !== filters.search) {
+        applyFilters({ search: searchInput });
+      }
+    }, RUN_LIST_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [applyFilters, filters.search, searchInput]);
 
   const projectNames = useMemo(() => {
     const next = new Map<string, string>();
@@ -65,73 +75,26 @@ export function RunListView({
     return next;
   }, [projects]);
 
-  const rows = useMemo(() => {
-    const query = normalizeSearch(searchText);
-    return runs
-      .map((run) => ({
-        ...run,
-        project_name: projectNames.get(run.project_id) || run.project_id || '—',
-      }))
-      .filter((run) => {
-        if (statusFilter === 'active' && !isRunActive(run.status)) {
-          return false;
-        }
-        if (statusFilter === 'failed_group' && !FAILED_GROUP_STATUSES.includes(run.status)) {
-          return false;
-        }
-        if (statusFilter && !['active', 'failed_group'].includes(statusFilter) && run.status !== statusFilter) {
-          return false;
-        }
-        if (projectFilter && run.project_id !== projectFilter) {
-          return false;
-        }
-        if (!query) {
-          return true;
-        }
-        const searchable = [
-          run.run_id,
-          run.project_name,
-          run.target_branch,
-          run.flow_canonical_name,
-          run.status,
-          run.publish_status,
-          run.current_node_id,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        return searchable.includes(query);
-      });
-  }, [projectFilter, projectNames, runs, searchText, statusFilter]);
+  const rows = useMemo(() => runs.map((run) => ({
+    ...run,
+    project_name: projectNames.get(run.project_id) || run.project_id || '—',
+  })), [projectNames, runs]);
 
-  const statusOptions = useMemo(() => {
-    const set = new Set(runs.map((run) => run.status).filter(Boolean));
-    return [
-      { value: 'active', label: t('runConsole.statusActive') },
-      { value: 'failed_group', label: t('runConsole.statusFailedGroup') },
-      ...Array.from(set).map((value) => ({ value, label: formatStatusLabel(value) })),
-    ];
-  }, [runs, t]);
+  const statusOptions = useMemo(() => [
+    { value: 'active', label: t('runConsole.statusActive') },
+    { value: 'failed_group', label: t('runConsole.statusFailedGroup') },
+    ...ALL_RUN_STATUSES.map((value) => ({ value, label: formatStatusLabel(value) })),
+  ], [t]);
 
   const projectOptions = useMemo(() => projects.map((project) => ({
     value: project.id,
     label: project.name,
   })), [projects]);
 
-  const stats = useMemo(() => {
-    const total = rows.length;
-    const active = rows.filter((run) => isRunActive(run.status)).length;
-    const waitingGate = rows.filter((run) => run.status === 'waiting_gate').length;
-    const publishFailed = rows.filter((run) => run.status === 'publish_failed').length;
-    const completed = rows.filter((run) => run.status === 'completed').length;
-    return {
-      total,
-      active,
-      waitingGate,
-      publishFailed,
-      completed,
-    };
-  }, [rows]);
+  const userOptions = useMemo(() => creators.map((username) => ({
+    value: username,
+    label: username,
+  })), [creators]);
 
   const columns = [
     {
@@ -197,7 +160,19 @@ export function RunListView({
       dataIndex: 'status',
       key: 'status',
       width: 140,
-      render: (value: string): ReactNode => <StatusTag value={value} />,
+      render: (value: string, run: any): ReactNode => (
+        <Space size={4}>
+          <StatusTag value={value} />
+          {Boolean(run.cleared_at) && (
+            <Tooltip title={t('runConsole.clearedRunHint')}>
+              <ClearOutlined
+                data-testid="run-cleared-icon"
+                style={{ color: 'var(--ant-color-text-tertiary, #8c8c8c)' }}
+              />
+            </Tooltip>
+          )}
+        </Space>
+      ),
     },
     {
       title: t('runConsole.colPublish'),
@@ -216,16 +191,16 @@ export function RunListView({
           <Space wrap className="run-console-list-controls">
             <Input
               allowClear
-              value={searchText}
-              onChange={(event) => setSearchText(event.target.value)}
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
               placeholder={t('runConsole.searchPlaceholder')}
               prefix={<SearchOutlined />}
               style={{ width: 320 }}
             />
             <Select
               allowClear
-              value={statusFilter}
-              onChange={(value: string | undefined) => setStatusFilter(value || null)}
+              value={filters.status}
+              onChange={(value: string | undefined) => applyFilters({ status: value || null })}
               options={statusOptions}
               placeholder={t('runConsole.colStatus')}
               optionFilterProp="label"
@@ -233,12 +208,23 @@ export function RunListView({
             />
             <Select
               allowClear
-              value={projectFilter}
-              onChange={(value: string | undefined) => setProjectFilter(value || null)}
+              showSearch
+              value={filters.projectId}
+              onChange={(value: string | undefined) => applyFilters({ projectId: value || null })}
               options={projectOptions}
               placeholder={t('runConsole.colProject')}
               optionFilterProp="label"
               style={{ width: 220 }}
+            />
+            <Select
+              allowClear
+              showSearch
+              value={filters.createdBy}
+              onChange={(value: string | undefined) => applyFilters({ createdBy: value || null })}
+              options={userOptions}
+              placeholder={t('runConsole.colUser')}
+              optionFilterProp="label"
+              style={{ width: 180 }}
             />
             <Button onClick={() => void reload()} loading={loading} icon={<ReloadOutlined />}>{t('common.refresh')}</Button>
           </Space>
@@ -269,7 +255,7 @@ export function RunListView({
       </div>
 
       <Card className="run-console-list-table-card run-console-list-table-card--full-height">
-        {rows.length === 0 ? (
+        {rows.length === 0 && !loading ? (
           <Empty description={t('runConsole.noRunsMatch')} />
         ) : (
           <Table
@@ -280,7 +266,14 @@ export function RunListView({
             tableLayout="fixed"
             sticky
             scroll={{ x: 1100, y: RUN_LIST_SCROLL_Y_FULL_HEIGHT }}
-            pagination={{ pageSize: RUN_LIST_PAGE_SIZE, showSizeChanger: false, hideOnSinglePage: true }}
+            pagination={{
+              current: page + 1,
+              pageSize,
+              total,
+              onChange: onPageChange,
+              pageSizeOptions: RUN_LIST_PAGE_SIZE_OPTIONS,
+              showSizeChanger: true,
+            }}
             rowClassName={(record: any) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record: any) => ({
               onClick: () => {

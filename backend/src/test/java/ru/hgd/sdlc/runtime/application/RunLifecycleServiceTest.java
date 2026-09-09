@@ -37,6 +37,7 @@ import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.support.RunRepositorySelectionService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
@@ -199,7 +200,8 @@ class RunLifecycleServiceTest {
                 null,
                 runWorkspaceCleanupService,
                 runUserFileService,
-                workspacePort
+                workspacePort,
+                new RunWorkflowLockService()
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -2419,7 +2421,8 @@ class RunLifecycleServiceTest {
                 null,
                 runWorkspaceCleanupService,
                 runUserFileService,
-                workspacePort
+                workspacePort,
+                new RunWorkflowLockService()
         );
     }
 

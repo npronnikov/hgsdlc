@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
@@ -26,6 +27,14 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     @Query("select r.status from RunEntity r where r.id = :id")
     Optional<RunStatus> findStatusById(@Param("id") UUID id);
+
+    @Modifying
+    @Query("""
+            update RunEntity r
+            set r.clearedAt = :clearedAt, r.resourceVersion = r.resourceVersion + 1
+            where r.id = :id and r.clearedAt is null
+            """)
+    int markCleared(@Param("id") UUID id, @Param("clearedAt") Instant clearedAt);
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
@@ -133,6 +142,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             select r.id
             from RunEntity r
             where r.status = ru.hgd.sdlc.domain.execution.RunStatus.QUEUED
+              and r.clearedAt is null
             order by r.createdAt asc, r.id asc
             """)
     List<UUID> findOldestQueuedRunIds(Pageable pageable);

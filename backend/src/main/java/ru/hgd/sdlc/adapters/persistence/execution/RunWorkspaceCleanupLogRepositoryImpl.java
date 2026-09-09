@@ -27,6 +27,6 @@ public class RunWorkspaceCleanupLogRepositoryImpl implements RunWorkspaceCleanup
 
     @Override
     public void deleteByCleanedAtBefore(Instant cleanedAt) {
-        repository.deleteByCleanedAtBefore(cleanedAt);
+        repository.deleteExpiredForClearedRuns(cleanedAt);
     }
 }

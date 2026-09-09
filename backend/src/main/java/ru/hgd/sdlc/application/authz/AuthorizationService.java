@@ -7,6 +7,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.result.RunListCounts;
+import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
@@ -289,6 +291,29 @@ public class AuthorizationService implements AuthorizeUseCase {
             return runRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, effectiveLimit));
         }
         return runRepository.findByProjectTeamIdOrderByCreatedAtDesc(requireTeamId(user), PageRequest.of(0, effectiveLimit));
+    }
+
+    public List<RunEntity> listAccessibleRuns(User user, RunListFilter filter, int page, int size) {
+        requireAuthenticated(user, "Authentication is required to view runs");
+        return runRepository.findRuns(withTeamScope(user, filter), page, size);
+    }
+
+    public RunListCounts accessibleRunCounts(User user, RunListFilter filter) {
+        requireAuthenticated(user, "Authentication is required to view runs");
+        return runRepository.countRuns(withTeamScope(user, filter));
+    }
+
+    public List<String> listAccessibleRunCreators(User user) {
+        requireAuthenticated(user, "Authentication is required to view runs");
+        return runRepository.findDistinctRunCreators(isPlatformOperator(user) ? null : requireTeamId(user));
+    }
+
+    private RunListFilter withTeamScope(User user, RunListFilter filter) {
+        if (isPlatformOperator(user)) {
+            return filter;
+        }
+        return new RunListFilter(
+                requireTeamId(user), filter.projectId(), filter.createdBy(), filter.statuses(), filter.searchText());
     }
 
     public List<RunEntity> listAccessibleRunsByProject(UUID projectId, User user, int limit) {

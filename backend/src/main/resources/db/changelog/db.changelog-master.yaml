@@ -187,3 +187,5 @@ databaseChangeLog:
       file: db/changelog/097-assistant-context-key.sql
   - include:
       file: db/changelog/098-server-metrics.sql
+  - include:
+      file: db/changelog/100-runs-cleared-at.sql

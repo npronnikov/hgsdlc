@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -66,6 +67,7 @@ public class RunPublishService {
     private final InstructionTemplateRenderer templateRenderer;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderConfigService scmProviderConfigService;
+    private final RunWorkflowLockService runWorkflowLockService;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
 
     public RunPublishService(
@@ -87,7 +89,8 @@ public class RunPublishService {
             ObjectMapper objectMapper,
             InstructionTemplateRenderer templateRenderer,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
-            ScmProviderConfigService scmProviderConfigService
+            ScmProviderConfigService scmProviderConfigService,
+            RunWorkflowLockService runWorkflowLockService
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
@@ -108,6 +111,7 @@ public class RunPublishService {
         this.templateRenderer = templateRenderer;
         this.acpProcessLifecyclePort = acpProcessLifecyclePort;
         this.scmProviderConfigService = scmProviderConfigService;
+        this.runWorkflowLockService = runWorkflowLockService;
     }
 
     public void dispatchPublish(UUID runId) {
@@ -116,12 +120,20 @@ public class RunPublishService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity retryPublish(UUID runId, String actorId) {
+        // per-run лок сериализует retry-publish с зачисткой воркспейса
+        return runWorkflowLockService.withLock(runId, () -> retryPublishLocked(runId, actorId));
+    }
+
+    private RunEntity retryPublishLocked(UUID runId, String actorId) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.COMPLETED) {
             return run;
         }
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
             throw new ConflictException("Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs");
+        }
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
         }
         publishPipelineTxService.resetPublishForRetry(runId, actorId);
         dispatchPublish(runId);
@@ -161,6 +173,11 @@ public class RunPublishService {
             return;
         }
         if (run.getStatus() != RunStatus.WAITING_PUBLISH && run.getStatus() != RunStatus.PUBLISH_FAILED) {
+            return;
+        }
+        if (run.getClearedAt() != null) {
+            publishPipelineTxService.markPublishFailed(runId, "publish", "WORKSPACE_CLEARED",
+                    "Run workspace was cleaned: publish continuation is unavailable, restart the whole flow instead");
             return;
         }
 

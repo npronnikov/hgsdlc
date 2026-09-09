@@ -112,6 +112,9 @@ export function useRunDetailActions({
     } catch (err) {
       if (!action.owns()) return;
       message.errorFrom(err, t('runConsole.recoverRunFailed'));
+      // 409 «воркспейс очищен» приходит после зачистки при открытой странице —
+      // рефетчим ран, чтобы бейдж и заблокированная кнопка появились сразу
+      await onAfterMutation();
     } finally {
       if (action.owns()) {
         setRecoveringOwner(null);
@@ -139,6 +142,9 @@ export function useRunDetailActions({
         } catch (err) {
           if (!action.owns()) return;
           message.errorFrom(err, t('runConsole.retryFailed'));
+          // 409 «воркспейс очищен» приходит после зачистки при открытой странице —
+          // рефетчим ран, чтобы бейдж и заблокированная кнопка появились сразу
+          await onAfterMutation();
         }
       },
     });

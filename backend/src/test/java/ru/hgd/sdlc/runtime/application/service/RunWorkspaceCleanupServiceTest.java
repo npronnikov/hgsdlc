@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
@@ -56,6 +57,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
@@ -190,7 +193,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 runWorkspacePaths,
                 workspacePort,
                 clockPort,
-                FAKE_DISK_SPACE
+                FAKE_DISK_SPACE,
+                new RunWorkflowLockService()
         );
 
         CleanupWorkspaceResult result = staleService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -228,7 +232,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 runWorkspacePaths,
                 workspacePort,
                 clockPort,
-                FAKE_DISK_SPACE
+                FAKE_DISK_SPACE,
+                new RunWorkflowLockService()
         );
 
         CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -255,7 +260,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 runWorkspacePaths,
                 flakyPort,
                 clockPort,
-                FAKE_DISK_SPACE
+                FAKE_DISK_SPACE,
+                new RunWorkflowLockService()
         );
 
         CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -267,6 +273,33 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         List<RunWorkspaceCleanupLogEntity> logRows = cleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc();
         assertEquals(1, logRows.size());
         assertEquals(healthyRun.getId(), logRows.get(0).getRunId());
+    }
+
+    @Test
+    void deletionFailureStillMarksRunCleared() throws Exception {
+        RunEntity failingRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        Path failingRoot = materializeWorkspace(failingRun, "failing");
+        WorkspacePort flakyPort = Mockito.spy(workspacePort);
+        Mockito.doThrow(new java.io.IOException("simulated disk failure"))
+                .when(flakyPort).deleteIfExists(failingRoot.resolve("main").resolve("README.md"));
+        RunWorkspaceCleanupService service = new RunWorkspaceCleanupService(
+                runRepository,
+                auditEventRepository,
+                cleanupLogRepository,
+                systemSettingStore,
+                runWorkspacePaths,
+                flakyPort,
+                clockPort,
+                FAKE_DISK_SPACE,
+                new RunWorkflowLockService()
+        );
+
+        CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(0, result.deletedRunCount());
+        assertTrue(Files.exists(failingRoot.resolve("main").resolve("README.md")));
+        assertNotNull(runRepository.findById(failingRun.getId()).orElseThrow().getClearedAt());
+        assertTrue(cleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc().isEmpty());
     }
 
     @Test
@@ -324,7 +357,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 runWorkspacePaths,
                 workspacePort,
                 clockPort,
-                FAKE_DISK_SPACE
+                FAKE_DISK_SPACE,
+                new RunWorkflowLockService()
         );
 
         CleanupWorkspaceResult result = staleService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -349,6 +383,20 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         assertEquals(0L, result.bytesFreed());
         assertTrue(Files.exists(runRoot.resolve("main").resolve("README.md")));
         assertTrue(cleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc().isEmpty());
+    }
+
+    @Test
+    void cleanupMarksClearedAtOnCleanedRunOnly() throws Exception {
+        RunEntity oldRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        RunEntity freshRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(1, ChronoUnit.HOURS));
+        materializeWorkspace(oldRun, "old");
+        materializeWorkspace(freshRun, "fresh");
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertNotNull(runRepository.findById(oldRun.getId()).orElseThrow().getClearedAt());
+        assertNull(runRepository.findById(freshRun.getId()).orElseThrow().getClearedAt());
     }
 
     @Test
@@ -390,7 +438,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 Mockito.mock(RunWorkspacePaths.class),
                 Mockito.mock(WorkspacePort.class),
                 clockPort,
-                FAKE_DISK_SPACE
+                FAKE_DISK_SPACE,
+                new RunWorkflowLockService()
         );
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {

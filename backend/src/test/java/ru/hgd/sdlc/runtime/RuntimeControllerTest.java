@@ -1339,6 +1339,284 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void retryRunEndpointReturns409ForClearedRunAndApiExposesClearedAt() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-retry-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        run.setErrorCode("AGENT_EXECUTION_FAILED");
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/retry", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(get("/api/runs/{runId}", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.run_id").value(run.getId().toString()))
+                .andExpect(jsonPath("$.data.cleared_at").isNotEmpty());
+    }
+
+    @Test
+    void resumeRunReturns409ForClearedRun() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-resume-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.WAITING_GATE, false);
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/resume", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void gateApproveReturns409ForClearedRun() throws Exception {
+        var flow = createPublishedFlow("ctrl-gate-cleared-flow", approvalFlowYaml("ctrl-gate-cleared-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Gate on cleared run");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+        MvcResult gateResult = mockMvc.perform(get("/api/runs/{runId}/gates/current", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String gateId = objectMapper.readTree(gateResult.getResponse().getContentAsString())
+                .path("data")
+                .path("gate_id")
+                .asText();
+        long gateVersion = objectMapper.readTree(gateResult.getResponse().getContentAsString())
+                .path("data")
+                .path("resource_version")
+                .asLong();
+
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("expected_gate_version", gateVersion))))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void recoverRunReturns409ForClearedRun() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-recover-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.CRASHED, false);
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/recover", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void retryPublishReturns409ForClearedRun() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-publish-retry-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.PUBLISH_FAILED, false);
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/retry", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void gateReworkReturns409ForClearedRun() throws Exception {
+        var flow = createPublishedFlow("ctrl-gate-rework-cleared-flow", approvalFlowYaml("ctrl-gate-rework-cleared-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Rework on cleared run");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        MvcResult rework = reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework cleared run"));
+
+        Assertions.assertEquals(409, rework.getResponse().getStatus());
+    }
+
+    @Test
+    void gateSubmitInputReturns409ForClearedRun() throws Exception {
+        var flow = createPublishedFlow("ctrl-gate-submit-cleared-flow", humanInputFlowYaml("ctrl-gate-submit-cleared-flow"), "draft-questions");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Submit input on cleared run");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        String submitBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Answered after cleanup",
+                "artifacts", List.of(Map.of(
+                        "artifact_key", "questions",
+                        "path", "questions.md",
+                        "scope", "run",
+                        "content_base64", encodeBase64("# Questions\n\nQ1: answer\n")
+                ))
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(submitBody))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void runListSupportsServerSidePaginationFiltersCountAndCreators() throws Exception {
+        RunEntity aliceOldest = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(500), RunStatus.FAILED, false);
+        aliceOldest.setCreatedBy("alice-paging");
+        runRepository.save(aliceOldest);
+        RunEntity aliceMiddle = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(400), RunStatus.COMPLETED, false);
+        aliceMiddle.setCreatedBy("alice-paging");
+        runRepository.save(aliceMiddle);
+        RunEntity aliceNewest = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
+        aliceNewest.setCreatedBy("alice-paging");
+        runRepository.save(aliceNewest);
+        RunEntity bobRun = persistRun(project, "other-flow@1.0", Instant.now().minusSeconds(200), RunStatus.WAITING_GATE, false);
+        bobRun.setCreatedBy("bob-paging");
+        runRepository.save(bobRun);
+
+        mockMvc.perform(get("/api/runs")
+                        .param("page", "0").param("size", "2")
+                        .param("created_by", "alice-paging")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].run_id").value(aliceNewest.getId().toString()))
+                .andExpect(jsonPath("$.data[1].run_id").value(aliceMiddle.getId().toString()));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("page", "1").param("size", "2")
+                        .param("created_by", "alice-paging")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(aliceOldest.getId().toString()));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("status", "failed")
+                        .param("created_by", "alice-paging")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(aliceOldest.getId().toString()));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("search", "other-flow")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(bobRun.getId().toString()));
+
+        mockMvc.perform(get("/api/runs/count")
+                        .param("created_by", "alice-paging")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(3))
+                .andExpect(jsonPath("$.data.by_status.completed").value(2))
+                .andExpect(jsonPath("$.data.by_status.failed").value(1));
+
+        MvcResult creatorsResult = mockMvc.perform(get("/api/runs/creators")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String creatorsJson = objectMapper.readTree(creatorsResult.getResponse().getContentAsString())
+                .path("data").toString();
+        org.junit.jupiter.api.Assertions.assertTrue(creatorsJson.contains("alice-paging"));
+        org.junit.jupiter.api.Assertions.assertTrue(creatorsJson.contains("bob-paging"));
+    }
+
+    @Test
+    void runListCountAndCreatorsAreTeamScopedForTeamUser() throws Exception {
+        var team = createTeam("run-list-scope");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
+
+        RunEntity ownRun = persistRun(ownProject, "scope-own-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
+        ownRun.setCreatedBy("scope-own-creator");
+        runRepository.save(ownRun);
+        RunEntity foreignRun = persistRun(project, "scope-foreign-flow@1.0", Instant.now().minusSeconds(200), RunStatus.RUNNING, false);
+        foreignRun.setCreatedBy("scope-foreign-creator");
+        runRepository.save(foreignRun);
+
+        MvcResult listResult = mockMvc.perform(get("/api/runs")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(ownRun.getId().toString()))
+                .andReturn();
+        assertFalse(readBody(listResult).contains(foreignRun.getId().toString()));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("search", "scope-foreign-flow")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        mockMvc.perform(get("/api/runs/count")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.by_status.completed").value(1))
+                .andExpect(jsonPath("$.data.by_status.running").doesNotExist());
+
+        MvcResult creatorsResult = mockMvc.perform(get("/api/runs/creators")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String creatorsJson = objectMapper.readTree(creatorsResult.getResponse().getContentAsString())
+                .path("data").toString();
+        assertTrue(creatorsJson.contains("scope-own-creator"));
+        assertFalse(creatorsJson.contains("scope-foreign-creator"));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("project_id", project.getId().toString())
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void runListToleratesUnknownStatusValuesAndOutOfRangePaging() throws Exception {
+        RunEntity failedRun = persistRun(project, "edge-failed-flow@1.0", Instant.now().minusSeconds(400), RunStatus.FAILED, false);
+        RunEntity completedRun = persistRun(project, "edge-completed-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
+
+        mockMvc.perform(get("/api/runs")
+                        .param("status", "failed,BOGUS")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(failedRun.getId().toString()));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("status", "BOGUS")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("size", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("page", "-1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].run_id").value(completedRun.getId().toString()));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("limit", "1000000")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+    }
+
+    @Test
     void resumeRunReturns404WhenRunBelongsToAnotherTeam() throws Exception {
         var team = createTeam("resume-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
@@ -3014,6 +3292,71 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String humanInputFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Human Input Flow
+                description: Controller test human input flow
+                status: published
+                start_node_id: draft-questions
+                failure_node_id: complete
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: draft-questions
+                    title: Draft Questions
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      echo "prepare questions"
+                    produced_artifacts:
+                      - scope: run
+                        path: questions.md
+                        required: true
+                    expected_mutations: []
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
+
+                  - id: answer-questions
+                    title: Human answers
+                    type: human_input
+                    execution_context:
+                      - type: artifact_ref
+                        node_id: draft-questions
+                        path: questions.md
+                        scope: run
+                        required: true
+                        modifiable: true
+                        transfer_mode: by_ref
+                    instruction: |
+                      Fill questions and submit.
+                    produced_artifacts:
+                      - scope: run
+                        path: questions.md
+                        required: true
+                    expected_mutations: []
+                    on_submit:
+                      transition: complete
+                    on_rework:
+                      transition: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 

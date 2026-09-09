@@ -22,6 +22,21 @@ export function isRunActive(status: string | null | undefined): boolean {
 // Терминальные статусы Run — зеркало RunStatus.isTerminal() на бэкенде.
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'] as const;
 
+// Все статусы Run — зеркало enum RunStatus на бэкенде (опции фильтра списка ранов).
+export const ALL_RUN_STATUSES = [
+  'created',
+  'running',
+  'queued',
+  'waiting_gate',
+  'human_takeover',
+  'waiting_publish',
+  'publish_failed',
+  'crashed',
+  'completed',
+  'failed',
+  'cancelled',
+] as const;
+
 export function isRunTerminal(status: string | null | undefined): boolean {
   return status != null && (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);
 }
