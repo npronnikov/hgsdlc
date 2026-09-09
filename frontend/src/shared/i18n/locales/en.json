@@ -1788,6 +1788,8 @@
     "active": "Active",
     "auditEvents": "Audit Events",
     "cancelRunFailed": "Failed to cancel run",
+    "clearedRunBadge": "Cleared",
+    "clearedRunHint": "Run workspace was cleaned: node retry is unavailable, only a full flow restart is possible",
     "colProject": "Project",
     "colPublish": "Publish",
     "colStarted": "Started",

@@ -157,6 +157,9 @@ public class RunEntity {
     @Column(name = "finished_at")
     private Instant finishedAt;
 
+    @Column(name = "cleared_at")
+    private Instant clearedAt;
+
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;

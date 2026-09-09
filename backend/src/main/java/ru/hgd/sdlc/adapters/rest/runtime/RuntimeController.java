@@ -28,10 +28,12 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -121,10 +123,67 @@ public class RuntimeController {
     @GetMapping("/runs")
     public List<RunResponse> listRuns(
             @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @RequestParam(name = "page", required = false) Integer page,
+            @RequestParam(name = "size", required = false) Integer size,
+            @RequestParam(name = "created_by", required = false) String createdBy,
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "project_id", required = false) UUID projectId,
+            @RequestParam(name = "search", required = false) String search,
             @AuthenticationPrincipal User user
     ) {
-        List<RunEntity> runs = authorizationService.listAccessibleRuns(user, limit);
+        RunListFilter filter = toRunListFilter(createdBy, status, projectId, search);
+        int effectivePage = page == null ? 0 : Math.max(page, 0);
+        // общий потолок 200 и для size, и для legacy-параметра limit
+        int effectiveSize = size == null
+                ? Math.min(Math.max(limit, 1), 200)
+                : Math.min(Math.max(size, 1), 200);
+        List<RunEntity> runs = authorizationService.listAccessibleRuns(user, filter, effectivePage, effectiveSize);
         return toRunResponses(runs, user);
+    }
+
+    @GetMapping("/runs/count")
+    public RunListCountResponse countRuns(
+            @RequestParam(name = "created_by", required = false) String createdBy,
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "project_id", required = false) UUID projectId,
+            @RequestParam(name = "search", required = false) String search,
+            @AuthenticationPrincipal User user
+    ) {
+        RunListFilter filter = toRunListFilter(createdBy, status, projectId, search);
+        RunListCounts counts = authorizationService.accessibleRunCounts(user, filter);
+        Map<String, Long> byStatus = new java.util.LinkedHashMap<>();
+        counts.byStatus().forEach((runStatus, count) -> byStatus.put(runStatus.name().toLowerCase(), count));
+        return new RunListCountResponse(counts.total(), byStatus);
+    }
+
+    @GetMapping("/runs/creators")
+    public List<String> listRunCreators(@AuthenticationPrincipal User user) {
+        return authorizationService.listAccessibleRunCreators(user);
+    }
+
+    private RunListFilter toRunListFilter(String createdBy, String status, UUID projectId, String search) {
+        Set<RunStatus> statuses = null;
+        if (status != null && !status.isBlank()) {
+            statuses = new java.util.LinkedHashSet<>();
+            for (String raw : status.split(",")) {
+                String normalized = TextUtil.trimToNull(raw);
+                if (normalized == null) {
+                    continue;
+                }
+                try {
+                    statuses.add(RunStatus.valueOf(normalized.toUpperCase()));
+                } catch (IllegalArgumentException ignored) {
+                    // неизвестный статус в фильтре — игнорируем
+                }
+            }
+        }
+        return new RunListFilter(
+                null,
+                projectId,
+                TextUtil.trimToNull(createdBy),
+                statuses == null || statuses.isEmpty() ? null : statuses,
+                TextUtil.trimToNull(search)
+        );
     }
 
     @PostMapping("/runs/purge")
@@ -912,6 +971,11 @@ public class RuntimeController {
             @JsonProperty("user_files") List<String> userFiles
     ) {}
 
+    public record RunListCountResponse(
+            @JsonProperty("count") long count,
+            @JsonProperty("by_status") Map<String, Long> byStatus
+    ) {}
+
     public record RunPurgeResponse(
             @JsonProperty("candidate_run_count") int candidateRunCount,
             @JsonProperty("benchmark_reference_count") int benchmarkReferenceCount,
@@ -1009,7 +1073,8 @@ public class RuntimeController {
             @JsonProperty("mcp_warnings") Object mcpWarnings,
             @JsonProperty("retryable_node_error_codes") List<String> retryableNodeErrorCodes,
             @JsonProperty("repositories") List<RunRepositoryResponse> repositories,
-            @JsonProperty("user_files") List<String> userFiles
+            @JsonProperty("user_files") List<String> userFiles,
+            @JsonProperty("cleared_at") Instant clearedAt
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
             return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false, List.of());
@@ -1085,7 +1150,8 @@ public class RuntimeController {
                     mcpWarnings == null ? List.of() : mcpWarnings,
                     retryableNodeErrorCodes == null ? List.of() : retryableNodeErrorCodes,
                     repositories == null ? List.of() : repositories,
-                    userFiles == null ? List.of() : userFiles
+                    userFiles == null ? List.of() : userFiles,
+                    run.getClearedAt()
             );
         }
     }

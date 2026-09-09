@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import org.springframework.data.domain.Pageable;
+import ru.hgd.sdlc.application.execution.result.RunListCounts;
+import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -25,6 +27,8 @@ public interface ExecutionRunRepository {
     List<RunCleanupCandidate> findAllCleanupCandidates();
 
     Optional<RunStatus> findStatusById(UUID id);
+
+    void markCleared(UUID id, Instant clearedAt);
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
@@ -57,6 +61,12 @@ public interface ExecutionRunRepository {
     );
 
     record BlockingRun(UUID id, RunStatus status, String targetBranch) {}
+
+    List<RunEntity> findRuns(RunListFilter filter, int page, int size);
+
+    RunListCounts countRuns(RunListFilter filter);
+
+    List<String> findDistinctRunCreators(UUID teamId);
 
     List<UUID> findOldestQueuedRunIds(int limit);
 

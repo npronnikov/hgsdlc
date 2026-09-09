@@ -31,6 +31,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
@@ -106,6 +107,7 @@ public class GateDecisionService {
     private GateActionResult submitInputLocked(UUID gateId, SubmitInputCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateSubmitInputGateState(gate, command.expectedGateVersion()));
+        requireRunWorkspaceNotCleared(ctx);
 
         if (!NodeKind.HUMAN_INPUT.equals(gateDecisionPolicyService.normalizeNodeKind(ctx.node()))) {
             throw new ValidationException("Current gate node is not human_input");
@@ -142,6 +144,7 @@ public class GateDecisionService {
     private GateActionResult approveGateLocked(UUID gateId, ApproveGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
+        requireRunWorkspaceNotCleared(ctx);
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
@@ -200,6 +203,7 @@ public class GateDecisionService {
     private GateActionResult requestReworkLocked(UUID gateId, ReworkGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
+        requireRunWorkspaceNotCleared(ctx);
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
@@ -295,5 +299,14 @@ public class GateDecisionService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    // у очищенного рана продолжение по гейту молча переклонировало бы воркспейс с базовой
+    // ветки — решение принималось бы без наработок рана; запрещаем с явной причиной
+    private void requireRunWorkspaceNotCleared(GateContext ctx) {
+        if (ctx.run().getClearedAt() != null) {
+            throw new ConflictException(
+                    "Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
+        }
     }
 }

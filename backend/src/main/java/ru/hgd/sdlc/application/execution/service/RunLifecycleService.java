@@ -90,6 +90,7 @@ public class RunLifecycleService {
     private final RunWorkspaceCleanupService runWorkspaceCleanupService;
     private final RunUserFileService runUserFileService;
     private final WorkspacePort workspacePort;
+    private final RunWorkflowLockService runWorkflowLockService;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
@@ -471,7 +472,15 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity resumeRun(UUID runId) {
+        // per-run лок сериализует resume с зачисткой воркспейса и гейт-решениями
+        return runWorkflowLockService.withLock(runId, () -> resumeRunLocked(runId));
+    }
+
+    private RunEntity resumeRunLocked(UUID runId) {
         RunEntity run = getRunEntity(runId);
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
+        }
         if (run.getStatus() == RunStatus.CREATED || run.getStatus() == RunStatus.RUNNING) {
             startRun(runId);
         } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
@@ -491,9 +500,17 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity retryRun(UUID runId, User user) {
+        // per-run лок сериализует ретрай с зачисткой воркспейса и гейт-решениями
+        return runWorkflowLockService.withLock(runId, () -> retryRunLocked(runId, user));
+    }
+
+    private RunEntity retryRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
+        }
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: node retry is unavailable, restart the whole flow instead");
         }
         if (!retryableNodeErrorCodes().contains(TextUtil.normalize(TextUtil.trimToNull(run.getErrorCode())))) {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
@@ -576,9 +593,17 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity recoverCrashedRun(UUID runId, User user) {
+        // per-run лок сериализует recovery с зачисткой воркспейса
+        return runWorkflowLockService.withLock(runId, () -> recoverCrashedRunLocked(runId, user));
+    }
+
+    private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
         if (run.getStatus() != RunStatus.CRASHED) {
             throw new ConflictException("Recovery is allowed only for crashed runs");
+        }
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
         }
         String actorId = identityPort.resolveActorId(user);
         runStateTxService.resetCrashedRunForRecovery(runId, actorId);

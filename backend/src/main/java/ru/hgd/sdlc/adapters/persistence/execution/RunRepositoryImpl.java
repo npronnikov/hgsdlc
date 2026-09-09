@@ -1,24 +1,38 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.result.RunListCounts;
+import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 @Transactional
 public class RunRepositoryImpl implements ExecutionRunRepository {
     private final RunJpaRepository repository;
-    public RunRepositoryImpl(RunJpaRepository repository) {
+    private final EntityManager entityManager;
+    public RunRepositoryImpl(RunJpaRepository repository, EntityManager entityManager) {
         this.repository = repository;
+        this.entityManager = entityManager;
     }
     @Override
     public Optional<RunEntity> findById(UUID id) {
@@ -48,6 +62,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     @Override
     public Optional<RunStatus> findStatusById(UUID id) {
         return repository.findStatusById(id);
+    }
+    @Override
+    public void markCleared(UUID id, Instant clearedAt) {
+        repository.markCleared(id, clearedAt);
     }
     @Override
     public List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable) {
@@ -199,5 +217,116 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     @Override
     public void deleteByIdIn(Collection<UUID> runIds) {
         repository.deleteByIdIn(runIds);
+    }
+
+    @Override
+    public List<RunEntity> findRuns(RunListFilter filter, int page, int size) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<RunEntity> query = cb.createQuery(RunEntity.class);
+        Root<RunEntity> root = query.from(RunEntity.class);
+        query.select(root)
+                .where(runFilterPredicates(root, query, cb, filter))
+                .orderBy(cb.desc(root.get("createdAt")), cb.desc(root.get("id")));
+        return entityManager.createQuery(query)
+                .setFirstResult(Math.max(page, 0) * Math.max(size, 1))
+                .setMaxResults(Math.max(size, 1))
+                .getResultList();
+    }
+
+    @Override
+    public RunListCounts countRuns(RunListFilter filter) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
+        Root<RunEntity> countRoot = countQuery.from(RunEntity.class);
+        countQuery.select(cb.count(countRoot)).where(runFilterPredicates(countRoot, countQuery, cb, filter));
+        long total = entityManager.createQuery(countQuery).getSingleResult();
+
+        CriteriaQuery<Object[]> statusQuery = cb.createQuery(Object[].class);
+        Root<RunEntity> statusRoot = statusQuery.from(RunEntity.class);
+        statusQuery.multiselect(statusRoot.get("status"), cb.count(statusRoot))
+                .where(runFilterPredicates(statusRoot, statusQuery, cb, filter))
+                .groupBy(statusRoot.get("status"));
+        Map<RunStatus, Long> byStatus = new LinkedHashMap<>();
+        for (Object[] row : entityManager.createQuery(statusQuery).getResultList()) {
+            byStatus.put((RunStatus) row[0], (Long) row[1]);
+        }
+        return new RunListCounts(total, byStatus);
+    }
+
+    @Override
+    public List<String> findDistinctRunCreators(UUID teamId) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<String> query = cb.createQuery(String.class);
+        Root<RunEntity> root = query.from(RunEntity.class);
+        query.select(root.get("createdBy")).distinct(true);
+        List<Predicate> predicates = new ArrayList<>();
+        if (teamId != null) {
+            predicates.add(projectTeamExists(root, query, cb, teamId, null));
+        }
+        query.where(predicates.toArray(new Predicate[0])).orderBy(cb.asc(root.get("createdBy")));
+        return entityManager.createQuery(query).getResultList();
+    }
+
+    private Predicate[] runFilterPredicates(Root<RunEntity> root, CriteriaQuery<?> query, CriteriaBuilder cb, RunListFilter filter) {
+        List<Predicate> predicates = new ArrayList<>();
+        if (filter.teamId() != null) {
+            predicates.add(projectTeamExists(root, query, cb, filter.teamId(), null));
+        }
+        if (filter.projectId() != null) {
+            predicates.add(cb.equal(root.get("projectId"), filter.projectId()));
+        }
+        if (filter.createdBy() != null) {
+            predicates.add(cb.equal(root.get("createdBy"), filter.createdBy()));
+        }
+        if (filter.statuses() != null && !filter.statuses().isEmpty()) {
+            predicates.add(root.get("status").in(filter.statuses()));
+        }
+        if (filter.searchText() != null && !filter.searchText().isBlank()) {
+            predicates.add(searchPredicate(root, query, cb, filter.searchText().trim()));
+        }
+        return predicates.toArray(new Predicate[0]);
+    }
+
+    private Predicate searchPredicate(Root<RunEntity> root, CriteriaQuery<?> query, CriteriaBuilder cb, String raw) {
+        String pattern = "%" + raw.toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_") + "%";
+        List<Predicate> alternatives = new ArrayList<>();
+        for (String field : List.of("flowCanonicalName", "targetBranch", "workBranch", "currentNodeId", "createdBy")) {
+            alternatives.add(cb.like(cb.lower(root.get(field)), pattern, '\\'));
+        }
+        for (String enumField : List.of("status", "publishStatus")) {
+            alternatives.add(cb.like(cb.lower(root.get(enumField).as(String.class)), pattern, '\\'));
+        }
+        try {
+            alternatives.add(cb.equal(root.get("id"), UUID.fromString(raw)));
+        } catch (IllegalArgumentException ignored) {
+            // не UUID — просто не участвует в поиске
+        }
+        alternatives.add(projectTeamExists(root, query, cb, null, pattern));
+        return cb.or(alternatives.toArray(new Predicate[0]));
+    }
+
+    // teamId != null → «ран виден команде»; namePattern != null → матчинг имени проекта для поиска
+    private Predicate projectTeamExists(
+            Root<RunEntity> root,
+            CriteriaQuery<?> query,
+            CriteriaBuilder cb,
+            UUID teamId,
+            String namePattern
+    ) {
+        var sub = query.subquery(Long.class);
+        Root<Project> project = sub.from(Project.class);
+        List<Predicate> conditions = new ArrayList<>();
+        conditions.add(cb.equal(project.get("id"), root.get("projectId")));
+        if (teamId != null) {
+            conditions.add(cb.equal(project.get("teamId"), teamId));
+        }
+        if (namePattern != null) {
+            conditions.add(cb.like(cb.lower(project.get("name")), namePattern, '\\'));
+        }
+        sub.select(cb.literal(1L)).where(conditions.toArray(new Predicate[0]));
+        return cb.exists(sub);
     }
 }

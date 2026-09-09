@@ -116,6 +116,7 @@ public class HumanTakeoverService {
         if (ctx.run().getStatus() != RunStatus.WAITING_GATE) {
             throw new ConflictException("Run is not waiting at a gate");
         }
+        requireRunWorkspaceNotCleared(ctx.run());
 
         String takeoverMode = normalizeTakeoverMode(command.takeoverMode());
         String actorId = identityPort.resolveActorId(user);
@@ -197,6 +198,7 @@ public class HumanTakeoverService {
         if (ctx.run().getStatus() != RunStatus.HUMAN_TAKEOVER) {
             throw new ConflictException("Run is not in human takeover");
         }
+        requireRunWorkspaceNotCleared(ctx.run());
 
         String actorId = identityPort.resolveActorId(user);
         String completionMode = command.completionMode().apiValue();
@@ -957,6 +959,14 @@ public class HumanTakeoverService {
     private RunEntity getRun(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    // у очищенного рана takeover продолжал бы работу в несуществующем воркспейсе
+    private void requireRunWorkspaceNotCleared(RunEntity run) {
+        if (run.getClearedAt() != null) {
+            throw new ConflictException(
+                    "Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
+        }
     }
 
     private record GateContext(

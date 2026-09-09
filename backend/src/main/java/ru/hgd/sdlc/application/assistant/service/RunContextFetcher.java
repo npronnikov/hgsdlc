@@ -395,6 +395,7 @@ public class RunContextFetcher {
         m.put("acpProcessPid", run.getAcpProcessPid());
         m.put("errorCode", run.getErrorCode());
         m.put("errorMessage", redactedTextField(run.getErrorMessage()));
+        m.put("clearedAt", run.getClearedAt() == null ? null : run.getClearedAt().toString());
         return toJson(m);
     }
 

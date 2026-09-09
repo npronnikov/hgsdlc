@@ -6,6 +6,7 @@
     "acp_process_started_at" : null,
     "acp_process_status" : null,
     "ai_session_mode" : "isolated_attempt_sessions",
+    "cleared_at" : null,
     "created_at" : "<instant>",
     "created_by" : "test",
     "current_gate" : {

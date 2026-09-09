@@ -1,7 +1,11 @@
 export {
   type RuntimeSettingsResponse,
   type AuditCountResponse,
+  type RunListQuery,
+  type RunListCountsResponse,
   fetchRuns,
+  fetchRunListCounts,
+  fetchRunCreators,
   fetchProjects,
   fetchRuntimeSettings,
   fetchRun,

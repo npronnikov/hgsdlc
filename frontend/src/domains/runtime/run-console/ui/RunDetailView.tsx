@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNod
 import { useTranslation } from 'react-i18next';
 import { NavigateFunction, useNavigate } from 'react-router-dom';
 import {
-  Badge, Button, Card, Dropdown, Space, Switch, Tag, Typography,
+  Alert, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
 } from 'antd';
 import {
   CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined, ReloadOutlined,
@@ -31,6 +31,7 @@ import {
 } from '@domains/runtime/run-detail';
 import { LiveGraph } from '@domains/runtime/flow-graph';
 import {
+  formatDate,
   formatTokenCount,
   resolveRunType,
   resolveRunProjectName,
@@ -332,10 +333,13 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(n.error_code)))
     .sort((a, b) => b.attempt_no - a.attempt_no)[0] || null;
 
-  const canRetryNode = run != null
+  const canRetryFailedNode = run != null
     && run.status === 'failed'
     && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(run.error_code))
     && latestRetryableFailedNode !== null;
+  // у очищенного рана воркспейса нет — ретрай узла невозможен, только перезапуск Flow целиком
+  const isRunCleared = Boolean(run?.cleared_at);
+  const canRetryNode = canRetryFailedNode && !isRunCleared;
 
   const hidePanel = useCallback((panelKey: string) => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
@@ -463,24 +467,52 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     <div className="flow-debugger-page run-console-debug-page">
       <HeaderBreadcrumbChipsPortal>
         <StatusTag value={run.status} data-testid="run-status" />
+        {isRunCleared && (
+          <Tooltip title={`${t('runConsole.clearedRunHint')}${run.cleared_at ? ` (${formatDate(run.cleared_at)})` : ''}`}>
+            <Tag data-testid="run-cleared-tag">{t('runConsole.clearedRunBadge')}</Tag>
+          </Tooltip>
+        )}
       </HeaderBreadcrumbChipsPortal>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space wrap>
-            {run.status === 'publish_failed' && (
+            {run.status === 'publish_failed' && !isRunCleared && (
               <Button type="primary" onClick={() => void retryPublishAction()}>
                 {t('runConsole.retryPublish')}
               </Button>
             )}
-            {run.status === 'crashed' && (
+            {run.status === 'publish_failed' && isRunCleared && (
+              <Tooltip title={t('runConsole.clearedRunHint')}>
+                <span>
+                  <Button disabled>{t('runConsole.retryPublish')}</Button>
+                </span>
+              </Tooltip>
+            )}
+            {run.status === 'crashed' && !isRunCleared && (
               <Button type="primary" onClick={() => void recoverRunAction()} loading={recovering}>
                 {t('runConsole.recoverRun')}
               </Button>
+            )}
+            {run.status === 'crashed' && isRunCleared && (
+              <Tooltip title={t('runConsole.clearedRunHint')}>
+                <span>
+                  <Button disabled>{t('runConsole.recoverRun')}</Button>
+                </span>
+              </Tooltip>
             )}
             {canRetryNode && (
               <Button type="primary" onClick={retryNodeAction} icon={<ReloadOutlined />}>
                 {t('runConsole.retryNode')}
               </Button>
+            )}
+            {!canRetryNode && canRetryFailedNode && isRunCleared && (
+              <Tooltip title={t('runConsole.clearedRunHint')}>
+                <span>
+                  <Button disabled icon={<ReloadOutlined />}>
+                    {t('runConsole.retryNode')}
+                  </Button>
+                </span>
+              </Tooltip>
             )}
             {/* У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode. */}
             {isRunTerminal(run.status) && !run.debug_mode && (
@@ -603,7 +635,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         />
                       </div>
                     )}
-                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && (
+                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && isRunCleared && (
+                      <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
+                    )}
+                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && !isRunCleared && (
                       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                         <HumanGatePanel
                           runId={runId}

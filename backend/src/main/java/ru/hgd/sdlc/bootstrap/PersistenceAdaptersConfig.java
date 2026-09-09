@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import jakarta.persistence.EntityManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
@@ -218,8 +219,8 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository) {
-        return new RunRepositoryImpl(runRepository);
+    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository, EntityManager entityManager) {
+        return new RunRepositoryImpl(runRepository, entityManager);
     }
 
     @Bean

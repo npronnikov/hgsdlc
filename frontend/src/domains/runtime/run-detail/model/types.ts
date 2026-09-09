@@ -62,6 +62,8 @@ export interface RunLike {
   project_id?: string;
   started_at?: string;
   finished_at?: string;
+  /** Момент зачистки воркспейса рана (retention/low-space): ретрай узлов после этого недоступен. */
+  cleared_at?: string | null;
   publish_status?: string | null;
   publish_mode?: string | null;
   publish_error_step?: string | null;

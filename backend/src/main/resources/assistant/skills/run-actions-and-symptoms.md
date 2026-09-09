@@ -59,6 +59,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 
 | Действие-ошибка | Симптом (сообщение) | Почему | Что делать |
 |---|---|---|---|
+| Действие у очищенного рана | 409 «Run workspace was cleaned: node retry is unavailable, restart the whole flow instead» (retry) / «...run continuation is unavailable...» (resume, recover, retry publish, takeover, approve/submit/rework) | Воркспейс рана удалён retention/low-space-зачисткой (`runs.cleared_at` проставлен, RunWorkspaceCleanupService). Ретраить узлы и продолжать ран нельзя. | Для терминальных ранов (failed/crashed и т.п.) — repeat-run на странице рана; для гейт-веток (waiting_gate/human_takeover) — сначала Cancel, затем запуск Flow заново через run-launch. |
 | Recover вне CRASHED | 409 «Recovery is allowed only for crashed runs» | `recoverCrashedRun` требует status==CRASHED (RunLifecycleService). | FAILED→Retry; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry вне FAILED | 409 «Retry is allowed only for failed runs» | `retryRun` требует status==FAILED. | CRASHED→Recover; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry неподдерживаемого errorCode | 409 «Retry is not supported for error code: <RUN.errorCode>» | errorCode не в `runtime-retryable-node-error-codes` (RuntimeRetryProperties). | Стартуй новый ран; либо оператор добавляет код в allowlist. |

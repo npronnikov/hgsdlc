@@ -4,7 +4,7 @@
  * собраны здесь. UI/hooks зовут только эти функции.
  *
  * Источники (1:1 по URL/методу/телу):
- *   - RunListView:  /runs?limit=200, /projects
+ *   - RunListView:  /runs (page/size/фильтры), /runs/count, /runs/creators, /projects
  *   - RunDetailView: /settings/runtime, /runs/{id}, /runs/{id}/nodes,
  *                    /runs/{id}/audit/count, /runs/{id}/cancel,
  *                    /runs/{id}/publish/retry, /runs/{id}/recover,
@@ -26,10 +26,54 @@ export interface AuditCountResponse {
 }
 
 /**
- * Список прогонов для RunListView. limit=200 — дословно из v1.
+ * Параметры серверного списка ранов: страница (0-based) + фильтры.
  */
-export function fetchRuns(limit = 200): Promise<unknown[]> {
-  return apiRequest<unknown[]>(`/runs?limit=${limit}`);
+export interface RunListQuery {
+  page?: number;
+  size?: number;
+  createdBy?: string | null;
+  statuses?: readonly string[] | null;
+  projectId?: string | null;
+  search?: string | null;
+}
+
+export interface RunListCountsResponse {
+  count?: number;
+  by_status?: Record<string, number>;
+  [key: string]: unknown;
+}
+
+function runListQueryString(query: RunListQuery): string {
+  const params = new URLSearchParams();
+  if (query.page != null) params.set('page', String(query.page));
+  if (query.size != null) params.set('size', String(query.size));
+  if (query.createdBy) params.set('created_by', query.createdBy);
+  if (query.statuses && query.statuses.length > 0) params.set('status', query.statuses.join(','));
+  if (query.projectId) params.set('project_id', query.projectId);
+  if (query.search) params.set('search', query.search);
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+/**
+ * Страница списка прогонов (серверная пагинация/фильтрация).
+ */
+export function fetchRuns(query: RunListQuery = {}): Promise<unknown[]> {
+  return apiRequest<unknown[]>(`/runs${runListQueryString(query)}`);
+}
+
+/**
+ * Счётчики текущего фильтра: total + разбивка по статусам (карточки-сводки).
+ */
+export function fetchRunListCounts(query: RunListQuery = {}): Promise<RunListCountsResponse> {
+  return apiRequest<RunListCountsResponse>(`/runs/count${runListQueryString(query)}`);
+}
+
+/**
+ * Уникальные авторы доступных ранов (опции фильтра по пользователю).
+ */
+export function fetchRunCreators(): Promise<string[]> {
+  return apiRequest<string[]>('/runs/creators');
 }
 
 /**

@@ -63,6 +63,19 @@ vi.mock('@domains/runtime/flow-graph', () => ({
   ),
 }));
 
+// defineProperty с undefined оставляет ключ в window ('Notification' in window === true),
+// а guard в компоненте проверяет наличие ключа — поэтому отсутствующий исходник удаляем
+function restoreNotification(original: typeof Notification | undefined): void {
+  if (original === undefined) {
+    Reflect.deleteProperty(window, 'Notification');
+    return;
+  }
+  Object.defineProperty(window, 'Notification', {
+    configurable: true,
+    value: original,
+  });
+}
+
 function buildRunResponse(): Record<string, unknown> {
   return {
     run_id: 'run-1',
@@ -445,10 +458,7 @@ describe('RunDetailView browser notification ownership', () => {
 
     expect(notificationConstructor).not.toHaveBeenCalled();
     unmount();
-    Object.defineProperty(window, 'Notification', {
-      configurable: true,
-      value: originalNotification,
-    });
+    restoreNotification(originalNotification);
   });
 
   it('keeps a delayed notification owned when polling refreshes the same gate', async () => {
@@ -496,9 +506,153 @@ describe('RunDetailView browser notification ownership', () => {
 
     expect(notificationConstructor).toHaveBeenCalledTimes(1);
     unmount();
-    Object.defineProperty(window, 'Notification', {
-      configurable: true,
-      value: originalNotification,
+    restoreNotification(originalNotification);
+  });
+});
+
+describe('RunDetailView cleared run', () => {
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('shows the cleared badge, disables node retry, and keeps the full-flow restart', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          ...buildRunResponse(),
+          status: 'failed',
+          current_node_id: 'ai-node',
+          error_code: 'AGENT_EXECUTION_FAILED',
+          retryable_node_error_codes: ['AGENT_EXECUTION_FAILED'],
+          cleared_at: '2026-09-01T00:00:00Z',
+        };
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [{
+          node_execution_id: 'ne-1',
+          run_id: 'run-1',
+          node_id: 'ai-node',
+          node_kind: 'ai',
+          attempt_no: 1,
+          status: 'failed',
+          error_code: 'AGENT_EXECUTION_FAILED',
+          started_at: '2026-08-31T00:00:00Z',
+          finished_at: '2026-08-31T00:01:00Z',
+        }];
+      }
+      if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+      if (path === '/runs/run-1/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
     });
+    renderView();
+
+    expect(await screen.findByTestId('run-cleared-tag')).toBeInTheDocument();
+    expect(screen.getByTestId('run-cleared-tag')).toHaveTextContent('Cleared');
+    const retryNode = await screen.findByRole('button', { name: /retry node/i });
+    expect(retryNode).toBeDisabled();
+    expect(screen.getByTestId('repeat-run')).toBeEnabled();
+  });
+
+  it('keeps node retry enabled for a non-cleared failed run', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          ...buildRunResponse(),
+          status: 'failed',
+          current_node_id: 'ai-node',
+          error_code: 'AGENT_EXECUTION_FAILED',
+          retryable_node_error_codes: ['AGENT_EXECUTION_FAILED'],
+        };
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [{
+          node_execution_id: 'ne-1',
+          run_id: 'run-1',
+          node_id: 'ai-node',
+          node_kind: 'ai',
+          attempt_no: 1,
+          status: 'failed',
+          error_code: 'AGENT_EXECUTION_FAILED',
+          started_at: '2026-08-31T00:00:00Z',
+          finished_at: '2026-08-31T00:01:00Z',
+        }];
+      }
+      if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+      if (path === '/runs/run-1/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+    renderView();
+
+    const retryNode = await screen.findByRole('button', { name: /retry node/i });
+    expect(retryNode).toBeEnabled();
+    expect(screen.queryByTestId('run-cleared-tag')).not.toBeInTheDocument();
+  });
+});
+
+describe('RunDetailView cleared run actions', () => {
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset();
+    window.sessionStorage.removeItem(NOTIFIED_GATES_STORAGE_KEY);
+    if ('Notification' in window && window.Notification === undefined) {
+      delete (window as { Notification?: unknown }).Notification;
+    }
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  function mockClearedRunApi(run: Record<string, unknown>): void {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return run;
+      if (path === '/runs/run-1/nodes') return [];
+      if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+      if (path === '/runs/run-1/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+  }
+
+  function postedPathsContaining(fragment: string): string[] {
+    return vi.mocked(apiRequest).mock.calls
+      .map(([path]) => String(path))
+      .filter((path) => path.includes(fragment));
+  }
+
+  it('disables recover for a crashed cleared run and posts nothing on click', async () => {
+    mockClearedRunApi({ ...buildRunResponse(), status: 'crashed', cleared_at: '2026-09-01T00:00:00Z' });
+    renderView();
+
+    const recover = await screen.findByRole('button', { name: /recover run/i });
+    expect(recover).toBeDisabled();
+    fireEvent.click(recover);
+
+    expect(postedPathsContaining('/recover')).toHaveLength(0);
+  });
+
+  it('disables retry publish for a publish_failed cleared run and posts nothing on click', async () => {
+    mockClearedRunApi({ ...buildRunResponse(), status: 'publish_failed', cleared_at: '2026-09-01T00:00:00Z' });
+    renderView();
+
+    const retryPublish = await screen.findByRole('button', { name: /retry publish/i });
+    expect(retryPublish).toBeDisabled();
+    fireEvent.click(retryPublish);
+
+    expect(postedPathsContaining('/publish/retry')).toHaveLength(0);
+  });
+
+  it('shows the cleared-run alert instead of the human gate panel on the Gate tab', async () => {
+    mockClearedRunApi({ ...buildGateRunResponse(), cleared_at: '2026-09-01T00:00:00Z' });
+    renderView();
+
+    expect(await screen.findByText(
+      'Run workspace was cleaned: node retry is unavailable, only a full flow restart is possible',
+    )).toBeInTheDocument();
+    expect(screen.queryByText('Human gate panel')).not.toBeInTheDocument();
   });
 });

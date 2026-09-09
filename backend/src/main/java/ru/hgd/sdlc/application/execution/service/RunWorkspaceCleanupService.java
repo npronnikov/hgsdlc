@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
@@ -48,6 +49,7 @@ public class RunWorkspaceCleanupService {
     private final WorkspacePort workspacePort;
     private final ClockPort clockPort;
     private final DiskSpacePort diskSpacePort;
+    private final RunWorkflowLockService runWorkflowLockService;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public RunWorkspaceCleanupService(
@@ -58,7 +60,8 @@ public class RunWorkspaceCleanupService {
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
             ClockPort clockPort,
-            DiskSpacePort diskSpacePort
+            DiskSpacePort diskSpacePort,
+            RunWorkflowLockService runWorkflowLockService
     ) {
         this.runRepository = runRepository;
         this.auditEventRepository = auditEventRepository;
@@ -68,6 +71,7 @@ public class RunWorkspaceCleanupService {
         this.workspacePort = workspacePort;
         this.clockPort = clockPort;
         this.diskSpacePort = diskSpacePort;
+        this.runWorkflowLockService = runWorkflowLockService;
     }
 
     public CleanupWorkspaceResult cleanupWorkspaces(CleanupWorkspacesCommand command) {
@@ -217,12 +221,61 @@ public class RunWorkspaceCleanupService {
             Instant now,
             List<RunWorkspaceCleanupLogEntity> logEntries
     ) {
+        // размер меряем вне лока: read-only обход дерева не должен держать per-run лок
+        // (метрика байтов, неточность при гонке приемлема)
+        long sizeBytes = measureRunSize(run);
+        // per-run лок сериализует зачистку с retry/gate-решениями по тому же рану
+        runWorkflowLockService.withLock(run.id(), () -> cleanRunLocked(run, reason, triggeredBy, now, logEntries, sizeBytes));
+    }
+
+    private long measureRunSize(RunCleanupCandidate run) {
+        try {
+            Path runRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id());
+            if (!run.id().toString().equals(runRoot.getFileName().toString())
+                    || !workspacePort.exists(runRoot)
+                    || !workspacePort.isDirectory(runRoot)) {
+                return 0;
+            }
+            long sizeBytes = 0;
+            for (Path child : workspacePort.listDirectChildren(runRoot)) {
+                if (!RUN_SCOPE_DIR.equals(child.getFileName().toString())) {
+                    sizeBytes += measureSize(child);
+                }
+            }
+            return sizeBytes;
+        } catch (IOException | UncheckedIOException ex) {
+            log.debug("workspace_cleanup_size_measure_failed run_id={}", run.id(), ex);
+            return 0;
+        }
+    }
+
+    private void cleanRunLocked(
+            RunCleanupCandidate run,
+            WorkspaceCleanupReason reason,
+            String triggeredBy,
+            Instant now,
+            List<RunWorkspaceCleanupLogEntity> logEntries,
+            long sizeBytes
+    ) {
         Path runRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id());
         if (!run.id().toString().equals(runRoot.getFileName().toString())) {
             log.warn("workspace_cleanup_run_root_mismatch run_id={} root={}", run.id(), runRoot);
             return;
         }
         if (!workspacePort.exists(runRoot) || !workspacePort.isDirectory(runRoot)) {
+            return;
+        }
+        // статус перечитан ДО лока: под локом рана мог продолжить (гейт-решение, промоушен)
+        RunStatus currentStatus = runRepository.findStatusById(run.id()).orElse(null);
+        if (currentStatus == null) {
+            return;
+        }
+        if (reason == WorkspaceCleanupReason.AGE && currentStatus == RunStatus.RUNNING) {
+            log.info("workspace_cleanup_skip_running_locked run_id={}", run.id());
+            return;
+        }
+        if (reason == WorkspaceCleanupReason.LOW_SPACE && resumableInWorkspace(currentStatus)) {
+            log.info("workspace_cleanup_skip_resumable_locked run_id={} status={}", run.id(), currentStatus);
             return;
         }
         try {
@@ -235,19 +288,20 @@ public class RunWorkspaceCleanupService {
             if (deletable.isEmpty()) {
                 return;
             }
-            long sizeBytes = 0;
+            // пометка ДО удаления: крах посреди удаления не должен оставлять ран
+            // очищенным на диске, но без cleared_at (ретрай останется разрешён)
+            runRepository.markCleared(run.id(), now);
             for (Path child : deletable) {
-                sizeBytes += measureSize(child);
                 deleteRecursively(child);
             }
             RunWorkspaceCleanupLogEntity entry = RunWorkspaceCleanupLogEntity.builder()
                     .id(UUID.randomUUID())
                     .cleanedAt(now)
                     .runId(run.id())
-                    .runStatus(run.status())
-                    .sizeBytes(sizeBytes)
+                    .runStatus(currentStatus)
                     .reason(reason)
                     .triggeredBy(triggeredBy)
+                    .sizeBytes(sizeBytes)
                     .build();
             logEntries.add(entry);
             // пишем сразу после удаления рана: крэш прохода не должен терять записи
