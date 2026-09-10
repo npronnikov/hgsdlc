@@ -2213,6 +2213,7 @@
     "assistantLiveCount_one": "ассистент {{count}}",
     "assistantLiveCount_few": "ассистента {{count}}",
     "assistantLiveCount_many": "ассистентов {{count}}",
+    "assistantLiveCount_other": "ассистента {{count}}",
     "allowParallelRuns": "Разрешить параллельные запуски",
     "allowParallelRunsHint": "Если включено, несколько запусков могут выполняться одновременно (возможны конфликты слияния)",
     "dangerZone": "Опасная зона",

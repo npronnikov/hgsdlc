@@ -2211,6 +2211,7 @@
     "assistantLiveCount_one": "assistant {{count}}",
     "assistantLiveCount_few": "assistant {{count}}",
     "assistantLiveCount_many": "assistant {{count}}",
+    "assistantLiveCount_other": "assistants {{count}}",
     "allowParallelRuns": "Allow parallel runs",
     "allowParallelRunsHint": "If enabled, multiple runs can execute simultaneously (may cause merge conflicts)",
     "dangerZone": "Danger Zone",
