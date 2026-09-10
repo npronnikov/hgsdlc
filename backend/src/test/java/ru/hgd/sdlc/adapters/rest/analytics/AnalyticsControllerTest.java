@@ -52,8 +52,117 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.summary.successful").value(2))
                 .andExpect(jsonPath("$.data.summary.failed").value(2))
                 .andExpect(jsonPath("$.data.summary.cancelled").value(1))
-                .andExpect(jsonPath("$.data.summary.success_rate").value(50.0))
+                .andExpect(jsonPath("$.data.summary.success_rate").value(40.0))
                 .andExpect(jsonPath("$.data.summary.previous_successful").value(1));
+    }
+
+    @Test
+    void countsReworksAndOnlyCompletedTakeoversForSelectedRuns() throws Exception {
+        var current = saveRun(RunStatus.COMPLETED, end.minusSeconds(60), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        var previous = saveRun(RunStatus.COMPLETED, end.minusSeconds(8 * 86400L), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        var debug = saveRun(RunStatus.COMPLETED, end.minusSeconds(60), true, RunLaunchSource.FLOW_DEBUGGER, "flow@1");
+        for (String event : java.util.List.of(AuditEvent.GATE_REWORK_REQUESTED, AuditEvent.GATE_REWORK_REQUESTED,
+                AuditEvent.HUMAN_TAKEOVER_STARTED, AuditEvent.HUMAN_TAKEOVER_COMPLETED,
+                AuditEvent.HUMAN_TAKEOVER_STARTED, AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED,
+                AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED)) {
+            saveAudit(current.getId(), event);
+        }
+        saveAudit(previous.getId(), AuditEvent.GATE_REWORK_REQUESTED);
+        saveAudit(debug.getId(), AuditEvent.HUMAN_TAKEOVER_COMPLETED);
+        mockMvc.perform(get("/api/analytics/teams").param("period", "7d").param("project_id", project.getId().toString())
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.rework_count").value(2))
+                .andExpect(jsonPath("$.data.summary.completed_takeover_count").value(1))
+                .andExpect(jsonPath("$.data.teams[0].metrics.rework_count").value(2))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.completed_takeover_count")
+                        .value(org.hamcrest.Matchers.contains(1)));
+        mockMvc.perform(get("/api/analytics/members/runs").param("period", "7d")
+                        .param("team_id", project.getTeamId().toString()).param("project_id", project.getId().toString())
+                        .param("username", "anna").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runs[0].rework_count").value(2))
+                .andExpect(jsonPath("$.data.runs[0].completed_takeover_count").value(1))
+                .andExpect(jsonPath("$.data.runs[0].average_ai_execution_minutes").isEmpty());
+    }
+
+    @Test
+    void sumsCacheReadsFromDifferentAiExecutions() throws Exception {
+        var run = saveRun(RunStatus.COMPLETED, end.minusSeconds(60), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        saveNodeInterval(run.getId(), "ai", end.minusSeconds(180), end.minusSeconds(120));
+        jdbcTemplate.update("update node_executions set token_usage_json = ? where run_id = ?",
+                "{\"known\":true,\"cached_input_tokens\":100,\"cache_read_input_tokens\":100}", run.getId());
+        saveNodeInterval(run.getId(), "ai", end.minusSeconds(120), end.minusSeconds(60));
+        jdbcTemplate.update("update node_executions set token_usage_json = ? where run_id = ? and token_usage_json is null",
+                "{\"known\":true,\"cache_read_input_tokens\":80}", run.getId());
+        saveNodeInterval(run.getId(), "script", end.minusSeconds(120), end.minusSeconds(60));
+        mockMvc.perform(get("/api/analytics/teams").param("period", "7d").param("project_id", project.getId().toString())
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.cache_hit_tokens.value").value(180))
+                .andExpect(jsonPath("$.data.summary.cache_hit_tokens.coverage").value(1))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.cache_hit_tokens.value")
+                        .value(org.hamcrest.Matchers.contains(180)));
+    }
+
+    @Test
+    void databasePercentileUsesPerRunHumanWaitAveragesInsteadOfIndividualIntervals() throws Exception {
+        for (int i = 1; i <= 10; i++) {
+            var run = saveRun(RunStatus.COMPLETED, end.minusSeconds(60), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+            saveGateInterval(run.getId(), GateKind.HUMAN_INPUT, end.minusSeconds(60 + i * 60), end.minusSeconds(60));
+            saveGateInterval(run.getId(), GateKind.HUMAN_APPROVAL, end.minusSeconds(60 + i * 180), end.minusSeconds(60));
+            saveGateInterval(run.getId(), GateKind.HUMAN_INPUT, end.minusSeconds(60000), null);
+            saveNodeInterval(run.getId(), "ai", end.minusSeconds(60000), end.minusSeconds(60));
+        }
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(60), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        var previous = saveRun(RunStatus.COMPLETED, end.minusSeconds(8 * 86400), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        saveGateInterval(previous.getId(), GateKind.HUMAN_INPUT, end.minusSeconds(60000), end.minusSeconds(60));
+        mockMvc.perform(get("/api/analytics/teams").param("period", "7d").param("project_id", project.getId().toString())
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.p90_average_human_wait_minutes").value(18.0))
+                .andExpect(jsonPath("$.data.teams[0].metrics.p90_average_human_wait_minutes").value(18.0))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.p90_average_human_wait_minutes")
+                        .value(org.hamcrest.Matchers.contains(18.0)));
+    }
+
+    private void saveAudit(UUID runId, String eventType) {
+        auditEventRepository.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .eventType(eventType).eventTime(end.minusSeconds(120)).actorType(ActorType.HUMAN)
+                .actorId("anna").payloadJson("{}").build());
+    }
+
+    @Test
+    void classifiesFailedRunsUsingErrorCodeListsFromApplicationConfiguration() throws Exception {
+        saveRunWithError(RunStatus.FAILED, " checkout_failed ");
+        saveRunWithError(RunStatus.FAILED, "ACP_TIMEOUT");
+        saveRunWithError(RunStatus.CRASHED, "RUNTIME_CRASHED");
+        saveRunWithError(RunStatus.FAILED, "UNLISTED_ERROR");
+        saveRunWithError(RunStatus.FAILED, null);
+        // Stale error codes on non-failed outcomes must not contribute to error categories.
+        saveRunWithError(RunStatus.COMPLETED, "CHECKOUT_FAILED");
+        saveRunWithError(RunStatus.CANCELLED, "ACP_TIMEOUT");
+        var previous = saveRun(RunStatus.FAILED, end.minusSeconds(8 * 86400L), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        previous.setErrorCode("ACP_TIMEOUT");
+        runRepository.save(previous);
+        mockMvc.perform(get("/api/analytics/teams").param("period", "7d").param("project_id", project.getId().toString())
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.failed").value(5))
+                .andExpect(jsonPath("$.data.summary.application_errors").value(2))
+                .andExpect(jsonPath("$.data.summary.human_errors").value(1))
+                .andExpect(jsonPath("$.data.teams[0].metrics.application_errors").value(2))
+                .andExpect(jsonPath("$.data.teams[0].metrics.human_errors").value(1))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.application_errors")
+                        .value(org.hamcrest.Matchers.contains(2)))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.human_errors")
+                        .value(org.hamcrest.Matchers.contains(1)));
+    }
+
+    private void saveRunWithError(RunStatus status, String code) {
+        var run = saveRun(status, end.minusSeconds(60), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        run.setErrorCode(code);
+        runRepository.save(run);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -193,16 +302,24 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/analytics/teams").param("project_id", project.getId().toString())
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.summary.average_ai_execution_minutes").value(3.0))
-                .andExpect(jsonPath("$.data.summary.ai_timing_coverage").value(1))
-                .andExpect(jsonPath("$.data.summary.average_human_wait_minutes").value(3.0))
-                .andExpect(jsonPath("$.data.summary.human_wait_timing_coverage").value(1));
+                .andExpect(jsonPath("$.data.summary.average_ai_execution_minutes").value(org.hamcrest.Matchers.closeTo(4.0 / 3, 1e-10)))
+                .andExpect(jsonPath("$.data.summary.ai_timing_coverage").value(3))
+                .andExpect(jsonPath("$.data.summary.ai_node_count").value(4))
+                .andExpect(jsonPath("$.data.summary.p90_average_human_wait_minutes").value(1.5))
+                .andExpect(jsonPath("$.data.summary.average_human_wait_minutes").value(1.5))
+                .andExpect(jsonPath("$.data.summary.human_wait_timing_coverage").value(2))
+                .andExpect(jsonPath("$.data.summary.human_gate_count").value(3))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.ai_node_count")
+                        .value(org.hamcrest.Matchers.contains(4)))
+                .andExpect(jsonPath("$.data.teams[0].members[?(@.username == 'anna')].metrics.human_gate_count")
+                        .value(org.hamcrest.Matchers.contains(3)));
 
         mockMvc.perform(get("/api/analytics/members/runs").param("team_id", project.getTeamId().toString())
                         .param("project_id", project.getId().toString()).param("username", "anna")
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.runs[0].ai_execution_minutes").value(3.0))
+                .andExpect(jsonPath("$.data.runs[0].average_ai_execution_minutes").value(1.5))
                 .andExpect(jsonPath("$.data.runs[0].ai_execution_complete").value(true))
                 .andExpect(jsonPath("$.data.runs[0].human_wait_minutes").value(3.0))
                 .andExpect(jsonPath("$.data.runs[0].human_wait_complete").value(true))

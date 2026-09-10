@@ -15,8 +15,11 @@ await context.addInitScript(() => {
   localStorage.setItem('hg-i18n-lang', 'ru');
 });
 const metrics = (successful, failed, cancelled = 0) => ({ successful, failed, cancelled,
-  previous_successful: Math.max(0, successful - 2), success_rate: successful + failed ? Math.round(successful * 1000 / (successful + failed)) / 10 : null,
-  previous_success_rate: 80, median_duration_minutes: successful ? 24 : null,
+  previous_successful: Math.max(0, successful - 2), success_rate: successful + failed + cancelled ? Math.round(successful * 1000 / (successful + failed + cancelled)) / 10 : null,
+  p90_average_human_wait_minutes: successful ? 24 : null, previous_success_rate: 80, median_duration_minutes: successful ? 24 : null,
+  rework_count: successful ? 2 : 0, completed_takeover_count: successful ? 1 : 0,
+  application_errors: failed, human_errors: 0, ai_node_count: successful + failed + cancelled, human_gate_count: successful + failed + cancelled,
+  input_tokens: { value: successful * 30000, coverage: successful }, output_tokens: { value: successful * 20000, coverage: successful }, cache_hit_tokens: { value: successful * 1000, coverage: successful },
   known_tokens: successful ? successful * 50000 : null, token_coverage: successful,
   active_members: successful ? 1 : 0, current_members: 1,
   average_ai_execution_minutes: successful + failed + cancelled ? 18 : null,
@@ -55,11 +58,11 @@ await context.route('**/api/**', async route => {
     { id: '10420000-0000-0000-0000-000000000001', project_id: 'p1', project_name: 'API платформы', flow: 'Разработка @ 1.0',
       status: 'COMPLETED', finished_at: '2026-09-07T12:30:00Z', duration_minutes: 24,
       ai_execution_minutes: 18, ai_execution_complete: true, human_wait_minutes: 6, human_wait_complete: true,
-      known_tokens: 50000, error_code: null },
+      average_ai_execution_minutes: 9, rework_count: 2, completed_takeover_count: 1, known_tokens: 50000, error_code: null },
     { id: '10380000-0000-0000-0000-000000000001', project_id: 'p1', project_name: 'API платформы', flow: 'Разработка @ 1.0',
       status: 'CRASHED', finished_at: '2026-09-06T10:20:00Z', duration_minutes: 12,
       ai_execution_minutes: 8, ai_execution_complete: false, human_wait_minutes: 2, human_wait_complete: true,
-      known_tokens: null, error_code: 'PROVIDER_TIMEOUT' },
+      average_ai_execution_minutes: 4, rework_count: 1, completed_takeover_count: 0, known_tokens: null, error_code: 'PROVIDER_TIMEOUT' },
   ] };
   else if (url.pathname === '/api/analytics/projects/p1/autonomy') data = { period, flows: [] };
   else if (url.pathname.includes('conversations')) data = [];

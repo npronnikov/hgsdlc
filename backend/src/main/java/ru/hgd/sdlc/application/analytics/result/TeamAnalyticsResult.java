@@ -11,7 +11,13 @@ public record TeamAnalyticsResult(Period period, Metrics summary, List<TeamRow> 
                           Double successRate, Double previousSuccessRate, Double medianDurationMinutes,
                           Long knownTokens, long tokenCoverage, long activeMembers, long currentMembers,
                           Double averageAiExecutionMinutes, long aiTimingCoverage,
-                          Double averageHumanWaitMinutes, long humanWaitTimingCoverage) {}
+                          Double averageHumanWaitMinutes, long humanWaitTimingCoverage,
+                          long reworkCount, long completedTakeoverCount,
+                          long applicationErrors, long humanErrors, long aiNodeCount, long humanGateCount,
+                          TokenMetric inputTokens, TokenMetric outputTokens, TokenMetric cacheHitTokens,
+                          Double p90AverageHumanWaitMinutes) {}
+
+    public record TokenMetric(Long value, long coverage) {}
 
 
     public record TeamRow(UUID id, String name, Metrics metrics, List<MemberRow> members, Metrics automation) {}
@@ -27,5 +33,6 @@ public record TeamAnalyticsResult(Period period, Metrics summary, List<TeamRow> 
                             Instant finishedAt, Double durationMinutes,
                             Double aiExecutionMinutes, boolean aiExecutionComplete,
                             Double humanWaitMinutes, boolean humanWaitComplete,
-                            Long knownTokens, String errorCode) {}
+                            Long knownTokens, String errorCode, Double averageAiExecutionMinutes,
+                            long reworkCount, long completedTakeoverCount) {}
 }
