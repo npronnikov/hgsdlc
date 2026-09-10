@@ -3,15 +3,13 @@
  * Form.Item'ы завязаны на родительский <Form form={form}> из SettingsPage.
  * Опции «Модели по умолчанию» подтягиваются из ACP-каталога при смене coding_agent.
  *
- * «Interface language» — v2-only: в v1 такого ряда нет. LanguageSwitcher не является
- * Form.Item'ом (язык интерфейса меняется немедленно через setLocale, не требует Save),
- * поэтому на него не распространяется disabled родительской формы при read-only.
+ * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
  */
 
 import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { useTranslation } from 'react-i18next';
-import { configureMonacoThemes, LanguageSwitcher } from '@shared/index';
+import { configureMonacoThemes } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';
 import { useCodingAgentModels } from '../hooks';
 import type { AcpStatus } from '../model';
@@ -91,9 +89,6 @@ export function RuntimeSettingsSection({
               ]}
             />
           </Form.Item>
-        </SettingRow>
-        <SettingRow label={t('settingsPage.interfaceLanguage')} hint={t('settingsPage.interfaceLanguageHint')}>
-          <LanguageSwitcher />
         </SettingRow>
       </SettingSection>
 

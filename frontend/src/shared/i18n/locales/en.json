@@ -211,6 +211,7 @@
   },
   "language": {
     "switcherTooltip": "Switch language",
+    "menuLabel": "Language",
     "en": "EN",
     "ru": "RU",
     "enFull": "English",

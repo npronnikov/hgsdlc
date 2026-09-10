@@ -8,6 +8,7 @@ import {
   DeploymentUnitOutlined,
   ExperimentOutlined,
   GithubOutlined,
+  GlobalOutlined,
   InfoCircleOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -33,7 +34,9 @@ import {
   canUseRunConsole,
   canViewCatalog,
   canViewPublicationQueue,
+  getCurrentLocale,
   getUserRoles,
+  setLocale,
   useAuth,
   useThemeMode,
   type Role,
@@ -183,14 +186,24 @@ export function AppShell(): JSX.Element {
     { key: '/settings', icon: <SettingOutlined />, label: t('nav.settings') },
     ...(canManageUsers(user) ? [{ key: '/users', icon: <TeamOutlined />, label: t('nav.users') }] : []),
   ];
-  const userMenuItems = [
+  const currentLocale = getCurrentLocale();
+  const userMenuItems: MenuProps['items'] = [
     {
       key: 'toggle-theme',
       icon: isDark ? <SunOutlined /> : <MoonOutlined />,
       label: isDark ? t('theme.toggleToLight') : t('theme.toggleToDark'),
     },
+    {
+      key: 'language',
+      icon: <GlobalOutlined />,
+      label: t('language.menuLabel'),
+      children: [
+        { key: 'language-ru', label: t('language.ruFull') },
+        { key: 'language-en', label: t('language.enFull') },
+      ],
+    },
     { key: 'logout', icon: <LogoutOutlined />, label: t('user.menu.logout') },
-    { key: 'divider', type: 'divider' as const },
+    { key: 'divider', type: 'divider' },
     { key: 'version', icon: <InfoCircleOutlined />, label: t('user.menu.version') },
   ];
 
@@ -374,8 +387,12 @@ export function AppShell(): JSX.Element {
               trigger={['hover', 'click']}
               menu={{
                 items: userMenuItems,
+                selectable: true,
+                selectedKeys: [`language-${currentLocale}`],
                 onClick: ({ key }) => {
-                  if (key === 'logout') {
+                  if (key === 'language-ru' || key === 'language-en') {
+                    void setLocale(key === 'language-ru' ? 'ru' : 'en');
+                  } else if (key === 'logout') {
                     void logout();
                   } else if (key === 'toggle-theme') {
                     toggleMode();

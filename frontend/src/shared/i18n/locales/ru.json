@@ -213,6 +213,7 @@
   },
   "language": {
     "switcherTooltip": "Сменить язык",
+    "menuLabel": "Язык",
     "en": "EN",
     "ru": "RU",
     "enFull": "English",
