@@ -17,26 +17,40 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 @Component
 @Profile("!e2e & !test")
 public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalogPort {
     private static final Logger log = LoggerFactory.getLogger(AcpCodingAgentModelCatalogAdapter.class);
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration MODEL_CACHE_TTL = Duration.ofDays(1);
 
     private final AcpProcessLauncher launcher;
     private final AcpProcessManager processManager;
     private final Path temporaryRoot;
     private final Duration probeTimeout;
     private final RunWorkspaceBootstrap workspaceBootstrap;
+    private final long modelCacheTtlNanos;
+    private final LongSupplier ticker;
+    private final Object cacheLock = new Object();
+    private final Map<String, CachedCatalog> cachedCatalogs = new HashMap<>();
+    private final Map<String, Long> invalidationGenerations = new HashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<List<AcpModelInfo>>> inFlightProbes =
             new ConcurrentHashMap<>();
+
+    private record CachedCatalog(List<AcpModelInfo> models, long expiresAtNanos) {
+        private CachedCatalog {
+            models = List.copyOf(models);
+        }
+    }
 
     @Autowired
     public AcpCodingAgentModelCatalogAdapter(
@@ -77,23 +91,56 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             Duration probeTimeout,
             RunWorkspaceBootstrap workspaceBootstrap
     ) {
+        this(
+                launcher,
+                processManager,
+                temporaryRoot,
+                probeTimeout,
+                workspaceBootstrap,
+                MODEL_CACHE_TTL,
+                System::nanoTime
+        );
+    }
+
+    AcpCodingAgentModelCatalogAdapter(
+            AcpProcessLauncher launcher,
+            AcpProcessManager processManager,
+            Path temporaryRoot,
+            Duration probeTimeout,
+            RunWorkspaceBootstrap workspaceBootstrap,
+            Duration modelCacheTtl,
+            LongSupplier ticker
+    ) {
         this.launcher = launcher;
         this.processManager = processManager;
         this.temporaryRoot = temporaryRoot;
         this.probeTimeout = probeTimeout;
         this.workspaceBootstrap = workspaceBootstrap;
+        this.modelCacheTtlNanos = modelCacheTtl.toNanos();
+        this.ticker = ticker;
     }
 
     @Override
     public List<AcpModelInfo> loadModels(String codingAgent) {
         String probeKey = TextUtil.normalize(codingAgent);
+        List<AcpModelInfo> cached = cachedModels(probeKey);
+        if (cached != null) {
+            return cached;
+        }
         CompletableFuture<List<AcpModelInfo>> ownedProbe = new CompletableFuture<>();
         CompletableFuture<List<AcpModelInfo>> existingProbe = inFlightProbes.putIfAbsent(probeKey, ownedProbe);
         if (existingProbe != null) {
             return awaitProbe(existingProbe);
         }
         try {
-            List<AcpModelInfo> models = probeModels(codingAgent);
+            cached = cachedModels(probeKey);
+            if (cached != null) {
+                ownedProbe.complete(cached);
+                return cached;
+            }
+            long generation = generationOf(probeKey);
+            List<AcpModelInfo> models = List.copyOf(probeModels(codingAgent));
+            cacheIfCurrent(probeKey, generation, models);
             ownedProbe.complete(models);
             return models;
         } catch (RuntimeException | Error ex) {
@@ -101,6 +148,61 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             throw ex;
         } finally {
             inFlightProbes.remove(probeKey, ownedProbe);
+        }
+    }
+
+    @Override
+    public void invalidateModels(String codingAgent) {
+        String key = TextUtil.normalize(codingAgent);
+        synchronized (cacheLock) {
+            invalidationGenerations.merge(key, 1L, Long::sum);
+            cachedCatalogs.remove(key);
+            inFlightProbes.remove(key);
+        }
+    }
+
+    @Override
+    public void invalidateAllModels() {
+        synchronized (cacheLock) {
+            cachedCatalogs.clear();
+            inFlightProbes.keySet().forEach(key ->
+                    invalidationGenerations.merge(key, 1L, Long::sum));
+            inFlightProbes.clear();
+        }
+    }
+
+    private List<AcpModelInfo> cachedModels(String key) {
+        long now = ticker.getAsLong();
+        synchronized (cacheLock) {
+            CachedCatalog cached = cachedCatalogs.get(key);
+            if (cached == null) {
+                return null;
+            }
+            if (now - cached.expiresAtNanos() >= 0) {
+                cachedCatalogs.remove(key);
+                return null;
+            }
+            return cached.models();
+        }
+    }
+
+    private long generationOf(String key) {
+        synchronized (cacheLock) {
+            return invalidationGenerations.getOrDefault(key, 0L);
+        }
+    }
+
+    private void cacheIfCurrent(String key, long generation, List<AcpModelInfo> models) {
+        if (models.isEmpty()) {
+            return;
+        }
+        synchronized (cacheLock) {
+            if (generation == invalidationGenerations.getOrDefault(key, 0L)) {
+                cachedCatalogs.put(
+                        key,
+                        new CachedCatalog(models, ticker.getAsLong() + modelCacheTtlNanos)
+                );
+            }
         }
     }
 

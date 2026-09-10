@@ -22,6 +22,24 @@ public class RuntimeSettingsAssembler {
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
 
+    record ModelCatalogFingerprint(
+            String codingAgent,
+            String agentLaunchCommand,
+            String agentSettingsJson,
+            boolean agentSettingsJsonEnabled,
+            boolean agentLoginShellEnabled
+    ) {
+        static ModelCatalogFingerprint from(SettingsService.RuntimeSettings settings) {
+            return new ModelCatalogFingerprint(
+                    settings.codingAgent(),
+                    settings.agentLaunchCommand(),
+                    settings.agentSettingsJson(),
+                    settings.agentSettingsJsonEnabled(),
+                    settings.agentLoginShellEnabled()
+            );
+        }
+    }
+
     @Transactional(readOnly = true)
     public SettingsService.RuntimeSettings getRuntimeSettings() {
         Map<String, SystemSetting> all = systemSettingStore.loadAll();
@@ -174,6 +192,7 @@ public class RuntimeSettingsAssembler {
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
+        ModelCatalogFingerprint modelCatalogBefore = ModelCatalogFingerprint.from(getRuntimeSettings());
         String resolvedWorkspaceRoot = workspaceRoot != null
                 ? workspaceRoot
                 : systemSettingStore.getWorkspaceRoot();
@@ -301,10 +320,12 @@ public class RuntimeSettingsAssembler {
                 loginShellEnabledSetting
         );
 
+        SettingsService.RuntimeSettings updated = getRuntimeSettings();
+        boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
         if (eventPublisher != null) {
-            eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent());
+            eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged));
         }
-        return getRuntimeSettings();
+        return updated;
     }
 
     @Transactional

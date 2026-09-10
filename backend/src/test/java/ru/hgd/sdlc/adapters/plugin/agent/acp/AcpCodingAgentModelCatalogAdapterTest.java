@@ -28,11 +28,129 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
 class AcpCodingAgentModelCatalogAdapterTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void reusesNonEmptyCatalogWithinTtl() {
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(sessionWithModel("model-a"));
+        AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                Mockito.mock(AcpProcessManager.class),
+                tempDir
+        );
+
+        List<AcpModelInfo> first = adapter.loadModels(" codex ");
+        List<AcpModelInfo> second = adapter.loadModels("codex");
+
+        Assertions.assertEquals(first, second);
+        Assertions.assertThrows(
+                UnsupportedOperationException.class,
+                () -> second.add(new AcpModelInfo("model-b", "Model B", null))
+        );
+        Mockito.verify(launcher, Mockito.times(1)).start(
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        );
+    }
+
+    @Test
+    void probesAgainAfterTtlExpires() {
+        AtomicLong ticker = new AtomicLong();
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(sessionWithModel("model-a"), sessionWithModel("model-b"));
+        AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                Mockito.mock(AcpProcessManager.class),
+                tempDir,
+                Duration.ofSeconds(30),
+                null,
+                Duration.ofDays(1),
+                ticker::get
+        );
+
+        Assertions.assertEquals("model-a", adapter.loadModels("codex").getFirst().modelId());
+        ticker.addAndGet(Duration.ofDays(1).toNanos());
+        Assertions.assertEquals("model-b", adapter.loadModels("codex").getFirst().modelId());
+        Mockito.verify(launcher, Mockito.times(2)).start(
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        );
+    }
+
+    @Test
+    void invalidationDuringProbeStartsFreshProbeAndPreventsStaleRepopulation() throws Exception {
+        CountDownLatch staleProbeStarted = new CountDownLatch(1);
+        CountDownLatch releaseStaleProbe = new CountDownLatch(1);
+        AcpClientSideConnection staleConnection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(staleConnection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenAnswer(invocation -> {
+                    staleProbeStarted.countDown();
+                    releaseStaleProbe.await(1, TimeUnit.SECONDS);
+                    return sessionWithModel("stale-model");
+                });
+        AcpClientSideConnection freshConnection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(freshConnection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(sessionWithModel("fresh-model"));
+        AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
+        Mockito.when(launcher.start(
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        )).thenReturn(
+                new AcpProcessLauncher.StartedAcpProcess(
+                        "stale", Mockito.mock(Process.class), staleConnection),
+                new AcpProcessLauncher.StartedAcpProcess(
+                        "fresh", Mockito.mock(Process.class), freshConnection)
+        );
+        AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
+                launcher,
+                Mockito.mock(AcpProcessManager.class),
+                tempDir
+        );
+
+        CompletableFuture<List<AcpModelInfo>> stale = CompletableFuture.supplyAsync(
+                () -> adapter.loadModels("codex")
+        );
+        Assertions.assertTrue(staleProbeStarted.await(1, TimeUnit.SECONDS));
+        adapter.invalidateModels("codex");
+        CompletableFuture<List<AcpModelInfo>> fresh = CompletableFuture.supplyAsync(
+                () -> adapter.loadModels("codex")
+        );
+        Assertions.assertEquals("fresh-model", fresh.get(1, TimeUnit.SECONDS).getFirst().modelId());
+        releaseStaleProbe.countDown();
+
+        Assertions.assertEquals("stale-model", stale.get(1, TimeUnit.SECONDS).getFirst().modelId());
+        Assertions.assertEquals("fresh-model", adapter.loadModels("codex").getFirst().modelId());
+        Mockito.verify(launcher, Mockito.times(2)).start(
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(UUID.class),
+                Mockito.eq(List.of()),
+                Mockito.eq(Map.of()),
+                Mockito.any(Duration.class)
+        );
+    }
 
     @Test
     void loadsOrderedModelsAndAlwaysStopsProbe() throws Exception {
@@ -460,5 +578,15 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 connection
         ));
         return launcher;
+    }
+
+    private AcpClientSideConnection.SessionResult sessionWithModel(String modelId) {
+        return new AcpClientSideConnection.SessionResult(
+                "session-" + modelId,
+                new AcpClientSideConnection.SessionModelState(
+                        List.of(new AcpClientSideConnection.ModelInfo(modelId, modelId, null)),
+                        modelId
+                )
+        );
     }
 }

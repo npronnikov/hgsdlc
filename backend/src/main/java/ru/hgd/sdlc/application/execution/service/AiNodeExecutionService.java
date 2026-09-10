@@ -66,6 +66,7 @@ public class AiNodeExecutionService {
     private final ExecutionTraceBuilder executionTraceBuilder;
     private final AcpRuntimePort acpRuntimePort;
     private final SettingsService settingsService;
+    private final RunModelResolutionService runModelResolutionService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionRunRepository runRepository;
@@ -87,6 +88,7 @@ public class AiNodeExecutionService {
             ExecutionTraceBuilder executionTraceBuilder,
             AcpRuntimePort acpRuntimePort,
             SettingsService settingsService,
+            RunModelResolutionService runModelResolutionService,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
@@ -106,6 +108,7 @@ public class AiNodeExecutionService {
         this.executionTraceBuilder = executionTraceBuilder;
         this.acpRuntimePort = acpRuntimePort;
         this.settingsService = settingsService;
+        this.runModelResolutionService = runModelResolutionService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.runRepository = runRepository;
@@ -133,6 +136,7 @@ public class AiNodeExecutionService {
             ExecutionTraceBuilder executionTraceBuilder,
             AcpRuntimePort acpRuntimePort,
             SettingsService settingsService,
+            RunModelResolutionService runModelResolutionService,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
@@ -152,6 +156,7 @@ public class AiNodeExecutionService {
                 executionTraceBuilder,
                 acpRuntimePort,
                 settingsService,
+                runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
                 runRepository,
@@ -270,6 +275,7 @@ public class AiNodeExecutionService {
                     null
             );
             if ("RUN_MODEL_UNAVAILABLE".equals(ex.getErrorCode())) {
+                runModelResolutionService.invalidateModels(strategy.codingAgent());
                 throw new RunStepService.NodeFailureException(
                         ex.getErrorCode(),
                         ex.getMessage(),
