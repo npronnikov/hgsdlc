@@ -184,6 +184,7 @@ export interface FileEditorPaneProps {
   selectedPath?: string | null;
   viewMode: ViewMode;
   viewData?: (DiffResult & FileData) | null;
+  viewVersion?: number;
   viewLoading?: boolean;
   viewError?: string;
   diffMode: DiffMode;
@@ -215,6 +216,7 @@ export default function FileEditorPane({
   selectedPath,
   viewMode,
   viewData,
+  viewVersion,
   viewLoading = false,
   viewError = '',
   diffMode,
@@ -460,6 +462,8 @@ export default function FileEditorPane({
           <div style={{ position: 'relative', height: '100%' }}>
             <DiffViewer
               mode="file"
+              viewKey={selectedPath}
+              viewVersion={viewVersion}
               language={viewData?.language}
               content={editable ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
               readOnly={!editable}
@@ -495,6 +499,8 @@ export default function FileEditorPane({
           <div style={{ position: 'relative', height: '100%' }}>
             <DiffViewer
               mode="diff"
+              viewKey={selectedPath}
+              viewVersion={viewVersion}
               diffMode={diffMode}
               language={languageFromPath(selectedPath)}
               // Когда есть несохранённые правки (buffered/direct-save), дифф должен считаться от

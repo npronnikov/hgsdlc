@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { Empty } from 'antd';
 import { useTranslation } from 'react-i18next';
 import Editor, { DiffEditor } from '@monaco-editor/react';
@@ -43,6 +43,8 @@ function Placeholder({ text }: PlaceholderProps): JSX.Element {
  */
 export interface DiffViewerProps {
   mode?: 'diff' | 'file';
+  viewKey?: string;
+  viewVersion?: number;
   diffMode?: 'side-by-side' | 'inline' | 'patch';
   language?: string;
   patch?: string;
@@ -61,6 +63,8 @@ export interface DiffViewerProps {
 
 export default function DiffViewer({
   mode = 'diff',
+  viewKey,
+  viewVersion,
   diffMode = 'side-by-side',
   language,
   patch,
@@ -85,7 +89,50 @@ export default function DiffViewer({
   // и right-click-выделение применяются к правой (modified) стороне диффа, паритет с удалённым
   // монолитом HumanGatePanel (modifiedEditorRef.current = editorInstance.getModifiedEditor()).
   const editorRef = useRef<MonacoTypes.editor.IStandaloneCodeEditor | null>(null);
+  const viewStateOwnerRef = useRef<{
+    saveViewState?: () => unknown;
+    restoreViewState?: (state: unknown) => void;
+  } | null>(null);
+  const pendingViewStateRef = useRef<{ owner: NonNullable<typeof viewStateOwnerRef.current>; state: unknown } | null>(null);
+  const previousViewRef = useRef({
+    mode,
+    viewKey,
+    diffMode,
+    viewVersion,
+  });
   const decorationIdsRef = useRef<string[]>([]);
+
+  // @monaco-editor/react при изменении controlled value вызывает setValue. Перед
+  // этим пассивным effect сохраняем view state, а сразу после него восстанавливаем
+  // scroll/cursor/selection. При переходе на другой файл view state не переносим.
+  useLayoutEffect(() => {
+    const previous = previousViewRef.current;
+    const sameEditor =
+      previous.mode === mode &&
+      previous.viewKey === viewKey &&
+      previous.diffMode === diffMode;
+    const contentChanged = previous.viewVersion !== viewVersion;
+    previousViewRef.current = {
+      mode,
+      viewKey,
+      diffMode,
+      viewVersion,
+    };
+    if (!sameEditor || !contentChanged || (mode === 'diff' && diffMode === 'patch')) return;
+
+    const owner = viewStateOwnerRef.current;
+    const viewState = owner?.saveViewState?.();
+    if (!owner || typeof owner.restoreViewState !== 'function' || viewState == null) return;
+    pendingViewStateRef.current = { owner, state: viewState };
+  }, [diffMode, mode, viewKey, viewVersion]);
+
+  useEffect(() => {
+    const pending = pendingViewStateRef.current;
+    pendingViewStateRef.current = null;
+    if (pending && viewStateOwnerRef.current === pending.owner) {
+      pending.owner.restoreViewState?.(pending.state);
+    }
+  }, [diffMode, mode, viewKey, viewVersion]);
 
   // Общая логика применения декораций — переиспользуется file- и diff-режимом (DRY): единственная
   // разница между режимами — ЧТО лежит в editorRef (сам Editor vs modified-панель DiffEditor).
@@ -145,6 +192,8 @@ export default function DiffViewer({
         }
       }
       editorRef.current = null;
+      viewStateOwnerRef.current = null;
+      pendingViewStateRef.current = null;
       decorationIdsRef.current = [];
     },
     [],
@@ -220,6 +269,10 @@ export default function DiffViewer({
           onChange={onChange}
           onMount={(editorInstance) => {
             editorRef.current = editorInstance;
+            viewStateOwnerRef.current = editorInstance as unknown as {
+              saveViewState: () => unknown;
+              restoreViewState: (state: unknown) => void;
+            };
             applyDecorations();
           }}
           options={{
@@ -276,6 +329,10 @@ export default function DiffViewer({
           const inst = diffEditorInstance as MonacoTypes.editor.IStandaloneDiffEditor;
           const modifiedEditor = typeof inst?.getModifiedEditor === 'function' ? inst.getModifiedEditor() : null;
           editorRef.current = modifiedEditor;
+          viewStateOwnerRef.current = inst as unknown as {
+            saveViewState: () => unknown;
+            restoreViewState: (state: unknown) => void;
+          };
           applyDecorations();
         }}
         options={{

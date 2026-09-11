@@ -119,6 +119,120 @@ describe('useCodeWorkbench', () => {
     expect(result.current.editedContent).toBe('DIRTY');
   });
 
+  it('фоновый refreshKey сохраняет открытый файл на экране до ответа', async () => {
+    const { result, rerender } = renderHook(
+      ({ rk }: { rk: number }) =>
+        useCodeWorkbench({ dataSource: ds, refreshKey: rk, editMode: 'readonly' }),
+      { initialProps: { rk: 0 } },
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+
+    let resolveRefresh!: (value: { content: string; language: string; hash: string }) => void;
+    vi.mocked(ds.loadFile).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    act(() => {
+      rerender({ rk: 1 });
+    });
+
+    expect(result.current.viewLoading).toBe(false);
+    expect(result.current.viewData?.content).toBe('hello');
+
+    await act(async () => {
+      resolveRefresh({ content: 'hello refreshed', language: 'markdown', hash: 'H2' });
+    });
+    expect(result.current.viewData?.content).toBe('hello refreshed');
+  });
+
+  it('фоновый refreshKey сохраняет открытый diff на экране до ответа', async () => {
+    const { result, rerender } = renderHook(
+      ({ rk }: { rk: number }) =>
+        useCodeWorkbench({ dataSource: ds, refreshKey: rk, editMode: 'readonly' }),
+      { initialProps: { rk: 0 } },
+    );
+    await act(async () => {
+      result.current.openDiff('README.md');
+    });
+
+    let resolveRefresh!: (value: {
+      patch: string;
+      original_content: string;
+      modified_content: string;
+    }) => void;
+    vi.mocked(ds.loadDiff).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRefresh = resolve; }),
+    );
+
+    act(() => {
+      rerender({ rk: 1 });
+    });
+
+    expect(result.current.viewLoading).toBe(false);
+    expect(result.current.viewData?.modified_content).toBe('b');
+
+    await act(async () => {
+      resolveRefresh({ patch: '@@ refreshed', original_content: 'a', modified_content: 'c' });
+    });
+    expect(result.current.viewData?.modified_content).toBe('c');
+  });
+
+  it('refreshKey не прерывает незавершённое открытие файла пользователем', async () => {
+    const { result, rerender } = renderHook(
+      ({ rk }: { rk: number }) =>
+        useCodeWorkbench({ dataSource: ds, refreshKey: rk, editMode: 'readonly' }),
+      { initialProps: { rk: 0 } },
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+
+    let resolveForeground!: (value: { content: string; language: string; hash: string }) => void;
+    vi.mocked(ds.loadFile)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveForeground = resolve; }));
+
+    let foregroundRequest!: Promise<void>;
+    act(() => {
+      foregroundRequest = result.current.openFile('src/App.tsx');
+    });
+    act(() => {
+      rerender({ rk: 1 });
+    });
+
+    await act(async () => {
+      resolveForeground({ content: 'export const App = 1;', language: 'typescript', hash: 'APP1' });
+      await foregroundRequest;
+    });
+
+    expect(result.current.selectedPath).toBe('src/App.tsx');
+    expect(result.current.viewLoading).toBe(false);
+    expect(result.current.viewData?.content).toBe('export const App = 1;');
+    expect(result.current.viewError).toBe('');
+    expect(ds.loadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('ошибка background refresh не убирает загруженный файл', async () => {
+    const { result, rerender } = renderHook(
+      ({ rk }: { rk: number }) =>
+        useCodeWorkbench({ dataSource: ds, refreshKey: rk, editMode: 'readonly' }),
+      { initialProps: { rk: 0 } },
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+    vi.mocked(ds.loadFile).mockRejectedValueOnce(new Error('polling failed'));
+
+    await act(async () => {
+      rerender({ rk: 1 });
+      await Promise.resolve();
+    });
+
+    expect(result.current.viewData?.content).toBe('hello');
+    expect(result.current.viewError).toBe('');
+  });
+
   it('в readonly режиме onEdit не помечает dirty и save — no-op', async () => {
     const { result } = renderHook(() =>
       useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'readonly' }),

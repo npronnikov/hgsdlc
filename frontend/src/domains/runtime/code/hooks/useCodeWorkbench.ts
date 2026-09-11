@@ -25,6 +25,12 @@ import type {
 export type EditMode = 'readonly' | 'direct-save' | 'buffered';
 export type ViewMode = 'diff' | 'file';
 
+interface LoadViewOptions {
+  background?: boolean;
+}
+
+type ViewData = DiffResult & FileData;
+
 export interface WorkbenchSummary {
   diffBase: string;
   filesChanged: number;
@@ -52,7 +58,8 @@ export interface UseCodeWorkbenchResult {
   summary: WorkbenchSummary;
   selectedPath: string | null;
   viewMode: ViewMode;
-  viewData: (DiffResult & FileData) | null;
+  viewData: ViewData | null;
+  viewVersion: number;
   viewLoading: boolean;
   viewError: string;
   openDiff: (path: string) => void;
@@ -86,7 +93,8 @@ export function useCodeWorkbench({
   });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('diff');
-  const [viewData, setViewData] = useState<(DiffResult & FileData) | null>(null);
+  const [viewData, setViewData] = useState<ViewData | null>(null);
+  const [viewVersion, setViewVersion] = useState(0);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState('');
   const [editedByPath, setEditedByPath] = useState<Record<string, string>>({});
@@ -140,68 +148,81 @@ export function useCodeWorkbench({
   }, [dataSource, refreshKey]);
 
   const openDiff = useCallback(
-    (path: string) => {
-      setSelectedPath(path);
-      setViewMode('diff');
-      setSaveError('');
+    (path: string, { background = false }: LoadViewOptions = {}) => {
       const reqId = ++requestRef.current;
-      setViewLoading(true);
-      setViewError('');
-      setViewData(null);
+      if (!background) {
+        setSelectedPath(path);
+        setViewMode('diff');
+        setSaveError('');
+        setViewLoading(true);
+        setViewError('');
+        setViewData(null);
+      }
       dataSource
         .loadDiff(path)
         .then((data: DiffResult) => {
-          if (reqId === requestRef.current) setViewData(data as DiffResult & FileData);
+          if (reqId === requestRef.current) {
+            setViewData(data as ViewData);
+            if (background) setViewVersion((version) => version + 1);
+            setViewError('');
+          }
         })
         .catch((error: unknown) => {
-          if (reqId === requestRef.current) {
+          if (reqId === requestRef.current && !background) {
             setViewData(null);
             setViewError((error as Error)?.message || 'Failed to load file');
           }
         })
         .finally(() => {
-          if (reqId === requestRef.current) setViewLoading(false);
+          if (reqId === requestRef.current && !background) setViewLoading(false);
         });
     },
     [dataSource],
   );
 
   const openFile = useCallback(
-    (path: string) => {
-      setSelectedPath(path);
-      setViewMode('file');
-      setSaveError('');
+    (path: string, { background = false }: LoadViewOptions = {}) => {
       const reqId = ++requestRef.current;
-      setViewLoading(true);
-      setViewError('');
-      setViewData(null);
+      if (!background) {
+        setSelectedPath(path);
+        setViewMode('file');
+        setSaveError('');
+        setViewLoading(true);
+        setViewError('');
+        setViewData(null);
+      }
       return dataSource
         .loadFile(path)
         .then((data: FileData) => {
-          if (reqId === requestRef.current) setViewData(data as DiffResult & FileData);
+          if (reqId === requestRef.current) {
+            setViewData(data as ViewData);
+            if (background) setViewVersion((version) => version + 1);
+            setViewError('');
+          }
         })
         .catch((error: unknown) => {
-          if (reqId === requestRef.current) {
+          if (reqId === requestRef.current && !background) {
             setViewData(null);
             setViewError((error as Error)?.message || 'Failed to load file');
           }
         })
         .finally(() => {
-          if (reqId === requestRef.current) setViewLoading(false);
+          if (reqId === requestRef.current && !background) setViewLoading(false);
         });
     },
     [dataSource],
   );
 
-  // На refreshKey переоткрываем активный файл/дифф — но НЕ трогаем файл с правкой.
+  // На refreshKey переоткрываем активный файл/дифф, но НЕ трогаем файл с
+  // несохранённой правкой.
   useEffect(() => {
-    if (!selectedPath) return;
+    if (!selectedPath || viewLoading) return;
     if (viewMode === 'diff') {
-      openDiff(selectedPath);
+      openDiff(selectedPath, { background: true });
       return;
     }
     const hasPendingEdit = Object.prototype.hasOwnProperty.call(editedByPath, selectedPath);
-    if (!hasPendingEdit) openFile(selectedPath);
+    if (!hasPendingEdit) openFile(selectedPath, { background: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey]);
 
@@ -265,7 +286,7 @@ export function useCodeWorkbench({
         baseHash = fresh?.hash;
       }
       const res = await dataSource.saveFile(path, { content, baseHash: baseHash ?? null });
-      setViewData((prev) => ({ ...(prev || {}), content, hash: res.hash }));
+      setViewData((previous) => ({ ...(previous || {}), content, hash: res.hash }) as ViewData);
       setEditedByPath((prev) => {
         const next = { ...prev };
         delete next[path];
@@ -296,6 +317,7 @@ export function useCodeWorkbench({
     selectedPath,
     viewMode,
     viewData,
+    viewVersion,
     viewLoading,
     viewError,
     openDiff,
