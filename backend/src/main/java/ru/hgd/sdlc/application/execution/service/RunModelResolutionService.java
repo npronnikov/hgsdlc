@@ -74,8 +74,9 @@ public class RunModelResolutionService {
             if (!"RUN_MODEL_UNAVAILABLE".equals(ex.getErrorCode())) {
                 throw ex;
             }
-            invalidateModels(codingAgent);
-            return resolve(flow, loadModels(codingAgent), requestedModel, explicitConfirmation);
+            return catalogPort.refreshModelsIfDue(codingAgent)
+                    .map(models -> resolve(flow, models, requestedModel, explicitConfirmation))
+                    .orElseThrow(() -> ex);
         }
     }
 

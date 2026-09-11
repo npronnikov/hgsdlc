@@ -1,9 +1,10 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
-import org.springframework.context.annotation.Profile;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
@@ -18,8 +19,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -32,6 +36,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private static final Logger log = LoggerFactory.getLogger(AcpCodingAgentModelCatalogAdapter.class);
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration MODEL_CACHE_TTL = Duration.ofDays(1);
+    private static final Duration MODEL_CACHE_REFRESH_ON_MISS_MIN_AGE = Duration.ofHours(1);
 
     private final AcpProcessLauncher launcher;
     private final AcpProcessManager processManager;
@@ -39,31 +44,54 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private final Duration probeTimeout;
     private final RunWorkspaceBootstrap workspaceBootstrap;
     private final long modelCacheTtlNanos;
+    private final long refreshOnMissMinAgeNanos;
     private final LongSupplier ticker;
     private final Object cacheLock = new Object();
-    private final Map<String, CachedCatalog> cachedCatalogs = new HashMap<>();
+    private final Map<String, CachedModels> modelNamesCache = new HashMap<>();
     private final Map<String, Long> invalidationGenerations = new HashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<List<AcpModelInfo>>> inFlightProbes =
             new ConcurrentHashMap<>();
 
-    private record CachedCatalog(List<AcpModelInfo> models, long expiresAtNanos) {
-        private CachedCatalog {
+    private record CachedModels(
+            List<AcpModelInfo> models,
+            long loadedAtNanos,
+            long expiresAtNanos,
+            long lastRefreshAttemptAtNanos
+    ) {
+        private CachedModels {
             models = List.copyOf(models);
         }
+
+        private CachedModels withRefreshAttempt(long attemptedAtNanos) {
+            return new CachedModels(models, loadedAtNanos, expiresAtNanos, attemptedAtNanos);
+        }
+    }
+
+    private record RefreshPermit(long generation) {
+    }
+
+    private enum ProbeMode {
+        READ_THROUGH,
+        FORCE_REFRESH
     }
 
     @Autowired
     public AcpCodingAgentModelCatalogAdapter(
             AcpProcessLauncher launcher,
             AcpProcessManager processManager,
-            RunWorkspaceBootstrap workspaceBootstrap
+            RunWorkspaceBootstrap workspaceBootstrap,
+            @Value("${runtime.model-names-cache.ttl:24h}") Duration modelCacheTtl,
+            @Value("${runtime.model-names-cache.refresh-on-miss-min-age:1h}") Duration refreshOnMissMinAge
     ) {
         this(
                 launcher,
                 processManager,
                 Path.of(System.getProperty("java.io.tmpdir")),
                 PROBE_TIMEOUT,
-                workspaceBootstrap
+                workspaceBootstrap,
+                modelCacheTtl,
+                refreshOnMissMinAge,
+                System::nanoTime
         );
     }
 
@@ -98,6 +126,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                 probeTimeout,
                 workspaceBootstrap,
                 MODEL_CACHE_TTL,
+                MODEL_CACHE_REFRESH_ON_MISS_MIN_AGE,
                 System::nanoTime
         );
     }
@@ -111,12 +140,41 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             Duration modelCacheTtl,
             LongSupplier ticker
     ) {
+        this(
+                launcher,
+                processManager,
+                temporaryRoot,
+                probeTimeout,
+                workspaceBootstrap,
+                modelCacheTtl,
+                MODEL_CACHE_REFRESH_ON_MISS_MIN_AGE,
+                ticker
+        );
+    }
+
+    AcpCodingAgentModelCatalogAdapter(
+            AcpProcessLauncher launcher,
+            AcpProcessManager processManager,
+            Path temporaryRoot,
+            Duration probeTimeout,
+            RunWorkspaceBootstrap workspaceBootstrap,
+            Duration modelCacheTtl,
+            Duration refreshOnMissMinAge,
+            LongSupplier ticker
+    ) {
+        if (modelCacheTtl == null || modelCacheTtl.isZero() || modelCacheTtl.isNegative()) {
+            throw new IllegalArgumentException("model cache TTL must be positive");
+        }
+        if (refreshOnMissMinAge == null || refreshOnMissMinAge.isNegative()) {
+            throw new IllegalArgumentException("model cache refresh-on-miss minimum age must not be negative");
+        }
         this.launcher = launcher;
         this.processManager = processManager;
         this.temporaryRoot = temporaryRoot;
         this.probeTimeout = probeTimeout;
         this.workspaceBootstrap = workspaceBootstrap;
         this.modelCacheTtlNanos = modelCacheTtl.toNanos();
+        this.refreshOnMissMinAgeNanos = refreshOnMissMinAge.toNanos();
         this.ticker = ticker;
     }
 
@@ -127,18 +185,46 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         if (cached != null) {
             return cached;
         }
+        return probeShared(codingAgent, probeKey, ProbeMode.READ_THROUGH, 0L);
+    }
+
+    @Override
+    public Optional<List<AcpModelInfo>> refreshModelsIfDue(String codingAgent) {
+        String probeKey = TextUtil.normalize(codingAgent);
+        RefreshPermit permit = reserveRefreshIfDue(probeKey);
+        if (permit == null) {
+            return Optional.empty();
+        }
+        return Optional.of(probeShared(
+                codingAgent,
+                probeKey,
+                ProbeMode.FORCE_REFRESH,
+                permit.generation()
+        ));
+    }
+
+    private List<AcpModelInfo> probeShared(
+            String codingAgent,
+            String probeKey,
+            ProbeMode mode,
+            long reservedGeneration
+    ) {
         CompletableFuture<List<AcpModelInfo>> ownedProbe = new CompletableFuture<>();
         CompletableFuture<List<AcpModelInfo>> existingProbe = inFlightProbes.putIfAbsent(probeKey, ownedProbe);
         if (existingProbe != null) {
             return awaitProbe(existingProbe);
         }
         try {
-            cached = cachedModels(probeKey);
-            if (cached != null) {
-                ownedProbe.complete(cached);
-                return cached;
+            if (mode == ProbeMode.READ_THROUGH) {
+                List<AcpModelInfo> cached = cachedModels(probeKey);
+                if (cached != null) {
+                    ownedProbe.complete(cached);
+                    return cached;
+                }
             }
-            long generation = generationOf(probeKey);
+            long generation = mode == ProbeMode.READ_THROUGH
+                    ? generationOf(probeKey)
+                    : reservedGeneration;
             List<AcpModelInfo> models = List.copyOf(probeModels(codingAgent));
             cacheIfCurrent(probeKey, generation, models);
             ownedProbe.complete(models);
@@ -156,7 +242,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         String key = TextUtil.normalize(codingAgent);
         synchronized (cacheLock) {
             invalidationGenerations.merge(key, 1L, Long::sum);
-            cachedCatalogs.remove(key);
+            modelNamesCache.remove(key);
             inFlightProbes.remove(key);
         }
     }
@@ -164,9 +250,10 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     @Override
     public void invalidateAllModels() {
         synchronized (cacheLock) {
-            cachedCatalogs.clear();
-            inFlightProbes.keySet().forEach(key ->
-                    invalidationGenerations.merge(key, 1L, Long::sum));
+            Set<String> invalidatedKeys = new HashSet<>(modelNamesCache.keySet());
+            invalidatedKeys.addAll(inFlightProbes.keySet());
+            invalidatedKeys.forEach(key -> invalidationGenerations.merge(key, 1L, Long::sum));
+            modelNamesCache.clear();
             inFlightProbes.clear();
         }
     }
@@ -174,15 +261,35 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private List<AcpModelInfo> cachedModels(String key) {
         long now = ticker.getAsLong();
         synchronized (cacheLock) {
-            CachedCatalog cached = cachedCatalogs.get(key);
+            CachedModels cached = modelNamesCache.get(key);
             if (cached == null) {
                 return null;
             }
             if (now - cached.expiresAtNanos() >= 0) {
-                cachedCatalogs.remove(key);
+                modelNamesCache.remove(key);
                 return null;
             }
             return cached.models();
+        }
+    }
+
+    private RefreshPermit reserveRefreshIfDue(String key) {
+        long now = ticker.getAsLong();
+        synchronized (cacheLock) {
+            CachedModels cached = modelNamesCache.get(key);
+            if (cached == null) {
+                return null;
+            }
+            if (now - cached.expiresAtNanos() >= 0) {
+                modelNamesCache.remove(key);
+                return null;
+            }
+            long referenceTime = Math.max(cached.loadedAtNanos(), cached.lastRefreshAttemptAtNanos());
+            if (now - referenceTime < refreshOnMissMinAgeNanos) {
+                return null;
+            }
+            modelNamesCache.put(key, cached.withRefreshAttempt(now));
+            return new RefreshPermit(invalidationGenerations.getOrDefault(key, 0L));
         }
     }
 
@@ -196,11 +303,17 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         if (models.isEmpty()) {
             return;
         }
+        long loadedAt = ticker.getAsLong();
         synchronized (cacheLock) {
             if (generation == invalidationGenerations.getOrDefault(key, 0L)) {
-                cachedCatalogs.put(
+                modelNamesCache.put(
                         key,
-                        new CachedCatalog(models, ticker.getAsLong() + modelCacheTtlNanos)
+                        new CachedModels(
+                                models,
+                                loadedAt,
+                                loadedAt + modelCacheTtlNanos,
+                                loadedAt
+                        )
                 );
             }
         }
