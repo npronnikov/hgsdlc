@@ -115,7 +115,17 @@ public class AnalyticsRestMapper {
                 result.averageAiExecutionMinutes(),
                 result.aiTimingCoverage(),
                 result.averageHumanWaitMinutes(),
-                result.humanWaitTimingCoverage()
+                result.humanWaitTimingCoverage(),
+                result.reworkCount(),
+                result.completedTakeoverCount(),
+                result.applicationErrors(),
+                result.humanErrors(),
+                result.aiNodeCount(),
+                result.humanGateCount(),
+                new TeamAnalyticsResponse.TokenMetric(result.inputTokens().value(), result.inputTokens().coverage()),
+                new TeamAnalyticsResponse.TokenMetric(result.outputTokens().value(), result.outputTokens().coverage()),
+                new TeamAnalyticsResponse.TokenMetric(result.cacheHitTokens().value(), result.cacheHitTokens().coverage()),
+                result.p90AverageHumanWaitMinutes()
         );
     }
 
@@ -180,7 +190,10 @@ public class AnalyticsRestMapper {
                 result.humanWaitMinutes(),
                 result.humanWaitComplete(),
                 result.knownTokens(),
-                result.errorCode()
+                result.errorCode(),
+                result.averageAiExecutionMinutes(),
+                result.reworkCount(),
+                result.completedTakeoverCount()
         );
     }
 }

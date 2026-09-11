@@ -58,6 +58,15 @@ describe('i18n init', () => {
     // если ключа нет нигде). Проверяем, что нет throw и нет пустой строки.
     expect(i18n.t('definitely.missing.key')).toBe('definitely.missing.key');
   });
+
+  it('translates the assistant live-session count for plural values', async () => {
+    initI18n();
+    await i18n.changeLanguage('en');
+    expect(i18n.t('settingsPage.assistantLiveCount', { count: 2 })).toBe('assistants 2');
+
+    await i18n.changeLanguage('ru');
+    expect(i18n.t('settingsPage.assistantLiveCount', { count: 1.5 })).toBe('ассистента 1.5');
+  });
 });
 
 describe('resolveInitialLocale', () => {

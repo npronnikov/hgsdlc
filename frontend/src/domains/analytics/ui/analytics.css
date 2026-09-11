@@ -1,4 +1,10 @@
 .analytics-page { min-width: 0; }
+.analytics-nowrap { white-space: nowrap; }
+.analytics-error-code { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analytics-summary > .ant-col { display: flex; }
+.analytics-summary .ant-card { width: 100%; height: 100%; }
+.analytics-outcomes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.analytics-outcomes .ant-tag { margin-inline-end: 0; }
 .analytics-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
 .analytics-heading h3 { margin-top: 0; margin-bottom: 4px; }
 .analytics-filters { width: 100%; }

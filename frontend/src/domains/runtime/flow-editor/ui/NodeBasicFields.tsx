@@ -151,7 +151,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
             <div className="field-control">
               <Input.TextArea
                 className="node-inspector-instruction-editor"
-                rows={3}
+                rows={16}
                 value={data.instruction as string}
                 disabled={isReadOnly}
                 title={t('flowEditor.tipAiInstruction')}
