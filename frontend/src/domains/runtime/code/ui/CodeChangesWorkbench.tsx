@@ -41,6 +41,7 @@ function filterRepositoryGroups(
 export interface CodeChangesWorkbenchProps {
   dataSource: DataSourceAdapter;
   refreshKey?: number;
+  backgroundRefreshEnabled?: boolean;
   showFullTree?: boolean;
   editMode?: EditMode;
   // gate capabilities (default: off — identical behavior to the Code tab):
@@ -75,6 +76,7 @@ export interface CodeChangesWorkbenchProps {
 export function CodeChangesWorkbench({
   dataSource,
   refreshKey = 0,
+  backgroundRefreshEnabled = true,
   showFullTree = true,
   editMode = 'readonly',
   filterPaths = null,
@@ -137,6 +139,7 @@ export function CodeChangesWorkbench({
   const wb = useCodeWorkbench({
     dataSource,
     refreshKey,
+    backgroundRefreshEnabled,
     editMode,
     focusPath,
     resolveFocusOpenMode: ({ path, change }: { path: string; change?: CodeChange | null }) =>

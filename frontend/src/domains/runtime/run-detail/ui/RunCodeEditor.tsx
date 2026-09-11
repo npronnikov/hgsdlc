@@ -29,14 +29,22 @@ export function RunCodeEditor({
     [runId],
   );
   const [refreshKey, setRefreshKey] = useState(0);
+  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
+  useEffect(() => {
+    const update = () => setVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', update);
+    update();
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+  const pollingEnabled = runStatus === 'running' && visible;
 
   useEffect(() => {
-    if (runStatus !== 'running') {
+    if (!pollingEnabled) {
       return undefined;
     }
     const timer = setInterval(() => setRefreshKey((key) => key + 1), POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [runStatus]);
+  }, [pollingEnabled]);
 
   const editMode = runStatus === 'human_takeover' && takeoverMode === 'local'
     ? 'direct-save'
@@ -47,6 +55,7 @@ export function RunCodeEditor({
       <CodeChangesWorkbench
         dataSource={dataSource}
         refreshKey={refreshKey}
+        backgroundRefreshEnabled={pollingEnabled}
         showFullTree
         editMode={editMode}
         defaultPanel="tree"

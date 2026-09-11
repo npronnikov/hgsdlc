@@ -10,6 +10,7 @@ let lastWorkbenchProps: {
   defaultPanel?: string;
   showFullTree?: boolean;
   refreshKey?: number;
+  backgroundRefreshEnabled?: boolean;
 } | null = null;
 
 vi.mock('@domains/runtime/code', () => ({
@@ -32,8 +33,25 @@ describe('RunCodeEditor read-only gating + default panel', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it('pauses polling while hidden and resumes when visible', () => {
+    let visibility: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    render(<RunCodeEditor runId="r1" runStatus="running" />);
+    act(() => { vi.advanceTimersByTime(10_000); });
+    const before = lastWorkbenchProps?.refreshKey;
+    act(() => { visibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); });
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
+    act(() => { vi.advanceTimersByTime(30_000); });
+    expect(lastWorkbenchProps?.refreshKey).toBe(before);
+    act(() => { visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 1);
   });
 
   it('обновляет workbench ровно раз в 10 секунд во время running', () => {
@@ -73,12 +91,14 @@ describe('RunCodeEditor read-only gating + default panel', () => {
 
   it('останавливает polling при выходе из running', () => {
     const { rerender } = render(<RunCodeEditor runId="r1" runStatus="running" />);
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
     const refreshKeyBeforePause = lastWorkbenchProps?.refreshKey;
 
     rerender(<RunCodeEditor runId="r1" runStatus="waiting_gate" />);
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
     act(() => {
       vi.advanceTimersByTime(20_000);
     });

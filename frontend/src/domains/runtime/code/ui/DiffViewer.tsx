@@ -100,6 +100,9 @@ export default function DiffViewer({
     diffMode,
     viewVersion,
   });
+  const showsEditor = !binary && !tooLarge && !deleted &&
+    (mode === 'file' ? content != null :
+      diffMode !== 'patch' && (!!patch || (originalContent || '') !== (modifiedContent || '')));
   const decorationIdsRef = useRef<string[]>([]);
 
   // @monaco-editor/react при изменении controlled value вызывает setValue. Перед
@@ -118,13 +121,18 @@ export default function DiffViewer({
       diffMode,
       viewVersion,
     };
-    if (!sameEditor || !contentChanged || (mode === 'diff' && diffMode === 'patch')) return;
+    if (!showsEditor) {
+      viewStateOwnerRef.current = null;
+      pendingViewStateRef.current = null;
+      return;
+    }
+    if (!sameEditor || !contentChanged) return;
 
     const owner = viewStateOwnerRef.current;
     const viewState = owner?.saveViewState?.();
     if (!owner || typeof owner.restoreViewState !== 'function' || viewState == null) return;
     pendingViewStateRef.current = { owner, state: viewState };
-  }, [diffMode, mode, viewKey, viewVersion]);
+  }, [diffMode, mode, viewKey, viewVersion, showsEditor]);
 
   useEffect(() => {
     const pending = pendingViewStateRef.current;

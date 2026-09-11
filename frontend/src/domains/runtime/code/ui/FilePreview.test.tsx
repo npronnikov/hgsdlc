@@ -52,6 +52,14 @@ function makeDataSource(overrides: Partial<DataSourceAdapter> = {}): DataSourceA
 }
 
 describe('FilePreview', () => {
+  it.each(['md', 'mmd'])('updates supplied %s content without fetching again', (extension) => {
+    const ds = makeDataSource();
+    const { rerender } = render(<FilePreview path={`file.${extension}`} dataSource={ds} content="before" />);
+    expect(screen.getByText('before')).toBeInTheDocument();
+    rerender(<FilePreview path={`file.${extension}`} dataSource={ds} content="after" />);
+    expect(screen.getByText('after')).toBeInTheDocument();
+    expect(ds.loadFile).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     globalThis.URL.createObjectURL = vi.fn(() => 'blob:mock-url');
     globalThis.URL.revokeObjectURL = vi.fn();

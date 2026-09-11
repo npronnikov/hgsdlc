@@ -32,6 +32,7 @@ function normalizeChangesResponse(data: unknown): CodeChangesData {
 export function createRunCodeDataSource(runId: string): DataSourceAdapter {
   const enc = encodeURIComponent;
   return {
+    sourceKey: `run:${runId}`,
     fullTree: true,
     loadChanges() {
       return apiRequest<CodeChangesData>(`/runs/${runId}/changes`).then(normalizeChangesResponse);

@@ -1,13 +1,23 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { useEffect, useRef } from 'react';
 import DiffViewer from './DiffViewer';
+import { CodeChangesWorkbench } from './CodeChangesWorkbench';
+import type { DataSourceAdapter } from '../model/types';
 
 let fileScrollTop = 0;
+let selection = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
+let fileDisposed = false;
+let mounts = 0;
 const fileEditorInstance = {
-  saveViewState: vi.fn(() => ({ scrollTop: fileScrollTop })),
-  restoreViewState: vi.fn((state: { scrollTop: number }) => {
+  saveViewState: vi.fn(() => {
+    if (fileDisposed) throw new Error('disposed');
+    return { scrollTop: fileScrollTop, selection };
+  }),
+  restoreViewState: vi.fn((state: { scrollTop: number; selection: typeof selection }) => {
+    if (fileDisposed) throw new Error('disposed');
     fileScrollTop = state.scrollTop;
+    selection = state.selection;
   }),
   getScrollTop: () => fileScrollTop,
   setScrollTop: (value: number) => {
@@ -15,9 +25,14 @@ const fileEditorInstance = {
   },
 };
 let diffScrollTop = 0;
+let diffDisposed = false;
 const diffEditorInstance = {
-  saveViewState: vi.fn(() => ({ modified: { scrollTop: diffScrollTop } })),
+  saveViewState: vi.fn(() => {
+    if (diffDisposed) throw new Error('disposed diff');
+    return { modified: { scrollTop: diffScrollTop } };
+  }),
   restoreViewState: vi.fn((state: { modified?: { scrollTop: number } }) => {
+    if (diffDisposed) throw new Error('disposed diff');
     if (state.modified) diffScrollTop = state.modified.scrollTop;
   }),
   getScrollTop: () => diffScrollTop,
@@ -49,7 +64,10 @@ vi.mock('@monaco-editor/react', () => ({
     const onMountRef = useRef(onMount);
     const firstValueEffectRef = useRef(true);
     useEffect(() => {
+      fileDisposed = false;
+      mounts += 1;
       onMountRef.current?.(fileEditorInstance);
+      return () => { fileDisposed = true; };
     }, []);
     useEffect(() => {
       if (firstValueEffectRef.current) {
@@ -58,6 +76,7 @@ vi.mock('@monaco-editor/react', () => ({
       }
       if (options?.readOnly) {
         fileEditorInstance.setScrollTop(0);
+        selection = { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 };
       }
     }, [options?.readOnly, value]);
     return (
@@ -87,7 +106,9 @@ vi.mock('@monaco-editor/react', () => ({
     const onMountRef = useRef(onMount);
     const firstValueEffectRef = useRef(true);
     useEffect(() => {
+      diffDisposed = false;
       onMountRef.current?.(diffEditorInstance);
+      return () => { diffDisposed = true; };
     }, []);
     useEffect(() => {
       if (firstValueEffectRef.current) {
@@ -108,7 +129,8 @@ vi.mock('@monaco-editor/react', () => ({
 }));
 
 // В v2 useThemeMode/configureMonacoThemes/getMonacoThemeName приходят из @shared/index.
-vi.mock('@shared/index', () => ({
+vi.mock('@shared/index', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@shared/index')>(),
   useThemeMode: () => ({ isDark: false }),
   configureMonacoThemes: () => {},
   getMonacoThemeName: () => 'vs',
@@ -117,6 +139,7 @@ vi.mock('@shared/index', () => ({
 afterEach(() => {
   vi.restoreAllMocks();
   fileScrollTop = 0;
+  mounts = 0;
   diffScrollTop = 0;
   fileEditorInstance.saveViewState.mockClear();
   fileEditorInstance.restoreViewState.mockClear();
@@ -125,6 +148,74 @@ afterEach(() => {
 });
 
 describe('DiffViewer file mode editing', () => {
+  it.each(['binary', 'tooLarge', 'deleted'] as const)('does not restore a disposed editor on %s', (flag) => {
+    const { rerender } = render(<DiffViewer mode="file" content="before" viewVersion={0} />);
+    expect(() => rerender(<DiffViewer mode="file" content="after" viewVersion={1} {...{ [flag]: true }} />))
+      .not.toThrow();
+    expect(screen.queryByTestId('editor')).toBeNull();
+    expect(fileEditorInstance.restoreViewState).not.toHaveBeenCalled();
+  });
+
+  it('keeps the editor instance, cursor, selection and scroll through the complete workbench', async () => {
+    const source = {
+      loadChanges: vi.fn().mockResolvedValue({ changes: [] }),
+      loadFile: vi.fn().mockResolvedValue({ content: 'before', hash: 'H1' }),
+      loadDiff: vi.fn().mockResolvedValue({}),
+    } as unknown as DataSourceAdapter;
+    const { rerender } = render(<CodeChangesWorkbench dataSource={source} refreshKey={0}
+      focusPath="main.ts" showFullTree={false} />);
+    const node = await screen.findByTestId('editor');
+    await waitFor(() => expect(mounts).toBe(1));
+    const initialMounts = mounts;
+    for (const selected of [
+      { startLineNumber: 2, startColumn: 3, endLineNumber: 2, endColumn: 3 },
+      { startLineNumber: 2, startColumn: 3, endLineNumber: 4, endColumn: 7 },
+    ]) {
+      selection = selected;
+      fileScrollTop = 420;
+      vi.mocked(source.loadFile).mockResolvedValueOnce({ content: JSON.stringify(selected), hash: 'H2' });
+      await act(async () => rerender(<CodeChangesWorkbench dataSource={source}
+        refreshKey={selected.endLineNumber} focusPath="main.ts" showFullTree={false} />));
+      expect(screen.getByTestId('editor')).toBe(node);
+      expect(mounts).toBe(initialMounts);
+      expect(selection).toEqual(selected);
+      expect(fileScrollTop).toBe(420);
+    }
+  });
+
+  it('keeps an existing draft visible when the workbench becomes readonly', async () => {
+    const source = {
+      fullTree: false,
+      loadChanges: vi.fn().mockResolvedValue({ changes: [] }),
+      loadFile: vi.fn().mockResolvedValue({ content: 'before', hash: 'H1' }),
+      loadDiff: vi.fn().mockResolvedValue({}),
+    } as unknown as DataSourceAdapter;
+    const { rerender } = render(
+      <CodeChangesWorkbench
+        dataSource={source}
+        focusPath="main.ts"
+        showFullTree={false}
+        editMode="direct-save"
+        backgroundRefreshEnabled={false}
+      />,
+    );
+    const editor = await screen.findByTestId('editor');
+    fireEvent.change(editor, { target: { value: 'unsaved draft' } });
+
+    rerender(
+      <CodeChangesWorkbench
+        dataSource={source}
+        focusPath="main.ts"
+        showFullTree={false}
+        editMode="readonly"
+        backgroundRefreshEnabled={false}
+      />,
+    );
+
+    expect(screen.getByTestId('editor')).toHaveValue('unsaved draft');
+    expect(screen.getByTestId('editor')).toHaveAttribute('data-readonly', 'true');
+  });
+
   it('редактируемый когда readOnly=false и зовёт onChange', () => {
     const onChange = vi.fn();
     render(<DiffViewer mode="file" content="hello" readOnly={false} onChange={onChange} />);
@@ -163,6 +254,14 @@ describe('DiffViewer file mode editing', () => {
 });
 
 describe('DiffViewer diff mode whitespace handling', () => {
+  it.each(['binary', 'tooLarge', 'deleted', 'empty'] as const)('does not restore a disposed diff on %s', (flag) => {
+    const { rerender } = render(<DiffViewer mode="diff" originalContent="a" modifiedContent="b" viewVersion={0} />);
+    expect(() => rerender(<DiffViewer mode="diff" originalContent="a"
+      modifiedContent={flag === 'empty' ? 'a' : 'b'} viewVersion={1}
+      {...(flag === 'empty' ? {} : { [flag]: true })} />)).not.toThrow();
+    expect(screen.queryByTestId('diff-editor')).toBeNull();
+    expect(diffEditorInstance.restoreViewState).not.toHaveBeenCalled();
+  });
   it('БАГ 2: передаёт ignoreTrimWhitespace=false в DiffEditor, чтобы пробельные изменения подсвечивались', () => {
     render(
       <DiffViewer mode="diff" diffMode="side-by-side" originalContent="a" modifiedContent="a " />,

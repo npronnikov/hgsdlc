@@ -41,6 +41,7 @@ export function createGateCodeDataSource(
 ): DataSourceAdapter {
   const { reviewHeadSha, runId, artifacts = [] } = opts;
   return {
+    sourceKey: `gate:${gateId}`,
     fullTree: false,
 
     loadChanges(): Promise<CodeChangesData> {

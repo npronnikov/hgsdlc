@@ -450,13 +450,14 @@ export default function FileEditorPane({
           </div>
         ) : isFormRecord ? (
           <FormArtifactEditor
-            content={editable ? (editedContent ?? '') : (viewData?.content ?? '')}
+            content={isDirty ? (editedContent ?? '') : (viewData?.content ?? '')}
             onChange={editable ? onEdit : undefined}
             readOnly={!editable}
           />
         ) : activeTab === 'preview' ? (
           <div style={{ padding: 12 }}>
-            <FilePreview path={selectedPath} dataSource={dataSource} />
+            <FilePreview path={selectedPath} dataSource={dataSource}
+              content={isDirty ? editedContent : viewData?.content ?? viewData?.modified_content} />
           </div>
         ) : activeTab === 'source' ? (
           <div style={{ position: 'relative', height: '100%' }}>
@@ -465,7 +466,7 @@ export default function FileEditorPane({
               viewKey={selectedPath}
               viewVersion={viewVersion}
               language={viewData?.language}
-              content={editable ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
+              content={isDirty ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
               readOnly={!editable}
               onChange={editable ? onEdit : undefined}
               binary={!!viewData?.is_binary}
@@ -507,9 +508,9 @@ export default function FileEditorPane({
               // отредактированного буфера, а не от серверного modified_content — иначе Diff-вкладка
               // расходится с тем, что показывает Source. Серверный patch при этом устаревает, поэтому
               // в patch-режиме его не показываем (side-by-side/inline пересчитываются Monaco сами).
-              patch={editable && isDirty ? undefined : viewData?.patch}
+              patch={isDirty ? undefined : viewData?.patch}
               originalContent={viewData?.original_content}
-              modifiedContent={editable && isDirty ? editedContent ?? '' : viewData?.modified_content}
+              modifiedContent={isDirty ? editedContent ?? '' : viewData?.modified_content}
               binary={!!viewData?.is_binary}
               tooLarge={!!viewData?.too_large}
               deleted={!!viewData?.deleted}
