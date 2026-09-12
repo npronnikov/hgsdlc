@@ -52,6 +52,7 @@ class AiNodeExecutionServiceTest {
     private ExecutionTraceBuilder executionTraceBuilder;
     private AcpRuntimePort acpRuntimePort;
     private SettingsService settingsService;
+    private RunModelResolutionService runModelResolutionService;
     private RunWorkspacePaths runWorkspacePaths;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ExecutionRunRepository runRepository;
@@ -73,6 +74,7 @@ class AiNodeExecutionServiceTest {
         executionTraceBuilder = new ExecutionTraceBuilder();
         acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
         settingsService = Mockito.mock(SettingsService.class);
+        runModelResolutionService = Mockito.mock(RunModelResolutionService.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         runRepository = Mockito.mock(ExecutionRunRepository.class);
@@ -100,6 +102,7 @@ class AiNodeExecutionServiceTest {
                 executionTraceBuilder,
                 acpRuntimePort,
                 settingsService,
+                runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
                 runRepository,
@@ -284,6 +287,7 @@ class AiNodeExecutionServiceTest {
                 executionTraceBuilder,
                 acpRuntimePort,
                 settingsService,
+                runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
                 runRepository,
@@ -566,5 +570,7 @@ class AiNodeExecutionServiceTest {
         );
 
         Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
+        Mockito.verify(runModelResolutionService).invalidateModels("codex");
+        Mockito.verify(acpRuntimePort, Mockito.times(1)).executeNodeTurn(Mockito.any());
     }
 }

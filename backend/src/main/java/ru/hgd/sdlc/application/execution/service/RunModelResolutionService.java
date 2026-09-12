@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
@@ -12,6 +14,7 @@ import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.ArrayList;
@@ -44,13 +47,37 @@ public class RunModelResolutionService {
         return models == null ? List.of() : List.copyOf(models);
     }
 
+    public void invalidateModels(String codingAgent) {
+        catalogPort.invalidateModels(codingAgent);
+    }
+
+    public void invalidateAllModels() {
+        catalogPort.invalidateAllModels();
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onRuntimeSettingsUpdated(RuntimeSettingsUpdatedEvent event) {
+        if (event != null && event.modelCatalogChanged()) {
+            invalidateAllModels();
+        }
+    }
+
     public RunModelResolution resolve(
             FlowModel flow,
             String codingAgent,
             String requestedModel,
             boolean explicitConfirmation
     ) {
-        return resolve(flow, loadModels(codingAgent), requestedModel, explicitConfirmation);
+        try {
+            return resolve(flow, loadModels(codingAgent), requestedModel, explicitConfirmation);
+        } catch (RunModelException ex) {
+            if (!"RUN_MODEL_UNAVAILABLE".equals(ex.getErrorCode())) {
+                throw ex;
+            }
+            return catalogPort.refreshModelsIfDue(codingAgent)
+                    .map(models -> resolve(flow, models, requestedModel, explicitConfirmation))
+                    .orElseThrow(() -> ex);
+        }
     }
 
     public RunModelResolution resolve(

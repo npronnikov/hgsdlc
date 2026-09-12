@@ -12,8 +12,10 @@ import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 
 import java.util.List;
+import java.util.Optional;
 
 class RunModelResolutionServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
@@ -101,6 +103,81 @@ class RunModelResolutionServiceTest {
         );
 
         Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
+    }
+
+    @Test
+    void doesNotReloadWhenMissingModelCatalogIsNotDueForRefresh() {
+        Mockito.when(catalogPort.loadModels("codex"))
+                .thenReturn(List.of(new AcpModelInfo("model-a", "Model A", null)));
+        Mockito.when(catalogPort.refreshModelsIfDue("codex"))
+                .thenReturn(Optional.empty());
+
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.resolve(
+                        FlowModel.builder().nodes(List.of()).build(),
+                        "codex",
+                        "model-b",
+                        false
+                )
+        );
+
+        Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
+        Mockito.verify(catalogPort, Mockito.times(1)).loadModels("codex");
+        Mockito.verify(catalogPort, Mockito.times(1)).refreshModelsIfDue("codex");
+        Mockito.verify(catalogPort, Mockito.never()).invalidateModels("codex");
+    }
+
+    @Test
+    void resolvesAgainstRefreshedCatalogWhenRefreshIsDue() {
+        Mockito.when(catalogPort.loadModels("codex"))
+                .thenReturn(List.of(new AcpModelInfo("model-a", "Model A", null)));
+        Mockito.when(catalogPort.refreshModelsIfDue("codex"))
+                .thenReturn(Optional.of(List.of(new AcpModelInfo("model-b", "Model B", null))));
+
+        RunModelResolution result = service.resolve(
+                FlowModel.builder().nodes(List.of()).build(),
+                "codex",
+                "model-b",
+                false
+        );
+
+        Assertions.assertEquals("model-b", result.selectedModel());
+        Mockito.verify(catalogPort, Mockito.times(1)).loadModels("codex");
+        Mockito.verify(catalogPort, Mockito.times(1)).refreshModelsIfDue("codex");
+        Mockito.verify(catalogPort, Mockito.never()).invalidateModels("codex");
+    }
+
+    @Test
+    void rejectsAfterOneDueRefreshWhenModelRemainsMissing() {
+        Mockito.when(catalogPort.loadModels("codex"))
+                .thenReturn(List.of(new AcpModelInfo("model-a", "Model A", null)));
+        Mockito.when(catalogPort.refreshModelsIfDue("codex"))
+                .thenReturn(Optional.of(List.of(new AcpModelInfo("model-a", "Model A", null))));
+
+        RunModelException exception = Assertions.assertThrows(
+                RunModelException.class,
+                () -> service.resolve(
+                        FlowModel.builder().nodes(List.of()).build(),
+                        "codex",
+                        "model-b",
+                        false
+                )
+        );
+
+        Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
+        Mockito.verify(catalogPort, Mockito.times(1)).loadModels("codex");
+        Mockito.verify(catalogPort, Mockito.times(1)).refreshModelsIfDue("codex");
+        Mockito.verify(catalogPort, Mockito.never()).invalidateModels("codex");
+    }
+
+    @Test
+    void invalidatesOnlyForCatalogAffectingRuntimeSettings() {
+        service.onRuntimeSettingsUpdated(new RuntimeSettingsUpdatedEvent(false));
+        Mockito.verify(catalogPort, Mockito.never()).invalidateAllModels();
+
+        service.onRuntimeSettingsUpdated(new RuntimeSettingsUpdatedEvent(true));
+        Mockito.verify(catalogPort).invalidateAllModels();
     }
 
     @Test
