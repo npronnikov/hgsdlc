@@ -82,7 +82,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
             }
             return new ProcessExecutionResult(
                     process.exitValue(),
-                    readFile(request.stdoutPath()),
+                    readFileLimited(request.stdoutPath(), request.stdoutReadLimitBytes()),
                     readFile(request.stderrPath()),
                     request.stdoutPath().toString(),
                     request.stderrPath().toString()
@@ -219,5 +219,26 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
             return "";
         }
         return Files.readString(path, StandardCharsets.UTF_8);
+    }
+
+    /** stdout c опциональным байтовым лимитом (0 = без лимита): патологический вывод не рвёт кучу. */
+    private static String readFileLimited(Path path, long limitBytes) throws IOException {
+        if (path == null || !Files.exists(path)) {
+            return "";
+        }
+        if (limitBytes <= 0) {
+            return Files.readString(path, StandardCharsets.UTF_8);
+        }
+        byte[] buffer = new byte[(int) Math.min(limitBytes, 8192L)];
+        StringBuilder out = new StringBuilder();
+        try (java.io.InputStream in = Files.newInputStream(path)) {
+            long total = 0;
+            int read;
+            while (total < limitBytes && (read = in.read(buffer, 0, (int) Math.min(buffer.length, limitBytes - total))) > 0) {
+                out.append(new String(buffer, 0, read, StandardCharsets.UTF_8));
+                total += read;
+            }
+        }
+        return out.toString();
     }
 }

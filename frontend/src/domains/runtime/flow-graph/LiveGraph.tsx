@@ -10,7 +10,7 @@
  * lib/shared ELK layout — через витрину @domains/runtime/lib. DOM/className контракт 1:1 с v1.
  *
  * LiveGraph — flow-graph рендерер, лежит в runtime/flow-graph; потребители
- * (benchmark/lab, runtime/run-launch, runtime/flow-debug) тянут его через витрину
+ * (runtime/run-launch, runtime/flow-debug) тянут его через витрину
  * @domains/runtime/flow-graph.
  *
  * Props (LiveGraphProps) определены структурно — без ссылки на типы фич runtime

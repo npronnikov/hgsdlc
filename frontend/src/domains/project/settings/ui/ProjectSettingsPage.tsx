@@ -12,9 +12,12 @@ import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
+import { TasksDirField } from '@domains/benchmark';
 import {
+  canUseBenchmark,
   configureMonacoThemes,
   getMonacoThemeName,
+  useAuth,
   useThemeMode,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
@@ -251,6 +254,7 @@ function TemplateEditor({
 export function ProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
+  const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const {
@@ -336,7 +340,6 @@ export function ProjectSettingsPage(): JSX.Element {
                 <SettingSection
                   title={t('projectSettings.runtimeRepositories')}
                   desc={t('projectSettings.descRepositories')}
-                  last
                 >
                   <Form.Item
                     label={t('projectSettings.scmProvider')}
@@ -359,6 +362,11 @@ export function ProjectSettingsPage(): JSX.Element {
                     <RepositoryFormList form={repositoryForm} scmProviders={scmProviders} />
                   </Form.Item>
                 </SettingSection>
+                {canUseBenchmark(user) ? (
+                  <SettingSection title={t('bench.tasksDir.label')} last>
+                    <TasksDirField projectId={projectId} />
+                  </SettingSection>
+                ) : null}
               </Form>
             )
           ) : null}

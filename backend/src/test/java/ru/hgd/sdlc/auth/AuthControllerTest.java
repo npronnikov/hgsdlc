@@ -55,6 +55,17 @@ class AuthControllerTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void reservedBenchmarkSystemLoginIsDenied() throws Exception {
+        String loginPayload = objectMapper.writeValueAsString(
+                new LoginPayload("benchmark-system", "whatever1"));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginPayload))
+                .andExpect(status().isUnauthorized());
+    }
+
     private record LoginPayload(String username, String password) {
     }
 }

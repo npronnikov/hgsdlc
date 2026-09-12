@@ -46,7 +46,6 @@ const modeCtx: AssistantContext = {
   resolving: false,
   gateTab: true,
   currentGateId: 'g1',
-  benchmarkRun: false,
 };
 
 function chatMock(conversations: ConversationSummary[], selectConversation: (id: string) => void): UseAssistantChat {

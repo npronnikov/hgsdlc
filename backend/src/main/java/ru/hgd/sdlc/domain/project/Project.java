@@ -42,6 +42,9 @@ public class Project {
     @Column(name = "last_run_id")
     private UUID lastRunId;
 
+    @Column(name = "bench_tasks_dir", length = 2048)
+    private String benchTasksDir;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

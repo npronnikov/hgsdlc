@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.LoginResult;
+import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.domain.auth.AuthSession;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -43,6 +44,13 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
     public LoginResult login(LoginCommand command) {
         String username = command.username();
         String password = command.password();
+        // benchmark-system — суррогатный актор диспетчера бенчмарка; реальная сессия под ним
+        // неотличима в аудите от авто-аппрува — имя зарезервировано и логину недоступно
+        if (BenchGatePolicyService.SYSTEM_USERNAME
+                .equalsIgnoreCase(username == null ? "" : username.trim())) {
+            log.warn("Login denied: reserved system username={}", username);
+            throw new AuthException("Username 'benchmark-system' is reserved for the benchmark dispatcher");
+        }
         User user = userRepository.findByUsername(username).orElse(null);
         if (user == null) {
             log.warn("Login failed: user not found for username={}", username);

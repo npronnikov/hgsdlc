@@ -978,7 +978,6 @@ public class RuntimeController {
 
     public record RunPurgeResponse(
             @JsonProperty("candidate_run_count") int candidateRunCount,
-            @JsonProperty("benchmark_reference_count") int benchmarkReferenceCount,
             @JsonProperty("workspace_directory_count") int workspaceDirectoryCount
     ) {}
 

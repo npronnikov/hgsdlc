@@ -11,10 +11,10 @@ import {
   canUseBenchmark,
   canEditProjectSettings,
   projectSettingsDenialRoles,
-  BENCHMARK_ROLES,
   PRODUCT_LAUNCH_ROLES,
   RUN_CONSOLE_ROLES,
   RUN_LIST_ROLES,
+  BENCHMARK_ROLES,
 } from '@shared/rbac/roleModel';
 
 /**
@@ -31,7 +31,7 @@ import {
  * Списки ролей для сообщения об отказе берутся из roleModel — рядом с предикатами,
  * которыми guard'ы и гейтят. Хардкодить их здесь нельзя: разъедутся с правилом.
  *
- * 5 guard'ов сверх исходных (RequireProductLaunch/RunConsole/RunList/Benchmark/ProjectSettings)
+ * 4 guard'а сверх исходных (RequireProductLaunch/RunConsole/RunList/ProjectSettings)
  * добавлены здесь. Долгосрочно они могут быть упразднены в пользу декларативной таблицы
  * маршрутов {path, roles} (§2.9) — routes.tsx уже использует её для общего потока.
  */

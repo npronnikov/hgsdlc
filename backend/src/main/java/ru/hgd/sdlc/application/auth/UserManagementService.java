@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.UserResult;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -77,6 +78,11 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         }
 
         String normalizedUsername = username.trim().toLowerCase();
+        // суррогатный актор диспетчера бенчмарка: реальный пользователь с таким логином
+        // обходил бы политику AUTO_APPROVE-гейтов и подменял диспетчер в аудите
+        if (BenchGatePolicyService.SYSTEM_USERNAME.equals(normalizedUsername)) {
+            throw new ValidationException("Username 'benchmark-system' is reserved for the benchmark dispatcher");
+        }
         if (userRepository.findByUsername(normalizedUsername).isPresent()) {
             throw new ConflictException("Username '" + normalizedUsername + "' is already taken");
         }

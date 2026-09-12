@@ -18,6 +18,7 @@ public record ProjectResult(
         Instant createdAt,
         Instant updatedAt,
         long resourceVersion,
+        String benchTasksDir,
         List<ProjectRepositoryResult> repositories
 ) {
     public ProjectResult {

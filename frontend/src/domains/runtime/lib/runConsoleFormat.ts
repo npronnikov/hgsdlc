@@ -22,10 +22,7 @@ export { formatDurationShared as formatDuration };
 export function resolveRunType(run: {
   flow_canonical_name?: string;
   debug_mode?: unknown;
-} | null | undefined): 'benchmark' | 'debug' | 'production' {
-  if (String(run?.flow_canonical_name || '').startsWith('benchmark:')) {
-    return 'benchmark';
-  }
+} | null | undefined): 'debug' | 'production' {
   if (run?.debug_mode) {
     return 'debug';
   }

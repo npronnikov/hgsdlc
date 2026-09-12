@@ -67,6 +67,7 @@ public class RuntimeSettingsAssembler {
                 agentTemplateLoader.loadTemplate(codingAgent),
                 boolOr(all, settingsJsonEnabledKey, false),
                 boolOr(all, SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY, true),
+                strOr(all, SettingsService.BENCH_JUDGE_FLOW_KEY, null),
                 strOr(all, SettingsService.CATALOG_REPO_URL_KEY, ""),
                 strOr(all, SettingsService.CATALOG_DEFAULT_BRANCH_KEY, ""),
                 boolOr(all, SettingsService.CATALOG_VERIFY_CHECKSUM_KEY, true),
@@ -143,6 +144,7 @@ public class RuntimeSettingsAssembler {
                 agentSettingsJson,
                 agentSettingsJsonEnabled,
                 agentLoginShellEnabled,
+                null,
                 actorId
         );
     }
@@ -172,6 +174,7 @@ public class RuntimeSettingsAssembler {
             String agentSettingsJson,
             Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
+            String benchJudgeFlow,
             String actorId
     ) {
         String resolvedWorkspaceRoot = workspaceRoot != null
@@ -289,6 +292,13 @@ public class RuntimeSettingsAssembler {
         SystemSetting loginShellEnabledSetting = systemSettingStore.updateAgentLoginShellEnabled(
                 normalizedAgentLoginShellEnabled, actorId);
 
+        // null = «не менять»; пустая строка = судья не настроен (частичный PUT)
+        String resolvedBenchJudgeFlow = benchJudgeFlow != null
+                ? benchJudgeFlow
+                : currentSettingValue(SettingsService.BENCH_JUDGE_FLOW_KEY);
+        SystemSetting benchJudgeFlowSetting = systemSettingStore.updateBenchJudgeFlow(
+                resolvedBenchJudgeFlow, actorId);
+
         systemSettingStore.latestOf(
                 workspaceSetting, codingAgentSetting, defaultCodingModelSetting, aiTimeoutSetting,
                 acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
@@ -298,7 +308,7 @@ public class RuntimeSettingsAssembler {
                 workspaceCleanupCronSetting, serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
                 settingsJsonSetting, settingsJsonEnabledSetting,
-                loginShellEnabledSetting
+                loginShellEnabledSetting, benchJudgeFlowSetting
         );
 
         if (eventPublisher != null) {

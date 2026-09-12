@@ -1,6 +1,6 @@
 export { useAssistantChat } from './useAssistantChat';
 export type { UseAssistantChat } from './useAssistantChat';
-export { useAssistantMode, useAssistantPageContext, detectGateContext, isBenchmarkFlowName } from './useAssistantMode';
+export { useAssistantMode, useAssistantPageContext, detectGateContext } from './useAssistantMode';
 export type { AssistantMode, AssistantContext, AssistantRouteKind, Detected } from './useAssistantMode';
 export { useAssistantProposals } from './useAssistantProposals';
 export { useConversationProposals } from './useConversationProposals';

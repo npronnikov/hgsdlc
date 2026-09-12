@@ -82,7 +82,6 @@ logging:
       max-history: 14
       total-size-cap: 1GB
   level:
-    ru.hgd.sdlc.benchmark: DEBUG
     ru.hgd.sdlc.runtime.application.ClaudeCodingAgentStrategy: DEBUG
 
 catalog:

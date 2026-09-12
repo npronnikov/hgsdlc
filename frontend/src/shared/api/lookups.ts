@@ -1,7 +1,7 @@
 /**
  * Тонкие generic-примитивы для lookup-запросов, повторяющихся в 12+ местах
  * (runtime/schedule, runtime/run-launch, runtime/run-console, project/projects,
- * benchmark, platform/settings, project/pipeline, project/users, runtime/flow-debug,
+ * platform/settings, project/pipeline, project/users, runtime/flow-debug,
  * catalog/listings). Заменяют byte-for-byte дубли fetchProjects/fetchFlows/
  * fetchFlowDetails/fetchRuntimeSettings.
  *

@@ -315,14 +315,23 @@ class RunUserFileServiceTest {
 
     @Test
     void unsupportedExtensionsRejected() {
-        for (String name : List.of("virus.exe", "image.png", "archive.csv", "noext")) {
+        for (String name : List.of("virus.exe", "image.png", "noext")) {
             ValidationException ex = Assertions.assertThrows(ValidationException.class,
                     () -> service().storeUserFiles(tempDir, List.of(file(name, "x"))));
             Assertions.assertEquals(
                     "unsupported user file type: " + name
-                            + " (allowed: md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls)",
+                            + " (allowed: md, txt, json, xml, xsd, yaml, yml, csv, docx, doc, xlsx, xls)",
                     ex.getMessage());
         }
+    }
+
+    @Test
+    void csvAttachmentProducedBySpreadsheetFlatteningIsAccepted() {
+        List<RunUserFileService.StoredUserFile> stored = service().storeUserFiles(tempDir,
+                List.of(file("Sheet1.data.csv", "a,b\n1,2\n")));
+
+        Assertions.assertEquals(1, stored.size());
+        Assertions.assertEquals(".hgsdlc/user_ctx/Sheet1.data.csv", stored.getFirst().entries().getFirst());
     }
 
     @Test

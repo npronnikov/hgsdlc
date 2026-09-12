@@ -125,7 +125,6 @@ class ArchitectureTest {
                         "ru.hgd.sdlc.rule..",
                         "ru.hgd.sdlc.skill..",
                         "ru.hgd.sdlc.project..",
-                        "ru.hgd.sdlc.benchmark..",
                         "ru.hgd.sdlc.publication..",
                         "ru.hgd.sdlc.settings..",
                         "ru.hgd.sdlc.dashboard..",

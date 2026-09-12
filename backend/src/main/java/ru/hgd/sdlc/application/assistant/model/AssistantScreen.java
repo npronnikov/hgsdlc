@@ -20,6 +20,7 @@ public enum AssistantScreen {
     SUBAGENTS,
     SUBAGENT_EDITOR,
     REQUESTS,
+    BENCHMARK,
     PRODUCT_PIPELINE,
     RUN_LAUNCH,
     SCHEDULE,
@@ -32,8 +33,6 @@ public enum AssistantScreen {
     PROMPT_PACKAGE,
     ARTIFACTS,
     DELTA_SUMMARY,
-    BENCHMARK,
-    BENCHMARK_LAB,
     SETTINGS,
     USERS,
     UNKNOWN;

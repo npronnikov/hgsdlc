@@ -1,6 +1,6 @@
 /**
- * Детектор языка файла по расширению. Перенесено из 4 копий v1:
- * utils/benchmarkLabFormat.js, components/code/gateCodeDataSource.js,
+ * Детектор языка файла по расширению. Перенесено из копий v1:
+ * components/code/gateCodeDataSource.js,
  * components/ArtifactViewer.jsx (мёртвый), components/run/NodeDetailPanel.jsx.
  * Чистая функция — без React и без сети.
  */

@@ -205,7 +205,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 25, 7, 14, "0 0 5 * * *", 30, 14,
-                false, "en", "qwen --acp", "", false, null, "tester"
+                false, "en", "qwen --acp", "", false, null, null, "tester"
         ));
 
         Assertions.assertEquals("25", storage.get(SettingsService.DISK_MIN_FREE_GB_KEY).getSettingValue());
@@ -240,7 +240,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "claude", null, 900, null, null, null, null, null, null, null,
                 null, null, null, "0 0/30 * * * *", null, null,
-                null, null, null, null, null, null, "tester"
+                null, null, null, null, null, null, null, "tester"
         ));
 
         Assertions.assertEquals("/tmp/workspace", service.getRuntimeSettings().workspaceRoot());
@@ -268,13 +268,13 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 25, 7, 14, "0 0 5 * * *", 30, 14,
-                false, "en", "qwen --acp", "", false, null, "tester"
+                false, "en", "qwen --acp", "", false, null, null, "tester"
         ));
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 null, null, null, null, null, null,
-                false, "en", "qwen --acp", "", false, null, "tester"
+                false, "en", "qwen --acp", "", false, null, null, "tester"
         ));
 
         Assertions.assertEquals("25", storage.get(SettingsService.DISK_MIN_FREE_GB_KEY).getSettingValue());
@@ -307,7 +307,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         -1, null, null, null, null, null,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
         Assertions.assertThrows(
@@ -315,7 +315,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, 0, null, null, null, null,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
         Assertions.assertThrows(
@@ -323,7 +323,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, 3651, null, null, null,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
         Assertions.assertThrows(
@@ -331,7 +331,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, "not-a-cron", null, null,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
     }
@@ -359,7 +359,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 null, null, null, null, 30, 14,
-                false, "en", "qwen --acp", "", false, null, "tester"
+                false, "en", "qwen --acp", "", false, null, null, "tester"
         ));
 
         Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
@@ -370,7 +370,7 @@ class SettingsServiceTest {
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                 null, null, null, null, null, null,
-                false, "en", "qwen --acp", "", false, null, "tester"
+                false, "en", "qwen --acp", "", false, null, null, "tester"
         ));
 
         Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
@@ -381,7 +381,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, null, 4, null,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
         Assertions.assertThrows(
@@ -389,7 +389,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, null, 3601, null,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
         Assertions.assertThrows(
@@ -397,7 +397,7 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null,
                         null, null, null, null, null, 0,
-                        false, "en", "qwen --acp", "", false, null, "tester"
+                        false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );
     }

@@ -37,7 +37,6 @@ import {
   resolveRunProjectName,
   resolveWorkflowConfigAgent,
   nodeTimelineColor,
-  shouldShowRunConsoleGate,
   hasGateBeenNotified,
   markGateNotified,
 } from '@domains/runtime/lib';
@@ -235,7 +234,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const prevGateIdRef = useRef<string | null>(null);
   // Срабатывает только при смене gate_id — сравниваем с предыдущим значением через реф.
   useEffect(() => {
-    const gateId = shouldShowRunConsoleGate(run) ? run?.current_gate?.gate_id : null;
+    const gateId = run?.current_gate?.gate_id ?? null;
     if (gateId && gateId !== prevGateIdRef.current) {
       setCenterTab('gate');
       setVisiblePanels((prev) => (prev.includes('graph') ? prev : [...prev, 'graph']));
@@ -243,7 +242,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       setCenterTab('graph');
     }
     prevGateIdRef.current = gateId ?? null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run?.current_gate?.gate_id]);
 
   // Авто-выбор активной ноды: при реальной смене run.current_node_id выделяем
@@ -432,7 +430,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     </Space>
   ) : t('runConsole.informationFlow');
 
-  const gateTab = shouldShowRunConsoleGate(run) ? {
+  const gateTab = run?.current_gate ? {
     key: 'gate',
     label: (
       <Space size={4}>
@@ -635,10 +633,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         />
                       </div>
                     )}
-                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && isRunCleared && (
+                    {centerTab === 'gate' && run.current_gate && isRunCleared && (
                       <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
                     )}
-                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && !isRunCleared && (
+                    {centerTab === 'gate' && run.current_gate && !isRunCleared && (
                       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                         <HumanGatePanel
                           runId={runId}

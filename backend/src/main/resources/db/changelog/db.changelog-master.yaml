@@ -189,3 +189,5 @@ databaseChangeLog:
       file: db/changelog/098-server-metrics.sql
   - include:
       file: db/changelog/100-runs-cleared-at.sql
+  - include:
+      file: db/changelog/101-benchmark-v2.sql

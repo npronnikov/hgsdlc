@@ -1,5 +1,5 @@
 import { lazy, type ComponentType } from 'react';
-import { Navigate, Route, Routes, useParams, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import {
   RequireAuth,
   RequireRole,
@@ -75,24 +75,19 @@ const ArtifactsPage = lazyWithRetry(() => import('@domains/runtime').then((m) =>
 const DeltaSummaryPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.DeltaSummaryPage })));
 const PromptPackagePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.PromptPackagePage })));
 const HumanGatePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.HumanGatePage })));
-const BenchmarkPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkPage })));
-const BenchmarkLabPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkLabPage })));
 const ProjectsPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProjectsPage })));
 const ProjectSettingsPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProjectSettingsPage })));
 const UsersPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.UsersPage })));
 const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProductPipelinePage })));
 const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) => ({ default: m.AnalyticsPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
+const BenchmarkRegistryPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.RegistryPage })));
+const BenchmarkWizardPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.WizardPage })));
+const BenchmarkSuitePage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.SuitePage })));
 
 /**
  * Декларативные редиректы из App.jsx. Контракт сохранён дословно.
  */
-function LegacyBenchmarkLabRedirect(): JSX.Element {
-  const { caseId } = useParams<{ caseId: string }>();
-  const location = useLocation();
-  return <Navigate to={`/benchmark/${caseId}${location.search || ''}`} replace />;
-}
-
 function LegacyProjectRulesRedirect(): JSX.Element {
   const { projectId } = useParams<{ projectId: string }>();
   return <Navigate to={`/projects/${projectId}/settings`} replace />;
@@ -274,30 +269,6 @@ export function AppRoutes(): JSX.Element {
           }
         />
         <Route
-          path="benchmark"
-          element={
-            <RequireBenchmark>
-              <BenchmarkPage />
-            </RequireBenchmark>
-          }
-        />
-        <Route
-          path="benchmark/:caseId"
-          element={
-            <RequireBenchmark>
-              <BenchmarkLabPage />
-            </RequireBenchmark>
-          }
-        />
-        <Route
-          path="benchmark/lab/:caseId"
-          element={
-            <RequireBenchmark>
-              <LegacyBenchmarkLabRedirect />
-            </RequireBenchmark>
-          }
-        />
-        <Route
           path="flow-debug"
           element={
             <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
@@ -311,6 +282,30 @@ export function AppRoutes(): JSX.Element {
             <RequireRole role="ADMIN">
               <UsersPage />
             </RequireRole>
+          }
+        />
+        <Route
+          path="benchmark"
+          element={
+            <RequireBenchmark>
+              <BenchmarkRegistryPage />
+            </RequireBenchmark>
+          }
+        />
+        <Route
+          path="benchmark/new"
+          element={
+            <RequireBenchmark>
+              <BenchmarkWizardPage />
+            </RequireBenchmark>
+          }
+        />
+        <Route
+          path="benchmark/:suiteId"
+          element={
+            <RequireBenchmark>
+              <BenchmarkSuitePage />
+            </RequireBenchmark>
           }
         />
         <Route path="publication-queue" element={<Navigate to="/requests" replace />} />

@@ -7,15 +7,12 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
-import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkQueryUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.benchmark.BenchmarkCaseEntity;
-import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -28,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-// Operator-only screens (BENCHMARK/BENCHMARK_LAB/REQUESTS) yield empty for non-operators; GATES_INBOX/SCHEDULE are user-scoped.
+// Operator-only screens (REQUESTS) yield empty for non-operators; GATES_INBOX/SCHEDULE are user-scoped.
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -36,14 +33,12 @@ public class RunScopePageContextResolver implements PageContextResolver {
 
     private static final int LIST_CAP = 20;
     private static final int GATE_INBOX_CAP = 15;
-    private static final int BENCHMARK_CAP = 15;
     private static final int SCHEDULE_CAP = 20;
     private static final int INSTRUCTION_CAP = 240;
     private static final int LAST_ERROR_CAP = 512;
 
     private final AuthorizeUseCase authorizationService;
     private final RuntimeQueryService runtimeQueryService;
-    private final BenchmarkQueryUseCase benchmarkQueryUseCase;
     private final PublicationQueryUseCase publicationQueryUseCase;
     private final SettingsQueryUseCase settingsQueryUseCase;
     private final FlowQueryUseCase flowQueryUseCase;
@@ -51,9 +46,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
 
     @Override
     public boolean supports(AssistantScreen screen) {
-        return screen == AssistantScreen.BENCHMARK
-                || screen == AssistantScreen.BENCHMARK_LAB
-                || screen == AssistantScreen.REQUESTS
+        return screen == AssistantScreen.REQUESTS
                 || screen == AssistantScreen.SCHEDULE
                 || screen == AssistantScreen.GATES_INBOX
                 || screen == AssistantScreen.PRODUCT_PIPELINE
@@ -63,88 +56,12 @@ public class RunScopePageContextResolver implements PageContextResolver {
     @Override
     public List<AssistantPageContextService.ContextBlock> resolve(AssistantScreen screen, ChatContext context, User user) {
         return switch (screen) {
-            case BENCHMARK -> benchmarkList(user);
-            case BENCHMARK_LAB -> benchmarkLab(context, user);
             case REQUESTS -> requests(user);
             case SCHEDULE -> scheduleList(user);
             case GATES_INBOX -> gatesInbox(user);
             case PRODUCT_PIPELINE, RUN_LAUNCH -> launchComposer(user);
             default -> List.of();
         };
-    }
-
-    private List<AssistantPageContextService.ContextBlock> benchmarkList(User user) {
-        if (!authorizationService.isPlatformOperator(user)) {
-            return List.of();
-        }
-        List<BenchmarkCaseEntity> cases = benchmarkQueryUseCase.listCases();
-        List<Map<String, Object>> items = new ArrayList<>();
-        int n = 0;
-        for (BenchmarkCaseEntity c : cases) {
-            if (c == null || n >= BENCHMARK_CAP) { n++; continue; }
-            Map<String, Object> cm = new LinkedHashMap<>();
-            cm.put("id", c.getId() == null ? null : c.getId().toString());
-            cm.put("name", c.getName());
-            cm.put("projectId", c.getProjectId() == null ? null : c.getProjectId().toString());
-            cm.put("artifactType", c.getArtifactType());
-            cm.put("artifactId", c.getArtifactId());
-            cm.put("artifactBType", c.getArtifactBType());
-            cm.put("artifactBId", c.getArtifactBId());
-            cm.put("createdBy", c.getCreatedBy());
-            cm.put("createdAt", c.getCreatedAt() == null ? null : c.getCreatedAt().toString());
-            items.add(cm);
-            n++;
-        }
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("count", items.size());
-        root.put("truncated", n > BENCHMARK_CAP);
-        root.put("cases", items);
-        return List.of(new AssistantPageContextService.ContextBlock("BENCHMARK_LIST", "benchmark", AssistantContextRender.json(objectMapper, root)));
-    }
-
-    private List<AssistantPageContextService.ContextBlock> benchmarkLab(ChatContext context, User user) {
-        if (!authorizationService.isPlatformOperator(user)) {
-            return List.of();
-        }
-        String idStr = AssistantContextRender.firstEntityId(context, "BENCHMARK_CASE");
-        UUID caseId = AssistantContextRender.parseUuid(idStr);
-        if (caseId == null) {
-            return List.of();
-        }
-        BenchmarkCaseEntity theCase = benchmarkQueryUseCase.listCases().stream()
-                .filter(c -> c != null && caseId.equals(c.getId()))
-                .findFirst().orElse(null);
-        if (theCase == null) {
-            return List.of();
-        }
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("id", caseId.toString());
-        root.put("name", theCase.getName());
-        root.put("instruction", AssistantContextRender.redactCapped(theCase.getInstruction(), 1000));
-        root.put("projectId", theCase.getProjectId() == null ? null : theCase.getProjectId().toString());
-        root.put("artifactA", theCase.getArtifactType() + ":" + theCase.getArtifactId());
-        root.put("artifactB", theCase.getArtifactBType() + ":" + theCase.getArtifactBId());
-        List<Map<String, Object>> runs = new ArrayList<>();
-        List<BenchmarkRunEntity> allRuns;
-        try {
-            allRuns = benchmarkQueryUseCase.listRunsByCase(caseId);
-        } catch (RuntimeException ex) {
-            allRuns = List.of();
-        }
-        int n = 0;
-        for (BenchmarkRunEntity r : allRuns) {
-            if (r == null || n >= 5) { n++; continue; }
-            Map<String, Object> rm = new LinkedHashMap<>();
-            rm.put("id", r.getId() == null ? null : r.getId().toString());
-            rm.put("status", r.getStatus() == null ? null : r.getStatus().name());
-            rm.put("humanVerdict", r.getHumanVerdict() == null ? null : r.getHumanVerdict().name());
-            rm.put("codingAgent", r.getCodingAgent());
-            rm.put("createdAt", r.getCreatedAt() == null ? null : r.getCreatedAt().toString());
-            runs.add(rm);
-            n++;
-        }
-        root.put("recentRuns", runs);
-        return List.of(new AssistantPageContextService.ContextBlock("BENCHMARK_CASE", caseId.toString(), AssistantContextRender.json(objectMapper, root)));
     }
 
     private List<AssistantPageContextService.ContextBlock> requests(User user) {

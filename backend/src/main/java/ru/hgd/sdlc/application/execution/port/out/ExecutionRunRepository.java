@@ -16,6 +16,8 @@ import java.util.UUID;
 public interface ExecutionRunRepository {
     Optional<RunEntity> findById(UUID id);
 
+    List<RunEntity> findAllById(Collection<UUID> ids);
+
     Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
 
     RunEntity save(RunEntity run);

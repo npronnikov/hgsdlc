@@ -17,7 +17,6 @@ describe('deriveAssistantScreen (pure)', () => {
     ['/skill-editor', AssistantScreen.SkillEditor],
     ['/subagents', AssistantScreen.Subagents],
     ['/subagent-editor', AssistantScreen.SubagentEditor],
-    ['/benchmark', AssistantScreen.Benchmark],
     ['/requests', AssistantScreen.Requests],
     ['/product-pipeline', AssistantScreen.ProductPipeline],
     ['/run-launch', AssistantScreen.RunLaunch],
@@ -54,10 +53,6 @@ describe('deriveAssistantScreen (pure)', () => {
 
   it('prefix ladder: /flows/:id -> FlowEditor', () => {
     expect(deriveAssistantScreen('/flows/f-1')).toBe(AssistantScreen.FlowEditor);
-  });
-
-  it('prefix ladder: /benchmark/:id -> BenchmarkLab', () => {
-    expect(deriveAssistantScreen('/benchmark/c-1')).toBe(AssistantScreen.BenchmarkLab);
   });
 
   it('prefix ladder: /projects/:id/settings -> ProjectSettings', () => {
@@ -133,24 +128,6 @@ describe('derivePageContext (pure)', () => {
       screen: AssistantScreen.FlowEditor,
       route: '/flows/create',
       mode: 'create',
-      entity_ids: [],
-    });
-  });
-
-  it('benchmark case -> edit + BENCHMARK_CASE entity', () => {
-    expect(derivePageContext('/benchmark/c-1', '')).toEqual({
-      screen: AssistantScreen.BenchmarkLab,
-      route: '/benchmark/c-1',
-      mode: 'edit',
-      entity_ids: [{ type: 'BENCHMARK_CASE', id: 'c-1' }],
-    });
-  });
-
-  it('benchmark legacy lab segment excluded -> view, no entity id', () => {
-    expect(derivePageContext('/benchmark/lab/c-1', '')).toEqual({
-      screen: AssistantScreen.BenchmarkLab,
-      route: '/benchmark/lab/c-1',
-      mode: 'view',
       entity_ids: [],
     });
   });
@@ -294,14 +271,6 @@ describe('deriveContextKey (pure)', () => {
 
   it('/subagents/:id -> subagent-editor key', () => {
     expect(keyOf('/subagents/sub-1')).toBe('subagent-editor:sub-1');
-  });
-
-  it('/benchmark/:caseId -> benchmark-lab key', () => {
-    expect(keyOf('/benchmark/c-1')).toBe('benchmark-lab:c-1');
-  });
-
-  it('legacy /benchmark/lab/:caseId -> screen key (lab is a route keyword, no entity)', () => {
-    expect(keyOf('/benchmark/lab/c-1')).toBe('screen:BENCHMARK_LAB');
   });
 
   it('/projects/:id/settings -> project-settings key', () => {

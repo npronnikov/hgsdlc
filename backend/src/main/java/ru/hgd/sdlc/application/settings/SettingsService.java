@@ -45,6 +45,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String SERVER_METRIC_RETENTION_DAYS_KEY = "runtime.server_metric_retention_days";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
+    public static final String BENCH_JUDGE_FLOW_KEY = "bench.judge.flow";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
     public static final String CATALOG_DEFAULT_BRANCH_KEY = "catalog.default_branch";
     public static final String CATALOG_VERIFY_CHECKSUM_KEY = "catalog.verify_checksum";
@@ -113,6 +114,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.agentSettingsJson(),
                 command.agentSettingsJsonEnabled(),
                 command.agentLoginShellEnabled(),
+                command.benchJudgeFlow(),
                 command.actorId()
         );
     }
@@ -515,6 +517,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled,
             boolean agentLoginShellEnabled,
+            String benchJudgeFlow,
             String catalogRepoUrl,
             String catalogDefaultBranch,
             boolean catalogVerifyChecksum,

@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -13,12 +12,12 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
+import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
-import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
@@ -32,6 +31,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -45,8 +45,8 @@ public class RunCleanupService {
     private final ExecutionRunScheduleRepository runScheduleRepository;
     private final RunRepositoryRepository runRepositoryRepository;
     private final ProjectRepository projectRepository;
-    private final BenchmarkRepository benchmarkRepository;
     private final WebhookRepository webhookRepository;
+    private final BenchSuiteRepository benchSuiteRepository;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
     private final ClockPort clockPort;
@@ -61,8 +61,8 @@ public class RunCleanupService {
             ExecutionRunScheduleRepository runScheduleRepository,
             RunRepositoryRepository runRepositoryRepository,
             ProjectRepository projectRepository,
-            BenchmarkRepository benchmarkRepository,
             WebhookRepository webhookRepository,
+            BenchSuiteRepository benchSuiteRepository,
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
             ClockPort clockPort
@@ -76,8 +76,8 @@ public class RunCleanupService {
         this.runScheduleRepository = runScheduleRepository;
         this.runRepositoryRepository = runRepositoryRepository;
         this.projectRepository = projectRepository;
-        this.benchmarkRepository = benchmarkRepository;
         this.webhookRepository = webhookRepository;
+        this.benchSuiteRepository = benchSuiteRepository;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
         this.clockPort = clockPort;
@@ -90,14 +90,19 @@ public class RunCleanupService {
         }
 
         List<RunEntity> candidateRuns = runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(command.deleteBefore());
+        // раны, на которые ссылаются клетки бенчмарка (run_id/judge_run_id без FK), не трогаем:
+        // иначе активные клетки ловят run_missing, а завершённые сюиты — висящие ссылки-404
+        Set<UUID> benchReferenced = benchSuiteRepository.findReferencedRunIds();
+        if (!benchReferenced.isEmpty()) {
+            candidateRuns = candidateRuns.stream()
+                    .filter(run -> !benchReferenced.contains(run.getId()))
+                    .toList();
+        }
         List<UUID> runIds = candidateRuns.stream().map(RunEntity::getId).toList();
         List<GateInstanceEntity> gates = runIds.isEmpty()
                 ? List.of()
                 : gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds);
         List<UUID> gateIds = gates.stream().map(GateInstanceEntity::getId).toList();
-        List<BenchmarkRunEntity> benchmarkRuns = runIds.isEmpty()
-                ? List.of()
-                : benchmarkRepository.findReferencedByRunIds(runIds);
         List<RunScheduleEntity> schedules = runIds.isEmpty()
                 ? List.of()
                 : runScheduleRepository.findByLastRunIdIn(runIds);
@@ -108,7 +113,6 @@ public class RunCleanupService {
 
         PurgeRunsBeforeResult result = new PurgeRunsBeforeResult(
                 candidateRuns.size(),
-                benchmarkRuns.size(),
                 workspaceDirectories.size()
         );
         if (command.dryRun() || runIds.isEmpty()) {
@@ -126,9 +130,6 @@ public class RunCleanupService {
         gateInstanceRepository.deleteByRunIdIn(runIds);
         nodeExecutionRepository.deleteByRunIdIn(runIds);
         runRepositoryRepository.deleteByRunIdIn(runIds);
-        if (!benchmarkRuns.isEmpty()) {
-            benchmarkRepository.deleteRuns(benchmarkRuns);
-        }
         runRepository.deleteByIdIn(runIds);
         deleteDirectories(workspaceDirectories);
         return result;

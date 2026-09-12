@@ -17,10 +17,25 @@ public interface ProcessExecutionPort {
             int timeoutSeconds,
             Path stdoutPath,
             Path stderrPath,
-            boolean cancelOnRunCancellation
+            boolean cancelOnRunCancellation,
+            long stdoutReadLimitBytes
     ) {
         public ProcessExecutionRequest {
             environment = environment == null ? Map.of() : Map.copyOf(environment);
+        }
+
+        public ProcessExecutionRequest(
+                UUID runId,
+                List<String> command,
+                Path workingDirectory,
+                Map<String, String> environment,
+                int timeoutSeconds,
+                Path stdoutPath,
+                Path stderrPath,
+                boolean cancelOnRunCancellation
+        ) {
+            this(runId, command, workingDirectory, environment, timeoutSeconds, stdoutPath, stderrPath,
+                    cancelOnRunCancellation, 0L);
         }
 
         public ProcessExecutionRequest(
@@ -32,7 +47,22 @@ public interface ProcessExecutionPort {
                 Path stderrPath,
                 boolean cancelOnRunCancellation
         ) {
-            this(runId, command, workingDirectory, Map.of(), timeoutSeconds, stdoutPath, stderrPath, cancelOnRunCancellation);
+            this(runId, command, workingDirectory, Map.of(), timeoutSeconds, stdoutPath, stderrPath,
+                    cancelOnRunCancellation);
+        }
+
+        public ProcessExecutionRequest(
+                UUID runId,
+                List<String> command,
+                Path workingDirectory,
+                int timeoutSeconds,
+                Path stdoutPath,
+                Path stderrPath,
+                boolean cancelOnRunCancellation,
+                long stdoutReadLimitBytes
+        ) {
+            this(runId, command, workingDirectory, Map.of(), timeoutSeconds, stdoutPath, stderrPath,
+                    cancelOnRunCancellation, stdoutReadLimitBytes);
         }
     }
 

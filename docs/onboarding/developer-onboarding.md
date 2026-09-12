@@ -198,7 +198,7 @@ Flow — это не просто «список шагов». Это спосо
 - при создании run backend открывает отдельную краткоживущую ACP-сессию и получает от coding agent упорядоченный список доступных моделей;
 - первая доступная модель становится моделью run по умолчанию, если клиент не передал `run_model`;
 - эта модель записывается во все AI-ноды без `model`; недоступные явно заданные `node.model` также заменяются ею в неизменяемом `flow_snapshot_json` конкретного run;
-- Run Launch показывает список моделей и явно просит подтвердить найденные замены; scheduled, API, product и benchmark launches считают замену подтверждённой неинтерактивно;
+- Run Launch показывает список моделей и явно просит подтвердить найденные замены; scheduled, API и product launches считают замену подтверждённой неинтерактивно;
 - выбранная модель, список defaulted nodes и замены сохраняются в `runs.model_resolution_json` и показываются в Run Console;
 - runtime создаёт или восстанавливает ACP session через `newSession` / `loadSession`;
 - если `node.model` задан, `AcpRuntimeAdapter` вызывает `setModel(sessionId, model)`;
@@ -894,7 +894,7 @@ ru.hgd.sdlc/
 ├── domain/        # JPA-сущности, value objects (без Spring/Jackson)
 │   ├── catalog/   # skill/, subagent/, workflow/ (FlowVersion и др.)
 │   ├── execution/ # Run, Gate, Artifact, AuditLog, NodeExecution
-│   ├── auth/  benchmark/  project/  publication/  settings/  webhook/  ...
+│   ├── auth/  project/  publication/  settings/  webhook/  ...
 │
 ├── application/   # Use cases, порты (port/in, port/out), команды, результаты
 │   ├── execution/
@@ -903,7 +903,7 @@ ru.hgd.sdlc/
 │   │   ├── mcp/       # MCP snapshot, resolution, materialization
 │   │   ├── support/   # repository workspaces, checkpoints, paths
 │   │   └── ...        # AgentPromptBuilder, AuditTxService, NodeExecutionTxService, ...
-│   ├── catalog/  auth/  benchmark/  publication/  settings/  webhook/  ...
+│   ├── catalog/  auth/  publication/  settings/  webhook/  ...
 │
 ├── adapters/
 │   ├── rest/          # REST-контроллеры (по доменам)
@@ -1669,21 +1669,9 @@ Run и node execution сохраняют ACP session/model metadata и provider-
 
 ### Очистка runs и версия приложения
 
-`POST /api/runs/purge` — отдельная API-операция, не секция настроек Server State; доступен platform operators и принимает `delete_before` плюс `dry_run`. Preview возвращает число затрагиваемых runs/workspaces/benchmark references; реальное выполнение удаляет связанные gate/chat/audit/artifact/webhook/repository records, benchmark runs и workspace directories, а также очищает ссылки из schedules/projects. Это необратимая административная операция — сначала используйте `dry_run=true`.
+`POST /api/runs/purge` — отдельная API-операция, не секция настроек Server State; доступен platform operators и принимает `delete_before` плюс `dry_run`. Preview возвращает число затрагиваемых runs/workspaces; реальное выполнение удаляет связанные gate/chat/audit/artifact/webhook/repository records и workspace directories, а также очищает ссылки из schedules/projects. Это необратимая административная операция — сначала используйте `dry_run=true`.
 
 `GET /api/health` используется для health check. `GET /api/system/version` возвращает version/build/release-note metadata, которое frontend использует для отображения версии и release notes.
-
-### Benchmark
-
-Инструмент A/B-сравнения запусков агентов для оценки качества flow/skill/агента.
-
-**BenchmarkCase** — задача: инструкция + проект + два артефакта для сравнения (A и B).
-
-**BenchmarkRun** — запускает flow два раза с разными конфигурациями. После завершения:
-- вычисляет `diff_of_diffs` — разницу между git-diff A и git-diff B
-- Оператор выставляет `humanVerdict`: `A_BETTER` / `B_BETTER` / `TIE` с комментарием
-
-Поле `judgeResult` зарезервировано в доменной модели, но текущий рабочий контур опирается на file comparison и человеческий verdict. UI: `BenchmarkPage.tsx` и `BenchmarkLabPage.tsx`.
 
 ---
 

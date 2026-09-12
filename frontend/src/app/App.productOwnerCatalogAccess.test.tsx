@@ -71,10 +71,6 @@ vi.mock('@domains/runtime', () => ({
   PromptPackagePage: page('Prompt package page'),
   HumanGatePage: page('Human gate page'),
 }));
-vi.mock('@domains/benchmark', () => ({
-  BenchmarkPage: page('Benchmark page'),
-  BenchmarkLabPage: page('Benchmark lab page'),
-}));
 vi.mock('@domains/project', () => ({
   ProjectsPage: page('Projects page'),
   ProjectSettingsPage: page('Project settings page'),

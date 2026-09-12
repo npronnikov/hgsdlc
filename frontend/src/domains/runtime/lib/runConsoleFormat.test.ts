@@ -20,7 +20,6 @@ describe('runConsoleFormat helpers', () => {
   });
 
   it('resolveRunType', () => {
-    expect(resolveRunType({ flow_canonical_name: 'benchmark:foo' })).toBe('benchmark');
     expect(resolveRunType({ debug_mode: true })).toBe('debug');
     expect(resolveRunType({})).toBe('production');
   });

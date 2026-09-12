@@ -82,9 +82,11 @@ public class NodeExecutionSupportService {
             NodeModel node,
             NodeExecutionEntity execution,
             String nodeKind,
-            CommandResult commandResult
+            CommandResult commandResult,
+            Map<String, String> beforeExplicitProduced
     ) {
-        artifactMaterializer.materializeDeclaredArtifacts(run, node, execution, nodeKind, commandResult);
+        artifactMaterializer.materializeDeclaredArtifacts(
+                run, node, execution, nodeKind, commandResult, beforeExplicitProduced);
     }
 
     public void validateNodeOutputs(
