@@ -128,6 +128,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
               and r.targetBranch = :targetBranch
               and r.status in :statuses
               and r.flowCanonicalName not like 'benchmark:%'
+              and r.launchSource <> ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
               and r.debugMode = false
             order by r.createdAt desc, r.id desc
             """)
@@ -250,4 +251,18 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
 
     void deleteByIdIn(Collection<UUID> runIds);
+
+    // деталь сьюта читает только токены судейских ранов — без жирных TEXT-колонок RunEntity
+    @Query("""
+            select r.id as id, r.tokenUsageJson as tokenUsageJson
+            from RunEntity r
+            where r.id in :ids
+            """)
+    List<RunTokenUsage> findTokenUsageByIdIn(@Param("ids") Collection<UUID> ids);
+
+    interface RunTokenUsage {
+        UUID getId();
+
+        String getTokenUsageJson();
+    }
 }

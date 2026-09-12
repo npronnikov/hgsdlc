@@ -3,7 +3,7 @@
  * Порт 1:1 из левого Card className="editor-panel" в SkillEditor.jsx: Source слева,
  * Preview справа, двусторонний scroll-sync.
  *
- * Monaco подключён через @monaco-editor/react (как в BenchmarkLab / RuntimeSettings):
+ * Monaco подключён через @monaco-editor/react (как в RuntimeSettings):
  * тема — configureMonacoThemes (beforeMount) + useThemeMode; редактор + preview
  * синхронизируют прокрутку по соотношению (контракт 1:1 с v1, SkillEditor.jsx:901-1004).
  *
@@ -30,7 +30,7 @@ import { parseEditorPreview, wrapFrontmatterBlock } from '../model/skillFrontmat
 const { Text } = Typography;
 
 // Минимальная структурная модель Monaco-редактора для scroll-sync (как в
-// runtime/run-detail и benchmark — полные monaco-типы не тащим в домен).
+// runtime/run-detail — полные monaco-типы не тащим в домен).
 interface MonacoEditorLike {
   getLayoutInfo: () => { height: number };
   getScrollHeight: () => number;

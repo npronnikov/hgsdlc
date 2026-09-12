@@ -81,7 +81,14 @@ function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
   if (items.length > 0) {
     items.push({ key: 'nav-run-section-divider', type: 'divider' });
   }
-  items.push(analytics, { key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
+  items.push(analytics);
+  if (canUseBenchmark({ roles: userRoles })) {
+    items.push(
+      { key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') },
+      { key: 'nav-bench-section-divider', type: 'divider' },
+    );
+  }
+  items.push({ key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
   // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
   // кликает по видимому пункту и упирается в отказ по правам.
   if (canViewCatalog({ roles: userRoles })) {
@@ -91,9 +98,6 @@ function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
       { key: '/subagents', icon: <UserSwitchOutlined />, label: t('nav.subagents') },
     );
   }
-  if (canUseBenchmark({ roles: userRoles })) {
-    items.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
-  }
   if (canViewPublicationQueue({ roles: userRoles })) {
     items.push({ key: '/requests', icon: <GithubOutlined />, label: t('nav.catalogRequests') });
   }
@@ -102,15 +106,6 @@ function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
 
 const LOGO_GRADIENT_CYCLE_MS = 42000;
 const LOGO_GRADIENT_RESET_MS = 41900;
-
-// Breadcrumb-хелперы для benchmark-lab роута импортируются из домена (порт
-// frontend/src/utils/benchmarkRoutes.js). Раньше здесь была упрощённая inline-заглушка,
-// располагавшая только базовую форму /benchmark/:caseId и не учитывавшая fallback'и
-// project_name/case_name/artifact'ов — теперь полный паритет с v1.
-import {
-  parseBenchmarkLabLocation,
-  resolveBenchmarkLabProjectLabel,
-} from '@domains/benchmark/lib';
 
 function shortRunId(runId: string | null | undefined): string {
   const value = String(runId || '').trim();
@@ -130,8 +125,8 @@ export function AppShell(): JSX.Element {
   const { isDark, toggleMode } = useThemeMode();
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
-  const [benchmarkLabProjectLabel, setBenchmarkLabProjectLabel] = useState<string | null>(null);
   const [settingsProjectLabel, setSettingsProjectLabel] = useState<string | null>(null);
+  const [benchmarkSuiteLabel, setBenchmarkSuiteLabel] = useState<string | null>(null);
   const [logoAnimation, setLogoAnimation] = useState<'fill' | null>(null);
   const [entering, setEntering] = useState<boolean>(() => consumeJustLoggedIn());
   const [versionModalOpen, setVersionModalOpen] = useState(false);
@@ -141,18 +136,16 @@ export function AppShell(): JSX.Element {
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const subagentIdFromPath = location.pathname.startsWith('/subagents/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
-  const {
-    isBenchmarkLabRoute,
-    benchmarkCaseId: benchmarkCaseIdFromPath,
-    isLegacyBenchmarkLabRoute,
-    canonicalPath: benchmarkLabCanonicalPath,
-  } = parseBenchmarkLabLocation(location.pathname);
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isSubagentEditorRoute = location.pathname.startsWith('/subagents/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
   const isProjectSettingsRoute = /^\/projects\/[^/]+\/settings$/.test(location.pathname);
   const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
+  const isBenchmarkRoute = location.pathname === '/benchmark' || location.pathname.startsWith('/benchmark/');
+  const isBenchmarkWizardRoute = location.pathname === '/benchmark/new';
+  const isBenchmarkSuiteRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
+  const benchmarkSuiteId = isBenchmarkSuiteRoute ? location.pathname.split('/')[2] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
@@ -170,10 +163,10 @@ export function AppShell(): JSX.Element {
           : t('route.humanGate');
   const meta = routeMeta[location.pathname]
     || (isProjectSettingsRoute ? { title: 'route.projectSettings', menuKey: '/projects' } : null)
+    || (isBenchmarkRoute ? { title: 'route.benchmark', menuKey: '/benchmark' } : null)
     || (isSkillEditorRoute ? { title: 'route.skills', menuKey: '/skills' } : null)
     || (isSubagentEditorRoute ? { title: 'route.subagents', menuKey: '/subagents' } : null)
     || (isFlowEditorRoute ? { title: 'route.flows', menuKey: '/flows' } : null)
-    || (isBenchmarkLabRoute ? { title: 'route.benchmarkLab', menuKey: '/benchmark' } : null)
     || { title: 'route.overview', menuKey: '/overview' };
   const selectedKey = meta.menuKey;
   const title = t(meta.title);
@@ -214,41 +207,6 @@ export function AppShell(): JSX.Element {
   }, [entering]);
 
   useEffect(() => {
-    if (!isBenchmarkLabRoute || !benchmarkCaseIdFromPath) {
-      setBenchmarkLabProjectLabel(null);
-      return;
-    }
-    let active = true;
-    const loadBenchmarkCaseProject = async (): Promise<void> => {
-      try {
-        const [cases, projects] = await Promise.all([
-          apiRequest<unknown[]>('/benchmark/cases'),
-          apiRequest<unknown[]>('/projects').catch(() => []),
-        ]);
-        if (!active) {
-          return;
-        }
-        const benchmarkCase = Array.isArray(cases)
-          ? cases.find((item) => (item as { id?: string } | null)?.id === benchmarkCaseIdFromPath) as
-            { id?: string; project_id?: string; project_name?: string; name?: string; artifact_id?: string; artifact_id_b?: string } | null
-          : null;
-        // Полный резолвер из domains/benchmark/lib/benchmarkRoutes.ts — учитывает
-        // project_name, case name, artifact-ids как fallback'и (паритет с v1).
-        const label = resolveBenchmarkLabProjectLabel(
-          benchmarkCase,
-          (Array.isArray(projects) ? projects : []) as { id?: string; name?: string }[],
-        );
-        setBenchmarkLabProjectLabel(label);
-      } catch {
-        if (!active) return;
-        setBenchmarkLabProjectLabel(null);
-      }
-    };
-    void loadBenchmarkCaseProject();
-    return () => { active = false; };
-  }, [isBenchmarkLabRoute, benchmarkCaseIdFromPath]);
-
-  useEffect(() => {
     if (!isProjectSettingsRoute || !projectIdFromSettingsPath) {
       setSettingsProjectLabel(null);
       return;
@@ -271,11 +229,26 @@ export function AppShell(): JSX.Element {
     return () => { active = false; };
   }, [isProjectSettingsRoute, projectIdFromSettingsPath]);
 
+  // Крошка страницы эксперимента — имя сюита (fallback: id), как в макете «Бенчмарк / Эксперименты / {имя}».
   useEffect(() => {
-    if (isLegacyBenchmarkLabRoute && benchmarkLabCanonicalPath) {
-      navigate(`${benchmarkLabCanonicalPath}${location.search || ''}`, { replace: true });
+    if (!isBenchmarkSuiteRoute || !benchmarkSuiteId) {
+      setBenchmarkSuiteLabel(null);
+      return;
     }
-  }, [isLegacyBenchmarkLabRoute, benchmarkLabCanonicalPath, location.search, navigate]);
+    let active = true;
+    const loadSuiteLabel = async (): Promise<void> => {
+      try {
+        const suite = await apiRequest<{ name?: string } | null>(`/benchmark/suites/${encodeURIComponent(benchmarkSuiteId)}`);
+        if (!active) return;
+        setBenchmarkSuiteLabel(suite?.name || benchmarkSuiteId);
+      } catch {
+        if (!active) return;
+        setBenchmarkSuiteLabel(benchmarkSuiteId);
+      }
+    };
+    void loadSuiteLabel();
+    return () => { active = false; };
+  }, [isBenchmarkSuiteRoute, benchmarkSuiteId]);
 
   useEffect(() => {
     if (!user || typeof window === 'undefined') {
@@ -425,19 +398,7 @@ export function AppShell(): JSX.Element {
               <div className="hg-breadcrumbs">
                 <button type="button" onClick={() => navigate('/overview')}>{t('brand.name')}</button>
                 <span>/</span>
-                {isBenchmarkLabRoute ? (
-                  <>
-                    <button type="button" onClick={() => navigate('/benchmark')}>{t('route.benchmarkLab')}</button>
-                    {benchmarkLabProjectLabel ? (
-                      <>
-                        <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>
-                          {benchmarkLabProjectLabel}
-                        </button>
-                      </>
-                    ) : null}
-                  </>
-                ) : isFlowDebugRoute ? (
+                {isFlowDebugRoute ? (
                   <>
                     <button type="button" onClick={() => navigate('/flows')}>{t('route.flows')}</button>
                     <span>/</span>
@@ -500,6 +461,22 @@ export function AppShell(): JSX.Element {
                         <span>/</span>
                         <button type="button" onClick={() => navigate(location.pathname + location.search)}>
                           {shortRunId(runIdFromQuery)}
+                        </button>
+                      </>
+                    )}
+                    {isBenchmarkWizardRoute && (
+                      <>
+                        <span>/</span>
+                        <button type="button" onClick={() => navigate(location.pathname)}>
+                          {t('route.benchmarkWizard')}
+                        </button>
+                      </>
+                    )}
+                    {isBenchmarkSuiteRoute && benchmarkSuiteId && (
+                      <>
+                        <span>/</span>
+                        <button type="button" onClick={() => navigate(location.pathname)}>
+                          {benchmarkSuiteLabel || benchmarkSuiteId}
                         </button>
                       </>
                     )}

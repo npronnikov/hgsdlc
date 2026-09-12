@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { fetchCurrentGateId, fetchRunFlowName } from '../api';
+import { fetchCurrentGateId } from '../api';
 import { useRunPolling } from '@shared/lib/useRunPolling';
 import { derivePageContext, type DerivedPageContext } from '../model';
 
@@ -19,8 +19,6 @@ export interface AssistantContext {
   gateTab: boolean;
   /** Живой гейт рана (gateTab; поллится). */
   currentGateId: string | null;
-  /** benchmark-ран: гейт-строку не авто-выбирать (политика RunConsole). */
-  benchmarkRun: boolean;
 }
 
 const GATE_ROUTES = ['/human-gate', '/gate-input', '/gate-approval'];
@@ -53,26 +51,17 @@ export function detectGateContext(pathname: string, search: string): Detected {
   return { kind: 'chat', gateId: null, runId: null };
 }
 
-// PURE: benchmark-раны не авто-выбирают гейт-строку (runConsoleGatePolicy).
-export function isBenchmarkFlowName(canonicalName: string | null | undefined): boolean {
-  return String(canonicalName || '').startsWith('benchmark:');
-}
-
-// Run-страницы: поллим текущий гейт (появление/закрытие переключает авто-выбор
-// строки), canonical name рана берём один раз для benchmark-политики.
+// Run-страницы: поллим текущий гейт (появление/закрытие переключает авто-выбор строки).
 export function useAssistantMode(): AssistantContext {
   const location = useLocation();
   const { kind, gateId, runId } = detectGateContext(location.pathname, location.search);
 
   const [currentGateId, setCurrentGateId] = useState<string | null>(null);
   const [resolved, setResolved] = useState(false);
-  const [benchmarkRun, setBenchmarkRun] = useState(false);
-  const benchmarkKnownRef = useRef(false);
 
   const gateTab = kind === 'gate-tab' && !!runId;
 
-  // Поллинг: ошибочный тик не подтверждает закрытие гейта (прежнее значение
-  // живёт); benchmark-имя добирается тем же тиком, пока не подтвердится.
+  // Поллинг: ошибочный тик не подтверждает закрытие гейта (прежнее значение живёт).
   useRunPolling(
     async (signal) => {
       if (!runId) return;
@@ -82,17 +71,6 @@ export function useAssistantMode(): AssistantContext {
         // сбойный тик: currentGateId не трогаем
       }
       setResolved(true);
-      if (!benchmarkKnownRef.current) {
-        try {
-          const name = await fetchRunFlowName(runId, signal);
-          if (name !== null) {
-            benchmarkKnownRef.current = true;
-            setBenchmarkRun(isBenchmarkFlowName(name));
-          }
-        } catch {
-          // ретрай на следующем тике
-        }
-      }
     },
     [runId],
     { enabled: gateTab, intervalMs: CURRENT_GATE_POLL_MS },
@@ -102,8 +80,6 @@ export function useAssistantMode(): AssistantContext {
   useEffect(() => {
     setCurrentGateId(null);
     setResolved(false);
-    setBenchmarkRun(false);
-    benchmarkKnownRef.current = false;
   }, [runId]);
 
   if (kind === 'gate-page') {
@@ -114,7 +90,6 @@ export function useAssistantMode(): AssistantContext {
       resolving: false,
       gateTab: false,
       currentGateId: null,
-      benchmarkRun: false,
     };
   }
   if (gateTab && runId) {
@@ -125,10 +100,9 @@ export function useAssistantMode(): AssistantContext {
       resolving: !resolved,
       gateTab: true,
       currentGateId,
-      benchmarkRun,
     };
   }
-  return { mode: 'chat', gateId: null, runId: null, resolving: false, gateTab: false, currentGateId: null, benchmarkRun: false };
+  return { mode: 'chat', gateId: null, runId: null, resolving: false, gateTab: false, currentGateId: null };
 }
 
 // Derives page context from the URL (overlay is a sibling of AppShell, so useParams is empty).

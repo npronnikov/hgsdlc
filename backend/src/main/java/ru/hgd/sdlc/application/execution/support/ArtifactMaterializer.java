@@ -60,12 +60,19 @@ public class ArtifactMaterializer {
         this.validationStrategySelector = validationStrategySelector;
     }
 
+    /**
+     * Отчёт-фоллбэк для объявленных non-glob produced-артефактов команды: пишем только если
+     * артефакт не создан или не изменён самой командой (реальный контент — например,
+     * judge-out.json судьи — не затираем). Нетронутый на реворке артефакт освежается отчётом —
+     * на этом держится STRICT_CHANGED-политика реворка.
+     */
     public void materializeDeclaredArtifacts(
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
             String nodeKind,
-            CommandResult commandResult) {
+            CommandResult commandResult,
+            Map<String, String> beforeExplicitProduced) {
         List<PathRequirement> declared = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
         for (PathRequirement requirement : declared) {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
@@ -75,6 +82,11 @@ public class ArtifactMaterializer {
                 continue;
             }
             Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
+            String after = workspaceFs.fileChecksumOrNull(path);
+            String before = beforeExplicitProduced == null ? null : beforeExplicitProduced.get(path.toString());
+            if (after != null && (before == null || !before.equals(after))) {
+                continue;
+            }
             String content = renderArtifactContent(run, node, nodeKind, commandResult, requirement.getPath());
             workspaceFs.writeFile(path, content.getBytes(StandardCharsets.UTF_8));
         }

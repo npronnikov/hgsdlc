@@ -82,6 +82,7 @@ class SettingsRestMapperTest {
                 "{}",
                 true,
                 false,
+                "bench-judge@1.0",
                 "https://git.example.com/catalog.git",
                 "main",
                 true,

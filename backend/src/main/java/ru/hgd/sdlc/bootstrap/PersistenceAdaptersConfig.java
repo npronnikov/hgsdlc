@@ -9,9 +9,6 @@ import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkCaseJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillRepositoryImpl;
@@ -52,7 +49,6 @@ import ru.hgd.sdlc.adapters.persistence.webhook.*;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
-import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
@@ -74,14 +70,6 @@ import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
 @Configuration
 public class PersistenceAdaptersConfig {
-    @Bean
-    public BenchmarkRepository benchmarkRepository(
-            BenchmarkCaseJpaRepository benchmarkCaseRepository,
-            BenchmarkRunJpaRepository benchmarkRunRepository
-    ) {
-        return new BenchmarkRepositoryImpl(benchmarkCaseRepository, benchmarkRunRepository);
-    }
-
     @Bean
     public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
         return new SettingsRepositoryImpl(settingsRepository);

@@ -41,11 +41,12 @@ public class RunUserFileService {
     private static final int MAX_DECODED_FILE_BYTES = 5 * 1024 * 1024;
     private static final int MAX_DECODED_TOTAL_BYTES = 10 * 1024 * 1024;
     private static final int MAX_NAME_CHARS = 200;
-    private static final Set<String> TEXT_EXTENSIONS = Set.of("md", "txt", "json", "xml", "xsd", "yaml", "yml");
+    private static final Set<String> TEXT_EXTENSIONS = Set.of("md", "txt", "json", "xml", "xsd", "yaml", "yml", "csv");
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
-            "md", "txt", "json", "xml", "xsd", "yaml", "yml", "docx", "doc", "xlsx", "xls");
+            "md", "txt", "json", "xml", "xsd", "yaml", "yml", "csv", "docx", "doc", "xlsx", "xls");
+    // csv не пользовательский формат загрузок — его сама платформа производит из xlsx/xls (per-sheet csv)
     private static final String ALLOWED_EXTENSIONS_TEXT =
-            "md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls";
+            "md, txt, json, xml, xsd, yaml, yml, csv, docx, doc, xlsx, xls";
 
     private static final int MAX_PROMPT_READ_BYTES = 32 * 1024;
     private static final int MAX_INLINE_CHARS = 8192;

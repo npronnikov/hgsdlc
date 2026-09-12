@@ -5,7 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
+import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -22,7 +22,6 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
-import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
@@ -45,8 +44,8 @@ class RunCleanupServiceTest {
     private ExecutionRunScheduleRepository runScheduleRepository;
     private RunRepositoryRepository runRepositoryRepository;
     private ProjectRepository projectRepository;
-    private BenchmarkRepository benchmarkRepository;
     private WebhookRepository webhookRepository;
+    private BenchSuiteRepository benchSuiteRepository;
     private RunWorkspacePaths runWorkspacePaths;
     private WorkspacePort workspacePort;
     private ClockPort clockPort;
@@ -63,8 +62,8 @@ class RunCleanupServiceTest {
         runScheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
-        benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         webhookRepository = Mockito.mock(WebhookRepository.class);
+        benchSuiteRepository = Mockito.mock(BenchSuiteRepository.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         workspacePort = Mockito.mock(WorkspacePort.class);
         clockPort = Mockito.mock(ClockPort.class);
@@ -80,8 +79,8 @@ class RunCleanupServiceTest {
                 runScheduleRepository,
                 runRepositoryRepository,
                 projectRepository,
-                benchmarkRepository,
                 webhookRepository,
+                benchSuiteRepository,
                 runWorkspacePaths,
                 workspacePort,
                 clockPort
@@ -105,15 +104,6 @@ class RunCleanupServiceTest {
                 .createdBy("tester")
                 .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
                 .workspaceRoot("/tmp/workspaces/" + oldRunId)
-                .build();
-        BenchmarkRunEntity benchmarkRun = BenchmarkRunEntity.builder()
-                .id(UUID.randomUUID())
-                .caseId(UUID.randomUUID())
-                .artifactId("artifact")
-                .codingAgent("stub")
-                .createdBy("tester")
-                .createdAt(Instant.parse("2026-04-02T00:00:00Z"))
-                .runAId(oldRunId)
                 .build();
         RunScheduleEntity schedule = RunScheduleEntity.builder()
                 .id(UUID.randomUUID())
@@ -144,7 +134,6 @@ class RunCleanupServiceTest {
 
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(oldRun));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(oldRunId))).thenReturn(List.of(gate));
-        Mockito.when(benchmarkRepository.findReferencedByRunIds(List.of(oldRunId))).thenReturn(List.of(benchmarkRun));
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(oldRunId))).thenReturn(List.of(schedule));
         Mockito.when(projectRepository.findByLastRunIdIn(List.of(oldRunId))).thenReturn(List.of(project));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(oldRun)).thenReturn(workspacePath);
@@ -155,7 +144,6 @@ class RunCleanupServiceTest {
         PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
 
         Assertions.assertEquals(1, result.candidateRunCount());
-        Assertions.assertEquals(1, result.benchmarkReferenceCount());
         Assertions.assertEquals(1, result.workspaceDirectoryCount());
         Mockito.verify(gateChatStore).deleteByGateIds(List.of(gateId));
         Mockito.verify(webhookRepository).deleteRunDataByRunIds(List.of(oldRunId));
@@ -164,7 +152,6 @@ class RunCleanupServiceTest {
         Mockito.verify(gateInstanceRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(nodeExecutionRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(runRepositoryRepository).deleteByRunIdIn(List.of(oldRunId));
-        Mockito.verify(benchmarkRepository).deleteRuns(List.of(benchmarkRun));
         Mockito.verify(runRepository).deleteByIdIn(List.of(oldRunId));
         Mockito.verify(workspacePort).deleteIfExists(workspacePath.resolve("child.txt"));
         Mockito.verify(workspacePort).deleteIfExists(workspacePath);
@@ -198,7 +185,6 @@ class RunCleanupServiceTest {
 
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(oldRun));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(oldRun.getId()))).thenReturn(List.of());
-        Mockito.when(benchmarkRepository.findReferencedByRunIds(List.of(oldRun.getId()))).thenReturn(List.of());
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(oldRun.getId()))).thenReturn(List.of());
         Mockito.when(projectRepository.findByLastRunIdIn(List.of(oldRun.getId()))).thenReturn(List.of());
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(oldRun)).thenReturn(workspacePath);
@@ -209,7 +195,50 @@ class RunCleanupServiceTest {
         Assertions.assertEquals(1, result.candidateRunCount());
         Assertions.assertEquals(0, result.workspaceDirectoryCount());
         Mockito.verify(runRepository, Mockito.never()).deleteByIdIn(Mockito.any());
-        Mockito.verify(benchmarkRepository, Mockito.never()).deleteRuns(Mockito.any());
         Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
+    }
+
+    @Test
+    void purgeRunsBeforeKeepsRunsReferencedByBenchmarkCells() throws Exception {
+        Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
+        UUID benchRunId = UUID.randomUUID();
+        UUID plainRunId = UUID.randomUUID();
+        RunEntity benchRun = RunEntity.builder()
+                .id(benchRunId)
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("flow@test")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.COMPLETED)
+                .currentNodeId("done")
+                .featureRequest("cleanup")
+                .createdBy("tester")
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .build();
+        RunEntity plainRun = RunEntity.builder()
+                .id(plainRunId)
+                .projectId(benchRun.getProjectId())
+                .targetBranch("main")
+                .flowCanonicalName("flow@test")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.COMPLETED)
+                .currentNodeId("done")
+                .featureRequest("cleanup")
+                .createdBy("tester")
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .build();
+
+        Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff))
+                .thenReturn(List.of(benchRun, plainRun));
+        Mockito.when(benchSuiteRepository.findReferencedRunIds()).thenReturn(java.util.Set.of(benchRunId));
+        Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(plainRunId))).thenReturn(List.of());
+        Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(plainRunId))).thenReturn(List.of());
+        Mockito.when(projectRepository.findByLastRunIdIn(List.of(plainRunId))).thenReturn(List.of());
+
+        PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
+
+        Assertions.assertEquals(1, result.candidateRunCount());
+        Mockito.verify(runRepository).deleteByIdIn(List.of(plainRunId));
+        Mockito.verify(webhookRepository).deleteRunDataByRunIds(List.of(plainRunId));
     }
 }

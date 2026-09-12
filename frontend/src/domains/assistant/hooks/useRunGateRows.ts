@@ -51,7 +51,6 @@ interface Args {
   enabled: boolean;
   runId: string | null;
   currentGateId: string | null;
-  benchmarkRun: boolean;
 }
 
 export interface UseRunGateRows {
@@ -62,8 +61,8 @@ export interface UseRunGateRows {
 }
 
 // Гейт-строки селектора на run-странице: список из /runs/{runId}/gates + авто-выбор
-// живого гейта (кроме benchmark-ранов); закрытие гейта возвращает к чату контекста.
-export function useRunGateRows({ enabled, runId, currentGateId, benchmarkRun }: Args): UseRunGateRows {
+// живого гейта; закрытие гейта возвращает к чату контекста.
+export function useRunGateRows({ enabled, runId, currentGateId }: Args): UseRunGateRows {
   const [gates, setGates] = useState<RunGateSummary[]>([]);
   const [selectedGateId, setSelectedGateId] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -110,20 +109,14 @@ export function useRunGateRows({ enabled, runId, currentGateId, benchmarkRun }: 
       setSelectedGateId(null);
       return;
     }
-    if (currentGateId && !benchmarkRun) {
+    if (currentGateId) {
       setSelectedGateId(currentGateId);
-      return;
-    }
-    // benchmark-ран (политика RunConsole): живой гейт не авто-выбирается,
-    // преждевременный авто-выбор откатывается; ручной выбор другой строки жив.
-    if (currentGateId && benchmarkRun) {
-      setSelectedGateId((cur) => (cur === currentGateId ? null : cur));
       return;
     }
     // Гейт закрылся/исчез — авто-возврат к чату контекста run:{runId}; вручную
     // выбранная другая строка остаётся с пользователем.
     if (!currentGateId && prev) setSelectedGateId((cur) => (cur === prev ? null : cur));
-  }, [enabled, currentGateId, benchmarkRun]);
+  }, [enabled, currentGateId]);
 
   const rows = useMemo(() => buildGateRows(gates, currentGateId), [gates, currentGateId]);
   const selectGate = useCallback((gateId: string | null) => setSelectedGateId(gateId), []);

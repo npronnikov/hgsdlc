@@ -8,13 +8,18 @@ import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.service.AdminPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.AssistantPageContextService;
+import ru.hgd.sdlc.application.assistant.service.BenchPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.CatalogPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.DashboardPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.ProjectPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.RunScopePageContextResolver;
+import ru.hgd.sdlc.application.benchmark.port.result.JudgeOutRecord;
+import ru.hgd.sdlc.application.benchmark.port.result.SuiteDetailsView;
+import ru.hgd.sdlc.application.benchmark.port.result.SuiteSummaryView;
+import ru.hgd.sdlc.application.benchmark.suite.BenchSuiteConfig;
+import ru.hgd.sdlc.application.benchmark.suite.BenchSuiteService;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkQueryUseCase;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillQueryUseCase;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillResult;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillSummaryResult;
@@ -33,6 +38,7 @@ import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -64,7 +70,6 @@ class AssistantPageContextServiceTest {
     private FlowQueryUseCase flowQueryUseCase;
     private SkillQueryUseCase skillQueryUseCase;
     private SubagentQueryUseCase subagentQueryUseCase;
-    private BenchmarkQueryUseCase benchmarkQueryUseCase;
     private PublicationQueryUseCase publicationQueryUseCase;
     private ProjectAutonomyQueryUseCase projectAutonomyQueryUseCase;
     private ProjectQueryUseCase projectQueryUseCase;
@@ -74,6 +79,7 @@ class AssistantPageContextServiceTest {
     private ExecutionQueryUseCase executionQueryUseCase;
     private TeamService teamService;
     private UserManagementQueryUseCase userManagementQueryUseCase;
+    private BenchSuiteService benchSuiteService;
     private AssistantPageContextService service;
 
     @BeforeEach
@@ -84,7 +90,6 @@ class AssistantPageContextServiceTest {
         flowQueryUseCase = mock(FlowQueryUseCase.class);
         skillQueryUseCase = mock(SkillQueryUseCase.class);
         subagentQueryUseCase = mock(SubagentQueryUseCase.class);
-        benchmarkQueryUseCase = mock(BenchmarkQueryUseCase.class);
         publicationQueryUseCase = mock(PublicationQueryUseCase.class);
         projectAutonomyQueryUseCase = mock(ProjectAutonomyQueryUseCase.class);
         projectQueryUseCase = mock(ProjectQueryUseCase.class);
@@ -94,6 +99,7 @@ class AssistantPageContextServiceTest {
         executionQueryUseCase = mock(ExecutionQueryUseCase.class);
         teamService = mock(TeamService.class);
         userManagementQueryUseCase = mock(UserManagementQueryUseCase.class);
+        benchSuiteService = mock(BenchSuiteService.class);
         ObjectMapper objectMapper = new ObjectMapper();
 
         // Dispatcher with one resolver bean per screen family (mirrors the Spring wiring).
@@ -101,12 +107,13 @@ class AssistantPageContextServiceTest {
                 new DashboardPageContextResolver(overviewQueryUseCase, objectMapper),
                 new CatalogPageContextResolver(flowQueryUseCase, skillQueryUseCase, subagentQueryUseCase,
                         authorizationService, objectMapper),
-                new RunScopePageContextResolver(authorizationService, runtimeQueryService, benchmarkQueryUseCase,
+                new RunScopePageContextResolver(authorizationService, runtimeQueryService,
                         publicationQueryUseCase, settingsQueryUseCase, flowQueryUseCase, objectMapper),
                 new ProjectPageContextResolver(authorizationService, projectAutonomyQueryUseCase, projectQueryUseCase,
                         projectPublicationTemplateService, repositoryRulesBootstrapSection, objectMapper),
                 new AdminPageContextResolver(authorizationService, settingsQueryUseCase, executionQueryUseCase,
-                        teamService, userManagementQueryUseCase, objectMapper)
+                        teamService, userManagementQueryUseCase, objectMapper),
+                new BenchPageContextResolver(benchSuiteService, objectMapper)
         ));
     }
 
@@ -375,7 +382,7 @@ class AssistantPageContextServiceTest {
         User user = user();
         SettingsService.RuntimeSettings settings = new SettingsService.RuntimeSettings(
                 "/ws", "claude", null, 0, 0, 0, 0, 2, 3, 130000, 180, 10, 3, 10, "0 0 * * * *", 10, 7, false, null, null, null, null, false, false,
-                null, null, false, null,
+                null, null, null, false, null,
                 "SECRET-SSH-KEY-XYZ", null, null, null, null, null, null, null, null, null);
         when(settingsQueryUseCase.getRuntimeSettings(any(GetRuntimeSettingsQuery.class))).thenReturn(settings);
         when(authorizationService.isPlatformOperator(user)).thenReturn(false);
@@ -385,6 +392,65 @@ class AssistantPageContextServiceTest {
         assertTrue(json.contains("claude"), "codingAgent must appear: " + json);
         assertTrue(json.contains("/ws"), "workspaceRoot must appear: " + json);
         assertFalse(json.contains("SECRET-SSH-KEY-XYZ"), "SSH private key must NEVER be inlined: " + json);
+    }
+
+    // -------------------- BENCHMARK v2: role-gated registry / suite detail --------------------
+
+    @Test
+    void benchmarkRegistryEmitsSuitesForBenchmarkRole() {
+        User user = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.ADMIN).build();
+        when(benchSuiteService.listSuites(null, null)).thenReturn(List.of(new SuiteSummaryView(
+                UUID.randomUUID(), "sonnet-vs-haiku", "RUNNING", 2, 3, 4, 4, 6,
+                List.of(-0.5, -1.5), List.of(-0.5, -1.5), List.of(1, 2), null, "Alpha",
+                "AUTO_APPROVE", null, "admin", null)));
+
+        String json = body(service.resolve(AssistantScreen.BENCHMARK, ctx(AssistantScreen.BENCHMARK, "/benchmark"), user));
+
+        assertTrue(json.contains("sonnet-vs-haiku"), json);
+        assertTrue(json.contains("running"), json);
+        // the static contract (statuses/actions of the REST surface) rides along
+        assertTrue(json.contains("auto_approve"), json);
+        assertTrue(json.contains("rerun cell"), json);
+    }
+
+    @Test
+    void benchmarkEmptyWithoutBenchmarkRole() {
+        User user = user(); // no global/team role -> not ADMIN/FLOW_CONFIGURATOR
+
+        List<AssistantPageContextService.ContextBlock> blocks =
+                service.resolve(AssistantScreen.BENCHMARK, ctx(AssistantScreen.BENCHMARK, "/benchmark"), user);
+
+        assertTrue(blocks.isEmpty(), "non-benchmark role must get no bench block: " + blocks);
+        verify(benchSuiteService, never()).listSuites(any(), any());
+        verify(benchSuiteService, never()).getSuite(any());
+    }
+
+    @Test
+    void benchmarkSuiteDetailEmitsCellsFromRoute() {
+        User user = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.FLOW_CONFIGURATOR).build();
+        UUID suiteId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        SuiteSummaryView summary = new SuiteSummaryView(suiteId, "exp-1", "COMPLETED", 2, 1, 2, 2, 2,
+                List.of(-0.5, -1.5), List.of(-0.5, -1.5), List.of(1, 1), null, "Alpha",
+                "MANUAL", "judge@1", "admin", null);
+        when(benchSuiteService.getSuite(suiteId)).thenReturn(new SuiteDetailsView(
+                summary,
+                List.of(new BenchSuiteConfig.Variant(0, "cand", "Candidate", "flow@0.1", "0.1", "claude")),
+                List.of(new SuiteDetailsView.SuiteTaskView(taskId, "task-1", "Fix bug", List.of("api"), null)),
+                List.of(new SuiteDetailsView.CellView(UUID.randomUUID(), taskId, "cand", 1, "DONE",
+                        null, null, UUID.randomUUID(),
+                        List.of(new JudgeOutRecord("Корректность", 4.0, null, null, false, null, null)),
+                        false, 4.0, 0, null, null))));
+
+        String json = body(service.resolve(AssistantScreen.BENCHMARK,
+                ctx(AssistantScreen.BENCHMARK, "/benchmark/" + suiteId), user));
+
+        assertTrue(json.contains("Корректность"), json);
+        assertTrue(json.contains("done"), json);
+        assertTrue(json.contains("task-1"), json);
+        assertTrue(json.contains("manual"), json);
+        // judgeOut keeps score data but never drops the metric key
+        assertTrue(json.contains("4.0"), json);
     }
 
     // -------------------- unknown / run-centric screens yield nothing --------------------

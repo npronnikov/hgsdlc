@@ -432,6 +432,12 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void startRun(UUID runId) {
+        // per-run лок: повторный dispatch ещё CREATED-рана не даёт двум потокам
+        // одновременно пройти ветку RUNNING и застукать один и тот же граф
+        runWorkflowLockService.withLock(runId, () -> startRunLocked(runId));
+    }
+
+    private void startRunLocked(UUID runId) {
         RunEntity run = getRunEntity(runId);
         if (run.getStatus() == RunStatus.CREATED) {
             run = runStateTxService.markRunStarted(runId, clockPort.now());

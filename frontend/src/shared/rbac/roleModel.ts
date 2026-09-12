@@ -15,10 +15,10 @@ export const TEAM_ROLES: Role[] = ['PRODUCT_OWNER', 'TEAM_MEMBER'];
  */
 export const CATALOG_EDITOR_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR'];
 export const CATALOG_VIEWER_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER'];
-export const BENCHMARK_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR'];
 export const PRODUCT_LAUNCH_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER'];
 export const RUN_CONSOLE_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER'];
 export const RUN_LIST_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER'];
+export const BENCHMARK_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR'];
 export const PROJECT_SETTINGS_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER'];
 
 export type MaybeUser = AuthUser | null | undefined;
@@ -74,10 +74,6 @@ export function canViewPublicationQueue(user: RoleHaver): boolean {
   return isPlatformOperator(user);
 }
 
-export function canUseBenchmark(user: RoleHaver): boolean {
-  return hasAnyRole(user, BENCHMARK_ROLES);
-}
-
 export function canEditSettings(user: RoleHaver): boolean {
   return isPlatformOperator(user);
 }
@@ -96,6 +92,10 @@ export function canUseRunList(user: RoleHaver): boolean {
 
 export function canUseRunConsole(user: RoleHaver): boolean {
   return hasAnyRole(user, RUN_CONSOLE_ROLES);
+}
+
+export function canUseBenchmark(user: RoleHaver): boolean {
+  return hasAnyRole(user, BENCHMARK_ROLES);
 }
 
 export function canCreateProject(user: RoleHaver): boolean {

@@ -48,7 +48,6 @@ import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
-import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
@@ -59,8 +58,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.domain.benchmark.ArtifactType;
-import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -93,9 +90,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunScheduleJpaRepository runScheduleJpaRepository;
-
-    @Autowired
-    private BenchmarkRunJpaRepository benchmarkRunJpaRepository;
 
     @Autowired
     private RunWorkspaceCleanupLogJpaRepository cleanupLogJpaRepository;
@@ -2672,28 +2666,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         schedule.setLastRunStatus("completed");
         runScheduleJpaRepository.save(schedule);
 
-        UUID benchmarkCaseId = UUID.randomUUID();
-        jdbcTemplate.update(
-                "insert into benchmark_cases (id, name, instruction, project_id, created_by, created_at) values (?, ?, ?, ?, ?, ?)",
-                benchmarkCaseId,
-                "Bulk delete benchmark case",
-                "compare",
-                project.getId(),
-                "tester",
-                Instant.parse("2026-04-11T00:00:00Z")
-        );
-
-        benchmarkRunJpaRepository.save(BenchmarkRunEntity.builder()
-                .id(UUID.randomUUID())
-                .caseId(benchmarkCaseId)
-                .artifactType(ArtifactType.SKILL)
-                .artifactId("artifact-a")
-                .codingAgent("stub")
-                .runAId(oldRun.getId())
-                .createdBy("tester")
-                .createdAt(Instant.parse("2026-04-11T00:00:00Z"))
-                .build());
-
         String previewBody = objectMapper.writeValueAsString(Map.of(
                 "delete_before", cutoff.toString(),
                 "dry_run", true
@@ -2705,7 +2677,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(previewBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.candidate_run_count").value(1))
-                .andExpect(jsonPath("$.data.benchmark_reference_count").value(1))
                 .andExpect(jsonPath("$.data.workspace_directory_count").value(1));
 
         String deleteBody = objectMapper.writeValueAsString(Map.of(
@@ -2722,7 +2693,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertTrue(runRepository.findById(oldRun.getId()).isEmpty());
         Assertions.assertTrue(runRepository.findById(freshRun.getId()).isPresent());
-        Assertions.assertEquals(0, benchmarkRunJpaRepository.findReferencedByRunIds(List.of(oldRun.getId())).size());
         Assertions.assertNull(projectRepository.findById(project.getId()).orElseThrow().getLastRunId());
         RunScheduleEntity persistedSchedule = runScheduleJpaRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertNull(persistedSchedule.getLastRunId());

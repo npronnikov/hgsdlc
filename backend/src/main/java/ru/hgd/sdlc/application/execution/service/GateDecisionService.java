@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.GateTxService;
@@ -32,7 +33,6 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -45,7 +45,6 @@ import java.util.function.Consumer;
 
 @Service
 public class GateDecisionService {
-    private static final String BENCHMARK_SYSTEM_USERNAME = "benchmark-system";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -62,6 +61,7 @@ public class GateDecisionService {
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final HumanTakeoverService humanTakeoverService;
     private final RunWorkflowLockService runWorkflowLockService;
+    private final BenchGatePolicyService benchGatePolicyService;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
@@ -78,7 +78,8 @@ public class GateDecisionService {
             GateTransitionService gateTransitionService,
             RevisitOrchestrationService revisitOrchestrationService,
             HumanTakeoverService humanTakeoverService,
-            RunWorkflowLockService runWorkflowLockService
+            RunWorkflowLockService runWorkflowLockService,
+            BenchGatePolicyService benchGatePolicyService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -95,6 +96,7 @@ public class GateDecisionService {
         this.revisitOrchestrationService = revisitOrchestrationService;
         this.humanTakeoverService = humanTakeoverService;
         this.runWorkflowLockService = runWorkflowLockService;
+        this.benchGatePolicyService = benchGatePolicyService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -145,7 +147,6 @@ public class GateDecisionService {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
         requireRunWorkspaceNotCleared(ctx);
-        enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
@@ -204,7 +205,6 @@ public class GateDecisionService {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
         requireRunWorkspaceNotCleared(ctx);
-        enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
         if (transitionTarget == null) {
@@ -264,6 +264,8 @@ public class GateDecisionService {
     private GateContext loadGateContext(UUID gateId, User user, Consumer<GateInstanceEntity> stateValidator) {
         GateInstanceEntity gate = getGateEntity(gateId);
         RunEntity run = getRunEntity(gate.getRunId());
+        // гейты BENCHMARK-рана: авто-аппрув диспетчера (суррогатный benchmark-system) либо человек при gates=MANUAL
+        benchGatePolicyService.enforceHumanDecisionAllowed(run, user);
         stateValidator.accept(gate);
         FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
         NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
@@ -278,18 +280,6 @@ public class GateDecisionService {
 
     private record GateContext(
             GateInstanceEntity gate, RunEntity run, FlowModel flowModel, NodeModel node) {}
-
-    private void enforceBenchmarkGateManualDecisionAllowed(RunEntity run, User user) {
-        String flowCanonicalName = run == null ? null : TextUtil.trimToNull(run.getFlowCanonicalName());
-        if (flowCanonicalName == null || !flowCanonicalName.startsWith("benchmark:")) {
-            return;
-        }
-        String actorUsername = user == null ? null : TextUtil.trimToNull(user.getUsername());
-        if (BENCHMARK_SYSTEM_USERNAME.equals(actorUsername)) {
-            return;
-        }
-        throw new ForbiddenException("Benchmark gates must be resolved from Benchmark Lab");
-    }
 
     private GateInstanceEntity getGateEntity(UUID gateId) {
         return gateInstanceRepository.findById(gateId)

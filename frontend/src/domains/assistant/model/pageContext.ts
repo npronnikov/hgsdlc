@@ -14,6 +14,7 @@ export enum AssistantScreen {
   Subagents = 'SUBAGENTS',
   SubagentEditor = 'SUBAGENT_EDITOR',
   Requests = 'REQUESTS',
+  Benchmark = 'BENCHMARK',
   ProductPipeline = 'PRODUCT_PIPELINE',
   RunLaunch = 'RUN_LAUNCH',
   Schedule = 'SCHEDULE',
@@ -26,8 +27,6 @@ export enum AssistantScreen {
   PromptPackage = 'PROMPT_PACKAGE',
   Artifacts = 'ARTIFACTS',
   DeltaSummary = 'DELTA_SUMMARY',
-  Benchmark = 'BENCHMARK',
-  BenchmarkLab = 'BENCHMARK_LAB',
   Settings = 'SETTINGS',
   Users = 'USERS',
   Unknown = 'UNKNOWN',
@@ -93,8 +92,8 @@ export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
   '/skill-editor': AssistantScreen.SkillEditor,
   '/subagents': AssistantScreen.Subagents,
   '/subagent-editor': AssistantScreen.SubagentEditor,
-  '/benchmark': AssistantScreen.Benchmark,
   '/requests': AssistantScreen.Requests,
+  '/benchmark': AssistantScreen.Benchmark,
   '/product-pipeline': AssistantScreen.ProductPipeline,
   '/run-launch': AssistantScreen.RunLaunch,
   '/schedule': AssistantScreen.Schedule,
@@ -122,13 +121,13 @@ export function deriveAssistantScreen(pathname: string): AssistantScreen {
   if (pathname.startsWith('/skills/')) return AssistantScreen.SkillEditor;
   if (pathname.startsWith('/subagents/')) return AssistantScreen.SubagentEditor;
   if (pathname.startsWith('/flows/')) return AssistantScreen.FlowEditor;
-  if (pathname.startsWith('/benchmark/')) return AssistantScreen.BenchmarkLab;
+  if (pathname.startsWith('/benchmark/')) return AssistantScreen.Benchmark;
   if (/^\/projects\/[^/]+\/settings$/.test(pathname)) return AssistantScreen.ProjectSettings;
 
   return AssistantScreen.Unknown;
 }
 
-// PURE: editor ids from pathname SEG2, run/gate from query params; "create"/"lab" are route keywords, not ids.
+// PURE: editor ids from pathname SEG2, run/gate from query params; "create" is a route keyword, not an id.
 export function derivePageContext(pathname: string, search: string): DerivedPageContext {
   const params = new URLSearchParams(search);
   const analyticsAutonomy = pathname === '/analytics' && params.get('tab') === 'autonomy';
@@ -158,13 +157,6 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
     else if (seg2) {
       mode = 'edit';
       entity_ids.push({ type: 'FLOW', id: seg2 });
-    }
-  } else if (root === 'benchmark') {
-    // /benchmark/:caseId canonical; /benchmark/lab/:caseId is a legacy redirect,
-    // so 'lab'/'create' are route keywords, not ids.
-    if (seg2 && seg2 !== 'lab' && seg2 !== 'create') {
-      mode = 'edit';
-      entity_ids.push({ type: 'BENCHMARK_CASE', id: seg2 });
     }
   } else if (root === 'projects' && seg2 && seg3 === 'settings') {
     mode = 'edit';
@@ -217,9 +209,6 @@ export function deriveContextKey(page: DerivedPageContext): string | null {
 
   const subagentId = idOf('SUBAGENT');
   if (subagentId) return `subagent-editor:${subagentId}`;
-
-  const caseId = idOf('BENCHMARK_CASE');
-  if (caseId) return `benchmark-lab:${caseId}`;
 
   const projectId = idOf('PROJECT');
   if (projectId) {

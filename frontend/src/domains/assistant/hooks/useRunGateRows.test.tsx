@@ -15,7 +15,6 @@ interface HarnessProps {
   enabled: boolean;
   runId: string | null;
   currentGateId: string | null;
-  benchmarkRun: boolean;
 }
 
 // Прокидывает пропсы в хук и позволяет менять их поверх рендера.
@@ -66,7 +65,7 @@ beforeEach(() => {
 
 describe('useRunGateRows auto-select state machine', () => {
   it('follows the live gate row and auto-returns to chats when it closes', async () => {
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null, benchmarkRun: false });
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null });
     expect(h.out.selectedGateId).toBeNull();
 
     setProps(h, { currentGateId: 'g-live' });
@@ -77,7 +76,7 @@ describe('useRunGateRows auto-select state machine', () => {
   });
 
   it('keeps a manually picked row when a different gate closes', async () => {
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-live', benchmarkRun: false });
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-live' });
     await act(async () => {
       h.out.selectGate('g-closed');
     });
@@ -85,20 +84,8 @@ describe('useRunGateRows auto-select state machine', () => {
     expect(h.out.selectedGateId).toBe('g-closed');
   });
 
-  it('benchmark runs never auto-select the gate row (and undo a premature follow)', async () => {
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null, benchmarkRun: true });
-    setProps(h, { currentGateId: 'g-live' });
-    expect(h.out.selectedGateId).toBeNull();
-
-    // Флаг пришёл позже авто-выбора — выбор откатывается, ручная другая строка жива.
-    const late = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-live', benchmarkRun: false });
-    expect(late.out.selectedGateId).toBe('g-live');
-    setProps(late, { benchmarkRun: true });
-    expect(late.out.selectedGateId).toBeNull();
-  });
-
   it('switching the run resets the selection until the new run resolves its gate', async () => {
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-1', benchmarkRun: false });
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-1' });
     expect(h.out.selectedGateId).toBe('g-1');
     setProps(h, { runId: 'r-2', currentGateId: null });
     expect(h.out.selectedGateId).toBeNull();
@@ -108,7 +95,7 @@ describe('useRunGateRows auto-select state machine', () => {
 
   it('fetches rows per run and refetches when the live gate changes', async () => {
     vi.mocked(fetchRunGates).mockResolvedValue([gateRow('g-live', { node_id: 'review-change' })]);
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null, benchmarkRun: false });
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null });
     await act(async () => {});
     expect(fetchRunGates).toHaveBeenCalledTimes(1);
     setProps(h, { currentGateId: 'g-live' });
@@ -119,7 +106,7 @@ describe('useRunGateRows auto-select state machine', () => {
   });
 
   it('disabled (non-run page) keeps selection empty', async () => {
-    const h = renderRows({ enabled: false, runId: null, currentGateId: null, benchmarkRun: false });
+    const h = renderRows({ enabled: false, runId: null, currentGateId: null });
     await act(async () => {});
     expect(fetchRunGates).not.toHaveBeenCalled();
     expect(h.out.selectedGateId).toBeNull();
@@ -128,7 +115,7 @@ describe('useRunGateRows auto-select state machine', () => {
 
   it('a failed list refetch keeps the previous rows instead of wiping them', async () => {
     vi.mocked(fetchRunGates).mockResolvedValueOnce([gateRow('g-live', { chat_conversation_id: 'c-1' })]);
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null, benchmarkRun: false });
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: null });
     await act(async () => {});
     expect(h.out.rows.map((r) => r.gateId)).toEqual(['g-live']);
 
@@ -141,7 +128,7 @@ describe('useRunGateRows auto-select state machine', () => {
 
   it('refetches the rows after a gate ask settles (turn creates the GATE conversation)', async () => {
     vi.mocked(fetchRunGates).mockResolvedValue([gateRow('g-live', { chat_conversation_id: null })]);
-    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-live', benchmarkRun: false });
+    const h = renderRows({ enabled: true, runId: 'r-1', currentGateId: 'g-live' });
     await act(async () => {});
     expect(fetchRunGates).toHaveBeenCalledTimes(1);
 

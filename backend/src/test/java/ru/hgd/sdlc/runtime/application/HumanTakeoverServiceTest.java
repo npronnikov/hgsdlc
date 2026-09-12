@@ -155,7 +155,8 @@ class HumanTakeoverServiceTest {
                 runScopeSnapshotService,
                 identityPort,
                 clockPort,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(),
+                new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(null)
         );
     }
 

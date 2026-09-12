@@ -263,6 +263,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getCreatedAt(),
                 project.getUpdatedAt(),
                 project.getResourceVersion(),
+                project.getBenchTasksDir(),
                 toRepositoryResults(repositories)
         );
     }

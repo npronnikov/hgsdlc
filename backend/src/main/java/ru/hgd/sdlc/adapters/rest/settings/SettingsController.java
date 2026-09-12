@@ -386,7 +386,8 @@ public class SettingsController {
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_enabled") Boolean agentSettingsJsonEnabled,
-            @JsonProperty("agent_login_shell_enabled") Boolean agentLoginShellEnabled
+            @JsonProperty("agent_login_shell_enabled") Boolean agentLoginShellEnabled,
+            @JsonProperty("bench_judge_flow") String benchJudgeFlow
     ) {}
 
     public record RuntimeSettingsResponse(
@@ -414,6 +415,7 @@ public class SettingsController {
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled,
             @JsonProperty("agent_login_shell_enabled") boolean agentLoginShellEnabled,
+            @JsonProperty("bench_judge_flow") String benchJudgeFlow,
             @JsonProperty("catalog_repo_url") String catalogRepoUrl,
             @JsonProperty("catalog_default_branch") String catalogDefaultBranch,
             @JsonProperty("catalog_verify_checksum") boolean catalogVerifyChecksum,

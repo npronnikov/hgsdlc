@@ -107,6 +107,11 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected void resetRuntimeData() {
         List<String> statements = List.of(
+                // bench-таблицы раньше projects: FK benchmark_tasks.project_id
+                "DELETE FROM benchmark_suite_cells",
+                "DELETE FROM benchmark_suites",
+                "DELETE FROM benchmark_judge_cache",
+                "DELETE FROM benchmark_tasks",
                 "DELETE FROM gate_conversation_link",
                 "DELETE FROM run_workspace_cleanup_log",
                 "DELETE FROM server_metric_samples",

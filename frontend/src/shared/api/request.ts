@@ -150,7 +150,10 @@ export async function apiRequestBlob(
     if (response.status === 401) notifyUnauthorized(path);
     const text = await response.text();
     if (response.status === 401) throw unauthorizedError(text);
-    throw new Error(text || response.statusText);
+    // статус вешаем на ошибку: потребители (например, экспорт бенчмарка) классифицируют по нему
+    const err = new Error(text || response.statusText) as Error & { status: number };
+    err.status = response.status;
+    throw err;
   }
 
   return response.blob();

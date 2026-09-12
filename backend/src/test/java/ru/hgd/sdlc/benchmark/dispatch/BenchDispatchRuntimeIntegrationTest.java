@@ -1,0 +1,254 @@
+package ru.hgd.sdlc.benchmark.dispatch;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
+import ru.hgd.sdlc.application.benchmark.port.result.SuiteDetailsView;
+import ru.hgd.sdlc.application.benchmark.suite.BenchCellFinalizerService;
+import ru.hgd.sdlc.application.benchmark.suite.BenchDispatchJob;
+import ru.hgd.sdlc.application.benchmark.suite.BenchSuiteService;
+import ru.hgd.sdlc.benchmark.rest.BenchmarkRestTestBase;
+import ru.hgd.sdlc.domain.benchmark.BenchCellEntity;
+import ru.hgd.sdlc.domain.benchmark.BenchCellStatus;
+import ru.hgd.sdlc.domain.benchmark.BenchGatesMode;
+import ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity;
+import ru.hgd.sdlc.domain.benchmark.BenchSuiteStatus;
+import ru.hgd.sdlc.domain.benchmark.BenchTaskDiff;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** Ручной тик джобов: подача клетки как системного BENCHMARK-рана + сквозной финализатор/судья. */
+@Import(RuntimeIntegrationTestConfig.class)
+class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
+
+    @Autowired
+    private BenchDispatchJob dispatchJob;
+    @Autowired
+    private BenchCellFinalizerService finalizerService;
+    @Autowired
+    private BenchSuiteRepository suiteRepository;
+    @Autowired
+    private BenchSuiteService suiteService;
+
+    private UUID suiteId;
+    private UUID cellAId;
+    private UUID cellBId;
+
+    @BeforeEach
+    void setUp() {
+        var remoteRepo = initGitRemoteRepo();
+        String repoUrl = remoteRepo.toUri().toString();
+        configureRuntime(tempDir.resolve("workspace"), repoUrl);
+        var project = createProject(repoUrl);
+        createPublishedFlow("bench-cell-flow", terminalOnlyFlowYaml("bench-cell-flow"), "complete");
+        createPublishedFlow("bench-judge-flow", terminalOnlyFlowYaml("bench-judge-flow"), "complete");
+        var task = seedTask(project.getId(), "fix-budget", BenchTaskDiff.EASY, List.of());
+        var suite = seedSuite(project,
+                List.of(
+                        variant(0, "cand-a", "Кандидат A", "bench-cell-flow@1.0", "1.0"),
+                        variant(1, "cand-b", "Кандидат B", "bench-cell-flow@1.0", "1.0")),
+                List.of(task),
+                BenchGatesMode.MANUAL,
+                "bench-judge-flow@1.0",
+                "1.0");
+        suiteId = suite.getId();
+        cellAId = seedCell(suite, "cand-a", task, BenchCellStatus.PENDING, null).getId();
+        cellBId = seedCell(suite, "cand-b", task, BenchCellStatus.PENDING, null).getId();
+    }
+
+    @Test
+    void dispatchTickSubmitsCellsAsSystemBenchmarkRuns() {
+        dispatchJob.dispatchBenchCells();
+
+        BenchCellEntity cellA = suiteRepository.findCellById(cellAId).orElseThrow();
+        Assertions.assertEquals(BenchCellStatus.RUNNING, cellA.getStatus());
+        Assertions.assertNotNull(cellA.getRunId());
+        RunEntity run = waitForRunStatus(cellA.getRunId(), Duration.ofSeconds(60),
+                RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CRASHED);
+        Assertions.assertEquals(RunLaunchSource.BENCHMARK, run.getLaunchSource());
+        Assertions.assertEquals("bench-cell-flow@1.0", run.getFlowCanonicalName());
+        Assertions.assertTrue(run.getWorkBranch().startsWith("bench/"), run.getWorkBranch());
+        Assertions.assertEquals("system", run.getCreatedBy());
+        Map<String, Object> runRepo = jdbcTemplate.queryForMap(
+                "SELECT target_branch FROM run_repositories WHERE run_id = ?", run.getId());
+        Assertions.assertEquals("main", runRepo.get("TARGET_BRANCH"));
+    }
+
+    @Test
+    void fullCycleFreezesMetricsAndEndsJudgeFailedWithoutArtifact() {
+        dispatchJob.dispatchBenchCells();
+
+        // обе клетки доходят до DONE: финализатор морозит метрики, судья ретраится ≤2 и сдаётся
+        Assertions.assertTrue(waitForCellsDone(Duration.ofSeconds(120)), "cells did not finish");
+        for (BenchCellEntity cell : suiteRepository.findCellsBySuiteId(suiteId)) {
+            Assertions.assertEquals(BenchCellStatus.DONE, cell.getStatus(), "cell " + cell.getId());
+            Assertions.assertTrue(cell.isJudgeFailed(), "judge without artifact must fail: " + cell.getId());
+            Assertions.assertNull(cell.getJudgeOut());
+            Assertions.assertNotNull(cell.getDurationMs());
+            Assertions.assertFalse(cell.isJudgeCacheHit());
+        }
+        // судейские раны созданы и терминальны, ветка bench-judge/
+        Integer judgeRuns = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM runs WHERE work_branch LIKE 'bench-judge/%'", Integer.class);
+        Assertions.assertNotNull(judgeRuns);
+        Assertions.assertTrue(judgeRuns >= 1, "judge runs expected");
+        // судьба сюита — обе клетки терминальны (DONE)
+        dispatchJob.dispatchBenchCells();
+        BenchSuiteEntity suite = suiteRepository.findSuiteById(suiteId).orElseThrow();
+        Assertions.assertEquals(BenchSuiteStatus.COMPLETED, suite.getStatus());
+    }
+
+    /**
+     * Сквозной счастливый путь судьи: command-флоу сам пишет produced-артефакт
+     * judge-out.json — платформа не затирает его отчётом, вердикт доезжает до клетки.
+     * Затем judge/rerun: кэш сброшен, клетку подбирает финализатор, судья идёт заново.
+     */
+    @Test
+    void fullCycleJudgeCommandDeliversVerdictThroughProducedArtifact() {
+        createPublishedFlow("bench-judge-cmd", commandJudgeFlowYaml("bench-judge-cmd"), "verdict");
+        // и колонка judge_flow, и замороженный снимок config_json — судейский ран строится по снимку
+        jdbcTemplate.update("""
+                        UPDATE benchmark_suites
+                        SET judge_flow = 'bench-judge-cmd@1.0',
+                            config_json = REPLACE(config_json, 'bench-judge-flow@1.0', 'bench-judge-cmd@1.0')
+                        WHERE id = ?
+                        """,
+                suiteId);
+        dispatchJob.dispatchBenchCells();
+
+        Assertions.assertTrue(waitForCellsDone(Duration.ofSeconds(120)), "cells did not finish");
+        BenchCellEntity first = null;
+        for (BenchCellEntity cell : suiteRepository.findCellsBySuiteId(suiteId)) {
+            Assertions.assertEquals(BenchCellStatus.DONE, cell.getStatus(), "cell " + cell.getId());
+            Assertions.assertFalse(cell.isJudgeFailed(), "judge with artifact must succeed: " + cell.getId());
+            Assertions.assertTrue(cell.getJudgeOut().contains("Корректность"), cell.getJudgeOut());
+            Assertions.assertEquals(4.0,
+                    BenchSuiteService.parseJudgeOut(cell.getJudgeOut()).getFirst().score());
+            if (first == null || cell.getJudgeRunId() != null) {
+                first = cell;
+            }
+        }
+        // обе клетки на одном диффе: первый прогон — ран, второй — кэш-хит; в кэше одна запись
+        Integer cacheRows = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM benchmark_judge_cache", Integer.class);
+        Assertions.assertEquals(1, cacheRows);
+        Assertions.assertNotNull(first.getJudgeRunId(), "at least one cell must run the judge for real");
+
+        // judge/rerun: клетка не виснет в EVALUATING, финализатор реально перезапускает судью
+        jdbcTemplate.update("UPDATE benchmark_suites SET status = 'RUNNING' WHERE id = ?", suiteId);
+        UUID previousJudgeRun = first.getJudgeRunId();
+        suiteService.rerunJudge(suiteId, first.getId(), "test");
+        Assertions.assertTrue(waitForCellsDone(Duration.ofSeconds(120)), "cell did not re-finish");
+        BenchCellEntity rerun = suiteRepository.findCellById(first.getId()).orElseThrow();
+        Assertions.assertEquals(BenchCellStatus.DONE, rerun.getStatus());
+        Assertions.assertFalse(rerun.isJudgeFailed(), rerun.getJudgeOut());
+        Assertions.assertFalse(rerun.isJudgeCacheHit(), "invalidated cache must not hit");
+        Assertions.assertNotEquals(previousJudgeRun, rerun.getJudgeRunId(), "judge must run again");
+        Assertions.assertTrue(rerun.getJudgeOut().contains("Корректность"), rerun.getJudgeOut());
+
+        // проекция токенов судьи: деталь читает token_usage_json без материализации полных ранов
+        jdbcTemplate.update("UPDATE runs SET token_usage_json = ? WHERE id = ?",
+                "{\"total_tokens\":15,\"known\":true}", rerun.getJudgeRunId());
+        UUID rerunCellId = first.getId();
+        SuiteDetailsView detail = suiteService.getSuite(suiteId);
+        SuiteDetailsView.CellView cellView = detail.cells().stream()
+                .filter(view -> view.id().equals(rerunCellId))
+                .findFirst().orElseThrow();
+        Assertions.assertEquals(15L, cellView.judge().tokens());
+    }
+
+    private boolean waitForCellsDone(Duration timeout) {
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                finalizerService.finalizePass();
+            } catch (RuntimeException ignored) {
+                // конкурентный тик @Scheduled-джоба — идемпотентно добьём следующим проходом
+            }
+            boolean allDone = suiteRepository.findCellsBySuiteId(suiteId).stream()
+                    .allMatch(cell -> cell.getStatus().isTerminal());
+            if (allDone) {
+                return true;
+            }
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private String terminalOnlyFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Terminal Flow
+                description: Bench dispatch integration flow
+                status: published
+                start_node_id: complete
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    /** Судья-команда: сам пишет вердикт в produced-артефакт (scope=project, CWD команды). */
+    private String commandJudgeFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Command Judge Flow
+                description: Bench judge writing judge-out.json itself
+                status: published
+                start_node_id: verdict
+                failure_node_id: complete
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: verdict
+                    title: Write verdict
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      cat > judge-out.json <<'EOF'
+                      [{"key":"Корректность","score":4.0,"comment":"ок"}]
+                      EOF
+                    produced_artifacts:
+                      - scope: project
+                        path: judge-out.json
+                        required: true
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+}

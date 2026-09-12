@@ -235,6 +235,37 @@ class SettingsControllerTest {
     }
 
     @Test
+    void benchJudgeFlowRoundTripsKeepsAndClearsThroughRuntimeApi() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "bench_judge_flow", "bench-judge@1.0"
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bench_judge_flow").value("bench-judge@1.0"));
+
+        // частичный PUT без поля — значение сохраняется
+        String keepPayload = objectMapper.writeValueAsString(Map.of("ai_timeout_seconds", 900));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(keepPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bench_judge_flow").value("bench-judge@1.0"));
+
+        String clearPayload = objectMapper.writeValueAsString(Map.of("bench_judge_flow", ""));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bench_judge_flow").value(nullValue()));
+    }
+
+    @Test
     void codingAgentModelsEndpointReturnsCatalogForExplicitAndDefaultAgent() throws Exception {
         String token = loginAsAdmin();
 

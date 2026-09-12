@@ -1,7 +1,7 @@
 /**
  * Перенос routeMeta-таблицы из frontend/src/components/AppShell.jsx:74-103.
  * Связка URL → {title-ключ i18n (route.*), menuKey}. Используется AppShell для
- * подсветки меню и заголовка. 28 записей — 1:1.
+ * подсветки меню и заголовка. 27 записей — 1:1.
  */
 
 export interface RouteMetaEntry {
@@ -19,7 +19,6 @@ export const routeMeta: Record<string, RouteMetaEntry> = {
   '/skill-editor': { title: 'route.skillEditor', menuKey: '/skills' },
   '/subagents': { title: 'route.subagents', menuKey: '/subagents' },
   '/subagent-editor': { title: 'route.subagentEditor', menuKey: '/subagents' },
-  '/benchmark': { title: 'route.benchmark', menuKey: '/benchmark' },
   '/requests': { title: 'route.requests', menuKey: '/requests' },
   '/product-pipeline': { title: 'route.productPipeline', menuKey: '/product-pipeline' },
   '/run-launch': { title: 'route.runLaunch', menuKey: '/run-launch' },
@@ -37,5 +36,6 @@ export const routeMeta: Record<string, RouteMetaEntry> = {
   '/artifacts': { title: 'route.artifacts', menuKey: '/run-console' },
   '/delta-summary': { title: 'route.deltaSummary', menuKey: '/run-console' },
   '/users': { title: 'route.users', menuKey: '/users' },
+  '/benchmark': { title: 'route.benchmark', menuKey: '/benchmark' },
   '/flow-debug': { title: 'route.flowDebug', menuKey: '/flows' },
 };

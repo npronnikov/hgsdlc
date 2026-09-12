@@ -88,10 +88,6 @@ public class AuthorizationService implements AuthorizeUseCase {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can publish catalog");
     }
 
-    public void requireBenchmarkAccess(User user) {
-        requirePlatformOperator(user, "Benchmark is available only to platform operators");
-    }
-
     public void requirePublicationAccess(User user) {
         requirePlatformOperator(user, "Publication queue is available only to platform operators");
     }

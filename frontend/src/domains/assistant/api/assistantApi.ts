@@ -377,21 +377,3 @@ export async function fetchRunGates(
   return Array.isArray(gates) ? (gates as RunGateSummary[]) : [];
 }
 
-/** Canonical flow name of a run (null on any failure) — feeds the benchmark
- *  policy on run pages. Re-wrapped here to keep the domain self-contained. */
-export async function fetchRunFlowName(
-  runId: string,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  try {
-    const run = await apiRequest<{ flow_canonical_name?: string | null } | null>(
-      `/runs/${encodeURIComponent(runId)}`,
-      { signal },
-    );
-    return run?.flow_canonical_name ?? null;
-  } catch (e) {
-    // Abort принадлежит вызывающему эффекту; прочие сбои не ломают политику авто-выбора.
-    if ((e as Error)?.name === 'AbortError') throw e;
-    return null;
-  }
-}

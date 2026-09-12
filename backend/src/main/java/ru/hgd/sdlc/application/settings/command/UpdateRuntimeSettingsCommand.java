@@ -24,6 +24,7 @@ public record UpdateRuntimeSettingsCommand(
         String agentSettingsJson,
         Boolean agentSettingsJsonEnabled,
         Boolean agentLoginShellEnabled,
+        String benchJudgeFlow,
         String actorId
 ) {
 }

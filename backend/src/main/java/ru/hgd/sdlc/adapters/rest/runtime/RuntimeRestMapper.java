@@ -445,7 +445,6 @@ public class RuntimeRestMapper {
     public RuntimeController.RunPurgeResponse toRunPurgeResponse(PurgeRunsBeforeResult result) {
         return new RuntimeController.RunPurgeResponse(
                 result.candidateRunCount(),
-                result.benchmarkReferenceCount(),
                 result.workspaceDirectoryCount()
         );
     }

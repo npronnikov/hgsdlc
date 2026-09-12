@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -68,6 +69,7 @@ public class HumanTakeoverService {
     private final IdentityPort identityPort;
     private final ClockPort clockPort;
     private final RunWorkflowLockService runWorkflowLockService;
+    private final BenchGatePolicyService benchGatePolicyService;
 
     public HumanTakeoverService(
             ExecutionRunRepository runRepository,
@@ -85,7 +87,8 @@ public class HumanTakeoverService {
             RunScopeSnapshotService runScopeSnapshotService,
             IdentityPort identityPort,
             ClockPort clockPort,
-            RunWorkflowLockService runWorkflowLockService
+            RunWorkflowLockService runWorkflowLockService,
+            BenchGatePolicyService benchGatePolicyService
     ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
@@ -103,6 +106,7 @@ public class HumanTakeoverService {
         this.identityPort = identityPort;
         this.clockPort = clockPort;
         this.runWorkflowLockService = runWorkflowLockService;
+        this.benchGatePolicyService = benchGatePolicyService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -382,6 +386,8 @@ public class HumanTakeoverService {
     private GateContext loadContext(UUID gateId, User user, Long expectedGateVersion, boolean start) {
         GateInstanceEntity gate = getGate(gateId);
         RunEntity run = getRun(gate.getRunId());
+        // takeover — тоже ручное решение по гейту: политика эксперимента обязательна и здесь
+        benchGatePolicyService.enforceHumanDecisionAllowed(run, user);
         if (start) {
             gateDecisionPolicyService.validateStartTakeoverGateState(gate, expectedGateVersion);
         } else {

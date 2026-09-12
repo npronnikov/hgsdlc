@@ -56,6 +56,7 @@ public class SettingsRestMapper {
                 request.agentSettingsJson(),
                 request.agentSettingsJsonEnabled(),
                 request.agentLoginShellEnabled(),
+                request.benchJudgeFlow(),
                 actorId
         );
     }
@@ -111,6 +112,7 @@ public class SettingsRestMapper {
                 settings.agentSettingsJsonTemplate(),
                 settings.agentSettingsJsonEnabled(),
                 settings.agentLoginShellEnabled(),
+                settings.benchJudgeFlow(),
                 settings.catalogRepoUrl(),
                 settings.catalogDefaultBranch(),
                 settings.catalogVerifyChecksum(),

@@ -8,7 +8,6 @@
  *
  * Источники:
  *   - runConsoleFormat:       utils/runConsoleFormat.js
- *   - runConsoleGatePolicy:   utils/runConsoleGatePolicy.js
  *   - runConsoleUserRequest:  utils/runConsoleUserRequest.js  (реэкспорт shared)
  *   - notifiedGates:          utils/notifiedGates.js
  *   - flow-утилиты (types/flowSerializer/flowValidator/flowLayout/
@@ -37,8 +36,6 @@ export {
   nodeTimelineColor,
   formatNodeExecutionDuration,
 } from './runConsoleFormat';
-
-export { shouldShowRunConsoleGate } from './runConsoleGatePolicy';
 
 export { postRun, retryPublish, recoverRun } from './runTransports';
 

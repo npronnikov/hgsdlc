@@ -109,7 +109,7 @@ public class RunContextFetcher {
                     }
                 }
                 default -> {
-                    // GATE / SKILL / SUBAGENT / FLOW / BENCHMARK_CASE / unknown -> no fetch.
+                    // GATE / SKILL / SUBAGENT / FLOW / unknown -> no fetch.
                 }
             }
         }

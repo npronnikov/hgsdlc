@@ -83,8 +83,7 @@ class UserManagementControllerTest {
     }
 
     @Test
-    void createDuplicateUsernameReturns409() throws Exception {
-        String token = loginAs("admin", "admin");
+    void createDuplicateUsernameReturns409() throws Exception {        String token = loginAs("admin", "admin");
         String username = "dup-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 
         String body = objectMapper.writeValueAsString(Map.of(
@@ -105,6 +104,24 @@ class UserManagementControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void createBenchmarkSystemUserIsRejected() throws Exception {
+        String token = loginAs("admin", "admin");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "username", "benchmark-system",
+                "display_name", "Impostor",
+                "password", "password123",
+                "roles", List.of("FLOW_CONFIGURATOR")
+        ));
+
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

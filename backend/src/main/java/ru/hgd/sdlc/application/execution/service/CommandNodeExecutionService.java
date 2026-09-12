@@ -117,7 +117,8 @@ public class CommandNodeExecutionService {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
             return false;
         }
-        nodeExecutionSupportService.materializeDeclaredArtifacts(run, node, execution, NodeKind.COMMAND, commandResult);
+        nodeExecutionSupportService.materializeDeclaredArtifacts(
+                run, node, execution, NodeKind.COMMAND, commandResult, beforeExplicitProduced);
         nodeExecutionSupportService.validateNodeOutputs(
                 run,
                 node,

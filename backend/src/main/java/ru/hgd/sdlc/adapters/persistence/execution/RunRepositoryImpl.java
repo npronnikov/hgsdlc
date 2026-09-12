@@ -40,6 +40,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
+    public List<RunEntity> findAllById(Collection<UUID> ids) {
+        return ids == null || ids.isEmpty() ? List.of() : repository.findAllById(ids);
+    }
+    @Override
     public Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId) {
         return repository.findByIdAndProjectTeamId(id, teamId);
     }

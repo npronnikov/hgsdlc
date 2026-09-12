@@ -59,9 +59,8 @@ public class PageSkillResolver implements SkillMaterializerPort {
             Map.entry(AssistantScreen.AUTONOMY, List.of("project")),
             Map.entry(AssistantScreen.SETTINGS, List.of("settings")),
             Map.entry(AssistantScreen.USERS, List.of("users")),
-            Map.entry(AssistantScreen.BENCHMARK, List.of("benchmark")),
-            Map.entry(AssistantScreen.BENCHMARK_LAB, List.of("benchmark")),
             Map.entry(AssistantScreen.REQUESTS, List.of("requests")),
+            Map.entry(AssistantScreen.BENCHMARK, List.of("benchmark")),
             Map.entry(AssistantScreen.PRODUCT_PIPELINE, List.of("product-pipeline", "run", "run-publish-codes")),
             Map.entry(AssistantScreen.PROMPT_PACKAGE, List.of("prompt-package")),
             Map.entry(AssistantScreen.SCHEDULE, List.of("schedule")));

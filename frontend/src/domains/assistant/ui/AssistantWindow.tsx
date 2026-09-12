@@ -62,7 +62,6 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
     enabled: assistantMode.gateTab,
     runId: assistantMode.runId,
     currentGateId: assistantMode.currentGateId,
-    benchmarkRun: assistantMode.benchmarkRun,
   });
   const gateRowSelected = !standaloneGate && !!gateRows.selectedGateId;
   const mode: AssistantMode = standaloneGate ? 'gate' : gateRowSelected ? 'gate' : 'chat';

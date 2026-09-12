@@ -271,6 +271,20 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY);
     }
 
+    /** Пин судейского флоу «canonical@version»; null/пусто = судья не настроен. */
+    public String getBenchJudgeFlow() {
+        return repository.findById(SettingsService.BENCH_JUDGE_FLOW_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .orElse(null);
+    }
+
+    public SystemSetting updateBenchJudgeFlow(String benchJudgeFlow, String actorId) {
+        String normalized = benchJudgeFlow == null ? "" : benchJudgeFlow.trim();
+        return upsert(SettingsService.BENCH_JUDGE_FLOW_KEY, normalized, actorId);
+    }
+
     public boolean isAgentLoginShellEnabled() {
         return repository.findById(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY)
                 .map(SystemSetting::getSettingValue)

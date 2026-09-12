@@ -4,7 +4,6 @@ import { act, renderHook } from '@testing-library/react';
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   fetchCurrentGateId: vi.fn(),
-  fetchRunFlowName: vi.fn(),
 }));
 
 vi.mock('react-router-dom', () => ({
@@ -18,8 +17,8 @@ vi.mock('@shared/lib/useRunPolling', () => ({
   },
 }));
 
-import { fetchCurrentGateId, fetchRunFlowName } from '../api';
-import { detectGateContext, isBenchmarkFlowName, useAssistantMode } from './useAssistantMode';
+import { fetchCurrentGateId } from '../api';
+import { detectGateContext, useAssistantMode } from './useAssistantMode';
 
 describe('detectGateContext (pure)', () => {
   it('dedicated gate page with gateId -> forced gate mode, no run fetches', () => {
@@ -71,15 +70,6 @@ describe('detectGateContext (pure)', () => {
   });
 });
 
-describe('isBenchmarkFlowName (pure)', () => {
-  it('only benchmark:* canonical names suppress gate-row auto-select', () => {
-    expect(isBenchmarkFlowName('benchmark:case-1@1.0')).toBe(true);
-    expect(isBenchmarkFlowName('idea-to-dev@1.0')).toBe(false);
-    expect(isBenchmarkFlowName(null)).toBe(false);
-    expect(isBenchmarkFlowName('')).toBe(false);
-  });
-});
-
 async function tick(): Promise<void> {
   await act(async () => {
     await pollFetcher?.(new AbortController().signal);
@@ -94,7 +84,6 @@ describe('useAssistantMode gate-tab polling', () => {
 
   it('a failed poll tick keeps the last gate; only a confirmed close clears it', async () => {
     vi.mocked(fetchCurrentGateId).mockResolvedValueOnce('g-1');
-    vi.mocked(fetchRunFlowName).mockResolvedValue('idea-to-dev@1.0');
     const { result } = renderHook(() => useAssistantMode());
     await tick();
     expect(result.current.currentGateId).toBe('g-1');
@@ -107,21 +96,5 @@ describe('useAssistantMode gate-tab polling', () => {
     vi.mocked(fetchCurrentGateId).mockResolvedValueOnce(null);
     await tick();
     expect(result.current.currentGateId).toBeNull();
-  });
-
-  it('benchmark detection retries on the next tick after a failure and then stops refetching', async () => {
-    vi.mocked(fetchCurrentGateId).mockResolvedValue('g-1');
-    vi.mocked(fetchRunFlowName).mockRejectedValueOnce(new Error('timeout'));
-    const { result } = renderHook(() => useAssistantMode());
-    await tick();
-    expect(result.current.benchmarkRun).toBe(false);
-
-    vi.mocked(fetchRunFlowName).mockResolvedValueOnce('benchmark:case-1@1.0');
-    await tick();
-    expect(result.current.benchmarkRun).toBe(true);
-    expect(fetchRunFlowName).toHaveBeenCalledTimes(2);
-
-    await tick();
-    expect(fetchRunFlowName).toHaveBeenCalledTimes(2);
   });
 });
