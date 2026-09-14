@@ -526,6 +526,7 @@ public class SettingsController {
             @JsonProperty("api_base_url") String apiBaseUrl,
             @JsonProperty("username") String username,
             @JsonProperty("token_masked") boolean tokenMasked,
+            @JsonProperty("enabled") boolean enabled,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("updated_at") Instant updatedAt,
             @JsonProperty("resource_version") long resourceVersion
@@ -538,6 +539,7 @@ public class SettingsController {
                     result.apiBaseUrl(),
                     result.username(),
                     result.tokenMasked(),
+                    result.enabled(),
                     result.createdAt(),
                     result.updatedAt(),
                     result.resourceVersion()

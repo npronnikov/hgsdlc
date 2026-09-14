@@ -41,7 +41,7 @@ public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
     public String normalizeScmProvider(String rawProvider) {
         return ScmApiClientHelper.normalizeScmProvider(
                 rawProvider,
-                defaultProvider(),
+                rawProvider == null || rawProvider.isBlank() ? defaultProvider() : "",
                 orderedClients.stream().map(ScmApiClient::provider).toList()
         );
     }

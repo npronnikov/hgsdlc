@@ -48,6 +48,7 @@ export interface ScmProviderOption {
 
 export interface ScmProviderConfig {
   id: string;
+  enabled?: boolean;
   name: string;
   scm_provider?: string | null;
   api_base_url?: string | null;

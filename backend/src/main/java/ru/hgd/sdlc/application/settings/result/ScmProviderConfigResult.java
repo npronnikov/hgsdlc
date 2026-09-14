@@ -12,6 +12,7 @@ public record ScmProviderConfigResult(
         boolean tokenMasked,
         Instant createdAt,
         Instant updatedAt,
-        long resourceVersion
+        long resourceVersion,
+        boolean enabled
 ) {
 }

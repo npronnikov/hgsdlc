@@ -44,6 +44,10 @@ public final class ScmProviderTestProperties {
                 "^/sc/api/v3/repos/[^/]+/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\\d+)$"
         ));
         properties.setProviders(providers);
+        properties.requireProvider("source-control").setTenantsByHost(Map.of(
+                "127.0.0.1", "test-tenant",
+                "scm.example.com", "test-tenant"
+        ));
         return properties;
     }
 
@@ -54,6 +58,7 @@ public final class ScmProviderTestProperties {
             String apiPrPath
     ) {
         ScmProviderProperties.Provider provider = new ScmProviderProperties.Provider();
+        provider.setEnabled(true);
         provider.setDefaultProvider(defaultProvider);
         provider.setDefaultApiBaseUrl(defaultApiBaseUrl);
         provider.setUiPrPath(uiPrPath);

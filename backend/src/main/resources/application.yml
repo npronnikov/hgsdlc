@@ -160,26 +160,41 @@ runtime:
       dispatch-initial-delay-ms: ${RUN_SCHEDULE_DISPATCH_INITIAL_DELAY_MS:10000}
 
 scm:
+  # Timeout for each SCM API request (create, find, and fetch PR).
+  request-timeout: ${SCM_REQUEST_TIMEOUT:30s}
   providers:
     github:
+      enabled: true
       default-provider: true
       default-api-base-url: https://api.github.com
       ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
       api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
     gitea:
+      enabled: true
       default-api-base-url: https://api.gitverse.ru
       ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
       api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
     bitbucket:
+      enabled: true
       default-api-base-url: ""
       ui-pr-path: ^/(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
       api-pr-path: ^/(?:rest/api/1\.0/)?(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
     bitbucket-cloud:
+      enabled: true
       default-api-base-url: https://api.bitbucket.org/2.0
       ui-pr-path: ^/([^/]+)/([^/]+)/pull-requests/(\d+)$
       api-pr-path: ^/repositories/([^/]+)/([^/]+)/pullrequests/(\d+)$
     source-control:
+      enabled: true
       default-api-base-url: https://api.sc-ci.sber.ru
+      # Unknown hosts fail unless a fallback tenant is explicitly configured.
+      default-tenant-id: ${SCM_SOURCE_CONTROL_DEFAULT_TENANT_ID:}
+      tenants-by-host:
+        sc-ci.sber.ru: "167df516-b484-48d5-ac64-d8645d456db9"
+        sc-cd.sber.ru: "e9a9e2bf-2b75-403e-aaa3-14175864dc43"
+        sc-ci-gs.sberbank.ru: "1bf865d5-535e-444b-819b-6dce215e8770"
+        sc-ci-ift.sigma.sbrf.ru: "834c8e52-0834-4c14-91bb-f6bbfa1400ef"
+        sc-cd-ift.sigma.sbrf.ru: "4ceb3f9d-f35c-435b-83d3-ab9f51bb65ca"
       ui-pr-path: ^/sc/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)$
       api-pr-path: ^/sc/api/v3/repos/[^/]+/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)$
 

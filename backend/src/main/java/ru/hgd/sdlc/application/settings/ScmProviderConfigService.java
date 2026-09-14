@@ -44,6 +44,19 @@ public class ScmProviderConfigService {
 
     @Transactional(readOnly = true)
     public ScmProviderConfig getRequired(UUID id) {
+        ScmProviderConfig provider = getStored(id);
+        if (!isEnabled(provider)) {
+            throw new ValidationException("SCM provider type is disabled or unsupported: " + provider.getScmProvider());
+        }
+        return provider;
+    }
+
+    @Transactional(readOnly = true)
+    public void validateExists(UUID id) {
+        getStored(id);
+    }
+
+    private ScmProviderConfig getStored(UUID id) {
         if (id == null) {
             throw new ValidationException("scm_provider_id is required");
         }
@@ -85,7 +98,7 @@ public class ScmProviderConfigService {
             String username,
             String apiToken
     ) {
-        ScmProviderConfig entity = getRequired(id);
+        ScmProviderConfig entity = getStored(id);
         String normalizedName = requireName(name);
         assertNameAvailable(normalizedName, entity.getId());
         String normalizedProvider = scmProviderRegistry.normalizeScmProvider(scmProvider);
@@ -102,7 +115,7 @@ public class ScmProviderConfigService {
 
     @Transactional
     public void delete(UUID id, String actorId) {
-        ScmProviderConfig entity = getRequired(id);
+        ScmProviderConfig entity = getStored(id);
         projectRepository.clearScmProviderId(entity.getId());
         clearCatalogProviderIfSelected(entity.getId(), actorId);
         repository.delete(entity);
@@ -150,7 +163,13 @@ public class ScmProviderConfigService {
                 TextUtil.trimToNull(provider.getApiToken()) != null,
                 provider.getCreatedAt(),
                 provider.getUpdatedAt(),
-                provider.getResourceVersion()
+                provider.getResourceVersion(),
+                isEnabled(provider)
         );
+    }
+
+    private boolean isEnabled(ScmProviderConfig provider) {
+        return scmProviderRegistry.availableProviders().stream()
+                .anyMatch(option -> option.value().equals(provider.getScmProvider()));
     }
 }

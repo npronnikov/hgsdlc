@@ -55,7 +55,7 @@ public class ScmProviderUsageService {
         }
         try {
             return hasPrCredentials(scmProviderConfigService.getRequired(project.getScmProviderId()));
-        } catch (NotFoundException ex) {
+        } catch (NotFoundException | ValidationException ex) {
             return false;
         }
     }

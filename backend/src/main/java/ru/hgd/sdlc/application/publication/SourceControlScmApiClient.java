@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.publication;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
@@ -28,6 +29,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
+@ConditionalOnProperty(prefix = "scm.providers.source-control", name = "enabled", havingValue = "true", matchIfMissing = false)
 public class SourceControlScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "source-control";
@@ -37,26 +39,27 @@ public class SourceControlScmApiClient implements ScmApiClient {
     private static final String PULLS_PATH = "/pulls";
     private static final String API_HOST_PREFIX = "api.";
     private static final String PR_CREATION_FAILED_PREFIX = "PR creation failed: ";
-    private static final String DEFAULT_TENANT_ID = "167df516-b484-48d5-ac64-d8645d456db9";
-    private static final Map<String, String> TENANTS_BY_HOST = Map.of(
-        "sc-ci.sber.ru", DEFAULT_TENANT_ID,
-        "sc-cd.sber.ru", "e9a9e2bf-2b75-403e-aaa3-14175864dc43",
-        "sc-ci-gs.sberbank.ru", "1bf865d5-535e-444b-819b-6dce215e8770",
-        "sc-ci-ift.sigma.sbrf.ru", "834c8e52-0834-4c14-91bb-f6bbfa1400ef",
-        "sc-cd-ift.sigma.sbrf.ru", "4ceb3f9d-f35c-435b-83d3-ab9f51bb65ca"
-    );
+    private static final String INVALID_API_URL = "scm_api_base_url must be an absolute HTTP(S) URL with a valid host,"
+            + " a port from 1 to 65535 if specified, and no query or fragment";
+    private static final Pattern TENANT_ID_PATTERN = Pattern.compile("[A-Za-z0-9._~-]+");
 
     private final Pattern uiPrPath;
     private final Pattern apiPrPath;
     private final String defaultApiBaseUrl;
     private final boolean defaultProvider;
+    private final Duration requestTimeout;
+    private final String defaultTenantId;
+    private final Map<String, String> tenantsByHost;
 
     public SourceControlScmApiClient(ScmProviderProperties scmProviderProperties) {
+        this.requestTimeout = scmProviderProperties.getRequestTimeout();
         ScmProviderProperties.Provider config = scmProviderProperties.requireProvider(SCM_PROVIDER);
         this.uiPrPath = config.uiPrPathPattern();
         this.apiPrPath = config.apiPrPathPattern();
         this.defaultApiBaseUrl = config.getDefaultApiBaseUrl();
         this.defaultProvider = config.isDefaultProvider();
+        this.defaultTenantId = normalizeTenantId(config.getDefaultTenantId(), "default-tenant-id", true);
+        this.tenantsByHost = normalizeTenantsByHost(config.getTenantsByHost());
     }
 
     @Override
@@ -124,7 +127,7 @@ public class SourceControlScmApiClient implements ScmApiClient {
             Map<String, Object> payload = pullRequestPayload(defaultBranch, branchName, title, body);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(apiBaseUrl + SC_API_PATH + REPOS_PATH + tenantId + "/" + repo.owner() + "/" + repo.repo() + PULLS_PATH))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                     .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + scmApiToken)
@@ -158,6 +161,7 @@ public class SourceControlScmApiClient implements ScmApiClient {
         String resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
         String tenantId = resolveTenantId(resolvedApiBaseUrl);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .timeout(requestTimeout)
                 .uri(URI.create(resolvedApiBaseUrl + SC_API_PATH + REPOS_PATH + tenantId + "/" + pr.owner() + "/" + pr.repo() + PULLS_PATH + "/" + pr.number()))
                 .GET()
                 .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
@@ -265,19 +269,62 @@ public class SourceControlScmApiClient implements ScmApiClient {
     }
 
     String resolveTenantId(String apiBaseUrl) {
+        URI uri;
         try {
-            URI uri = URI.create(apiBaseUrl);
-            String host = uri.getHost();
-            if (host == null || host.isBlank()) {
-                return DEFAULT_TENANT_ID;
-            }
-            String normalizedHost = host.trim().toLowerCase(java.util.Locale.ROOT);
-            if (normalizedHost.startsWith(API_HOST_PREFIX)) {
-                normalizedHost = normalizedHost.substring(API_HOST_PREFIX.length());
-            }
-            return TENANTS_BY_HOST.getOrDefault(normalizedHost, DEFAULT_TENANT_ID);
+            uri = URI.create(apiBaseUrl == null ? "" : apiBaseUrl.trim());
         } catch (IllegalArgumentException ex) {
-            return DEFAULT_TENANT_ID;
+            throw new ValidationException(INVALID_API_URL);
         }
+        if (uri.getHost() == null || uri.getHost().isBlank()
+                || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                || uri.getPort() == 0 || uri.getPort() > 65535
+                || uri.getRawAuthority().endsWith(":")
+                || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new ValidationException(INVALID_API_URL);
+        }
+        String host = normalizeHost(uri.getHost());
+        String tenantId = tenantsByHost.get(host);
+        if (tenantId != null) {
+            return tenantId;
+        }
+        if (!defaultTenantId.isBlank()) {
+            return defaultTenantId;
+        }
+        throw new ValidationException("No Source Control tenant configured for host " + host
+                + "; configure scm.providers.source-control.tenants-by-host or an explicit default-tenant-id");
+    }
+
+    private Map<String, String> normalizeTenantsByHost(Map<String, String> configuredTenants) {
+        Map<String, String> normalized = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : configuredTenants.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank()
+                    || entry.getValue() == null || entry.getValue().isBlank()) {
+                throw new ValidationException("scm.providers.source-control.tenants-by-host requires nonblank hosts and tenant IDs");
+            }
+            String host = normalizeHost(entry.getKey());
+            String tenant = normalizeTenantId(entry.getValue(), "tenants-by-host", false);
+            String previous = normalized.putIfAbsent(host, tenant);
+            if (previous != null && !previous.equals(tenant)) {
+                throw new ValidationException("Conflicting Source Control tenants configured for host " + host);
+            }
+        }
+        return Map.copyOf(normalized);
+    }
+
+    private String normalizeTenantId(String value, String property, boolean optional) {
+        String tenantId = value == null ? "" : value.trim();
+        if (optional && tenantId.isEmpty()) {
+            return "";
+        }
+        if (!TENANT_ID_PATTERN.matcher(tenantId).matches() || ".".equals(tenantId) || "..".equals(tenantId)) {
+            throw new ValidationException("scm.providers.source-control." + property
+                    + " requires tenant IDs containing only letters, digits, '.', '_', '~' or '-'; '.' and '..' are not allowed");
+        }
+        return tenantId;
+    }
+
+    private String normalizeHost(String host) {
+        String normalized = host.trim().toLowerCase(java.util.Locale.ROOT);
+        return normalized.startsWith(API_HOST_PREFIX) ? normalized.substring(API_HOST_PREFIX.length()) : normalized;
     }
 }

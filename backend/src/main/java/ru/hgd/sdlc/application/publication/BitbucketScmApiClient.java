@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -24,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
+@ConditionalOnProperty(prefix = "scm.providers.bitbucket", name = "enabled", havingValue = "true", matchIfMissing = false)
 public class BitbucketScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "bitbucket";
@@ -33,8 +35,10 @@ public class BitbucketScmApiClient implements ScmApiClient {
     private final Pattern apiPrPath;
     private final String defaultApiBaseUrl;
     private final boolean defaultProvider;
+    private final Duration requestTimeout;
 
     public BitbucketScmApiClient(ScmProviderProperties scmProviderProperties) {
+        this.requestTimeout = scmProviderProperties.getRequestTimeout();
         ScmProviderProperties.Provider config = scmProviderProperties.requireProvider(SCM_PROVIDER);
         this.uiPrPath = config.uiPrPathPattern();
         this.apiPrPath = config.apiPrPathPattern();
@@ -107,7 +111,7 @@ public class BitbucketScmApiClient implements ScmApiClient {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(scmApiBaseUrl + "/rest/api/1.0/projects/" + repo.owner() + "/repos/" + repo.repo() + "/pull-requests"))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("Authorization", "Bearer " + scmApiToken)
@@ -141,6 +145,7 @@ public class BitbucketScmApiClient implements ScmApiClient {
             String gitUsername
     ) throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .timeout(requestTimeout)
                 .uri(URI.create(apiBaseUrl + "/rest/api/1.0/projects/" + pr.owner() + "/repos/" + pr.repo() + "/pull-requests/" + pr.number()))
                 .GET()
                 .header("Accept", "application/json");
@@ -168,7 +173,7 @@ public class BitbucketScmApiClient implements ScmApiClient {
                 String query = "state=OPEN&direction=OUTGOING&at=" + urlEncode(branchRef(targetBranch)) + "&limit=100&start=" + start;
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(apiBaseUrl + "/rest/api/1.0/projects/" + repo.owner() + "/repos/" + repo.repo() + "/pull-requests?" + query))
-                        .timeout(Duration.ofSeconds(30))
+                        .timeout(requestTimeout)
                         .header("Accept", "application/json")
                         .header("Authorization", "Bearer " + token)
                         .GET()

@@ -2240,6 +2240,7 @@
     "verifyChecksum": "Verify checksum",
     "verifyChecksumHint": "If off, checksum mismatches are ignored during catalog repair",
     "scmProviders": "SCM Providers",
+    "scmProviderDisabled": "Type disabled",
     "scmProvidersDesc": "Reusable provider credentials for projects and catalog publication.",
     "noScmProviders": "No SCM providers configured.",
     "localGit": "Local Git",
