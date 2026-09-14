@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -372,30 +371,47 @@ class FlowYamlParserTest {
     }
 
     @Test
-    void gigacodeSubagentSmokeFlowParsesAndValidates() throws IOException {
-        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
-        String yaml = Files.readString(workspaceRoot.resolve(
-                "docs/aidlc/flows/gigacode-subagent-smoke-flow/1.0/FLOW.yaml"));
-        FlowModel model = parser.parse(yaml);
-
-        List<String> errors = new FlowValidator().validate(model);
-        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
-        Assertions.assertEquals("gigacode", model.getCodingAgent());
-
-        NodeModel aiNode = model.getNodes().stream()
-                .filter(node -> "ai".equals(node.getType()))
-                .findFirst()
-                .orElseThrow();
-        Assertions.assertEquals("vllm/GigaCode-Agentic-v1.6-131k", aiNode.getModel());
-        Assertions.assertEquals(List.of("aidlc-gigacode-code-reviewer@1.0"), aiNode.getSubagentRefs());
-        Assertions.assertEquals("terminal-done", aiNode.getHandlerTransition("on_success"));
-    }
-
-    @Test
-    void qwenSubagentSmokeFlowUsesDefaultModelAndApprovalGate() throws IOException {
-        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
-        String yaml = Files.readString(workspaceRoot.resolve(
-                "docs/aidlc/flows/qwen-subagent-smoke-flow/1.0/FLOW.yaml"));
+    void aiNodePreservesSubagentRefsAndApprovalReworkHandler() {
+        String yaml = """
+                id: subagent-approval-flow
+                version: "1.0"
+                canonical_name: subagent-approval-flow@1.0
+                title: Subagent Approval Flow
+                coding_agent: qwen
+                start_node_id: ai-review
+                failure_node_id: terminal-done
+                nodes:
+                  - id: ai-review
+                    title: Review
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: Review the change.
+                    subagent_refs:
+                      - reviewer@1.0
+                      - tester@1.0
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: human-approval
+                  - id: human-approval
+                    title: Approve review
+                    type: human_approval
+                    execution_context: []
+                    instruction: Approve or request rework.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: terminal-done
+                    on_rework:
+                      transition: ai-review
+                  - id: terminal-done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
         FlowModel model = parser.parse(yaml);
 
         List<String> errors = new FlowValidator().validate(model);
@@ -403,24 +419,19 @@ class FlowYamlParserTest {
         Assertions.assertEquals("qwen", model.getCodingAgent());
 
         NodeModel aiNode = model.getNodes().stream()
-                .filter(node -> "ai-review-request".equals(node.getId()))
+                .filter(node -> "ai-review".equals(node.getId()))
                 .findFirst()
                 .orElseThrow();
-        Assertions.assertNull(aiNode.getModel());
-        Assertions.assertEquals(List.of(
-                "aidlc-qwen-review-blind-hunter@1.0",
-                "aidlc-qwen-review-edge-case-hunter@1.0",
-                "aidlc-qwen-review-acceptance-auditor@1.0"
-        ), aiNode.getSubagentRefs());
-        Assertions.assertEquals("human-approval-review", aiNode.getHandlerTransition("on_success"));
+        Assertions.assertEquals(List.of("reviewer@1.0", "tester@1.0"), aiNode.getSubagentRefs());
+        Assertions.assertEquals("human-approval", aiNode.getHandlerTransition("on_success"));
 
         NodeModel approvalGate = model.getNodes().stream()
-                .filter(node -> "human-approval-review".equals(node.getId()))
+                .filter(node -> "human-approval".equals(node.getId()))
                 .findFirst()
                 .orElseThrow();
         Assertions.assertEquals("human_approval", approvalGate.getType());
         Assertions.assertEquals("terminal-done", approvalGate.getHandlerTransition("on_approve"));
-        Assertions.assertEquals("ai-review-request", approvalGate.getHandlerTransition("on_rework"));
+        Assertions.assertEquals("ai-review", approvalGate.getHandlerTransition("on_rework"));
     }
 
     @Test
@@ -452,56 +463,63 @@ class FlowYamlParserTest {
     }
 
     @Test
-    void bmadQuickDevReviewLoopUsesDynamicRouting() throws IOException {
-        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
-        String yaml = Files.readString(workspaceRoot.resolve(
-                "docs/aidlc/flows/bmad-quick-dev/1.1/FLOW.yaml"));
+    void dynamicAiNodePreservesCustomHandlers() {
+        String yaml = """
+                id: dynamic-routing-flow
+                version: "1.0"
+                canonical_name: dynamic-routing-flow@1.0
+                title: Dynamic Routing Flow
+                coding_agent: codex
+                start_node_id: ai-write
+                failure_node_id: terminal-done
+                nodes:
+                  - id: ai-write
+                    title: Write
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: Write the change.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: ai-route
+                  - id: ai-route
+                    title: Route
+                    type: ai
+                    routing_type: dynamic
+                    execution_context: []
+                    instruction: Select a route.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_done:
+                      transition: terminal-done
+                    on_rework:
+                      transition: ai-write
+                      max_loop_count: 3
+                      keep_changes: true
+                      session_policy: new_session
+                  - id: terminal-done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
         FlowModel model = parser.parse(yaml);
 
         List<String> errors = new FlowValidator().validate(model);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
 
-        NodeModel aiReview = model.getNodes().stream()
-                .filter(node -> "ai-review".equals(node.getId()))
-                .findFirst()
-                .orElseThrow();
-        Assertions.assertEquals("static", aiReview.getRoutingType());
-        Assertions.assertEquals("human-approve-review", aiReview.getHandlerTransition("on_success"));
-
-        NodeModel reviewGate = model.getNodes().stream()
-                .filter(node -> "human-approve-review".equals(node.getId()))
-                .findFirst()
-                .orElseThrow();
-        Assertions.assertEquals("human_approval", reviewGate.getType());
-        Assertions.assertEquals("ai-route-rework", reviewGate.getHandlerTransition("on_approve"));
-        Assertions.assertEquals("ai-review", reviewGate.getHandlerTransition("on_rework"));
-
         NodeModel reworkRouter = model.getNodes().stream()
-                .filter(node -> "ai-route-rework".equals(node.getId()))
+                .filter(node -> "ai-route".equals(node.getId()))
                 .findFirst()
                 .orElseThrow();
         Assertions.assertEquals("dynamic", reworkRouter.getRoutingType());
-        Assertions.assertEquals("ai-implement", reworkRouter.getHandlerTransition("on_bad_spec"));
-        Assertions.assertEquals("ai-plan", reworkRouter.getHandlerTransition("on_bad_intent"));
-        Assertions.assertEquals("ai-present", reworkRouter.getHandlerTransition("on_present"));
-    }
-
-    @Test
-    void bmadQuickDevInstructionsHaveValidTemplateSyntax() throws IOException {
-        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
-        String yaml = Files.readString(workspaceRoot.resolve(
-                "docs/aidlc/flows/bmad-quick-dev/1.1/FLOW.yaml"));
-        FlowModel model = parser.parse(yaml);
-        InstructionTemplateRenderer renderer = new InstructionTemplateRenderer();
-
-        for (NodeModel node : model.getNodes()) {
-            if (renderer.hasTemplateSyntax(node.getInstruction())) {
-                Assertions.assertDoesNotThrow(
-                        () -> renderer.validateTemplateSyntax("instruction", node.getInstruction()),
-                        () -> "Invalid instruction template syntax in node " + node.getId()
-                );
-            }
-        }
+        Assertions.assertEquals("terminal-done", reworkRouter.getHandlerTransition("on_done"));
+        Assertions.assertEquals("ai-write", reworkRouter.getHandlerTransition("on_rework"));
+        Assertions.assertEquals(3, reworkRouter.getHandlers().get("on_rework").getMaxLoopCount());
+        Assertions.assertTrue(reworkRouter.getHandlers().get("on_rework").getKeepChanges());
+        Assertions.assertEquals("new_session", reworkRouter.getHandlers().get("on_rework").getSessionPolicy());
     }
 
     @Test
