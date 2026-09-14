@@ -83,14 +83,17 @@ interface TextBasedPreviewProps {
   path: string;
   kind: PreviewKind;
   dataSource: DataSourceAdapter;
+  suppliedContent?: string;
 }
 
-function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JSX.Element | null {
+function TextBasedPreview({ path, kind, dataSource, suppliedContent }: TextBasedPreviewProps): JSX.Element | null {
   const { t } = useTranslation();
-  const [content, setContent] = useState<string | null>(null);
+  const [loadedContent, setContent] = useState<string | null>(null);
+  const content = suppliedContent ?? loadedContent;
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (suppliedContent !== undefined) return;
     let cancelled = false;
     setError('');
     setContent(null);
@@ -105,9 +108,9 @@ function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JS
     return () => {
       cancelled = true;
     };
-  }, [path, dataSource, t]);
+  }, [path, dataSource, t, suppliedContent]);
 
-  if (error) {
+  if (error && suppliedContent === undefined) {
     return <Alert type="error" showIcon message={t('code.previewError')} description={error} />;
   }
   if (content == null) {
@@ -153,6 +156,7 @@ function TextBasedPreview({ path, kind, dataSource }: TextBasedPreviewProps): JS
 interface FilePreviewProps {
   path: string;
   dataSource: DataSourceAdapter;
+  content?: string;
 }
 
 /**
@@ -160,7 +164,7 @@ interface FilePreviewProps {
  * markdown+mermaid fences, standalone .mmd/.mermaid, .dbml (converted to a mermaid
  * erDiagram), and raster/vector images rendered via a blob-backed <img>.
  */
-export default function FilePreview({ path, dataSource }: FilePreviewProps): JSX.Element | null {
+export default function FilePreview({ path, dataSource, content }: FilePreviewProps): JSX.Element | null {
   const { t } = useTranslation();
   if (!dataSource) {
     return (
@@ -179,5 +183,5 @@ export default function FilePreview({ path, dataSource }: FilePreviewProps): JSX
   if (kind === 'image') {
     return <ImagePreview path={path} dataSource={dataSource} />;
   }
-  return <TextBasedPreview path={path} kind={kind} dataSource={dataSource} />;
+  return <TextBasedPreview path={path} kind={kind} dataSource={dataSource} suppliedContent={content} />;
 }

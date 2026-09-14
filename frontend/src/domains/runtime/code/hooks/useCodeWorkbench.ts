@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   CodeChange,
   CodeChangesData,
@@ -25,6 +25,12 @@ import type {
 export type EditMode = 'readonly' | 'direct-save' | 'buffered';
 export type ViewMode = 'diff' | 'file';
 
+interface LoadViewOptions {
+  background?: boolean;
+}
+
+type ViewData = DiffResult & FileData;
+
 export interface WorkbenchSummary {
   diffBase: string;
   filesChanged: number;
@@ -36,6 +42,7 @@ export interface WorkbenchSummary {
 export interface UseCodeWorkbenchArgs {
   dataSource: DataSourceAdapter;
   refreshKey?: number;
+  backgroundRefreshEnabled?: boolean;
   editMode?: EditMode;
   focusPath?: string;
   resolveFocusOpenMode?: (args: {
@@ -52,7 +59,8 @@ export interface UseCodeWorkbenchResult {
   summary: WorkbenchSummary;
   selectedPath: string | null;
   viewMode: ViewMode;
-  viewData: (DiffResult & FileData) | null;
+  viewData: ViewData | null;
+  viewVersion: number;
   viewLoading: boolean;
   viewError: string;
   openDiff: (path: string) => void;
@@ -70,6 +78,7 @@ export interface UseCodeWorkbenchResult {
 export function useCodeWorkbench({
   dataSource,
   refreshKey = 0,
+  backgroundRefreshEnabled = true,
   editMode = 'readonly',
   focusPath,
   resolveFocusOpenMode,
@@ -86,21 +95,90 @@ export function useCodeWorkbench({
   });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('diff');
-  const [viewData, setViewData] = useState<(DiffResult & FileData) | null>(null);
+  const [viewData, setViewData] = useState<ViewData | null>(null);
+  const [viewVersion, setViewVersion] = useState(0);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState('');
   const [editedByPath, setEditedByPath] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const requestRef = useRef(0);
+  const selectedPathRef = useRef<string | null>(null);
+  const selectedModeRef = useRef<ViewMode>('diff');
+  const backgroundRequestRef = useRef<number | null>(null);
+  const editRevisionRef = useRef(0);
+  // The draft's base must survive re-opening its file or diff.
+  const draftBasesRef = useRef<Record<string, {
+    content?: string;
+    hash?: string | null;
+    revision: number;
+  }>>({});
+  const backgroundEpochRef = useRef(0);
+  const changesRequestRef = useRef<{ initial: boolean } | null>(null);
+  const changesSourceRef = useRef<DataSourceAdapter | null>(null);
+  const pendingChangesRefreshRef = useRef(false);
+  const pendingViewRefreshRef = useRef(false);
+  const [changesRetry, setChangesRetry] = useState(0);
+  const [viewRetry, setViewRetry] = useState(0);
+  useLayoutEffect(() => {
+    changesSourceRef.current = null;
+    changesRequestRef.current = null;
+    return () => {
+      changesRequestRef.current = null;
+    };
+  }, [dataSource]);
+  useLayoutEffect(() => {
+    backgroundEpochRef.current += 1;
+    backgroundRequestRef.current = null;
+    if (!changesRequestRef.current?.initial) changesRequestRef.current = null;
+    pendingChangesRefreshRef.current = false;
+    pendingViewRefreshRef.current = false;
+    return () => { backgroundEpochRef.current += 1; };
+  }, [backgroundRefreshEnabled, dataSource]);
   const [changesLoaded, setChangesLoaded] = useState(false);
   // Авто-фокус должен сработать не более одного раза (на первичной загрузке), даже если
   // changes перезагрузятся снова (refreshKey) до того, как пользователь успеет выбрать файл.
   const autoFocusedRef = useRef(false);
+  const sourceIdentity = dataSource.sourceKey ?? dataSource;
+  const activeSourceRef = useRef(sourceIdentity);
+  const sourceEpochRef = useRef(0);
+  useLayoutEffect(() => {
+    sourceEpochRef.current += 1;
+    if (activeSourceRef.current !== sourceIdentity) {
+      activeSourceRef.current = sourceIdentity;
+      requestRef.current += 1;
+      selectedPathRef.current = null;
+      draftBasesRef.current = {};
+      autoFocusedRef.current = false;
+      setSelectedPath(null);
+      setViewData(null);
+      setViewLoading(false);
+      setViewError('');
+      setEditedByPath({});
+      setSaving(false);
+      setSaveError('');
+      setChanges([]);
+      setRepositoryGroups([]);
+      setRunChanges([]);
+      setSummary({ diffBase: '', filesChanged: 0, added: 0, removed: 0, truncated: false });
+      setChangesLoaded(false);
+    }
+    return () => { sourceEpochRef.current += 1; requestRef.current += 1; };
+  }, [sourceIdentity]);
+  const visibleDataRef = useRef(viewData);
+  useLayoutEffect(() => { visibleDataRef.current = viewData; }, [viewData]);
+  const applyLoadedView = useCallback((data: ViewData, background: boolean) => {
+    const previous = visibleDataRef.current;
+    if (background && previous &&
+      [...new Set([...Object.keys(previous), ...Object.keys(data)])]
+        .every(key => Object.is(previous[key], data[key]))) return;
+    visibleDataRef.current = data;
+    setViewData(data);
+    if (background) setViewVersion(version => version + 1);
+  }, []);
 
   const editable = editMode !== 'readonly';
   const isDirty =
-    editable &&
     selectedPath != null &&
     Object.prototype.hasOwnProperty.call(editedByPath, selectedPath);
   const editedContent: string = isDirty
@@ -109,11 +187,21 @@ export function useCodeWorkbench({
 
   // Список изменений: грузим на маунте и на каждый refreshKey.
   useEffect(() => {
-    let cancelled = false;
+    const initial = changesSourceRef.current !== dataSource;
+    if (!initial && !backgroundRefreshEnabled) return;
+    if (changesRequestRef.current) {
+      pendingChangesRefreshRef.current = true;
+      return;
+    }
+    changesSourceRef.current = dataSource;
+    const request = { initial };
+    const epoch = backgroundEpochRef.current;
+    changesRequestRef.current = request;
     dataSource
       .loadChanges()
       .then((data: CodeChangesData) => {
-        if (cancelled) return;
+        if (changesRequestRef.current !== request ||
+          (!initial && epoch !== backgroundEpochRef.current)) return;
         setChanges(data.changes || []);
         setRepositoryGroups(data.repositories || []);
         setRunChanges(data.run_changes || []);
@@ -127,83 +215,128 @@ export function useCodeWorkbench({
         setChangesLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) {
-          setChanges([]);
-          setRepositoryGroups([]);
-          setRunChanges([]);
+        if (changesRequestRef.current === request &&
+          (initial || epoch === backgroundEpochRef.current)) {
           setChangesLoaded(true);
         }
+      })
+      .finally(() => {
+        if (changesRequestRef.current !== request) return;
+        changesRequestRef.current = null;
+        if (pendingChangesRefreshRef.current) {
+          pendingChangesRefreshRef.current = false;
+          setChangesRetry(value => value + 1);
+        }
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [dataSource, refreshKey]);
+  }, [dataSource, refreshKey, backgroundRefreshEnabled, changesRetry]);
 
   const openDiff = useCallback(
-    (path: string) => {
-      setSelectedPath(path);
-      setViewMode('diff');
-      setSaveError('');
+    (path: string, { background = false }: LoadViewOptions = {}) => {
+      if (activeSourceRef.current !== sourceIdentity) return;
       const reqId = ++requestRef.current;
-      setViewLoading(true);
-      setViewError('');
-      setViewData(null);
+      const epoch = backgroundEpochRef.current;
+      const editRevision = editRevisionRef.current;
+      backgroundRequestRef.current = background ? reqId : null;
+      if (!background) {
+        selectedPathRef.current = path;
+        selectedModeRef.current = 'diff';
+        pendingViewRefreshRef.current = false;
+        setSelectedPath(path);
+        setViewMode('diff');
+        setSaveError('');
+        setViewLoading(true);
+        setViewError('');
+        setViewData(null);
+      }
       dataSource
         .loadDiff(path)
         .then((data: DiffResult) => {
-          if (reqId === requestRef.current) setViewData(data as DiffResult & FileData);
+          if (reqId === requestRef.current && (!background ||
+            (epoch === backgroundEpochRef.current && editRevision === editRevisionRef.current))) {
+            applyLoadedView(data as ViewData, background);
+            setViewError('');
+          }
         })
         .catch((error: unknown) => {
-          if (reqId === requestRef.current) {
+          if (reqId === requestRef.current && !background) {
             setViewData(null);
             setViewError((error as Error)?.message || 'Failed to load file');
           }
         })
         .finally(() => {
-          if (reqId === requestRef.current) setViewLoading(false);
+          if (backgroundRequestRef.current === reqId) backgroundRequestRef.current = null;
+          if (reqId === requestRef.current && !background) setViewLoading(false);
+          if (reqId === requestRef.current && epoch === backgroundEpochRef.current &&
+            pendingViewRefreshRef.current) {
+            pendingViewRefreshRef.current = false;
+            setViewRetry(value => value + 1);
+          }
         });
     },
-    [dataSource],
+    [dataSource, applyLoadedView, sourceIdentity],
   );
 
   const openFile = useCallback(
-    (path: string) => {
-      setSelectedPath(path);
-      setViewMode('file');
-      setSaveError('');
+    (path: string, { background = false }: LoadViewOptions = {}) => {
+      if (activeSourceRef.current !== sourceIdentity) return Promise.resolve();
       const reqId = ++requestRef.current;
-      setViewLoading(true);
-      setViewError('');
-      setViewData(null);
+      const epoch = backgroundEpochRef.current;
+      const editRevision = editRevisionRef.current;
+      backgroundRequestRef.current = background ? reqId : null;
+      if (!background) {
+        selectedPathRef.current = path;
+        selectedModeRef.current = 'file';
+        pendingViewRefreshRef.current = false;
+        setSelectedPath(path);
+        setViewMode('file');
+        setSaveError('');
+        setViewLoading(true);
+        setViewError('');
+        setViewData(null);
+      }
       return dataSource
         .loadFile(path)
         .then((data: FileData) => {
-          if (reqId === requestRef.current) setViewData(data as DiffResult & FileData);
+          if (reqId === requestRef.current && (!background ||
+            (epoch === backgroundEpochRef.current && editRevision === editRevisionRef.current))) {
+            applyLoadedView(data as ViewData, background);
+            setViewError('');
+          }
         })
         .catch((error: unknown) => {
-          if (reqId === requestRef.current) {
+          if (reqId === requestRef.current && !background) {
             setViewData(null);
             setViewError((error as Error)?.message || 'Failed to load file');
           }
         })
         .finally(() => {
-          if (reqId === requestRef.current) setViewLoading(false);
+          if (backgroundRequestRef.current === reqId) backgroundRequestRef.current = null;
+          if (reqId === requestRef.current && !background) setViewLoading(false);
+          if (reqId === requestRef.current && epoch === backgroundEpochRef.current &&
+            pendingViewRefreshRef.current) {
+            pendingViewRefreshRef.current = false;
+            setViewRetry(value => value + 1);
+          }
         });
     },
-    [dataSource],
+    [dataSource, applyLoadedView, sourceIdentity],
   );
 
-  // На refreshKey переоткрываем активный файл/дифф — но НЕ трогаем файл с правкой.
+  // На refreshKey переоткрываем активный файл/дифф, но НЕ трогаем файл с
+  // несохранённой правкой.
   useEffect(() => {
-    if (!selectedPath) return;
-    if (viewMode === 'diff') {
-      openDiff(selectedPath);
+    if (!backgroundRefreshEnabled || !selectedPath || isDirty || viewLoading) return;
+    if (backgroundRequestRef.current !== null) {
+      pendingViewRefreshRef.current = true;
       return;
     }
-    const hasPendingEdit = Object.prototype.hasOwnProperty.call(editedByPath, selectedPath);
-    if (!hasPendingEdit) openFile(selectedPath);
+    if (viewMode === 'diff') {
+      openDiff(selectedPath, { background: true });
+      return;
+    }
+    openFile(selectedPath, { background: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshKey]);
+  }, [refreshKey, viewRetry]);
 
   // Авто-фокус focusPath на первичной загрузке changes (пока пользователь ничего не выбрал
   // сам). Ждём changesLoaded, чтобы не судить "нет в changes" по ещё-не-загруженному []
@@ -231,13 +364,21 @@ export function useCodeWorkbench({
   const onEdit = useCallback(
     (value: string | undefined) => {
       if (!editable || selectedPath == null) return;
+      editRevisionRef.current += 1;
+      const base = draftBasesRef.current[selectedPath];
+      draftBasesRef.current[selectedPath] = {
+        content: base ? base.content : viewData?.content ?? viewData?.modified_content,
+        hash: base ? base.hash : viewData?.hash,
+        revision: editRevisionRef.current,
+      };
       setEditedByPath((prev) => ({ ...prev, [selectedPath]: value ?? '' }));
     },
-    [editable, selectedPath],
+    [editable, selectedPath, viewData],
   );
 
   const revert = useCallback(() => {
     if (selectedPath == null) return;
+    delete draftBasesRef.current[selectedPath];
     setEditedByPath((prev) => {
       const next = { ...prev };
       delete next[selectedPath];
@@ -250,43 +391,76 @@ export function useCodeWorkbench({
   // catch-ветке — вызывающий код, например save-on-switch guard в CodeChangesWorkbench, должен
   // проверять результат и НЕ переходить к целевому файлу при false, чтобы не терять правку молча.
   const save = useCallback(async (): Promise<boolean> => {
+    if (activeSourceRef.current !== sourceIdentity) return false;
     if (!editable || !isDirty || typeof dataSource.saveFile !== 'function') return false;
     const path = selectedPath as string;
     const content = editedByPath[path] ?? '';
+    const base = draftBasesRef.current[path];
+    const sourceEpoch = sourceEpochRef.current;
     setSaving(true);
     setSaveError('');
     try {
-      // Оптимистичная блокировка требует base_hash = sha текущего файла. У файлов, открытых как
-      // ДИФФ (изменённые), viewData.hash отсутствует (diff-эндпоинт его не отдаёт) — тогда Save слал
-      // base_hash=null и бэкенд отвечал 409 stale. Дочитываем актуальный hash через loadFile.
-      let baseHash = viewData?.hash;
+      // A diff response has no hash. Use a fresh hash only if the accompanying file
+      // still matches the content from which the draft was made.
+      let baseHash = base?.hash;
       if (baseHash == null && typeof dataSource.loadFile === 'function') {
         const fresh = await dataSource.loadFile(path);
+        const baseContent = base?.content;
+        if (typeof baseContent !== 'string' || fresh.content !== baseContent || !fresh.hash) {
+          throw new Error('Save conflict: file changed since opening. Reload before saving.');
+        }
         baseHash = fresh?.hash;
       }
+      if (sourceEpoch !== sourceEpochRef.current) return false;
       const res = await dataSource.saveFile(path, { content, baseHash: baseHash ?? null });
-      setViewData((prev) => ({ ...(prev || {}), content, hash: res.hash }));
-      setEditedByPath((prev) => {
-        const next = { ...prev };
-        delete next[path];
-        return next;
-      });
+      if (sourceEpoch !== sourceEpochRef.current) return false;
+      if (selectedPathRef.current === path) {
+        if (selectedModeRef.current === 'diff') {
+          // Save has no Git base or patch. Reload the whole diff after the write,
+          // superseding any navigation request that may have read pre-save data.
+          openDiff(path);
+        } else {
+          // A same-file reopen may still contain the pre-save snapshot. Publish the
+          // saved text before clearing its draft and ignore that older read's result.
+          requestRef.current += 1;
+          backgroundRequestRef.current = null;
+          pendingViewRefreshRef.current = false;
+          setViewLoading(false);
+          setViewError('');
+          setViewData((previous) => ({
+            ...(previous || viewData || {}), content, modified_content: content, hash: res.hash,
+          }) as ViewData);
+        }
+      }
+      const currentBase = draftBasesRef.current[path];
+      if (currentBase && currentBase.revision === base?.revision) {
+        delete draftBasesRef.current[path];
+        setEditedByPath((prev) => {
+          const next = { ...prev };
+          delete next[path];
+          return next;
+        });
+      } else if (currentBase) {
+        // The server saved the submitted snapshot; newer local edits remain dirty.
+        draftBasesRef.current[path] = { ...currentBase, content, hash: res.hash };
+      }
       // Обновить список изменений после записи.
       dataSource
         .loadChanges()
         .then((data: CodeChangesData) => {
+          if (sourceEpoch !== sourceEpochRef.current) return;
           setChanges(data.changes || []);
           setRepositoryGroups(data.repositories || []);
         })
         .catch(() => {});
       return true;
     } catch (err) {
-      setSaveError((err as Error)?.message || 'Save failed');
+      if (sourceEpoch === sourceEpochRef.current) setSaveError((err as Error)?.message || 'Save failed');
       return false;
     } finally {
-      setSaving(false);
+      if (sourceEpoch === sourceEpochRef.current) setSaving(false);
     }
-  }, [editable, isDirty, dataSource, selectedPath, editedByPath, viewData]);
+  }, [editable, isDirty, dataSource, selectedPath, editedByPath, viewData, openDiff, sourceIdentity]);
 
   return {
     changes,
@@ -296,6 +470,7 @@ export function useCodeWorkbench({
     selectedPath,
     viewMode,
     viewData,
+    viewVersion,
     viewLoading,
     viewError,
     openDiff,

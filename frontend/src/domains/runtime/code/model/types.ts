@@ -150,6 +150,8 @@ export interface SubmitBufferParams {
  * подмножество (run: saveFile+fullTree; gate: submitBuffer, без своего /raw).
  */
 export interface DataSourceAdapter {
+  /** Stable run/gate identity for retaining loaded changes across adapter recreation. */
+  sourceKey?: string;
   fullTree: boolean;
   loadChanges(): Promise<CodeChangesData>;
   loadTree?(path?: string): Promise<CodeTreeData>;
