@@ -55,14 +55,15 @@ docker compose -f deploy/compose.dev.yaml ps
 cd /Users/nick/IdeaProjects/human-guided-development/backend
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 export PATH="$JAVA_HOME/bin:$PATH"
-SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
+SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 ```
 
 Что важно:
 
 - Liquibase включен и применяет миграции автоматически.
 - API поднимается на `http://localhost:8080`.
-- Seed-пользователь по умолчанию: `admin / admin`.
+- Профиль `local` создаёт development seed-пользователей; вход: `admin / admin`.
+- Эти учётные данные предназначены только для локальной разработки и тестов.
 - Если `8080` занят, остановите процесс или задайте `SERVER_PORT`.
 
 ## 5. Запуск frontend
@@ -113,6 +114,9 @@ docker compose -f deploy/compose.dev.yaml down -v
 cd /Users/nick/IdeaProjects/human-guided-development/backend
 ./gradlew bootRun
 ```
+
+`bootRun` автоматически включает профиль `local`, если `SPRING_PROFILES_ACTIVE` не задан,
+поэтому development seed-пользователи доступны и в этом варианте.
 
 Для рабочей разработки рекомендуется PostgreSQL, так как часть миграций и поведения ориентирована на него.
 

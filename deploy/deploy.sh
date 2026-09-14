@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${SCRIPT_DIR}/compose.prod.yml"
 ENV_FILE="${1:-${SCRIPT_DIR}/.env.prod}"
+OVERRIDE_FILE="${2:-}"
 
 if [ ! -f "${COMPOSE_FILE}" ]; then
   echo "ERROR: compose file not found: ${COMPOSE_FILE}" >&2
@@ -16,8 +17,17 @@ if [ ! -f "${ENV_FILE}" ]; then
   exit 1
 fi
 
+COMPOSE_ARGS=(--env-file "${ENV_FILE}" -f "${COMPOSE_FILE}")
+if [ -n "${OVERRIDE_FILE}" ]; then
+  if [ ! -f "${OVERRIDE_FILE}" ]; then
+    echo "ERROR: compose override not found: ${OVERRIDE_FILE}" >&2
+    exit 1
+  fi
+  COMPOSE_ARGS+=(-f "${OVERRIDE_FILE}")
+fi
+
 compose() {
-  docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" "$@"
+  docker compose "${COMPOSE_ARGS[@]}" "$@"
 }
 
 wait_for_service() {

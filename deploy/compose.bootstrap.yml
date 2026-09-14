@@ -1,0 +1,11 @@
+services:
+  backend:
+    environment:
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME}
+      INITIAL_ADMIN_PASSWORD_FILE: /run/secrets/initial_admin_password
+    secrets:
+      - initial_admin_password
+
+secrets:
+  initial_admin_password:
+    file: ${INITIAL_ADMIN_PASSWORD_FILE}

@@ -115,13 +115,13 @@ cd /Users/nick/IdeaProjects/human-guided-development
 docker compose -f deploy/compose.dev.yaml up -d
 ```
 
-2. Запустить backend с профилем `postgres`:
+2. Запустить backend с профилями `local,postgres`, чтобы сохранить development seed-пользователей:
 
 ```bash
 cd /Users/nick/IdeaProjects/human-guided-development/backend
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 export PATH="$JAVA_HOME/bin:$PATH"
-SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
+SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 ```
 
 Подробно: [docs/installation.md](docs/installation.md)
@@ -142,9 +142,12 @@ Backend читает параметры БД из переменных окру�
 
 CLI сохраняет PostgreSQL-настройки в `~/.hgsdlc/config.env`; следующий `hgsdlc run` подставит их в окружение backend.
 
-## Дефолтный доступ
+## Доступ для локальной разработки
 
-- Seed-пользователь (backend): `admin / admin`
+- Обычный `./gradlew bootRun` автоматически активирует профиль `local`.
+- Development seed-пользователь: `admin / admin`.
+- Эти учётные данные не создаются в production. Первый production-администратор создаётся
+  однократно из секрета по инструкции `deploy/INSTALL-PROD-VM.md`.
 
 ## Полезные команды
 

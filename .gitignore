@@ -12,6 +12,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+!deploy/.env.prod.example
 
 # Secrets (never commit)
 secrets/

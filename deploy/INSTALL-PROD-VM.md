@@ -44,6 +44,8 @@ cp .env.prod.example .env.prod
 - `FRONTEND_IMAGE_REPO`, `FRONTEND_TAG`
 - `POSTGRES_PASSWORD`
 - `QWEN_SETTINGS_FILE=/opt/hgsdlc/secrets/qwen-settings.json`
+- `INITIAL_ADMIN_USERNAME` — логин первого администратора
+- `INITIAL_ADMIN_PASSWORD_FILE=/opt/hgsdlc/secrets/initial-admin-password`
 
 3. Положите `qwen settings.json`:
 
@@ -53,6 +55,20 @@ sudo chmod 600 /opt/hgsdlc/secrets/qwen-settings.json
 ```
 
 Важно: файл монтируется в backend-контейнер read-only как `/home/app/.qwen/settings.json`.
+
+4. Только для первой установки создайте пароль первого администратора:
+
+```bash
+read -rsp "Initial admin password: " HGSDLC_INITIAL_ADMIN_PASSWORD
+printf '\n'
+printf '%s' "$HGSDLC_INITIAL_ADMIN_PASSWORD" | sudo tee /opt/hgsdlc/secrets/initial-admin-password >/dev/null
+sudo chmod 600 /opt/hgsdlc/secrets/initial-admin-password
+unset HGSDLC_INITIAL_ADMIN_PASSWORD
+```
+
+Пароль должен содержать не менее 6 символов. Он не записывается в историю shell или
+`.env.prod`, не передаётся через environment и монтируется read-only только на время первого
+запуска.
 
 ## 4. Сборка и публикация образов
 
@@ -70,17 +86,31 @@ docker push ghcr.io/your-org/hgsdlc-frontend:1.0.0
 
 Backend-образ устанавливает `qwen` фиксированной версии через `QWEN_CLI_VERSION` в `backend.Dockerfile`.
 
-## 5. Первый запуск (one command)
+## 5. Первая установка (one-time bootstrap)
 
 ```bash
 cd /opt/hgsdlc/compose
-./deploy.sh ./.env.prod
+./bootstrap.sh ./.env.prod
 ```
 
-Скрипт делает:
+Скрипт:
+
 - `docker compose pull`
-- `docker compose up -d --remove-orphans`
-- ожидание healthchecks (`postgres`, `backend`, `frontend`)
+- запускает backend с `compose.bootstrap.yml` и временно монтирует пароль;
+- ожидает healthchecks `postgres`, `backend`, `frontend`;
+- создаёт первого глобального администратора, только если установка новая и таблица
+  пользователей пуста;
+- повторно применяет обычный `compose.prod.yml`, пересоздавая backend уже без bootstrap-секрета.
+
+После успешного входа удалите secret-файл:
+
+```bash
+sudo rm /opt/hgsdlc/secrets/initial-admin-password
+```
+
+Bootstrap одноразовый. При рестарте приложение не перезаписывает пароль, роли или статус
+пользователей и не восстанавливает удалённого администратора. Повторно запускать
+`bootstrap.sh` не требуется.
 
 ## 6. Проверка после запуска
 
@@ -109,6 +139,10 @@ docker compose --env-file .env.prod -f compose.prod.yml logs --tail=200 backend
 ```bash
 ./deploy.sh ./.env.prod
 ```
+
+Используйте для обновлений только `deploy.sh`. Существующая установка при первом обновлении
+на эту версию помечается как `ADOPTED_EXISTING`; новый администратор не создаётся и bootstrap
+credentials не требуются.
 
 ## 8. Откат
 
@@ -158,7 +192,7 @@ docker compose --env-file .env.prod -f compose.prod.yml up -d backend frontend
 
 ## 11. Hardening (minimum)
 
-- Не храните `.env.prod` и `qwen-settings.json` в git.
+- Не храните `.env.prod`, `qwen-settings.json` и пароль первого администратора в git.
 - Права на секреты: `600`, владелец root/ops.
 - Используйте immutable tags (не `latest`).
 - Держите TLS на внешнем reverse proxy или добавьте TLS-терминацию в frontend слой.
@@ -169,6 +203,9 @@ docker compose --env-file .env.prod -f compose.prod.yml up -d backend frontend
 - Backend unhealthy:
   - проверить `qwen settings.json` path и права
   - проверить `docker compose logs backend`
+  - на первой установке проверить `INITIAL_ADMIN_USERNAME`, путь и права bootstrap secret
+  - ошибка `Username is required` означает, что логин первого администратора не передан
+  - ошибка `Initial admin password secret is unavailable` означает, что secret не смонтирован
 - Postgres unhealthy:
   - проверить `POSTGRES_PASSWORD`, volume и свободное место
 - Frontend недоступен:
