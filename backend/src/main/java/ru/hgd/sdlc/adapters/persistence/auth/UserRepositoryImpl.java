@@ -26,6 +26,10 @@ public class UserRepositoryImpl implements UserRepository {
         return repository.findAllByOrderByCreatedAtAsc();
     }
     @Override
+    public boolean existsAny() {
+        return repository.count() > 0;
+    }
+    @Override
     public User save(User user) {
         return repository.save(user);
     }

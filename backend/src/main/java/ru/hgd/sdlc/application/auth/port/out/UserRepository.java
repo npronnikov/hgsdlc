@@ -13,6 +13,8 @@ public interface UserRepository {
 
     List<User> findAllByOrderByCreatedAtAsc();
 
+    boolean existsAny();
+
     User save(User user);
 
     List<User> saveAll(List<User> users);

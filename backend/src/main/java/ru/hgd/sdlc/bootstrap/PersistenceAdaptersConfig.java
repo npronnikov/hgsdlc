@@ -5,6 +5,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
@@ -47,6 +49,7 @@ import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.webhook.*;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
+import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
@@ -110,6 +113,13 @@ public class PersistenceAdaptersConfig {
     @Bean
     public UserRepository userRepository(UserJpaRepository userRepository) {
         return new UserRepositoryImpl(userRepository);
+    }
+
+    @Bean
+    public AuthBootstrapStateRepository authBootstrapStateRepository(
+            AuthBootstrapStateJpaRepository repository
+    ) {
+        return new AuthBootstrapStateRepositoryImpl(repository);
     }
 
     @Bean
