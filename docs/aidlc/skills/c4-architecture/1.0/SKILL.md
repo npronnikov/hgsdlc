@@ -1,5 +1,5 @@
 ---
-name: restore-c4-architecture-java
+name: c4-architecture
 description: >
   Analyze a Java/Spring Boot project and produce C4 model architecture
   documentation with Mermaid diagrams: System Context, Container, and

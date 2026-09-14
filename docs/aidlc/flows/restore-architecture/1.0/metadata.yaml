@@ -1,7 +1,7 @@
 entity_type: flow
-id: restore-architecture-java-flow
+id: restore-architecture
 version: "1.0"
-canonical_name: restore-architecture-java-flow@1.0
+canonical_name: restore-architecture@1.0
 display_name: "Восстановление архитектурной документации (Java/C4)"
 description: >
   Анализирует Java/Spring Boot проект и формирует архитектурную документацию
@@ -23,6 +23,6 @@ approved_by: demo
 approved_at: "2026-04-03T00:00:00Z"
 published_at: "2026-04-03T00:00:00Z"
 source_ref: main
-source_path: "flows/restore-architecture-java-flow/1.0"
+source_path: "flows/restore-architecture/1.0"
 lifecycle_status: active
-checksum: "ef27c65ee02a43ba5304c75faccdf8d88643b2df59c30d52662ee1193502e778"
+checksum: "bfa36af328ad085f4eeb4d5f7bc783fd727fa363375a1abfb33361f1283fc35a"

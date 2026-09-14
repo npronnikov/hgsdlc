@@ -1,7 +1,7 @@
 entity_type: skill
-id: restore-c4-architecture-java
+id: c4-architecture
 version: "1.0"
-canonical_name: restore-c4-architecture-java@1.0
+canonical_name: c4-architecture@1.0
 display_name: "Восстановление диаграмм C4 для Java-проекта"
 description: >
   Проанализируй Java/Spring Boot проект и подготовь архитектурную документацию
@@ -23,6 +23,6 @@ approved_by: demo
 approved_at: "2026-04-03T00:00:00Z"
 published_at: "2026-04-03T00:00:00Z"
 source_ref: main
-source_path: "skills/restore-c4-architecture-java/1.0"
+source_path: "skills/c4-architecture/1.0"
 lifecycle_status: active
-checksum: "5888c7fc45f79e1cc50c6ce5df46f58631a24fa2ea09be84739406070803c9ec"
+checksum: "62b7dd2ac02dde9dcf136ef48f51a9dbc533d869f68c80f0e3c319543c08f05c"

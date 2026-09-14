@@ -1,6 +1,6 @@
-id: restore-architecture-java-flow
+id: restore-architecture
 version: "1.0"
-canonical_name: restore-architecture-java-flow@1.0
+canonical_name: restore-architecture@1.0
 title: Restore architecture documentation (Java/C4)
 description: >
   Analyzes a Java/Spring Boot project and generates C4 architecture
@@ -33,7 +33,7 @@ nodes:
       </#if>
       </#if>
     skill_refs:
-      - restore-c4-architecture-java@1.0
+      - c4-architecture@1.0
     produced_artifacts:
       - scope: project
         path: docs/architecture.md

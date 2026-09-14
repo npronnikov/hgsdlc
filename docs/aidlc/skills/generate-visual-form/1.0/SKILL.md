@@ -1,5 +1,5 @@
 ---
-name: generate-form-questions
+name: generate-visual-form
 description: >
   Изучи запрос пользователя и сгенерируй уточняющие вопросы в виде
   файла questions.form.json (kind: human-form). Файл откроется в gate UI

@@ -1,6 +1,6 @@
-id: form-questions-flow
+id: visual-form
 version: "1.0"
-canonical_name: form-questions-flow@1.0
+canonical_name: visual-form@1.0
 title: Тест human-form — вопросы и ответы
 description: >
   Минимальный тестовый флоу для проверки функционала human-form:
@@ -40,7 +40,7 @@ nodes:
       </#if>
       </#if>
     skill_refs:
-      - generate-form-questions@1.0
+      - generate-visual-form@1.0
     produced_artifacts:
       - scope: run
         path: questions.form.json
