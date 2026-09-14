@@ -58,6 +58,13 @@ class StaticFrontendSecurityTest {
     }
 
     @Test
+    void staticFrontendSvgFaviconIsPublic() throws Exception {
+        mockMvc.perform(get("/favicon.svg"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("<svg")));
+    }
+
+    @Test
     void apiRoutesStillRequireAuthentication() throws Exception {
         mockMvc.perform(get("/api/protected"))
                 .andExpect(status().isUnauthorized());
