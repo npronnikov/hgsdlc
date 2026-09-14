@@ -1,5 +1,7 @@
 # Подключение тестового каталога
 
+Перед подключением каталога [выберите coding agent](../getting-started/coding-agents.md) и [настройте SCM provider](../team-setup/scm-providers.md).
+
 Тестовые Flow, Skills и Subagents публикуются отдельно от приложения:
 
 [gitverse.ru/kakvsbere/hgsdlc-catalog](https://gitverse.ru/kakvsbere/hgsdlc-catalog)
@@ -64,4 +66,4 @@ MCP-пример должен быть отдельным: базовый smoke 
 
 HG SDLC проверяет совместимость `coding_agent` у Flow и связанных компонентов. Подключение, например, ветки `claude` при runtime `qwen` приведёт к отсутствию совместимого Flow или ошибке валидации зависимостей.
 
-[Назад: учебные сценарии](README.md) · [Далее: тестовый Run](run-sample-flow.md)
+[Назад: SCM providers](../team-setup/scm-providers.md) · [Далее: проверка готовности](../getting-started/first-run.md)

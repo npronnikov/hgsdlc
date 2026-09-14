@@ -1,6 +1,6 @@
-# Проверка первого запуска
+# Проверка готовности к тестовому запуску
 
-Пройдите этот checklist до подключения рабочего репозитория.
+Пройдите этот checklist после настройки coding agent, SCM provider, тестового Project и каталога, но до запуска первого Flow.
 
 ## Платформа
 
@@ -25,6 +25,6 @@
 - Создана команда и Project либо используется доступный тестовый Project.
 - Repository URL, default branch и SCM provider согласованы.
 
-Следующий шаг: [подключить тестовый каталог](../tutorials/test-catalog.md).
+Следующий шаг: [выполнить тестовый Flow](../tutorials/run-sample-flow.md).
 
-[Назад: coding agents](coding-agents.md) · [К разделу](README.md)
+[Назад: тестовый каталог](../tutorials/test-catalog.md) · [К разделу](README.md)

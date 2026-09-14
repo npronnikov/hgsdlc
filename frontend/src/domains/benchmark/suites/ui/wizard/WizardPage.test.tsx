@@ -89,8 +89,8 @@ describe('WizardPage', () => {
   it('показывает дыры черновика, пины опубликованных флоу и дефолт судьи из bench.judge.flow', async () => {
     const { container } = renderWizard();
 
-    expect(screen.getByText('Собранный эксперимент')).toBeInTheDocument();
-    expect(screen.getByText('Запуск эксперимента')).toBeInTheDocument();
+    expect(screen.getByText('Собранный бенчмарк')).toBeInTheDocument();
+    expect(screen.getByText('Запуск бенчмарка')).toBeInTheDocument();
     await waitFor(() => expect(goButton()).toBeDisabled());
     await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
     expect(goButton()).toHaveAttribute('title', 'не хватает: названия · подписи · модели кандидатов · проекта');
@@ -114,8 +114,8 @@ describe('WizardPage', () => {
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
     fireEvent.change(labels[1]!, { target: { value: 'Кандидат Б' } });
-    fireEvent.change(screen.getByPlaceholderText('Название эксперимента'), {
-      target: { value: 'Мой эксперимент' },
+    fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
+      target: { value: 'Мой бенчмарк' },
     });
     const projectSelect = container.querySelector('#wiz-project') as HTMLSelectElement;
     fireEvent.change(projectSelect, { target: { value: 'p1' } });
@@ -170,8 +170,8 @@ describe('WizardPage', () => {
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
     fireEvent.change(labels[1]!, { target: { value: 'Кандидат Б' } });
-    fireEvent.change(screen.getByPlaceholderText('Название эксперимента'), {
-      target: { value: 'Мой эксперимент' },
+    fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
+      target: { value: 'Мой бенчмарк' },
     });
     fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
       target: { value: 'p1' },
@@ -189,7 +189,7 @@ describe('WizardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '▶ Запустить ⌘↩' }));
     await waitFor(() => expect(createSuite).toHaveBeenCalledTimes(1));
     expect(vi.mocked(createSuite)).toHaveBeenCalledWith({
-      name: 'Мой эксперимент',
+      name: 'Мой бенчмарк',
       projectId: 'p1',
       gates: 'auto_approve',
       judgeFlow: 'bench-judge@1.0',
@@ -223,8 +223,8 @@ describe('WizardPage', () => {
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
     fireEvent.change(labels[1]!, { target: { value: 'Кандидат Б' } });
-    fireEvent.change(screen.getByPlaceholderText('Название эксперимента'), {
-      target: { value: 'Мой эксперимент' },
+    fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
+      target: { value: 'Мой бенчмарк' },
     });
     fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
       target: { value: 'p1' },
@@ -252,8 +252,8 @@ describe('WizardPage', () => {
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
     fireEvent.change(labels[1]!, { target: { value: 'Кандидат Б' } });
-    fireEvent.change(screen.getByPlaceholderText('Название эксперимента'), {
-      target: { value: 'Мой эксперимент' },
+    fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
+      target: { value: 'Мой бенчмарк' },
     });
     fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
       target: { value: 'p1' },
@@ -268,7 +268,7 @@ describe('WizardPage', () => {
       ).toBeInTheDocument(),
     );
     expect(vi.mocked(message.warning)).toHaveBeenCalledWith(
-      'Задач больше лимита эксперимента (200) — выбраны первые 200',
+      'Задач больше лимита бенчмарка (200) — выбраны первые 200',
     );
     await waitFor(() => expect(goButton()).toBeEnabled());
 
@@ -315,7 +315,7 @@ describe('WizardPage', () => {
       ).toBeInTheDocument(),
     );
     expect(vi.mocked(message.warning)).toHaveBeenCalledWith(
-      'Задач больше лимита эксперимента (200) — выбраны первые 200',
+      'Задач больше лимита бенчмарка (200) — выбраны первые 200',
     );
   });
 });

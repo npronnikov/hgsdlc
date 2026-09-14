@@ -1218,7 +1218,7 @@
     "continueAndApproveAnyway": "Continue and approve anyway",
     "endTakeoverAnyway": "End takeover anyway",
     "noEditableArtifacts": "This gate has no editable artifacts. Check the input node: artifacts in execution_context must have modifiable: true and be produced by the source node.",
-    "mustModifyRequired": "Before submitting, you must modify the required files: {{names}}",
+    "mustModifyRequired": "Before submitting, you must answer all required questions",
     "noChangedArtifacts": "No changed artifacts to submit",
     "inputSubmitted": "Input submitted",
     "submitInputFailed": "Failed to submit input",

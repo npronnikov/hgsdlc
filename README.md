@@ -21,11 +21,12 @@ Human Guided SDLC (HG SDLC) управляет выполнением задач
 > [!IMPORTANT]
 > Текущий backend Docker image устанавливает только Qwen CLI. Claude, GigaCode, Codex и OpenCode поддерживаются runtime при локальной установке соответствующего CLI/ACP adapter, но готовых контейнерных образов для них в репозитории нет.
 
-После запуска:
+После установки и запуска:
 
 1. [подключите coding agent](docs/user-guide/getting-started/coding-agents.md);
-2. [подключите тестовый каталог](docs/user-guide/tutorials/test-catalog.md);
-3. [выполните первый Flow](docs/user-guide/tutorials/run-sample-flow.md).
+2. [добавьте SCM provider и тестовый репозиторий](docs/user-guide/team-setup/scm-providers.md);
+3. [подключите ветку тестового каталога для выбранного agent](docs/user-guide/tutorials/test-catalog.md);
+4. [выполните первый Flow](docs/user-guide/tutorials/run-sample-flow.md).
 
 ## Поддерживаемые coding agents
 
