@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.benchmark.eval.BenchJudgeService;
@@ -76,10 +75,6 @@ public class BenchCellFinalizerService {
         this.publishStuckMs = publishStuckMs;
     }
 
-    @Scheduled(
-            fixedDelayString = "${bench.scheduler.finalize-interval-ms:10000}",
-            initialDelayString = "${bench.scheduler.finalize-initial-delay-ms:12000}"
-    )
     public void finalizePass() {
         List<BenchCellEntity> cells = suiteRepository.findCellsByStatusIn(
                 List.of(BenchCellStatus.RUNNING, BenchCellStatus.EVALUATING));

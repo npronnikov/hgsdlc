@@ -13,8 +13,8 @@ import { parseFlowYamlWithMeta } from './flowSerializer';
 import { routeIntersectsNodes } from './workflow-layout';
 
 const REAL_WORKFLOW_PATH = resolve(
-  process.cwd(),
-  '../docs/aidlc/flows/aidlc-full-process-flow/1.0/FLOW.yaml',
+  import.meta.dirname,
+  '__fixtures__/aidlc-full-process-flow.yaml',
 );
 
 let restoreElkFactory: (() => void) | undefined;

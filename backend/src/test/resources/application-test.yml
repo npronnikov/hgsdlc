@@ -25,3 +25,7 @@ catalog:
   seed:
     repo-url: https://gitverse.ru/kakvsbere/hgsdlc-catalog.git
     default-branch: main
+
+bench:
+  scheduler:
+    enabled: false

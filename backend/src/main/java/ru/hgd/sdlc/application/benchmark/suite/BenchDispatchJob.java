@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
@@ -112,10 +111,6 @@ public class BenchDispatchJob {
         this.maxInFlight = maxInFlight;
     }
 
-    @Scheduled(
-            fixedDelayString = "${bench.scheduler.dispatch-interval-ms:30000}",
-            initialDelayString = "${bench.scheduler.dispatch-initial-delay-ms:15000}"
-    )
     public void dispatchBenchCells() {
         for (BenchSuiteEntity suite : suiteRepository.findSuites(BenchSuiteStatus.RUNNING, null)) {
             tickSuiteSafely(suite);
