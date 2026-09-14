@@ -2,11 +2,16 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the separate `Attached files` field on `/run-launch` with an integrated request composer that keeps the textarea, attachment action, file chips, count/size summary, validation, and a shortened hint in one coherent field.
+**Goal:** Replace the separate `Attached files` field on `/run-launch` with an integrated request composer that keeps the textarea, attachment action, file chips, count/size summary, and validation in one coherent field.
 
 **Architecture:** Keep `feature_request` and `user_files` as independent Ant Design form values and preserve the existing API payload. An unnamed outer `Form.Item` supplies the visible `Feature request` label; nested `noStyle` items bind the textarea and upload control, while a small local upload-control component renders the tray and derives count/size from its controlled `fileList`. Existing validators remain unchanged; CSS provides the shared frame, chip layout, focus/error states, and narrow-screen wrapping.
 
 **Tech Stack:** React 18, TypeScript 5.6, Ant Design 5, react-i18next, Vitest, Testing Library, CSS custom properties.
+
+**Requirement update (2026-09-14):** The final implementation uses a white `var(--surface)`
+textarea in the light theme, removes the permanent formats/limits hint, and labels the Russian
+attachment action `Добавить вложение`. This update supersedes hint-related examples in the
+original task breakdown below.
 
 ---
 
@@ -23,17 +28,17 @@ No backend, API, database, migration, or data-conversion changes are required. T
 ## File map
 
 - Modify `frontend/src/domains/runtime/run-launch/ui/ParamsSection.tsx:11-157`:
-  add the controlled attachment tray, count/size formatting, shared composer markup, shortened
-  hint placement, and combined feedback without changing `userFilesValidator`.
+  add the controlled attachment tray, count/size formatting, shared composer markup, and
+  combined feedback without changing `userFilesValidator`.
 - Modify `frontend/src/domains/runtime/run-launch/ui/ParamsSection.test.tsx:1-225`:
-  cover the new DOM contract, compact hint, file summary, removal, accessibility, and preserved
+  cover the new DOM contract, absence of helper text, file summary, removal, accessibility, and preserved
   validation.
 - Modify `frontend/src/shared/i18n/locales/en.json:1875-1885`:
-  add tray actions/summary strings and replace the long English hint.
+  add tray action and summary strings and remove the obsolete English hint.
 - Modify `frontend/src/shared/i18n/locales/ru.json:1877-1887`:
-  add matching Russian strings and replace the long Russian hint.
+  add matching Russian strings and remove the obsolete Russian hint.
 - Modify `frontend/src/styles/styles.css:4175-4194`:
-  add Run Launch composer, tray, Upload-list chip, focus/error, helper, and responsive rules using
+  add Run Launch composer, tray, Upload-list chip, focus/error, and responsive rules using
   existing design tokens.
 - Modify `frontend/src/styles/runLaunch.test.ts:15-25`:
   lock the key composer and 320 px wrapping CSS contract.
@@ -49,28 +54,17 @@ No backend, API, database, migration, or data-conversion changes are required. T
   `Form.Item`; count and size are derived on render, so there is no second React state to drift.
 - **Use Ant Design removal semantics:** custom chip rendering calls `actions.remove()` from
   `Upload.itemRender`; it must not mutate the form array directly.
-- **Keep conversion information visible:** the shortened hint remains directly under the
-  composer and includes `doc/docx → MD, xls/xlsx → CSV`; it is not moved exclusively to a tooltip.
+- **Avoid persistent helper copy:** formats, limits, and conversion rules are enforced by the
+  existing validator but are not repeated as a permanent line under the composer.
 - **Use local formatting:** a small `formatUserFilesTotal` helper belongs beside the component.
   Do not import `formatBytes` from the unrelated `platform/settings` domain or move that utility as
   part of this UI change.
 
 ## Exact localized copy
 
-English visible hint:
-
-```text
-md, txt, json, xml, xsd, yaml/yml, doc/docx, xls/xlsx · max 10 files · 5 MB/file · 10 MB total · doc/docx → MD, xls/xlsx → CSV
-```
-
-Russian visible hint:
-
-```text
-md, txt, json, xml, xsd, yaml/yml, doc/docx, xls/xlsx · до 10 файлов · 5 МБ/файл · 10 МБ всего · doc/docx → MD, xls/xlsx → CSV
-```
-
-The text is one semantic helper line below the bordered area. CSS may wrap it naturally; do not
-truncate it, give it a fixed height, or move any part inside the tray.
+- English attachment action: `Attach`.
+- Russian attachment action: `Добавить вложение`.
+- No permanent formats/limits/conversion helper is rendered below the composer.
 
 ---
 
@@ -82,28 +76,23 @@ truncate it, give it a fixed height, or move any part inside the tray.
 
 - [ ] **Step 1: Add user-event and update the render contract test**
 
-Import `userEvent` and replace the existing long-hint assertion with the approved compact copy.
+Import `userEvent` and replace the existing long-hint assertion with an absence assertion.
 Assert that there is one visible `Feature request` label, no separate visible `Attached files`
 label, and an accessible attachment trigger:
 
 ```tsx
 import userEvent from '@testing-library/user-event';
 
-it('renders one request composer with a compact hint below it', () => {
+it('renders one request composer without attachment helper text', () => {
   const { container } = renderSection();
 
   expect(screen.getByText('Feature request')).toBeInTheDocument();
   expect(screen.queryByText('Attached files')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Attached files' })).toHaveTextContent('Attach');
-  expect(screen.getByText(
-    'md, txt, json, xml, xsd, yaml/yml, doc/docx, xls/xlsx · max 10 files · '
-      + '5 MB/file · 10 MB total · doc/docx → MD, xls/xlsx → CSV',
-  )).toBeInTheDocument();
+  expect(screen.queryByText(/max 10 files/)).not.toBeInTheDocument();
 
   const composer = container.querySelector('.run-launch-request-composer')!;
-  const hint = container.querySelector('.run-launch-request-composer-hint')!;
   expect(composer).toContainElement(screen.getByRole('textbox', { name: 'Feature request' }));
-  expect(composer.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 ```
 
@@ -142,17 +131,19 @@ it('shows selected files, total size, and removes a file through the chip action
 - [ ] **Step 3: Extend the inline-error test to cover the shared frame**
 
 After the current invalid UTF-8 upload assertion, verify that the single shared frame exposes the
-error state and that the chosen file remains in the form:
+error state, ARIA feedback is linked to the upload action, and the chosen file remains in the form:
 
 ```tsx
-const composer = container.querySelector('.run-launch-request-composer')!;
-expect(composer).toHaveClass('run-launch-request-composer-error');
+expect(container.querySelector('.run-launch-request-composer-item'))
+  .toHaveClass('ant-form-item-with-help');
+expect(screen.getByRole('button', { name: 'Attached files' }))
+  .toHaveAttribute('aria-describedby', 'user_files_help');
 expect(form().getFieldValue('user_files')).toEqual([
   expect.objectContaining({ name: 'notes.txt' }),
 ]);
 ```
 
-Use the explicit `run-launch-request-composer-error` class as the styling and test contract.
+Use Ant Design's aggregated `ant-form-item-with-help` state as the shared styling contract.
 
 - [ ] **Step 4: Run the focused component test and confirm the new assertions fail**
 
@@ -162,7 +153,7 @@ Run:
 cd frontend && npm test -- src/domains/runtime/run-launch/ui/ParamsSection.test.tsx
 ```
 
-Expected: FAIL because `Attach`, `.run-launch-request-composer`, compact hint, count/size summary,
+Expected: FAIL because `Attach`, `.run-launch-request-composer`, count/size summary,
 chip removal label, and shared error marker are not implemented. Existing validator cases should
 continue to pass.
 
@@ -179,7 +170,7 @@ continue to pass.
 
 **Depends on:** Task 1.
 
-- [ ] **Step 1: Add exact i18n keys and compact hint values**
+- [ ] **Step 1: Add exact i18n keys for actions and summaries**
 
 Use these English entries:
 
@@ -188,19 +179,17 @@ Use these English entries:
 "attachUserFiles": "Attach",
 "removeUserFile": "Remove {{name}}",
 "userFilesEmptySummary": "0/10",
-"userFilesSummary": "{{count}}/10 · {{size}} MB",
-"userFilesHint": "md, txt, json, xml, xsd, yaml/yml, doc/docx, xls/xlsx · max 10 files · 5 MB/file · 10 MB total · doc/docx → MD, xls/xlsx → CSV"
+"userFilesSummary": "{{count}}/10 · {{size}} MB"
 ```
 
 Use the matching Russian entries:
 
 ```json
 "fieldUserFiles": "Приложенные файлы",
-"attachUserFiles": "Приложить",
+"attachUserFiles": "Добавить вложение",
 "removeUserFile": "Удалить {{name}}",
 "userFilesEmptySummary": "0/10",
-"userFilesSummary": "{{count}}/10 · {{size}} МБ",
-"userFilesHint": "md, txt, json, xml, xsd, yaml/yml, doc/docx, xls/xlsx · до 10 файлов · 5 МБ/файл · 10 МБ всего · doc/docx → MD, xls/xlsx → CSV"
+"userFilesSummary": "{{count}}/10 · {{size}} МБ"
 ```
 
 Do not change validator error strings; tests and server-aligned behavior depend on them.
@@ -296,13 +285,15 @@ function UserFilesUploadControl({
 }
 ```
 
-Ant Design's `Form.ErrorList` announces validation feedback. Do not add a second live region for
-the same error.
+Forward Ant Design's injected `id` and ARIA props from the custom upload control to both the
+hidden file input and visible trigger. Render a visually hidden element with the matching help ID
+so each nested field has a valid `aria-describedby` target; the outer item remains the visible
+error presentation.
 
 - [ ] **Step 4: Replace the two separate fields with one outer composer item**
 
-Render the form fields and first active error from one `shouldUpdate` block so async validation
-updates the shared frame deterministically:
+Render both independent fields as nested `noStyle` items. Ant Design aggregates their visible
+errors into the outer item, while each control retains its own validation and ARIA state:
 
 ```tsx
 <Form.Item
@@ -311,48 +302,27 @@ updates the shared frame deterministically:
   required
   className="run-launch-request-composer-item"
 >
-  <Form.Item noStyle shouldUpdate>
-    {({ getFieldError }) => {
-      const errors = [
-        ...getFieldError('feature_request'),
-        ...getFieldError('user_files'),
-      ];
-      return (
-        <>
-          <div
-            className={[
-              'run-launch-request-composer',
-              errors.length > 0 ? 'run-launch-request-composer-error' : '',
-            ].filter(Boolean).join(' ')}
-          >
-            <Form.Item
-              name="feature_request"
-              noStyle
-              rules={[{ required: true, message: t('runLaunch.validationDescribeFeature') }]}
-            >
-              <Input.TextArea
-                id="run-launch-feature-request"
-                rows={6}
-                placeholder={t('runLaunch.placeholderDescribeChange')}
-              />
-            </Form.Item>
-            <Form.Item
-              name="user_files"
-              noStyle
-              valuePropName="fileList"
-              getValueFromEvent={normalizeUserFilesEvent}
-              rules={[userFilesValidator(t)]}
-            >
-              <UserFilesUploadControl />
-            </Form.Item>
-          </div>
-          {errors.length > 0 && <Form.ErrorList errors={errors.slice(0, 1)} />}
-        </>
-      );
-    }}
-  </Form.Item>
-  <div className="run-launch-request-composer-hint">
-    {t('runLaunch.userFilesHint')}
+  <div className="run-launch-request-composer">
+    <Form.Item
+      name="feature_request"
+      noStyle
+      rules={[{ required: true, message: t('runLaunch.validationDescribeFeature') }]}
+    >
+      <FeatureRequestControl
+        id="run-launch-feature-request"
+        rows={6}
+        placeholder={t('runLaunch.placeholderDescribeChange')}
+      />
+    </Form.Item>
+    <Form.Item
+      name="user_files"
+      noStyle
+      valuePropName="fileList"
+      getValueFromEvent={normalizeUserFilesEvent}
+      rules={[userFilesValidator(t)]}
+    >
+      <UserFilesUploadControl />
+    </Form.Item>
   </div>
 </Form.Item>
 ```
@@ -401,13 +371,12 @@ Add focused assertions rather than snapshotting the whole stylesheet:
 it('renders request text and attachments as one bordered composer', () => {
   const composerRule = cssRule('.run-launch-request-composer');
   const trayRule = cssRule('.run-launch-request-composer-tray');
-  const hintRule = cssRule('.run-launch-request-composer-hint');
 
   expect(composerRule).toMatch(/border:\s*1px solid var\(--border\)/);
   expect(composerRule).toMatch(/overflow:\s*hidden/);
   expect(trayRule).toMatch(/border-top:\s*1px solid var\(--border\)/);
   expect(trayRule).toMatch(/flex-wrap:\s*wrap/);
-  expect(hintRule).toMatch(/white-space:\s*normal/);
+  expect(css).not.toContain('.run-launch-request-composer-hint');
 });
 
 it('reflows attachment chips at narrow widths', () => {
@@ -442,7 +411,7 @@ existing tokens; adjust only measurements required by the actual Ant Design DOM:
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-inset);
+  background: var(--surface);
 }
 
 .run-launch-request-composer:focus-within {
@@ -450,11 +419,11 @@ existing tokens; adjust only measurements required by the actual Ant Design DOM:
   box-shadow: 0 0 0 2px var(--focus-ring-primary);
 }
 
-.run-launch-request-composer-error {
+.run-launch-request-composer-item.ant-form-item-with-help .run-launch-request-composer {
   border-color: var(--danger) !important;
 }
 
-.run-launch-request-composer-error:focus-within {
+.run-launch-request-composer-item.ant-form-item-with-help .run-launch-request-composer:focus-within {
   box-shadow: 0 0 0 2px var(--focus-ring-danger);
 }
 
@@ -463,7 +432,7 @@ existing tokens; adjust only measurements required by the actual Ant Design DOM:
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  background: transparent !important;
+  background: var(--surface) !important;
   resize: vertical;
 }
 
@@ -522,13 +491,6 @@ existing tokens; adjust only measurements required by the actual Ant Design DOM:
   white-space: nowrap;
 }
 
-.run-launch-request-composer-hint {
-  margin-top: 4px;
-  color: var(--text-muted);
-  font-size: var(--fs-12);
-  white-space: normal;
-}
-
 @media (max-width: 560px) {
   .run-launch-request-composer-tray .ant-upload-wrapper {
     flex-basis: 100%;
@@ -546,7 +508,7 @@ existing tokens; adjust only measurements required by the actual Ant Design DOM:
 
 Check the actual token name for focus and danger near the top of `styles.css`; use the existing
 semantic variables rather than introducing new colors. Do not add a fixed height or internal
-horizontal scrolling. Keep the hint outside `.run-launch-request-composer`.
+horizontal scrolling. Do not render a permanent helper line below `.run-launch-request-composer`.
 
 - [ ] **Step 4: Run focused component and style tests**
 
@@ -623,12 +585,12 @@ Open `http://localhost:5173/#/run-launch` and verify all of the following:
 
 1. At desktop width, `Feature request` and the tray share one border; there is no second
    `Attached files` label.
-2. The compact hint appears immediately below the bordered area and includes the exact shortened
-   formats, limits, and conversion notation.
+2. No permanent formats, limits, or conversion hint appears below the bordered area.
 3. Empty, one-file, multi-file, ten-file, and invalid-file states do not overlap the textarea.
 4. Long file names ellipsize; the full name remains available and removal is keyboard-operable.
-5. At 320 px, action, chips, count/size, and helper text wrap without horizontal scrolling.
-6. Light and dark themes preserve readable surfaces, borders, focus, and danger states.
+5. At 320 px, action, chips, and count/size wrap without horizontal scrolling.
+6. The textarea uses a white surface in the light theme; light and dark themes preserve readable
+   borders, focus, and danger states.
 7. `Ctrl/Cmd+Enter` launch handling still works from the textarea because the existing form-level
    `onKeyDown` remains untouched.
 
@@ -651,8 +613,8 @@ Expected: only the planned frontend files and implementation commits are present
 | Nested `Form.Item noStyle` loses or delays validation feedback | Medium | High | Render one explicit `Form.ErrorList` from current form errors and keep the existing invalid-file test asynchronous |
 | Custom `Upload.itemRender` removal does not update the form | Medium | High | Call only `actions.remove()` and assert `form.getFieldValue('user_files')` becomes empty |
 | Ant Design list wrappers break the tray flex layout | Medium | Medium | Inspect rendered DOM, scope selectors below `.run-launch-request-composer-tray`, and cover key rules in `runLaunch.test.ts` |
-| Long helper copy or filenames overflow at 320 px | Medium | Medium | Use normal wrapping for the helper, ellipsis only for filenames, and explicit narrow-width QA |
-| Shared error border does not update after async file validation | Medium | Medium | Derive frame state inside a `shouldUpdate` render path and assert the post-validation class/attribute |
+| Long filenames overflow at 320 px | Medium | Medium | Ellipsize filenames and perform explicit narrow-width QA |
+| Shared error border does not update after async file validation | Medium | Medium | Use the outer Ant Design help state and assert the post-validation class/ARIA attributes |
 | Count/size diverges from submitted files | Low | High | Derive both directly from controlled `fileList`; do not introduce local file state |
 | Existing file caps are accidentally enforced with `maxCount` | Low | High | Preserve the no-`maxCount` comment and the test that validates an 11th file with a visible error |
 | Changing global Ant Design styles affects other forms | Low | High | Prefix every new selector with `run-launch-request-`; do not edit global `.ant-upload` rules |
@@ -663,14 +625,13 @@ Expected: only the planned frontend files and implementation commits are present
   must pass before styling starts.
 - `userFilesValidator` and `createRun` are not refactoring targets. Any need to change either is a
   signal that the implementation has expanded beyond the approved design.
-- The compact helper must remain outside the bordered composer. A visually correct tray with the
-  helper inside it does not satisfy the requirement.
+- The formats/limits/conversion helper must not be rendered below or inside the composer.
 
 ## Final acceptance criteria
 
 - [ ] One visible `Feature request` field contains the textarea and attachment tray inside a shared frame.
 - [ ] No separate visible `Attached files` field remains.
-- [ ] The exact shortened EN/RU helper is immediately below the composer and wraps naturally.
+- [ ] No permanent formats/limits/conversion helper is rendered.
 - [ ] Empty state shows `0/10`; selected state shows count and total MB.
 - [ ] Each selected file is visible, ellipsizes safely, exposes its full name, and can be removed.
 - [ ] Existing file types, caps, duplicate detection, UTF-8 checks, Office checks, and API payload remain unchanged.

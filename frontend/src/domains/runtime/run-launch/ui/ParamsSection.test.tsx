@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import i18next from 'i18next';
 import { Form, type FormInstance, type UploadFile } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -53,17 +54,27 @@ describe('ParamsSection user_files', () => {
     delete (URL as { createObjectURL?: unknown }).createObjectURL;
   });
 
-  it('renders the EN label and hint with the lossy conversion note', () => {
+  it('renders one request composer without attachment helper text', () => {
     const { container } = renderSection();
 
-    expect(screen.getByText('Attached files')).toBeInTheDocument();
-    expect(screen.getByText(
-      'md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls; up to 10 files, 5 MB each, 10 MB total; '
-      + 'docx/doc are converted to markdown, each xls/xlsx worksheet to its own csv',
-    )).toBeInTheDocument();
+    expect(screen.getByText('Feature request')).toBeInTheDocument();
+    expect(screen.queryByText('Attached files')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Attached files' })).toHaveTextContent('Attach');
+    expect(screen.queryByText(/max 10 files/)).not.toBeInTheDocument();
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.getAttribute('accept')).toBe('.md,.txt,.json,.xml,.xsd,.yaml,.yml,.docx,.doc,.xlsx,.xls');
     expect(input.multiple).toBe(true);
+
+    const composer = container.querySelector<HTMLElement>('.run-launch-request-composer')!;
+    expect(composer).toContainElement(screen.getByRole('textbox', { name: 'Feature request' }));
+    expect(container.querySelector('.run-launch-request-composer-hint')).not.toBeInTheDocument();
+  });
+
+  it('shows an empty attachment count inside the composer', () => {
+    const { container } = renderSection();
+
+    const composer = container.querySelector<HTMLElement>('.run-launch-request-composer')!;
+    expect(composer).toContainElement(screen.getByText('0/10'));
   });
 
   it('keeps the picked file in the form (beforeUpload false) without preview object URLs', async () => {
@@ -86,6 +97,27 @@ describe('ParamsSection user_files', () => {
       [expect.objectContaining({ name: 'spec.md' })],
     ));
     expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('shows selected files, total size, and removes a file through the chip action', async () => {
+    const user = userEvent.setup();
+    const { container, form } = renderSection();
+    const file = new File(
+      [new Uint8Array(1.5 * 1024 * 1024)],
+      'requirements.md',
+      { type: 'text/markdown' },
+    );
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+
+    await user.upload(input, file);
+
+    expect(await screen.findByText('requirements.md')).toBeInTheDocument();
+    expect(screen.getByText('1/10 · 1.5 MB')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove requirements.md' }));
+
+    await waitFor(() => expect(form().getFieldValue('user_files')).toEqual([]));
+    expect(screen.getByText('0/10')).toBeInTheDocument();
   });
 
   it('hides the source-run hint when no files were attached there', () => {
@@ -210,7 +242,7 @@ describe('ParamsSection user_files', () => {
   });
 
   it('shows the content error inline on the upload field instead of a submit-time toast', async () => {
-    const { container } = renderSection();
+    const { container, form } = renderSection();
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, 'files', {
       value: [new File([new Uint8Array([0xef, 0xf2])], 'notes.txt')],
@@ -221,5 +253,39 @@ describe('ParamsSection user_files', () => {
     expect(await screen.findByText(
       'notes.txt is not valid UTF-8 text; re-save the file in UTF-8 encoding',
     )).toBeInTheDocument();
+    await waitFor(() => {
+      expect(container.querySelector('.run-launch-request-composer-item'))
+        .toHaveClass('ant-form-item-with-help');
+      expect(container.querySelector('.ant-form-item-explain-error')).toHaveTextContent(
+        'notes.txt is not valid UTF-8 text',
+      );
+    });
+    const uploadButton = screen.getByRole('button', { name: 'Attached files' });
+    expect(uploadButton).toHaveAttribute('aria-invalid', 'true');
+    expect(uploadButton).toHaveAttribute('aria-describedby', 'user_files_help');
+    expect(container.querySelector('#user_files_help')).toHaveTextContent(
+      'notes.txt is not valid UTF-8 text',
+    );
+    expect(form().getFieldValue('user_files')).toEqual([
+      expect.objectContaining({ name: 'notes.txt' }),
+    ]);
+  });
+
+  it('links required feature request validation to the textarea', async () => {
+    const { container, form } = renderSection();
+
+    await expect(form().validateFields(['feature_request'])).rejects.toBeDefined();
+
+    const textarea = screen.getByRole('textbox', { name: 'Feature request' });
+    expect(textarea).toHaveAttribute('aria-invalid', 'true');
+    expect(textarea).toHaveAttribute('aria-describedby', 'feature_request_help');
+    expect(container.querySelector('#feature_request_help')).toHaveTextContent(
+      'Describe feature request',
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.ant-form-item-explain-error')).toHaveTextContent(
+        'Describe feature request',
+      );
+    });
   });
 });

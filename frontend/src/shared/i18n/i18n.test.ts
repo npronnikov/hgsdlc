@@ -47,8 +47,10 @@ describe('i18n init', () => {
     void i18n.changeLanguage('ru');
     // returnObjects=true в конфиге не мешает строковым ключам работать как обычно.
     expect(i18n.t('nav.runs')).toBe('Запуски');
+    expect(i18n.t('runLaunch.attachUserFiles')).toBe('Добавить вложение');
     void i18n.changeLanguage('en');
     expect(i18n.t('nav.runs')).toBe('Runs');
+    expect(i18n.t('runLaunch.attachUserFiles')).toBe('Attach');
   });
 
   it('falls back to en when key is missing in active locale', () => {

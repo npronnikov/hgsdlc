@@ -8,8 +8,25 @@
  * `run-launch-warning-item`, `run-launch-warning-tag` сохранены дословно.
  */
 
-import { Button, Card, Col, Form, Input, Row, Select, Tag, Upload, type UploadFile } from 'antd';
-import { PaperClipOutlined } from '@ant-design/icons';
+import {
+  Button,
+  Card,
+  Col,
+  Form,
+  Input,
+  Row,
+  Select,
+  Tag,
+  Upload,
+  type UploadFile,
+  type UploadProps,
+} from 'antd';
+import {
+  CloseOutlined,
+  FileExcelOutlined,
+  FileTextOutlined,
+  PaperClipOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { displayUserName } from '@domains/runtime/lib';
 import type { UseRunLaunchResult } from '../hooks';
@@ -24,6 +41,7 @@ const USER_FILES_MAX_COUNT = 10;
 const USER_FILE_MAX_SIZE_BYTES = 5 * 1024 * 1024;
 const USER_FILES_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const USER_FILE_MAX_NAME_CHARS = 200;
+const BYTES_PER_MEGABYTE = 1024 * 1024;
 // зеркало RunUserFileService.validateFileName: разделители, ':' и Unicode Cc/Cf
 // (Cf покрывает biDi-метки U+061C/U+200E/U+200F)
 const INVALID_FILE_NAME_RE = /[/\\:]|[\p{Cc}\p{Cf}]/u;
@@ -120,6 +138,133 @@ function normalizeUserFilesEvent(event: { fileList?: UploadFile[] } | UploadFile
   return Array.isArray(event) ? event : event?.fileList || [];
 }
 
+function formatUserFilesTotal(files: UploadFile[], language: string): string | null {
+  if (files.length === 0) {
+    return null;
+  }
+  const totalBytes = files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+  const megabytes = totalBytes / BYTES_PER_MEGABYTE;
+  const displayMegabytes = megabytes > 0 && megabytes < 0.1 ? 0.1 : megabytes;
+  const locale = language.toLowerCase().startsWith('ru') ? 'ru-RU' : 'en-US';
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  }).format(displayMegabytes);
+}
+
+function isSpreadsheetFile(name: string): boolean {
+  return /\.(?:xls|xlsx)$/i.test(name);
+}
+
+interface UserFilesUploadControlProps {
+  fileList?: UploadFile[];
+  onChange?: UploadProps['onChange'];
+  id?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean | 'true' | 'false';
+  'aria-required'?: boolean | 'true' | 'false';
+}
+
+function UserFilesUploadControl({
+  fileList = [],
+  onChange,
+  id,
+  'aria-describedby': ariaDescribedBy,
+  'aria-invalid': ariaInvalid,
+  'aria-required': ariaRequired,
+}: UserFilesUploadControlProps): JSX.Element {
+  const { t, i18n } = useTranslation();
+  const { status, errors } = Form.Item.useStatus();
+  const total = formatUserFilesTotal(fileList, i18n.resolvedLanguage || i18n.language);
+  const summary = total === null
+    ? t('runLaunch.userFilesEmptySummary')
+    : t('runLaunch.userFilesSummary', { count: fileList.length, size: total });
+  const errorId = ariaDescribedBy?.split(/\s+/)[0];
+  const uploadInputProps = {
+    id,
+    'aria-label': t('runLaunch.fieldUserFiles'),
+    'aria-describedby': ariaDescribedBy,
+    'aria-invalid': ariaInvalid,
+    'aria-required': ariaRequired,
+  };
+
+  return (
+    <div className="run-launch-request-composer-tray">
+      <Upload
+        {...uploadInputProps}
+        multiple
+        fileList={fileList}
+        accept=".md,.txt,.json,.xml,.xsd,.yaml,.yml,.docx,.doc,.xlsx,.xls"
+        // maxCount НЕ ставить: antd молча режет fileList до maxCount — счётчик
+        // файлов должен падать в ошибку поля, а не терять файлы
+        beforeUpload={() => false}
+        onChange={onChange}
+        showUploadList={{ showPreviewIcon: false, showDownloadIcon: false }}
+        itemRender={(_originNode, file, _files, actions) => (
+          <span className="run-launch-request-file" title={file.name}>
+            {isSpreadsheetFile(file.name)
+              ? <FileExcelOutlined aria-hidden />
+              : <FileTextOutlined aria-hidden />}
+            <span className="run-launch-request-file-name">{file.name}</span>
+            <Button
+              type="text"
+              size="small"
+              icon={<CloseOutlined />}
+              aria-label={t('runLaunch.removeUserFile', { name: file.name })}
+              onClick={() => actions.remove()}
+            />
+          </span>
+        )}
+      >
+        <Button
+          type="text"
+          icon={<PaperClipOutlined />}
+          aria-label={t('runLaunch.fieldUserFiles')}
+          aria-describedby={ariaDescribedBy}
+          aria-invalid={ariaInvalid ?? (status === 'error' || undefined)}
+        >
+          {t('runLaunch.attachUserFiles')}
+        </Button>
+      </Upload>
+      <span className="run-launch-request-composer-summary" aria-live="polite">
+        {summary}
+      </span>
+      {errorId && errors.length > 0 && (
+        <span id={errorId} className="run-launch-request-field-error-a11y">
+          {errors[0]}
+        </span>
+      )}
+    </div>
+  );
+}
+
+interface FeatureRequestControlProps {
+  value?: string;
+  onChange?: React.ChangeEventHandler<HTMLTextAreaElement>;
+  id?: string;
+  rows?: number;
+  placeholder?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean | 'true' | 'false';
+  'aria-required'?: boolean | 'true' | 'false';
+}
+
+function FeatureRequestControl(props: FeatureRequestControlProps): JSX.Element {
+  const { errors } = Form.Item.useStatus();
+  const errorId = props['aria-describedby']?.split(/\s+/)[0];
+
+  return (
+    <>
+      <Input.TextArea {...props} />
+      {errorId && errors.length > 0 && (
+        <span id={errorId} className="run-launch-request-field-error-a11y">
+          {errors[0]}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
   const { t } = useTranslation();
   const {
@@ -134,26 +279,32 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
     <>
       <Form.Item
         label={t('runLaunch.fieldFeatureRequest')}
-        name="feature_request"
-        className="run-launch-control-item"
-        rules={[{ required: true, message: t('runLaunch.validationDescribeFeature') }]}
+        htmlFor="run-launch-feature-request"
+        required
+        className="run-launch-request-composer-item"
       >
-        <Input.TextArea rows={6} placeholder={t('runLaunch.placeholderDescribeChange')} />
-      </Form.Item>
-      <Form.Item
-        label={t('runLaunch.fieldUserFiles')}
-        name="user_files"
-        className="run-launch-control-item"
-        // maxCount НЕ ставить: antd молча режет fileList до maxCount — счётчик
-        // файлов должен падать в ошибку поля, а не терять файлы
-        valuePropName="fileList"
-        getValueFromEvent={normalizeUserFilesEvent}
-        rules={[userFilesValidator(t)]}
-        extra={t('runLaunch.userFilesHint')}
-      >
-        <Upload multiple accept=".md,.txt,.json,.xml,.xsd,.yaml,.yml,.docx,.doc,.xlsx,.xls" beforeUpload={() => false}>
-          <Button icon={<PaperClipOutlined />} aria-label={t('runLaunch.fieldUserFiles')} />
-        </Upload>
+        <div className="run-launch-request-composer">
+          <Form.Item
+            name="feature_request"
+            noStyle
+            rules={[{ required: true, message: t('runLaunch.validationDescribeFeature') }]}
+          >
+            <FeatureRequestControl
+              id="run-launch-feature-request"
+              rows={6}
+              placeholder={t('runLaunch.placeholderDescribeChange')}
+            />
+          </Form.Item>
+          <Form.Item
+            name="user_files"
+            noStyle
+            valuePropName="fileList"
+            getValueFromEvent={normalizeUserFilesEvent}
+            rules={[userFilesValidator(t)]}
+          >
+            <UserFilesUploadControl />
+          </Form.Item>
+        </div>
       </Form.Item>
       <Form.Item name="prev_user_files" hidden>
         <Input />
