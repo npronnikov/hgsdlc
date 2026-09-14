@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Select, Space, Spin, Tabs, Typography } from 'antd';
+import { Alert, Button, Select, Space, Spin, Tabs } from 'antd';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
@@ -51,24 +51,22 @@ export function AnalyticsPage() {
   return <section className="analytics-page">
     <HeaderActionsPortal>
       <div className="page-header page-header-controls">
-        <Button aria-label={t('common.refresh')} icon={<ReloadOutlined />} loading={options.loading || results.loading}
-          onClick={() => { setSelected(null); setRefresh(n => n + 1); }}>{t('common.refresh')}</Button>
+        <Space wrap size="middle">
+          <Select aria-label={t('analytics.period')} value={period} placeholder={t('analytics.period')}
+            onChange={value => update({ period: value })} style={{ width: 140 }}
+            options={[7, 30, 90].map(n => ({ value: `${n}d`, label: t('analytics.days', { count: n }) }))} />
+          <Select aria-label={t('analytics.team')} value={teamId} allowClear showSearch optionFilterProp="label"
+            placeholder={t('analytics.allTeams')} loading={options.loading} style={{ width: 220 }}
+            onChange={value => update({ team_id: value, project_id: undefined })}
+            options={(options.data?.teams ?? []).map(team => ({ value: team.id, label: team.name }))} />
+          <Select aria-label={t('analytics.project')} value={projectId} allowClear showSearch optionFilterProp="label"
+            placeholder={tab === 'autonomy' ? t('analytics.chooseProject') : t('analytics.allProjects')} loading={options.loading} style={{ width: 220 }}
+            onChange={value => update({ project_id: value })} options={projects.map(p => ({ value: p.id, label: p.name }))} />
+          <Button aria-label={t('common.refresh')} icon={<ReloadOutlined />} loading={options.loading || results.loading}
+            onClick={() => { setSelected(null); setRefresh(n => n + 1); }}>{t('common.refresh')}</Button>
+        </Space>
       </div>
     </HeaderActionsPortal>
-    <div className="analytics-heading">
-      <div><Typography.Title level={3}>{t('analytics.title')}</Typography.Title>
-        <Typography.Text type="secondary">{t('analytics.subtitle')}</Typography.Text></div>
-    </div>
-    <Space wrap className="analytics-filters" size="middle">
-      <label>{t('analytics.period')}<Select aria-label={t('analytics.period')} value={period}
-        onChange={value => update({ period: value })} options={[7, 30, 90].map(n => ({ value: `${n}d`, label: t('analytics.days', { count: n }) }))} /></label>
-      <label>{t('analytics.team')}<Select aria-label={t('analytics.team')} value={teamId} allowClear showSearch optionFilterProp="label"
-        placeholder={t('analytics.allTeams')} loading={options.loading} onChange={value => update({ team_id: value, project_id: undefined })}
-        options={(options.data?.teams ?? []).map(team => ({ value: team.id, label: team.name }))} /></label>
-      <label>{t('analytics.project')}<Select aria-label={t('analytics.project')} value={projectId} allowClear showSearch optionFilterProp="label"
-        placeholder={tab === 'autonomy' ? t('analytics.chooseProject') : t('analytics.allProjects')} loading={options.loading}
-        onChange={value => update({ project_id: value })} options={projects.map(p => ({ value: p.id, label: p.name }))} /></label>
-    </Space>
     <Tabs activeKey={tab} onChange={value => update({ tab: value })} items={[
       { key: 'teams', label: t('analytics.teamsTab') },
       { key: 'autonomy', label: t('analytics.autonomyTab') },
