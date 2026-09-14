@@ -11,6 +11,8 @@ spring:
     change-log: classpath:db/changelog/db.changelog-master.yaml
 
 auth:
+  initialization:
+    mode: seed
   seed-users:
     - username: test
       display-name: Test User

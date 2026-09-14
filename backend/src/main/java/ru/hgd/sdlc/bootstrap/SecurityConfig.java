@@ -15,13 +15,14 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter;
 import ru.hgd.sdlc.adapters.rest.auth.TokenAuthFilter;
+import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 
 @Configuration
 @EnableMethodSecurity
-@EnableConfigurationProperties(AuthProperties.class)
+@EnableConfigurationProperties({AuthProperties.class, AuthBootstrapProperties.class})
 public class SecurityConfig {
     @Bean
     public TokenAuthFilter tokenAuthFilter(AuthQueryUseCase authQueryUseCase) {

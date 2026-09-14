@@ -47,23 +47,11 @@ app:
 
 auth:
   session-ttl-seconds: 86400
-  seed-users:
-    - username: admin
-      display-name: Admin
-      password: admin
-      global-role: ADMIN
-    - username: flow_configurator
-      display-name: Flow Configurator
-      password: admin
-      global-role: FLOW_CONFIGURATOR
-    - username: product_owner
-      display-name: Product Owner
-      password: admin
-      team-role: PRODUCT_OWNER
-    - username: team_member
-      display-name: Team Member
-      password: admin
-      team-role: TEAM_MEMBER
+  initialization:
+    mode: bootstrap
+  bootstrap:
+    username: ${INITIAL_ADMIN_USERNAME:}
+    password-file: ${INITIAL_ADMIN_PASSWORD_FILE:}
 
 assistant:
   chat:

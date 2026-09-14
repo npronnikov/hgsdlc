@@ -1,14 +1,20 @@
 package ru.hgd.sdlc.application.auth;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.ArrayList;
 import java.util.List;
 
 @ConfigurationProperties(prefix = "auth")
+@Validated
 public class AuthProperties {
     private long sessionTtlSeconds = 86400;
-    private List<SeedUser> seedUsers = defaultSeedUsers();
+    @Valid
+    private Initialization initialization = new Initialization();
+    private List<SeedUser> seedUsers = new ArrayList<>();
 
     public long getSessionTtlSeconds() {
         return sessionTtlSeconds;
@@ -16,6 +22,14 @@ public class AuthProperties {
 
     public void setSessionTtlSeconds(long sessionTtlSeconds) {
         this.sessionTtlSeconds = sessionTtlSeconds;
+    }
+
+    public Initialization getInitialization() {
+        return initialization;
+    }
+
+    public void setInitialization(Initialization initialization) {
+        this.initialization = initialization == null ? new Initialization() : initialization;
     }
 
     public List<SeedUser> getSeedUsers() {
@@ -26,35 +40,17 @@ public class AuthProperties {
         this.seedUsers = seedUsers == null ? new ArrayList<>() : new ArrayList<>(seedUsers);
     }
 
-    private static List<SeedUser> defaultSeedUsers() {
-        List<SeedUser> defaults = new ArrayList<>();
-        defaults.add(seedUser(
-                "admin",
-                "Admin",
-                "admin",
-                "ADMIN",
-                null
-        ));
-        defaults.add(seedUser("flow_configurator", "Flow Configurator", "admin", "FLOW_CONFIGURATOR", null));
-        defaults.add(seedUser("product_owner", "Product Owner", "admin", null, "PRODUCT_OWNER"));
-        defaults.add(seedUser("team_member", "Team Member", "admin", null, "TEAM_MEMBER"));
-        return defaults;
-    }
+    public static class Initialization {
+        @NotNull
+        private AuthInitializationMode mode = AuthInitializationMode.BOOTSTRAP;
 
-    private static SeedUser seedUser(
-            String username,
-            String displayName,
-            String password,
-            String globalRole,
-            String teamRole
-    ) {
-        SeedUser user = new SeedUser();
-        user.setUsername(username);
-        user.setDisplayName(displayName);
-        user.setPassword(password);
-        user.setGlobalRole(globalRole);
-        user.setTeamRole(teamRole);
-        return user;
+        public AuthInitializationMode getMode() {
+            return mode;
+        }
+
+        public void setMode(AuthInitializationMode mode) {
+            this.mode = mode;
+        }
     }
 
     public static class SeedUser {
