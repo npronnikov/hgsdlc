@@ -9,11 +9,19 @@ import java.nio.file.Path;
 
 @Component
 public class PasswordSecretReader {
+    private static final long MAX_SECRET_BYTES = 4096;
+
     public String read(Path path) {
         if (path == null) {
             throw new IllegalStateException("INITIAL_ADMIN_PASSWORD_FILE is required");
         }
         try {
+            if (!Files.isRegularFile(path)) {
+                throw new IllegalStateException("Initial admin password secret is unavailable");
+            }
+            if (Files.size(path) > MAX_SECRET_BYTES) {
+                throw new IllegalStateException("Initial admin password secret is too large");
+            }
             String value = Files.readString(path, StandardCharsets.UTF_8);
             if (value.endsWith("\r\n")) {
                 value = value.substring(0, value.length() - 2);
@@ -24,8 +32,8 @@ public class PasswordSecretReader {
                 throw new IllegalStateException("Initial admin password secret is empty");
             }
             return value;
-        } catch (IOException error) {
-            throw new IllegalStateException("Initial admin password secret is unavailable", error);
+        } catch (IOException ignored) {
+            throw new IllegalStateException("Initial admin password secret is unavailable");
         }
     }
 }

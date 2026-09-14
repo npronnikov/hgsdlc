@@ -27,7 +27,7 @@ public class UserRepositoryImpl implements UserRepository {
     }
     @Override
     public boolean existsAny() {
-        return repository.count() > 0;
+        return repository.existsAny();
     }
     @Override
     public User save(User user) {

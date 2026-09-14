@@ -61,8 +61,8 @@ sudo chmod 600 /opt/hgsdlc/secrets/qwen-settings.json
 ```bash
 read -rsp "Initial admin password: " HGSDLC_INITIAL_ADMIN_PASSWORD
 printf '\n'
+sudo install -m 600 /dev/null /opt/hgsdlc/secrets/initial-admin-password
 printf '%s' "$HGSDLC_INITIAL_ADMIN_PASSWORD" | sudo tee /opt/hgsdlc/secrets/initial-admin-password >/dev/null
-sudo chmod 600 /opt/hgsdlc/secrets/initial-admin-password
 unset HGSDLC_INITIAL_ADMIN_PASSWORD
 ```
 
@@ -84,7 +84,10 @@ docker push ghcr.io/your-org/hgsdlc-backend:1.0.0
 docker push ghcr.io/your-org/hgsdlc-frontend:1.0.0
 ```
 
-Backend-образ устанавливает `qwen` фиксированной версии через `QWEN_CLI_VERSION` в `backend.Dockerfile`.
+Backend-образ устанавливает `qwen` фиксированной версии через `QWEN_CLI_VERSION` в
+`backend.Dockerfile`. Образ также содержит label
+`org.hgsdlc.auth-initialization=explicit-v1`: по нему `rollback.sh` отличает версии с
+безопасной инициализацией пользователей от старых образов с безусловным seed.
 
 ## 5. Первая установка (one-time bootstrap)
 
@@ -146,7 +149,12 @@ credentials не требуются.
 
 ## 8. Откат
 
-`rollback.sh` меняет местами `*_TAG` и `*_PREVIOUS_TAG`, тянет образы и перезапускает сервисы.
+`rollback.sh` сначала загружает предыдущий backend-образ и проверяет label
+`org.hgsdlc.auth-initialization=explicit-v1`. Если label отсутствует, откат блокируется до
+изменения `.env.prod`: старые backend-образы могли повторно создать пользователей с известными
+паролями. После проверки скрипт фиксирует неизменяемый image ID, меняет местами `*_TAG` и
+`*_PREVIOUS_TAG` и перезапускает backend именно из проверенного образа без повторного pull по
+mutable tag.
 
 ```bash
 ./rollback.sh ./.env.prod

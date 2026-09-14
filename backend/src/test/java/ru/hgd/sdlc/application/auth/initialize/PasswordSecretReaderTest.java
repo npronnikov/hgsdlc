@@ -8,6 +8,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PasswordSecretReaderTest {
@@ -39,6 +40,7 @@ class PasswordSecretReaderTest {
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> reader.read(missing));
 
         assertFalse(error.getMessage().contains("sensitive-name"));
+        assertNull(error.getCause());
     }
 
     @Test
@@ -47,5 +49,18 @@ class PasswordSecretReaderTest {
         Files.writeString(empty, "\n");
 
         assertThrows(IllegalStateException.class, () -> reader.read(empty));
+    }
+
+    @Test
+    void rejectsOversizedSecretFile() throws Exception {
+        Path oversized = tempDir.resolve("oversized");
+        Files.writeString(oversized, "x".repeat(4097));
+
+        IllegalStateException error = assertThrows(
+                IllegalStateException.class,
+                () -> reader.read(oversized)
+        );
+
+        assertEquals("Initial admin password secret is too large", error.getMessage());
     }
 }

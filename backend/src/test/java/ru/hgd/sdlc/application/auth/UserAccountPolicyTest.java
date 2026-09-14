@@ -21,6 +21,18 @@ class UserAccountPolicyTest {
     }
 
     @Test
+    void rejectsUsernameLongerThanDatabaseColumn() {
+        String oversized = "a".repeat(129);
+
+        ValidationException error = assertThrows(
+                ValidationException.class,
+                () -> policy.normalizeUsername(oversized)
+        );
+
+        assertEquals("Username must not exceed 128 characters", error.getMessage());
+    }
+
+    @Test
     void rejectsShortPassword() {
         ValidationException error = assertThrows(ValidationException.class,
                 () -> policy.validatePassword("short"));

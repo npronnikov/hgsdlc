@@ -124,11 +124,11 @@ export PATH="$JAVA_HOME/bin:$PATH"
 SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 ```
 
-Подробно: [docs/installation.md](docs/installation.md)
+Подробно: [docs/onboarding/installation.md](docs/onboarding/installation.md)
 
 ## Полная инструкция установки
 
-См. подробный гайд: [docs/installation.md](docs/installation.md)
+См. подробный гайд: [docs/onboarding/installation.md](docs/onboarding/installation.md)
 
 ## Конфигурация
 

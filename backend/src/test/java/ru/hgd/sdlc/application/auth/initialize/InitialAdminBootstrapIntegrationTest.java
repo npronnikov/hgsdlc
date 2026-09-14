@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.auth.initialize;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.annotation.DirtiesContext;
@@ -44,7 +43,7 @@ class InitialAdminBootstrapIntegrationTest {
     @Autowired
     private AuthBootstrapStateJpaRepository stateRepository;
     @Autowired
-    private InitialAdminBootstrap bootstrap;
+    private InitialAdminBootstrapService bootstrapService;
 
     @DynamicPropertySource
     static void bootstrapProperties(DynamicPropertyRegistry registry) {
@@ -66,14 +65,18 @@ class InitialAdminBootstrapIntegrationTest {
         admin.setPasswordHash("changed-password-hash");
         userRepository.save(admin);
 
-        bootstrap.run(new DefaultApplicationArguments());
+        bootstrapService.bootstrap(null, () -> {
+            throw new AssertionError("completed bootstrap must not read credentials");
+        });
 
         var unchanged = userRepository.findByUsername("first_admin").orElseThrow();
         assertFalse(unchanged.isEnabled());
         assertEquals("changed-password-hash", unchanged.getPasswordHash());
 
         userRepository.delete(unchanged);
-        bootstrap.run(new DefaultApplicationArguments());
+        bootstrapService.bootstrap(null, () -> {
+            throw new AssertionError("completed bootstrap must not read credentials");
+        });
 
         assertTrue(userRepository.findByUsername("first_admin").isEmpty());
         assertEquals(

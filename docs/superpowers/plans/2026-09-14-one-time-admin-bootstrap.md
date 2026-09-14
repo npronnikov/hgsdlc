@@ -12,6 +12,12 @@
 
 ## Execution preflight
 
+> Post-review hardening: the production initializer is implemented as an early-phase
+> `SmartLifecycle`, not an `ApplicationRunner`, so invalid bootstrap credentials fail context
+> refresh before the embedded web server starts. Production Compose also forces the `prod`
+> profile and `bootstrap` mode, and rollback rejects backend images that do not carry the
+> safe-auth-initialization compatibility label.
+
 At plan-writing time the shared worktree already contains unrelated uncommitted changes, including
 changes to `SecurityConfig.java` and `application-test.yml`, which this plan also needs to edit.
 Before Task 1, inspect `git status --short` and preserve or merge those changes deliberately. Do not

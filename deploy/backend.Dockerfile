@@ -9,6 +9,8 @@ RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 
+LABEL org.hgsdlc.auth-initialization="explicit-v1"
+
 ARG QWEN_CLI_VERSION=0.14.0
 ARG NODE_VERSION=23.5.0
 ENV DEBIAN_FRONTEND=noninteractive

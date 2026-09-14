@@ -1,56 +1,52 @@
 package ru.hgd.sdlc.application.auth.initialize;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.DefaultApplicationArguments;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
-import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.domain.auth.AuthBootstrapState;
-import ru.hgd.sdlc.domain.auth.AuthBootstrapStatus;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(
-        classes = HgdSdlcApplication.class,
-        properties = {
-                "auth.initialization.mode=none",
-                "spring.datasource.url=jdbc:h2:mem:auth_bootstrap_missing_credentials;DB_CLOSE_DELAY=-1;MODE=PostgreSQL"
-        }
-)
-@ActiveProfiles("test")
-@DirtiesContext
 class InitialAdminBootstrapMissingCredentialsIntegrationTest {
-    @Autowired
-    private InitialAdminBootstrapService service;
-    @Autowired
-    private PasswordSecretReader secretReader;
-    @Autowired
-    private AuthBootstrapStateJpaRepository stateRepository;
-    @Autowired
-    private UserJpaRepository userRepository;
-
     @Test
-    void freshInstallationWithoutCredentialsFailsAndStaysPending() {
-        AuthBootstrapProperties properties = new AuthBootstrapProperties();
-        InitialAdminBootstrap runner = new InitialAdminBootstrap(service, properties, secretReader);
+    void realApplicationStartupWithoutCredentialsFailsAndStaysPending() {
+        String databaseUrl = "jdbc:h2:mem:auth_bootstrap_failed_startup;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
+        SpringApplication application = new SpringApplication(HgdSdlcApplication.class);
+        application.setWebApplicationType(WebApplicationType.SERVLET);
 
-        ValidationException error = assertThrows(
-                ValidationException.class,
-                () -> runner.run(new DefaultApplicationArguments())
-        );
+        RuntimeException error = assertThrows(RuntimeException.class, () -> application.run(
+                "--spring.profiles.active=test",
+                "--spring.datasource.url=" + databaseUrl,
+                "--spring.datasource.username=sa",
+                "--spring.datasource.password=",
+                "--server.port=0",
+                "--auth.initialization.mode=bootstrap",
+                "--auth.bootstrap.username=",
+                "--auth.bootstrap.password-file="
+        ));
 
-        assertEquals("Username is required", error.getMessage());
+        assertTrue(hasMessage(error, "Username is required"));
+
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "sa", ""));
         assertEquals(
-                AuthBootstrapStatus.PENDING,
-                stateRepository.findById(AuthBootstrapState.SINGLETON_ID).orElseThrow().getStatus()
+                "PENDING",
+                jdbc.queryForObject("select status from auth_bootstrap_state where id = 1", String.class)
         );
-        assertEquals(0L, userRepository.count());
+        assertEquals(0L, jdbc.queryForObject("select count(*) from users", Long.class));
+    }
+
+    private boolean hasMessage(Throwable error, String expected) {
+        Throwable current = error;
+        while (current != null) {
+            if (expected.equals(current.getMessage())) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

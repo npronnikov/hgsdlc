@@ -8,11 +8,16 @@ import java.util.Locale;
 
 @Component
 public class UserAccountPolicy {
+    private static final int MAX_USERNAME_LENGTH = 128;
+
     public String normalizeUsername(String username) {
         if (username == null || username.isBlank()) {
             throw new ValidationException("Username is required");
         }
         String normalized = username.trim().toLowerCase(Locale.ROOT);
+        if (normalized.length() > MAX_USERNAME_LENGTH) {
+            throw new ValidationException("Username must not exceed 128 characters");
+        }
         if (BenchGatePolicyService.SYSTEM_USERNAME.equals(normalized)) {
             throw new ValidationException(
                     "Username 'benchmark-system' is reserved for the benchmark dispatcher");
