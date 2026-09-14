@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.benchmark.BenchTaskService;
 import ru.hgd.sdlc.application.benchmark.eval.BenchWorkspaceFactsCollector.WorkspaceFacts;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchJudgeCacheRepository;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
@@ -430,7 +431,7 @@ public class BenchJudgeService {
         List<UserFilePayload> files = new ArrayList<>();
         files.add(userFile("task-snapshot.yaml", taskSnapshotYaml(task)));
         // каждое вложение — свой файл рана: пачка base64 в одном снимке пробивает пер-файловый лимит 5MB
-        List<BenchSuiteConfig.Attachment> attachments = judgeAttachments(cell, suite, task);
+        List<BenchSuiteConfig.Attachment> attachments = packAttachments(cell, suite, task);
         if (attachments.size() > MAX_JUDGE_ATTACHMENT_FILES) {
             log.warn("bench_judge_pack_attachments_capped cell_id={} kept={} dropped={}",
                     cell.getId(), MAX_JUDGE_ATTACHMENT_FILES,
@@ -438,7 +439,9 @@ public class BenchJudgeService {
             attachments = attachments.subList(0, MAX_JUDGE_ATTACHMENT_FILES);
         }
         for (BenchSuiteConfig.Attachment attachment : attachments) {
-            files.add(new UserFilePayload(attachment.name(), attachment.contentBase64()));
+            // '/' запрещён в user-file ране: reference/etalon.md → reference__etalon.md
+            files.add(new UserFilePayload(BenchTaskService.packFileName(attachment.name()),
+                    attachment.contentBase64()));
         }
         if (facts.diff() != null && !facts.diff().isBlank()) {
             files.add(userFile("diff-candidate.txt", truncateDiff(facts.diff())));
@@ -448,10 +451,11 @@ public class BenchJudgeService {
     }
 
     /**
-     * Байты вложений — из таблицы (один запрос по suite_id+task_id); в config_json только имена.
-     * Legacy-сьюты до выноса байтов из config_json читаются полным парсом конфига.
+     * Вложения + эталон (имена с префиксом reference/) в пак судьи: байты — из таблицы
+     * (один запрос по suite_id+task_id); в config_json только имена. Legacy-сьюты до выноса
+     * байтов из config_json читаются полным парсом конфига.
      */
-    private List<BenchSuiteConfig.Attachment> judgeAttachments(
+    private List<BenchSuiteConfig.Attachment> packAttachments(
             BenchCellEntity cell, BenchSuiteEntity suite, BenchSuiteConfig.TaskSnapshot task) {
         if (task.attachments() == null || task.attachments().isEmpty()) {
             return List.of();
@@ -499,7 +503,12 @@ public class BenchJudgeService {
                 .append(" клетку и откроет форму ручного решения.\n")
                 .append("7. Запиши produced-артефакт judge-out.json: [{\"key\": \"...\", \"score\": 0..5|null,")
                 .append(" \"comment\": \"...\", \"reason\": \"no_etalon|run_not_finalized\",")
-                .append(" \"needs_human\": true|false}]. Ключи метрик не повторяй.\n");
+                .append(" \"needs_human\": true|false}]. Ключи метрик не повторяй.\n")
+                .append("Эталонное решение приложено файлами reference__* — это чеклист покрытых")
+                .append(" требований, а НЕ образец реализации: сравнивать похожесть кода нельзя.")
+                .append(" Для каждого поведения, которое закрывает эталон, проверь, что дифф кандидата")
+                .append(" закрывает эквивалент; отсутствие эквивалента снижает оценку соответствующей")
+                .append(" метрики с обоснованием в comment.\n");
         if (contract) {
             prompt.append("Контракт метрик (ключ — что проверять):\n");
             for (BenchSuiteConfig.JudgeMetric metric : metrics) {

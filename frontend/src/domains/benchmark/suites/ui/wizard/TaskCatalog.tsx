@@ -2,12 +2,16 @@
  * Каталог задач мастера (01-mockup-spec §9.4): фильтры поиск/тег/сложность,
  * выбрать все/снять все, строки-чекбоксы с tstrip кандидатов, hover-связка
  * строки ↔ квадраты hero-бара через data-sq. Без проекта — плашка-подсказка.
+ * Контроль «эталон» есть у каждой задачи (reference/ обязателен) — открывает
+ * модалку с его файлами.
  */
 
 import { useTranslation } from 'react-i18next';
+import { Modal } from 'antd';
 import { CAND_COLORS, candGlyph } from '../../model/constants';
-import type { TaskDiff } from '../../model/types';
+import type { TaskDiff, TaskDto } from '../../model/types';
 import type { UseWizardResult } from '../../hooks/useWizard';
+import { useTaskReference } from '../../hooks/useTaskReference';
 import { ALink } from '../ALink';
 import { DiffChip } from '../DiffChip';
 
@@ -26,6 +30,7 @@ function hoverTask(id: string, on: boolean): void {
 
 export function TaskCatalog({ vm }: TaskCatalogProps) {
   const { t } = useTranslation();
+  const reference = useTaskReference();
   const {
     projectId,
     projectTasks,
@@ -44,6 +49,12 @@ export function TaskCatalog({ vm }: TaskCatalogProps) {
   const tstripTitle = t('bench.wizard.tstripHint', {
     glyphs: variants.map((_, i) => candGlyph(i)).join(' '),
   });
+
+  // чип живёт в кликабельной строке-чекбоксе — выбор задачи не переключаем
+  const showReference = (e: { stopPropagation: () => void }, task: TaskDto): void => {
+    e.stopPropagation();
+    reference.open(projectId, task);
+  };
 
   return (
     <div className="card" id="wiz-tasks">
@@ -135,6 +146,22 @@ export function TaskCatalog({ vm }: TaskCatalogProps) {
                       #{task.taskKey} · {task.tags.join(', ')}
                     </div>
                     <DiffChip diff={task.diff} />
+                    <span
+                      className="diff-chip ref-chip"
+                      role="button"
+                      tabIndex={0}
+                      title={t('bench.wizard.referenceChipHint')}
+                      onClick={(e) => showReference(e, task)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          showReference(e, task);
+                        }
+                      }}
+                    >
+                      <i />
+                      {t('bench.wizard.referenceChip')}
+                    </span>
                   </span>
                 </div>
               );
@@ -149,6 +176,22 @@ export function TaskCatalog({ vm }: TaskCatalogProps) {
           <div className="hint">{t('bench.wizard.noProjectHint')}</div>
         </div>
       )}
+      <Modal
+        open={reference.task != null}
+        title={t('bench.wizard.referenceTitle', { task: reference.task?.title ?? '' })}
+        footer={null}
+        width={720}
+        onCancel={reference.close}
+      >
+        <div className="ref-note">{t('bench.wizard.referenceNote')}</div>
+        {reference.loading && <div className="ref-loading">{t('bench.wizard.referenceLoading')}</div>}
+        {reference.files.map((file) => (
+          <div className="ref-file" key={file.name}>
+            <div className="ref-name">{file.name}</div>
+            <pre>{file.content}</pre>
+          </div>
+        ))}
+      </Modal>
     </div>
   );
 }

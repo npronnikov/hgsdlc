@@ -139,12 +139,17 @@ public class BenchSuiteService {
         String configJson = writeConfig(config);
         String actor = TextUtil.trimToNull(actorUsername) == null ? DEFAULT_ACTOR : actorUsername.trim();
         Instant now = clockPort.now();
-        // байты вложений — в отдельную таблицу, config_json хранит только имена
+        // байты вложений — в отдельную таблицу, config_json хранит только имена;
+        // эталон лежит там же с именами reference/* — пак кандидата их не получает
         List<BenchSuiteRepository.SuiteTaskAttachment> attachments = new ArrayList<>();
         for (BenchTaskService.TaskDetail task : report.tasks()) {
             for (BenchTaskService.AttachmentFile attachment : task.attachments()) {
                 attachments.add(new BenchSuiteRepository.SuiteTaskAttachment(
                         suiteId, task.taskId(), attachment.name(), attachment.contentBase64()));
+            }
+            for (BenchTaskService.AttachmentFile reference : task.referenceFiles()) {
+                attachments.add(new BenchSuiteRepository.SuiteTaskAttachment(
+                        suiteId, task.taskId(), reference.name(), reference.contentBase64()));
             }
         }
         transactionTemplate.executeWithoutResult(status -> {
@@ -379,6 +384,9 @@ public class BenchSuiteService {
             long bytes = 0L;
             for (BenchTaskService.AttachmentFile attachment : task.attachments()) {
                 bytes += decodedBytes(attachment.contentBase64());
+            }
+            for (BenchTaskService.AttachmentFile reference : task.referenceFiles()) {
+                bytes += decodedBytes(reference.contentBase64());
             }
             if (bytes > 0) {
                 perTask.add(task.task().id() + " " + mb(bytes));
@@ -1305,6 +1313,15 @@ public class BenchSuiteService {
         Map<String, BenchSuiteConfig.TaskSnapshot> tasks = new LinkedHashMap<>();
         for (BenchTaskService.TaskDetail detail : report.tasks()) {
             BenchTaskModel task = detail.task();
+            // эталон — те же вложения с именами reference/*: дискриминатор один, префикс имени
+            List<BenchSuiteConfig.Attachment> names = new ArrayList<>(
+                    detail.attachments().size() + detail.referenceFiles().size());
+            for (BenchTaskService.AttachmentFile attachment : detail.attachments()) {
+                names.add(new BenchSuiteConfig.Attachment(attachment.name(), null));
+            }
+            for (BenchTaskService.AttachmentFile reference : detail.referenceFiles()) {
+                names.add(new BenchSuiteConfig.Attachment(reference.name(), null));
+            }
             tasks.put(detail.taskId().toString(), new BenchSuiteConfig.TaskSnapshot(
                     task.id(),
                     task.title(),
@@ -1312,9 +1329,7 @@ public class BenchSuiteService {
                     baseShas.get(task.baseRef()),
                     detail.taskHash(),
                     task.instruction(),
-                    detail.attachments().stream()
-                            .map(attachment -> new BenchSuiteConfig.Attachment(attachment.name(), null))
-                            .toList(),
+                    names,
                     task.judge() == null ? null
                             : task.judge().metrics().stream()
                                     .map(metric -> new BenchSuiteConfig.JudgeMetric(metric.key(), metric.what()))

@@ -127,7 +127,7 @@ public abstract class BenchmarkRestTestBase extends RuntimeIntegrationTestBase {
         return new BenchSuiteConfig.Variant(ordinal, key, label, canonical, version, null);
     }
 
-    /** Живой task.yaml на диске (контракт bench-task/1) — индексируется через PUT tasks-dir. */
+    /** Живой task.yaml на диске (контракт bench-task/1) + обязательный reference/ — индексируется через PUT tasks-dir. */
     protected void writeTaskYaml(Path tasksDir, String taskKey, String difficulty, List<String> tags) throws IOException {
         writeTaskYaml(tasksDir, taskKey, difficulty, tags, Map.of());
     }
@@ -163,6 +163,14 @@ public abstract class BenchmarkRestTestBase extends RuntimeIntegrationTestBase {
                 Files.writeString(file, attachment.getValue(), StandardCharsets.UTF_8);
             }
         }
+        writeReference(tasksDir, taskKey, "эталон задачи " + taskKey);
+    }
+
+    /** Обязательный эталон задачи: reference/etalon.md. */
+    protected void writeReference(Path tasksDir, String taskKey, String content) throws IOException {
+        Path reference = tasksDir.resolve(taskKey).resolve("reference");
+        Files.createDirectories(reference);
+        Files.writeString(reference.resolve("etalon.md"), content, StandardCharsets.UTF_8);
     }
 
     /** Публикованный флоу с продакшн-конвенцией каталога: canonical_name = flowId@1.0. */

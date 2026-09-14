@@ -7,7 +7,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { message } from '@shared/index';
-import { createSuite, listBenchProjects, listProjectTasks } from '../../api/suitesApi';
+import { createSuite, getTaskReference, listBenchProjects, listProjectTasks } from '../../api/suitesApi';
 import type { SuiteDetails, TaskDto } from '../../model/types';
 import { WizardPage } from './WizardPage';
 
@@ -32,6 +32,7 @@ vi.mock('@domains/runtime/run-launch', () => ({
 }));
 vi.mock('../../api/suitesApi', () => ({
   createSuite: vi.fn(),
+  getTaskReference: vi.fn(),
   listBenchProjects: vi.fn(),
   listProjectTasks: vi.fn(),
 }));
@@ -136,6 +137,30 @@ describe('WizardPage', () => {
 
     fireEvent.change(selects[2]!, { target: { value: 'flow-b@2.0' } });
     await waitFor(() => expect(goButton()).toBeEnabled());
+  });
+
+  it('контроль «эталон» есть у каждой задачи и открывает модалку с файлами reference/, не переключая выбор', async () => {
+    vi.mocked(getTaskReference).mockResolvedValue({
+      files: [{ name: 'checklist.md', content: 'чеклист: BOM и заголовки CSV' }],
+    });
+    const { container } = renderWizard();
+    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
+    fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
+      target: { value: 'p1' },
+    });
+    const counter = () =>
+      screen.getByText((_, el) => el?.textContent === 'Задачи · 2/2' && el.tagName === 'B');
+    await waitFor(() => expect(counter()).toBeInTheDocument());
+
+    // эталон обязателен: контроль есть у обеих задач; клик не срывает выбор строки-чекбокса
+    const chips = screen.getAllByRole('button', { name: 'эталон' });
+    expect(chips.length).toBe(2);
+    fireEvent.click(chips[0]!);
+    expect(vi.mocked(getTaskReference)).toHaveBeenCalledWith('p1', 't1');
+    expect(await screen.findByText('Эталон · CSV-экспорт отчёта')).toBeInTheDocument();
+    expect(screen.getByText('checklist.md')).toBeInTheDocument();
+    expect(screen.getByText('чеклист: BOM и заголовки CSV')).toBeInTheDocument();
+    expect(counter()).toBeInTheDocument();
   });
 
   it('инлайн-подтверждение 5с сабмитит POST /suites и редиректит на /benchmark/:id', async () => {

@@ -2584,7 +2584,13 @@
       "loadFlowsFailed": "Failed to load published flows",
       "holeFlows": "candidate flows",
     "holeJudge": "judge",
-      "tasksCapped": "More tasks than the experiment limit ({{max}}) — the first {{max}} are selected"
+      "tasksCapped": "More tasks than the experiment limit ({{max}}) — the first {{max}} are selected",
+      "referenceChip": "reference",
+      "referenceChipHint": "reference solution (mandatory reference/) — a checklist of covered requirements, not an implementation sample; only the judge sees it; click to view",
+      "referenceTitle": "Reference · {{task}}",
+      "referenceNote": "the reference (mandatory for every task) is a checklist of covered requirements, not an implementation sample — code similarity must not be judged by it; only the judge sees it",
+      "referenceLoading": "Loading the reference…",
+      "referenceLoadFailed": "Failed to load the reference"
     },
     "tasksDir": {
       "label": "Tasks directory (bench.tasks_dir)",

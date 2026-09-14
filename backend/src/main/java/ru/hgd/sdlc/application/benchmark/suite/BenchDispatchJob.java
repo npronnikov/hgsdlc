@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.benchmark.BenchTaskService;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -325,8 +326,9 @@ public class BenchDispatchJob {
     }
 
     /**
-     * Пак кандидата: байты вложений — из таблицы (один запрос по suite_id+task_id);
-     * legacy-сьюты до выноса байтов из config_json читаются полным парсом конфига.
+     * Пак кандидата: байты вложений — из таблицы (один запрос по suite_id+task_id),
+     * строки эталона (имена с префиксом reference/) вырезаны; legacy-сьюты до выноса
+     * байтов из config_json читаются полным парсом конфига (фильтр тот же).
      */
     private List<UserFilePayload> candidateUserFiles(
             BenchSuiteEntity suite, UUID taskId, BenchSuiteConfig.TaskSnapshot task) {
@@ -348,6 +350,7 @@ public class BenchDispatchJob {
                     .toList();
         }
         return attachments.stream()
+                .filter(attachment -> !attachment.name().startsWith(BenchTaskService.REFERENCE_PREFIX))
                 .map(attachment -> new UserFilePayload(attachment.name(), attachment.contentBase64()))
                 .toList();
     }
