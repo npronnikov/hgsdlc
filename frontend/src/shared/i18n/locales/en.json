@@ -11,8 +11,6 @@
     "minutesHeader": "{{title}}, min.",
     "interventions": "rework/takeover", "interventionsDefinition": "Rework requests / completed human takeovers in runs from the selected period. Repeated actions count separately.",
     "automation": "Automation",
-    "title": "Results with AI",
-    "subtitle": "Team results and human involvement in workflow execution",
     "teamsTab": "Team results", "autonomyTab": "Autonomy",
     "period": "Period", "days": "{{count}} days", "team": "Team", "project": "Project",
     "allTeams": "All accessible teams", "allProjects": "All projects", "chooseProject": "Select a project",

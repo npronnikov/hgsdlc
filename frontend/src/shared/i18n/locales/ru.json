@@ -11,8 +11,6 @@
     "minutesHeader": "{{title}}, мин.",
     "interventions": "rework/takeover", "interventionsDefinition": "Число запросов rework / завершённых human takeover в запусках выбранного периода. Повторные действия учитываются отдельно.",
     "automation": "Автоматизация",
-    "title": "Результаты работы с AI",
-    "subtitle": "Результаты команд и участие человека в выполнении процессов",
     "teamsTab": "Результаты команд", "autonomyTab": "Автономность",
     "period": "Период", "days": "{{count}} дней", "team": "Команда", "project": "Проект",
     "allTeams": "Все доступные команды", "allProjects": "Все проекты", "chooseProject": "Выберите проект",
