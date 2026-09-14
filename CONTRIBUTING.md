@@ -1,370 +1,304 @@
-# Contributing Guide
+# Contributing to Human Guided SDLC
 
-Этот документ описывает правила работы с кодом, ветками и релизами в репозитории.
+Thank you for your interest in Human Guided SDLC. Contributions of all sizes are
+welcome, including bug fixes, documentation improvements, tests, and new
+features.
 
-Основная модель ветвления:
+[Русская версия](CONTRIBUTING.ru-RU.md)
 
-* `development` — активная разработка;
-* `release/release-x.x.x` — подготовка конкретного релиза и исправление релизных багов;
-* `master` — ветка для внешних потребителей.
+## Code of Conduct
 
-Другие долгоживущие ветки не используются.
+Be respectful, constructive, and professional in all project interactions.
+Harassment, discrimination, personal attacks, and disruptive behavior are not
+acceptable. Maintainers may edit or remove inappropriate content and restrict
+participation when necessary.
 
----
+Report conduct concerns privately to `hgsdlc@sberbank.ru`.
 
-## 1. Принципы работы
+## Ways to Contribute
 
-1. Каждое изменение должно быть связано с задачей в Jira, бэклоге и согласованным техническим решением.
-2. `development` — единственная ветка активной ежедневной разработки.
-3. Небольшие правки можно коммитить прямо в `development`, если команда согласовала такой уровень риска.
-4. Серьёзные изменения выполняются в короткоживущих ветках `feature/*`, `fix/*` или `refactor/*`, созданных от `development` в соотвествии с их назначением.
-5. Если для изменения создана отдельная ветка, она вливается только через Pull Request.
-6. Релизная ветка `release/release-x.x.x` создаётся от `development`, когда команда отрезает состав релиза.
-7. Баги релиза исправляются в релизной ветке и обязательно подливаются обратно в `development`.
-8. `master` не используется для текущей разработки; он остаётся внешней веткой публикации стабильного состояния.
-9. Перед попаданием изменений в общую ветку автор обязан локально проверить изменения и убедиться, что проходят необходимые тесты.
-10. CI запускается автоматически на push в постоянные ветки и на Pull Request.
+You can help by:
 
----
+- reporting reproducible bugs;
+- proposing improvements or new features;
+- fixing defects or improving performance;
+- adding or improving tests;
+- improving documentation and examples;
+- reviewing open pull requests.
 
-## 2. Постоянные и служебные ветки
+## Security Issues
 
-### 2.1. `development`
+Do not report suspected vulnerabilities in a public GitVerse task or change
+request. Send a private report to `hgsdlc@sberbank.ru` with:
 
-`development` — основная рабочая ветка команды.
+- the affected version or commit;
+- a description of the impact;
+- reproduction steps or a proof of concept;
+- any known workaround.
 
-В неё попадают:
+Do not include real credentials, personal data, or other secrets. The
+maintainers will respond as availability permits and will coordinate disclosure
+after assessing the report.
 
-* исправления багов;
-* новые фичи;
-* рефакторинг;
-* технические улучшения;
-* изменения из релизных веток после исправления релизных багов.
+## Before You Start
 
-В `development` допускаются прямые коммиты для небольших и безопасных правок. Автор отвечает за локальную проверку, тесты и отсутствие очевидных регрессий.
+Small bug fixes and documentation corrections may be submitted directly as a
+pull request.
 
-Для задач из нескольких коммитов, изменений с повышенным риском или правок, требующих ревью, создаётся отдельная ветка от `development`:
+Before implementing a new feature, a large change, or a decision that may be
+controversial, create a task in the
+[GitVerse repository](https://gitverse.ru/kakvsbere/hgsdlc) and discuss the
+problem, intended behavior, scope, risks, and alternatives. This avoids
+duplicate work and makes it possible to agree on the direction before a large
+implementation is written.
 
-* `feature/<описание>` — новая функциональность;
-* `fix/<описание>` — исправление бага;
-* `refactor/<описание>` — рефакторинг без изменения поведения.
+Keep every contribution focused on one logical change. If you discover an
+unrelated problem, create a separate task or pull request instead of fixing it
+incidentally.
 
-Такая ветка возвращается в `development` только через Pull Request.
+## Prerequisites
 
-### 2.2. `release/release-x.x.x`
+For the standard development setup you need:
 
-`release/release-x.x.x` — ветка подготовки конкретного релиза.
+- Git;
+- Java 21;
+- Node.js 22 and npm;
+- Docker and Docker Compose only when testing with PostgreSQL.
 
-Формат имени соответствует версии релиза:
+## Local Development
 
-```text
-release/release-<major>.<minor>.<patch>
-```
+The simplest development setup runs the backend with its in-memory H2 database
+and the frontend in a separate terminal.
 
-Значение частей версии:
-
-* `major` — первая цифра, мажорное изменение: несовместимые изменения, крупные продуктовые или архитектурные сдвиги;
-* `minor` — вторая цифра, минорное отличие: новая функциональность или заметное расширение поведения без мажорного разрыва;
-* `patch` — третья цифра, патч: исправления багов и локальные безопасные доработки.
-
-Релизная ветка создаётся от актуального `development`, когда команда фиксирует состав релиза:
+Start the backend:
 
 ```bash
-git checkout development
-git pull
-git checkout -b release/release-x.x.x
-git push -u origin release/release-x.x.x
+cd backend
+./gradlew bootRun
 ```
 
-После создания релизной ветки:
-
-* новая разработка продолжается в `development`;
-* в релизную ветку попадают только исправления багов, документации, конфигурации и релизной упаковки;
-* новые фичи в релизную ветку не добавляются;
-* каждый фикс из релизной ветки переносится обратно в `development`.
-
-Если релизный фикс делается в отдельной ветке, она создаётся от соответствующей `release/release-x.x.x` и вливается в неё через Pull Request. После этого релизная ветка синхронизируется обратно в `development` по §5.
-
-### 2.3. `master`
-
-`master` остаётся веткой для внешних потребителей.
-
-Она не используется для активной разработки:
-
-* новые задачи не начинаются от `master`;
-* feature/fix/refactor-ветки не создаются от `master`;
-* Pull Request'ы текущей разработки не нацеливаются в `master`;
-* `master` обновляется только из готового релиза, когда команда решила опубликовать стабильное состояние наружу.
-
-Если GitHub по умолчанию предлагает `master` как цель Pull Request, это нужно проверять вручную. Для регулярной разработки целевая ветка — `development`; для релизных исправлений — соответствующая `release/release-x.x.x`.
-
-### 2.4. Запрещённые экспериментальные ветки
-
-Долгоживущих экспериментальных ветки быть не должно.
-Эксперименты оформляются как обычные короткоживущие ветки от `development`. Если эксперимент нужен только для проверки идеи, его либо доводят до Pull Request в `development`, либо удаляют без включения в общую историю.
-
-### 2.5. Branch protection
-
-В GitHub должны быть настроены правила защиты веток для `development`, `release/release-*` и `master`:
-
-* **Require status checks to pass** — обязательные джобы CI;
-* **Require a pull request before merging** — для `master` и для изменений из отдельных веток;
-* **Require approvals (>= 1)** — для серьёзных изменений и публикации релиза;
-* запрет случайного self-merge для критичных веток настраивается правилом «approve не от автора PR».
-
-Прямые коммиты в `development` допустимы только для небольших правок. Прямые коммиты в `master` запрещены. Для релизной ветки прямой фикс допустим только если команда явно выбрала ускоренный релизный процесс; при создании отдельной ветки Pull Request обязателен.
-
----
-
-## 3. Процесс для небольших задач и багфиксов
-
-Этот процесс используется для задач из Jira и бэклога, которые не требуют отдельной концептуальной защиты.
-
-1. Разработчик берёт задачу из Jira или бэклога.
-2. Если задача небольшая и безопасная, допускается прямой коммит в `development`.
-3. Если задача серьёзная, состоит из нескольких коммитов или требует ревью, создаётся ветка `feature/*`, `fix/*` или `refactor/*` от `development`.
-4. Разработчик выполняет изменения и добавляет или обновляет необходимые тесты.
-5. Перед попаданием в `development` изменения проходят локальную проверку.
-6. Если работа велась в отдельной ветке, создаётся Pull Request в `development`.
-7. После успешного CI и ревью Pull Request мержится в `development`.
-
-Главное правило: если ветка создана, она не вливается прямым merge/push без Pull Request.
-
----
-
-## 4. Процесс для крупных фич
-
-Крупная фича не должна попадать в `development` без понятных границ и проверки подхода.
-
-### 4.1. Концепт фичи
-
-Инициатор фичи готовит короткий концепт. Он может быть оформлен как документ или Draft Pull Request.
-
-Концепт должен включать:
-
-* проблему, которую решает фича;
-* ожидаемую ценность;
-* основные технические решения;
-* риски и спорные места, а также способ их решения.
-
-### 4.2. Защита концепта
-
-Инициатор представляет концепт команде разработки.
-
-Цель обсуждения:
-
-* проверить, что проблема понятна;
-* согласовать технический подход;
-* выявить риски, зависимости и ограничения;
-* определить границы первой версии;
-* подтвердить готовность фичи к реализации.
-
-Для сложных изменений допустимо заранее создать Draft Pull Request с прототипом или частичной реализацией.
-
-После согласования фиксируется техническое решение. Для фичи создаются `spec.md` и `design.md` по аналогии со структурой в `docs/spec`, если изменение достаточно крупное.
-
-### 4.3. Реализация
-
-1. Разработчик создаёт `feature/<описание>` от `development`.
-2. Реализует согласованное техническое решение.
-3. Регулярно подтягивает актуальный `development`.
-4. Создаёт Pull Request в `development`.
-5. Pull Request проходит CI и ревью.
-6. После мержа фича становится частью активной разработки и попадёт в ближайший релиз при создании релизной ветки.
-
-Экспериментальная постоянная ветка для крупных фич не создаётся.
-
----
-
-## 5. Релизный процесс и синхронизация
-
-### 5.1. Создание релизной ветки
-
-Когда команда готова стабилизировать набор изменений, от актуального `development` создаётся релизная ветка:
+Start the frontend in another terminal:
 
 ```bash
-git checkout development
-git pull
-git checkout -b release/release-x.x.x
-git push -u origin release/release-x.x.x
+cd frontend
+npm ci
+npm run dev
 ```
 
-С этого момента:
+Then open:
 
-* `development` остаётся веткой активной разработки;
-* `release/release-x.x.x` стабилизируется до публикации;
-* в релизную ветку не добавляются новые фичи, кроме явно согласованных исключений.
+- frontend: `http://localhost:5173`;
+- backend API: `http://localhost:8080`;
+- health check: `http://localhost:8080/actuator/health`.
 
-### 5.2. Исправления в релизной ветке
+The development-only seeded credentials are `admin` / `admin`. Never reuse
+them in a shared or production environment.
 
-Релизные баги чинятся в `release/release-x.x.x`.
+H2 data is not retained between backend restarts. PostgreSQL setup and other
+installation options are described in
+[`docs/onboarding/installation.md`](docs/onboarding/installation.md).
 
-Допустимые варианты:
+## Project Structure
 
-* прямой коммит в релизную ветку для небольшого срочного исправления, если команда это согласовала;
-* отдельная ветка `fix/<описание>` от `release/release-x.x.x` и Pull Request обратно в релизную ветку.
+- `backend/` — Spring Boot API, domain and application services, runtime,
+  persistence adapters, and Liquibase migrations;
+- `frontend/` — React, TypeScript, and Vite application;
+- `e2e/` — Playwright end-to-end tests;
+- `deploy/` — Dockerfiles, Compose files, and deployment scripts;
+- `docs/` — architecture, specifications, onboarding, and release notes.
 
-Если отдельная ветка создана, Pull Request обязателен.
+Keep controllers thin and place business rules in application or domain
+services. In the frontend, follow the existing domain structure under
+`src/domains/<domain>/<feature>/{api,model,ui,hooks}` and reuse shared code from
+`src/shared` where appropriate.
 
-### 5.3. Подливание релиза обратно в `development`
+Follow `.editorconfig`: UTF-8, spaces, trimmed trailing whitespace, and a final
+newline. Java and Kotlin use four-space indentation; JavaScript, TypeScript,
+Markdown, and YAML use two spaces.
 
-Каждый фикс, внесённый в релизную ветку, должен попасть обратно в `development`.
+## GitVerse Workflow
 
-Базовый вариант:
+All changes are submitted through a GitVerse pull request. Direct pushes to
+`development`, `release/*`, and `master` are not allowed.
+
+1. Fork the [canonical repository](https://gitverse.ru/kakvsbere/hgsdlc) on
+   GitVerse.
+2. Clone your fork and add the canonical repository as `upstream`:
+
+   ```bash
+   git clone https://gitverse.ru/<your-username>/hgsdlc.git
+   cd hgsdlc
+   git remote add upstream https://gitverse.ru/kakvsbere/hgsdlc.git
+   git fetch upstream
+   ```
+
+3. Create a short-lived branch from the latest `development`:
+
+   ```bash
+   git switch -c feature/short-description upstream/development
+   ```
+
+4. Commit, test, and push the branch to your fork:
+
+   ```bash
+   git push -u origin feature/short-description
+   ```
+
+5. Open a GitVerse pull request from your fork into the canonical
+   repository's `development` branch. Check the target manually: ordinary
+   contributions must not target `master` or `release/*`.
+
+Use these branch prefixes:
+
+- `feature/` — new functionality;
+- `fix/` — bug fixes;
+- `refactor/` — behavior-preserving refactoring;
+- `docs/` — documentation only;
+- `test/` — tests only;
+- `chore/` — tooling, dependencies, or repository maintenance.
+
+The detailed release and hotfix process is maintained separately in
+[`docs/maintainers/release-process.md`](docs/maintainers/release-process.md).
+
+## Commits and Pull Request Titles
+
+Use [Conventional Commits](https://www.conventionalcommits.org/):
+
+```text
+<type>(<optional-scope>): <short imperative summary>
+```
+
+Allowed types are `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, and
+`ui`.
+
+Examples:
+
+```text
+feat(flow): add version comparison
+fix(authz): reject access outside the user's team
+docs: clarify PostgreSQL setup
+```
+
+Use the same format for the pull request title. Commit messages, pull requests,
+and review discussions may be written in English or Russian, but they
+must be clear enough for the reviewers involved.
+
+The default merge strategy is squash merge, producing one clean Conventional
+Commit per pull request. Maintainers may preserve individual commits for
+branches maintained by the permanent project team when that history is useful.
+
+## Tests and Quality Checks
+
+Run the checks relevant to the code you changed before requesting review.
+
+Backend:
 
 ```bash
-git checkout development
-git pull
-git merge --no-ff release/release-x.x.x -m "chore(sync): merge release/release-x.x.x into development"
-git push
+cd backend
+./gradlew test
+./gradlew build
 ```
 
-Если релизная ветка содержит только часть изменений, которые нельзя переносить целиком, допускается cherry-pick конкретных фиксов. Такое исключение должно быть явно зафиксировано в Pull Request или задаче.
+Frontend:
 
-### 5.4. Публикация в `master`
-
-Когда релиз готов для внешних потребителей, состояние релизной ветки переносится в `master` через Pull Request или согласованный release-merge.
-
-После публикации:
-
-* версия помечается тегом `v<major>.<minor>.<patch>`;
-* релизная ветка может оставаться открытой для патчей этой версии;
-* новый релиз начинается новой веткой `release/release-x.x.x` от актуального `development`.
-
----
-
-## 6. Hotfix-процесс
-
-### 6.1. Блокирующий баг в опубликованной версии
-
-1. Определяется релизная ветка опубликованной версии: `release/release-x.x.x`.
-2. Исправление делается в этой релизной ветке или в отдельной `fix/*` ветке от неё.
-3. Если создана отдельная ветка, исправление проходит через Pull Request в `release/release-x.x.x`.
-4. После проверки релизная ветка публикуется в `master` и помечается новым patch-тегом.
-5. Исправление обязательно подливается обратно в `development` по §5.3.
-
-### 6.2. Блокирующий баг до публикации релиза
-
-1. Фикс делается в текущей `release/release-x.x.x`.
-2. Релизная ветка проверяется повторно.
-3. Фикс подливается обратно в `development`.
-
-Правило приоритета: исправление не должно жить только в релизной ветке. Всё, что чинится в релизе, возвращается в активную разработку.
-
----
-
-## 7. Ревью изменений
-
-Pull Request проходит ревью кодинг-агентом и следом человеком.
-
-Обязательное ревью требуется для:
-
-* Pull Request в `master`;
-* Pull Request в `release/release-x.x.x`;
-* крупных `feature/*`, `fix/*` и `refactor/*` веток перед мержем в `development`;
-* изменений, которые затрагивают безопасность, данные, миграции, права доступа или критичные пользовательские сценарии.
-
-Ревью выполняется инструментом уровня `/code-review` (Claude Code) или эквивалентным агентным ревью. Критерии провала ревью:
-
-* найден дефект уровня «блокирующий» или «высокий»;
-* изменение не покрыто тестами там, где покрытие требуется Definition of Done;
-* изменение ломает логику работы системы;
-
-После проверки человек подтверждает результат ревью и оставляет отметку в Pull Request, если это требуется шаблоном PR:
-
-```text
-Model: <модель, выполнившая ревью, например codex-5.4>
-Approved-by: <человек, подтвердивший результат>
+```bash
+cd frontend
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
 ```
 
----
+For changes to critical user journeys, also run the Playwright suite:
 
-## 8. CI
-
-CI (`.github/workflows/ci.yml`) запускается:
-
-* на push в постоянные ветки: `development`, `release/release-*`, `master`;
-* на все Pull Request независимо от целевой ветки.
-
-Обязательные джобы: `Backend (build + test)` и `Frontend (lint + test + build)`.
-
-Прямой коммит в `development` — это тоже push, он запускает полный CI; локальная проверка не заменяет CI, а сокращает число красных прогонов.
-
-Зеркало на GitLab должно использовать те же целевые ветки и тот же состав сборки.
-
----
-
-## 9. Соглашение о работе
-
-Каждая задача должна выполняться в чётких границах своего scope.
-
-1. В работе над задачей фокус держится только на этой задаче. Если по ходу работы найден баг, технический долг или проблема в соседнем функционале, это не исправляется «заодно». Для такой проблемы заводится отдельная задача, issue или явно согласованное follow-up изменение.
-2. Чужой функционал не исправляется и не переписывается без согласования с автором или ответственным владельцем. Исключение — блокирующий дефект, который мешает выполнить текущую задачу; даже в этом случае причина и объём вмешательства должны быть явно зафиксированы в Pull Request или задаче.
-3. Pull Request должен содержать только изменения, необходимые для заявленной задачи. Смешивать фичу, рефакторинг соседнего модуля и незапланированные багфиксы в одном PR нельзя.
-
-Если изменение выходит за границы исходной задачи, автор останавливается и согласует новый scope до продолжения работы.
-
----
-
-## 10. Соглашение о коммитах
-
-Используется формат [Conventional Commits](https://www.conventionalcommits.org/):
-
-```text
-<type>(<scope>): <краткое описание>
+```bash
+cd e2e
+npm ci
+npx playwright install --with-deps chromium
+./scripts/run-local.sh
 ```
 
-* `type` — один из: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `ui`;
-* `scope` — компонент или домен (`flow`, `authz`, `run-code-editor`, `sync`, ...), опционален;
-* описание — в повелительном наклонении, без точки в конце.
+For other changes, local end-to-end testing is optional. Repository automation
+may run a broader test set when it is available.
 
-Примеры из истории репозитория: `feat(authz): ...`, `fix(run-code-editor): ...`, `docs: add contributing guide`.
+Add or update tests for behavior changes. Documentation-only changes do not
+normally require new tests, but all commands and examples must be verified.
 
----
+### Database Migrations
 
-## 11. Definition of Done
+If a change modifies the database schema:
 
-Задача считается завершённой только тогда, когда:
+- add a new Liquibase migration under
+  `backend/src/main/resources/db/changelog/`;
+- choose a filename number that is unused in the target branch;
+- register it in `db.changelog-master.yaml`;
+- do not rewrite a migration that may already have been applied;
+- describe compatibility and rollback considerations in the pull request.
 
-* код написан и соответствует задаче;
-* добавлены или обновлены необходимые тесты;
-* изменения прошли локальную проверку;
-* CI успешно завершился;
-* нет известных блокирующих дефектов;
-* документация, конфигурация и миграции обновлены при необходимости;
-* если работа велась в отдельной ветке, она смержена через Pull Request;
-* для релизного фикса выполнено подливание обратно в `development`;
-* для публикации наружу релиз перенесён в `master` и помечен версионным тегом.
+## AI-Assisted Contributions
 
----
+AI-assisted contributions are welcome under these conditions:
 
-## 12. Схема процессов
+1. Disclose AI use in the initial task or pull request and name the tools and
+   models used.
+2. Review all generated code, tests, documentation, and configuration before
+   requesting review.
+3. Understand the submitted change and be able to explain every material
+   decision to a reviewer.
+4. Test the result and remove generated mistakes, duplication, irrelevant
+   changes, and misleading comments.
+5. Do not send credentials, personal data, confidential project information,
+   or other secrets to an AI service.
+6. Make sure generated content does not introduce incompatible licenses or
+   copy material that you do not have the right to contribute.
 
-### Небольшая задача или багфикс
+The contributor remains responsible for the entire submission regardless of
+which tools were used.
 
-```mermaid
-flowchart TD
-    A["Задача в Jira или бэклоге"] --> B["Оценка риска"]
-    B -->|Небольшая правка| C["Прямой коммит в development"]
-    B -->|Серьёзная правка| D["feature/fix/refactor от development"]
-    D --> E["Pull Request в development"]
-    E --> F["CI и ревью"]
-    C --> G["development"]
-    F --> G
-```
+## Documentation and Translations
 
-### Релиз
+Documentation improvements follow the same fork and review workflow as code.
+Documentation-only branches should use the `docs/` prefix.
 
-```mermaid
-flowchart TD
-    A["development"] --> B["release/release-x.x.x"]
-    B --> C["Стабилизация релиза"]
-    C --> D{"Найдены баги?"}
-    D -->|Да| E["Фикс в release/release-x.x.x"]
-    E --> F["Подлить фикс в development"]
-    F --> C
-    D -->|Нет| G["Публикация в master"]
-    G --> H["Тег vX.Y.Z"]
-```
+`CONTRIBUTING.md` is the canonical English version of this guide.
+`CONTRIBUTING.ru-RU.md` is its Russian translation. Any change to one version
+must update the other in the same pull request.
 
-Главное правило: активная разработка живёт в `development`, релиз стабилизируется в `release/release-x.x.x`, внешнее стабильное состояние публикуется через `master`.
+## Submitting a Pull Request
+
+Before requesting review, make sure that:
+
+- the request contains one logical change;
+- the description explains what changed and why;
+- a related GitVerse task is linked when one is required;
+- relevant tests and quality checks pass locally;
+- behavior changes have appropriate test coverage;
+- user-facing documentation is updated;
+- database migrations are included and documented when needed;
+- AI assistance is disclosed when used;
+- no credentials, personal data, generated artifacts, or unrelated changes are
+  included.
+
+Screenshots or a short recording are not required for every UI change, but the
+author must provide them when a reviewer requests visual evidence.
+
+## Review Process
+
+A maintainer will review the request as availability permits. Review comments
+and requested changes are a normal part of collaboration. If you disagree with
+feedback, explain the technical reasoning and alternatives rather than silently
+ignoring the comment.
+
+Maintainers run the project's coding-agent review; external contributors do not
+need access to a specific AI review tool. A human maintainer evaluates that
+report, performs the final review, and decides whether the request can be
+merged. Approval may be reset when new commits materially change the request.
+
+## License
+
+The project is licensed under the Apache License 2.0. By submitting a
+contribution, you agree that your contribution may be distributed under the
+same license and confirm that you have the right to submit it. The project does
+not currently require a separate Contributor License Agreement or Developer
+Certificate of Origin sign-off.
