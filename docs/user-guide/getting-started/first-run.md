@@ -1,0 +1,30 @@
+# Проверка первого запуска
+
+Пройдите этот checklist до подключения рабочего репозитория.
+
+## Платформа
+
+- Backend health возвращает `UP`.
+- Frontend открывается и выполняет login.
+- В `Overview` нет ошибки недоступности backend.
+- Для production использован bootstrap-администратор; `admin / admin` не ожидается.
+
+## Runtime
+
+- В `Settings → Runtime` выбран нужный `coding_agent`.
+- Launch command соответствует выбранному агенту.
+- Команда запускается от имени OS-пользователя backend.
+- Агент авторизован и сообщает хотя бы одну доступную модель.
+- Workspace root существует и доступен backend для записи.
+
+## Каталог и проект
+
+- Catalog repository настроен и импорт/repair завершён без ошибок.
+- Ветка каталога совпадает с Runtime ID агента.
+- Есть опубликованный совместимый Flow.
+- Создана команда и Project либо используется доступный тестовый Project.
+- Repository URL, default branch и SCM provider согласованы.
+
+Следующий шаг: [подключить тестовый каталог](../tutorials/test-catalog.md).
+
+[Назад: coding agents](coding-agents.md) · [К разделу](README.md)

@@ -1,166 +1,75 @@
 # Human Guided SDLC
 
-Human Guided SDLC — платформа для управляемого выполнения задач кодинг-агентом: через версии `flows`, `rules`, `skills`, публикационный pipeline и runtime с аудитом.
+Human Guided SDLC (HG SDLC) управляет выполнением задач coding agent по версионируемым Flow. Платформа готовит изолированный Workspace, подключает правила, Skills, Subagents и MCP servers, останавливает процесс на Human Gates и сохраняет код, артефакты и аудит Run.
 
-## Что в репозитории
+## Оглавление
 
-- `backend/` — Spring Boot (Java 21), REST API, Liquibase, JPA.
-- `frontend/` — UI на React + TypeScript + Vite (доменная архитектура, i18n-каркас RU/EN).
-- `deploy/` — production compose/Dockerfiles/scripts.
-- `docs/` — проектная документация.
+- [С чего начать](#с-чего-начать)
+- [Поддерживаемые coding agents](#поддерживаемые-coding-agents)
+- [Доступ после установки](#доступ-после-установки)
+- [Документация](#документация)
+- [Разработчикам](#разработчикам)
 
-## Быстрый старт через hgsdlc CLI
+## С чего начать
 
-Запустить локальный сервер дистрибуции из корня репозитория:
+Выберите текущий способ запуска:
 
-```bash
-python3 cli/server.py --host 127.0.0.1 --port 8081
-```
+- [Локально из исходников](docs/user-guide/getting-started/local-installation.md) — backend и frontend запускаются на машине, PostgreSQL в Docker. Это основной путь для знакомства и разработки.
+- [Через пользовательский CLI](docs/user-guide/getting-started/cli-installation.md) — установка опубликованной JAR-сборки без клонирования исходников.
+- [Production Docker Compose](docs/user-guide/getting-started/docker-installation.md) — готовый deployment на одной Linux VM с PostgreSQL, backend и frontend.
 
-В другом терминале установить CLI из npm-архива, который отдаёт этот сервер:
+> [!IMPORTANT]
+> Текущий backend Docker image устанавливает только Qwen CLI. Claude, GigaCode, Codex и OpenCode поддерживаются runtime при локальной установке соответствующего CLI/ACP adapter, но готовых контейнерных образов для них в репозитории нет.
 
-```bash
-npm install -g http://127.0.0.1:8081/cli/hgsdlc-cli-latest.tgz
-```
+После запуска:
 
-Установить управляемые зависимости и запустить приложение:
+1. [подключите coding agent](docs/user-guide/getting-started/coding-agents.md);
+2. [подключите тестовый каталог](docs/user-guide/tutorials/test-catalog.md);
+3. [выполните первый Flow](docs/user-guide/tutorials/run-sample-flow.md).
 
-```bash
-hgsdlc setup
-hgsdlc run
-```
+## Поддерживаемые coding agents
 
-CLI проверит Java 21+, установит/проверит `gigacode`, скачает JAR `human-guided-sdlc` в `~/.hgsdlc/jars` и запустит приложение через `java -jar`.
+| Agent | Runtime ID | Локальный ACP runtime | Текущий Docker image |
+|---|---|---|---|
+| Qwen | `qwen` | Да | Да |
+| Claude | `claude` | Да | Нет |
+| GigaCode | `gigacode` | Да | Нет |
+| Codex | `codex` | Да | Нет |
+| OpenCode | `opencode` | Да | Нет |
 
-Если нужно запустить конкретную версию:
+Flow, Skills, Subagents и ветка тестового каталога должны соответствовать выбранному Runtime ID.
 
-```bash
-hgsdlc run --version 1.2.3
-```
+## Доступ после установки
 
-Если нужно выбрать порт приложения:
+- Локальный профиль `local`: development-пользователь `admin / admin`.
+- Production: первый `ADMIN` создаётся однократно через [bootstrap-процедуру](docs/user-guide/getting-started/docker-installation.md#первый-запуск).
 
-```bash
-hgsdlc run --port 8081
-```
+`admin / admin` предназначен только для локальной разработки и не создаётся в production.
 
-Остановить приложение, запущенное через CLI:
+## Документация
 
-```bash
-hgsdlc stop
-```
+- [Полное руководство пользователя](docs/user-guide/README.md)
+- [Установка и первый запуск](docs/user-guide/getting-started/README.md)
+- [Учебные сценарии](docs/user-guide/tutorials/README.md)
+- [Создание Flow, Skill и Subagent](docs/user-guide/flow-authoring/README.md)
+- [Пользователи, команды и области видимости](docs/user-guide/team-setup/README.md)
+- [Справочник системы](docs/user-guide/reference/README.md)
+- [Эксплуатация](docs/user-guide/operations/README.md)
+- [Устранение проблем](docs/user-guide/getting-started/troubleshooting.md)
 
-Посмотреть версию CLI:
+## Разработчикам
 
-```bash
-hgsdlc version
-hgsdlc --version
-hgsdlc -v
-```
+- [Developer onboarding](docs/onboarding/developer-onboarding.md)
+- [Индекс технических спецификаций](docs/spec/README.md)
+- [Release notes 2.1](docs/releases/release-notes-2.1.0.md)
+- [Contributing](CONTRIBUTING.md)
 
-Показать логи приложения:
-
-```bash
-hgsdlc logs
-```
-
-Локальный сервер дистрибуции ищет backend JAR только в папке `cli/dist`, расположенной рядом с `cli/server.py`. Имя файла не важно: версия берётся из `META-INF/MANIFEST.MF`, а сервер публикует URL и SHA-256 выбранного JAR.
-
-Для локальной сборки JAR:
+Основные команды:
 
 ```bash
-cd backend
-./gradlew bootJar
-cp build/libs/*.jar ../cli/dist/
+cd backend && ./gradlew test
+cd frontend && npm test
+cd frontend && npm run typecheck
 ```
 
-## Ручной локальный запуск
-
-1. Запустить backend:
-
-```bash
-cd /Users/nick/IdeaProjects/human-guided-development/backend
-./gradlew bootRun
-```
-
-2. Запустить frontend (в отдельном терминале):
-
-```bash
-cd /Users/nick/IdeaProjects/human-guided-development/frontend
-npm install
-npm run dev
-```
-
-3. Открыть приложение:
-
-- Frontend: `http://localhost:5173`
-- Backend API: `http://localhost:8080`
-- Health check: `http://localhost:8080/actuator/health`
-
-Примечание: при таком запуске используется in-memory H2, данные не сохраняются между перезапусками backend.
-
-## Запуск с PostgreSQL
-
-Через CLI:
-
-```bash
-hgsdlc configure
-hgsdlc run
-```
-
-1. Поднять локальный PostgreSQL:
-
-```bash
-cd /Users/nick/IdeaProjects/human-guided-development
-docker compose -f deploy/compose.dev.yaml up -d
-```
-
-2. Запустить backend с профилями `local,postgres`, чтобы сохранить development seed-пользователей:
-
-```bash
-cd /Users/nick/IdeaProjects/human-guided-development/backend
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
-export PATH="$JAVA_HOME/bin:$PATH"
-SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
-```
-
-Подробно: [docs/onboarding/installation.md](docs/onboarding/installation.md)
-
-## Полная инструкция установки
-
-См. подробный гайд: [docs/onboarding/installation.md](docs/onboarding/installation.md)
-
-## Конфигурация
-
-Backend читает параметры БД из переменных окружения:
-
-- `DB_URL`
-- `DB_USERNAME`
-- `DB_PASSWORD`
-
-Если не задавать их, backend стартует на in-memory H2 (подходит для локальных быстрых запусков, но не основной режим разработки).
-
-CLI сохраняет PostgreSQL-настройки в `~/.hgsdlc/config.env`; следующий `hgsdlc run` подставит их в окружение backend.
-
-## Доступ для локальной разработки
-
-- Обычный `./gradlew bootRun` автоматически активирует профиль `local`.
-- Development seed-пользователь: `admin / admin`.
-- Эти учётные данные не создаются в production. Первый production-администратор создаётся
-  однократно из секрета по инструкции `deploy/INSTALL-PROD-VM.md`.
-
-## Полезные команды
-
-Сборка backend:
-
-```bash
-cd /Users/nick/IdeaProjects/human-guided-development/backend
-./gradlew build
-```
-
-Сборка frontend:
-
-```bash
-cd /Users/nick/IdeaProjects/human-guided-development/frontend
-npm run build
-```
+Лицензия: [Apache License 2.0](LICENSE).
