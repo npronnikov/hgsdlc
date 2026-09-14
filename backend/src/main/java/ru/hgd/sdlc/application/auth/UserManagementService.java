@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.UserResult;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -41,15 +40,18 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final TeamRepository teamRepository;
+    private final UserAccountPolicy userAccountPolicy;
 
     public UserManagementService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            TeamRepository teamRepository
+            TeamRepository teamRepository,
+            UserAccountPolicy userAccountPolicy
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.teamRepository = teamRepository;
+        this.userAccountPolicy = userAccountPolicy;
     }
 
     @Transactional(readOnly = true)
@@ -61,28 +63,10 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
 
     @Transactional
     public UserResult createUser(CreateUserCommand command) {
-        String username = command.username();
-        String displayName = command.displayName();
+        String normalizedUsername = userAccountPolicy.normalizeUsername(command.username());
+        String displayName = userAccountPolicy.normalizeDisplayName(command.displayName());
         String password = command.password();
-        if (username == null || username.isBlank()) {
-            throw new ValidationException("Username is required");
-        }
-        if (displayName == null || displayName.isBlank()) {
-            throw new ValidationException("Display name is required");
-        }
-        if (password == null || password.isBlank()) {
-            throw new ValidationException("Password is required");
-        }
-        if (password.length() < 6) {
-            throw new ValidationException("Password must be at least 6 characters");
-        }
-
-        String normalizedUsername = username.trim().toLowerCase();
-        // суррогатный актор диспетчера бенчмарка: реальный пользователь с таким логином
-        // обходил бы политику AUTO_APPROVE-гейтов и подменял диспетчер в аудите
-        if (BenchGatePolicyService.SYSTEM_USERNAME.equals(normalizedUsername)) {
-            throw new ValidationException("Username 'benchmark-system' is reserved for the benchmark dispatcher");
-        }
+        userAccountPolicy.validatePassword(password);
         if (userRepository.findByUsername(normalizedUsername).isPresent()) {
             throw new ConflictException("Username '" + normalizedUsername + "' is already taken");
         }
@@ -100,7 +84,7 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         User user = User.builder()
                 .id(UUID.randomUUID())
                 .username(normalizedUsername)
-                .displayName(displayName.trim())
+                .displayName(displayName)
                 .globalRole(assignment.globalRole())
                 .teamRole(assignment.teamRole())
                 .teamId(assignment.teamId())
@@ -166,12 +150,7 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
     public void changePassword(ChangePasswordCommand command) {
         UUID targetId = command.targetId();
         String newPassword = command.newPassword();
-        if (newPassword == null || newPassword.isBlank()) {
-            throw new ValidationException("Password is required");
-        }
-        if (newPassword.length() < 6) {
-            throw new ValidationException("Password must be at least 6 characters");
-        }
+        userAccountPolicy.validatePassword(newPassword);
 
         User user = userRepository.findById(targetId)
                 .orElseThrow(() -> new NotFoundException("User not found: " + targetId));
