@@ -122,6 +122,10 @@ function startStatusIntervalMs() {
   return value;
 }
 
+function runtimeProfiles(postgresConfigured) {
+  return postgresConfigured ? 'local,postgres' : 'local';
+}
+
 async function cmdRun(embeddedBaseUrl, args) {
   let appVersion = 'latest';
   let appPort = process.env.SERVER_PORT || '8080';
@@ -164,8 +168,9 @@ async function cmdRun(embeddedBaseUrl, args) {
   const out = fs.openSync(logFile(), 'a');
   const runId = newRunId();
   const env = { ...process.env, HGSDLC_RUN_ID: runId, SERVER_PORT: appPort };
-  if (hasPostgresConfig(config)) {
-    env.SPRING_PROFILES_ACTIVE = 'postgres';
+  const postgresConfigured = hasPostgresConfig(config);
+  env.SPRING_PROFILES_ACTIVE = runtimeProfiles(postgresConfigured);
+  if (postgresConfigured) {
     env.DB_URL = config.DB_URL;
     env.DB_USERNAME = config.DB_USERNAME;
     env.DB_PASSWORD = config.DB_PASSWORD || '';
@@ -359,5 +364,6 @@ module.exports = {
   cmdSetup,
   cmdStop,
   cmdUninstall,
+  runtimeProfiles,
   updateCli,
 };

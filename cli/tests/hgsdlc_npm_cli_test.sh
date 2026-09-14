@@ -504,6 +504,7 @@ cat > "$fake_bin/java" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-jar" ]]; then
   echo "fake java launched $2"
+  echo "spring profiles ${SPRING_PROFILES_ACTIVE:-}"
   if [[ -f "$HOME/.hgsdlc/wait-java" ]]; then
     if [[ -f "$HOME/.hgsdlc/slow-health" ]]; then
       sleep 1
@@ -818,6 +819,7 @@ health_url="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process
 kill -0 "$app_pid" 2>/dev/null || fail "pid file must point to a running application"
 logs_output="$(hgsdlc logs)"
 assert_contains "$logs_output" "fake java launched $jar_cache_dir/human-guided-sdlc-7.8.9.jar"
+assert_contains "$logs_output" "spring profiles local,postgres"
 stop_output="$(hgsdlc stop)"
 assert_contains "$stop_output" "Stopped hgsdlc application"
 [[ ! -e "$pid_file" ]] || fail "stop must remove pid file"
