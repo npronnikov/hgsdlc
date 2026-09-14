@@ -2,7 +2,7 @@
  * Дефолты и константы для Settings — дословный порт из pages/Settings.jsx.
  */
 
-export const DEFAULT_CATALOG_REPO_URL = 'https://github.com/npronnikov/catalog.git';
+export const DEFAULT_CATALOG_REPO_URL = 'https://gitverse.ru/kakvsbere/hgsdlc-catalog.git';
 
 export const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },

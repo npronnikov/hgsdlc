@@ -86,7 +86,7 @@ logging:
 
 catalog:
   seed:
-    repo-url: https://github.com/npronnikov/catalog.git
+    repo-url: https://gitverse.ru/kakvsbere/hgsdlc-catalog.git
     default-branch: main
 
 runtime:
