@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.benchmark.BenchTaskEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.charset.StandardCharsets;
@@ -200,6 +201,138 @@ class BenchTaskServiceIndexTest {
         return tasks.findByProjectIdAndTaskKey(PROJECT_ID, taskKey).orElseThrow().getId();
     }
 
+    // ── эталон reference/ (judge-only, обязательный) ─────────────────────────
+
+    /** Эталон входит в task_hash: правка без reindex = дрейф индекса. */
+    @Test
+    void referenceEditChangesTaskHash() throws Exception {
+        writeTaskYaml("fix-budget", "title: Починить округление\n", false);
+        writeReference("fix-budget", "чеклист А");
+        service.reindex(PROJECT_ID, tasksDir);
+        String before = hashOf("fix-budget");
+
+        writeReference("fix-budget", "чеклист Б");
+        service.reindex(PROJECT_ID, tasksDir);
+
+        Assertions.assertNotEquals(before, hashOf("fix-budget"));
+    }
+
+    /** Эталон обязателен: задача без reference/ невалидна и не индексируется (как битый task.yaml). */
+    @Test
+    void taskWithoutReferenceIsNotIndexed() throws Exception {
+        writeTaskYaml("plain", "title: T\n", false);
+        deleteRecursively(tasksDir.resolve("plain").resolve("reference"));
+
+        service.reindex(PROJECT_ID, tasksDir);
+
+        Assertions.assertTrue(tasks.findByProjectIdAndTaskKey(PROJECT_ID, "plain").isEmpty());
+    }
+
+    /** Пустая reference/ (нет ни одного учитываемого файла) — тоже невалидная задача. */
+    @Test
+    void emptyReferenceDirIsNotIndexed() throws Exception {
+        writeTaskYaml("plain", "title: T\n", false);
+        Path reference = tasksDir.resolve("plain").resolve("reference");
+        deleteRecursively(reference);
+        Files.createDirectories(reference);
+        Files.writeString(reference.resolve(".hidden"), "скрытый — не эталон", StandardCharsets.UTF_8);
+
+        service.reindex(PROJECT_ID, tasksDir);
+
+        Assertions.assertTrue(tasks.findByProjectIdAndTaskKey(PROJECT_ID, "plain").isEmpty());
+    }
+
+    /** Правка эталона без reindex — дрейф: судейский кэш не должен протухать молча. */
+    @Test
+    void loadTaskDetectsReferenceDriftWithoutReindex() throws Exception {
+        writeTaskYaml("fix-budget", "title: T\n", false);
+        service.reindex(PROJECT_ID, tasksDir);
+        UUID taskId = taskIdOf("fix-budget");
+
+        writeReference("fix-budget", "версия B");
+
+        ConflictException ex = Assertions.assertThrows(ConflictException.class,
+                () -> service.loadTask(PROJECT_ID, taskId));
+        Assertions.assertTrue(ex.getMessage().contains("drifted since index"), ex.getMessage());
+    }
+
+    /** loadTask отдаёт эталон для снапшота сьюта: имена reference/*, байты base64. */
+    @Test
+    void loadTaskReturnsReferenceWithPrefixedNames() throws Exception {
+        writeTaskYaml("fix-budget", "title: T\n", false);
+        writeReference("fix-budget", "чеклист");
+        service.reindex(PROJECT_ID, tasksDir);
+
+        BenchTaskService.TaskDetail detail = service.loadTask(PROJECT_ID, taskIdOf("fix-budget"));
+        Assertions.assertEquals(1, detail.referenceFiles().size());
+        Assertions.assertEquals("reference/etalon.md", detail.referenceFiles().getFirst().name());
+        Assertions.assertEquals("чеклист", new String(
+                java.util.Base64.getDecoder().decode(detail.referenceFiles().getFirst().contentBase64()),
+                StandardCharsets.UTF_8));
+    }
+
+    /** Вложение с путём reference/ зарезервировано: понятная ошибка парсинга, задача не индексируется. */
+    @Test
+    void attachmentPathUnderReferenceDirRejected() {
+        String yaml = """
+                schema: bench-task/1
+                id: fix-budget
+                title: T
+                base_ref: main
+                instruction: |
+                  Сделай хорошо.
+                attachments:
+                  - path: reference/etalon.md
+                """;
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service.parse(yaml, "fix-budget"));
+
+        Assertions.assertTrue(ex.getMessage().contains("reserved for reference files"), ex.getMessage());
+    }
+
+    /** Вложение с флэттнутым именем reference__* бьётся с эталоном — отказ на loadTask. */
+    @Test
+    void referencePackNameCollisionWithAttachmentRejected() throws Exception {
+        writeTaskYamlWithAttachmentPaths("fix-budget", "reference__etalon.md");
+        writeReference("fix-budget", "конфликт");
+        service.reindex(PROJECT_ID, tasksDir);
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service.loadTask(PROJECT_ID, taskIdOf("fix-budget")));
+        Assertions.assertTrue(ex.getMessage().contains("duplicate attachment file name"), ex.getMessage());
+    }
+
+    /** Живой просмотр эталона: UTF-8 содержимое; эталон, исчезнувший с диска, — 404. */
+    @Test
+    void getReferenceFilesReadsUtf8ContentAndMissingIs404() throws Exception {
+        writeTaskYaml("fix-budget", "title: T\n", false);
+        writeReference("fix-budget", "тело эталона");
+        service.reindex(PROJECT_ID, tasksDir);
+
+        List<BenchTaskService.ReferenceFileContent> files =
+                service.getReferenceFiles(PROJECT_ID, taskIdOf("fix-budget"));
+        Assertions.assertEquals(1, files.size());
+        Assertions.assertEquals("etalon.md", files.getFirst().name());
+        Assertions.assertEquals("тело эталона", files.getFirst().content());
+
+        deleteRecursively(tasksDir.resolve("fix-budget").resolve("reference"));
+        org.junit.jupiter.api.Assertions.assertThrows(NotFoundException.class,
+                () -> service.getReferenceFiles(PROJECT_ID, taskIdOf("fix-budget")));
+    }
+
+    /** Не-UTF-8 эталон: задача не индексируется (дисциплина текстовых вложений). */
+    @Test
+    void nonUtf8ReferenceFileSkipsIndexing() throws Exception {
+        writeTaskYaml("fix-budget", "title: T\n", false);
+        Files.write(tasksDir.resolve("fix-budget").resolve("reference").resolve("etalon.md"),
+                "эталон".getBytes(java.nio.charset.Charset.forName("windows-1251")));
+
+        service.reindex(PROJECT_ID, tasksDir);
+
+        Assertions.assertTrue(tasks.findByProjectIdAndTaskKey(PROJECT_ID, "fix-budget").isEmpty());
+    }
+
     private void writeTaskYamlWithAttachmentPaths(String taskKey, String... paths) throws Exception {
         Path dir = tasksDir.resolve(taskKey);
         Files.createDirectories(dir);
@@ -221,6 +354,7 @@ class BenchTaskServiceIndexTest {
             Files.writeString(target, "x", StandardCharsets.UTF_8);
         }
         Files.writeString(dir.resolve("task.yaml"), yaml, StandardCharsets.UTF_8);
+        writeReference(taskKey, "эталон");
     }
 
     private static void writeWorkbookWithSheets(Path target, int sheetCount) throws Exception {
@@ -254,6 +388,13 @@ class BenchTaskServiceIndexTest {
             yaml.append("attachments:\n  - path: spec.md\n");
         }
         Files.writeString(dir.resolve("task.yaml"), yaml, StandardCharsets.UTF_8);
+        writeReference(taskKey, "эталон");
+    }
+
+    private void writeReference(String taskKey, String content) throws Exception {
+        Path reference = tasksDir.resolve(taskKey).resolve("reference");
+        Files.createDirectories(reference);
+        Files.writeString(reference.resolve("etalon.md"), content, StandardCharsets.UTF_8);
     }
 
     private static void deleteRecursively(Path dir) throws Exception {

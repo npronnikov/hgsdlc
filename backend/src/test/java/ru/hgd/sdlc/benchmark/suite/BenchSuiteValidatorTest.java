@@ -95,7 +95,7 @@ class BenchSuiteValidatorTest {
                 "easy",
                 "Починить округление бюджета в суточных отчётах.",
                 List.of());
-        return new BenchTaskService.TaskDetail(taskId, model, "hash-" + taskKey, List.of());
+        return new BenchTaskService.TaskDetail(taskId, model, "hash-" + taskKey, List.of(), List.of());
     }
 
     private static List<StartBenchSuiteCommand.Variant> variants(
@@ -306,7 +306,7 @@ class BenchSuiteValidatorTest {
         byte[] bytes = new byte[(int) attachmentBytes];
         String base64 = java.util.Base64.getEncoder().encodeToString(bytes);
         return new BenchTaskService.TaskDetail(detail.taskId(), detail.task(), detail.taskHash(),
-                List.of(new BenchTaskService.AttachmentFile("data.bin", base64)));
+                List.of(new BenchTaskService.AttachmentFile("data.bin", base64)), List.of());
     }
 
     @Test
@@ -337,7 +337,7 @@ class BenchSuiteValidatorTest {
         String twoBytes = java.util.Base64.getEncoder().encodeToString(new byte[]{1, 2});
         BenchTaskService.TaskDetail detail = new BenchTaskService.TaskDetail(
                 TASK_ID, taskDetail(TASK_ID, "t").task(), "h",
-                List.of(new BenchTaskService.AttachmentFile("a.bin", twoBytes)));
+                List.of(new BenchTaskService.AttachmentFile("a.bin", twoBytes)), List.of());
         // декодировано 2 байта, base64-строка 4 символа: лимит 3 байта проходит, 1 — нет
         Assertions.assertNull(BenchSuiteService.suiteAttachmentsOverflow(List.of(detail), 3));
         Assertions.assertNotNull(BenchSuiteService.suiteAttachmentsOverflow(List.of(detail), 1));

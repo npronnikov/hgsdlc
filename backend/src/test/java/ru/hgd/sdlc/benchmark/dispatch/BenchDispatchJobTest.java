@@ -176,6 +176,51 @@ class BenchDispatchJobTest {
                 .findSuiteTaskAttachments(Mockito.any(), Mockito.any());
     }
 
+    // ── эталон reference/ не попадает кандидату ──────────────────────────────
+
+    /** Строки таблицы с префиксом reference/ (эталон) из пака кандидата вырезаются. */
+    @Test
+    void candidatePackFiltersReferencePrefixedRows() {
+        suite.setConfigJson(configJson(
+                new BenchSuiteConfig.Attachment("spec.md", null),
+                new BenchSuiteConfig.Attachment("reference/etalon.md", null)));
+        String etalon = java.util.Base64.getEncoder()
+                .encodeToString("эталон".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Mockito.when(suiteRepository.findSuiteTaskAttachments(SUITE_ID, TASK_ID))
+                .thenReturn(List.of(
+                        new BenchSuiteRepository.SuiteTaskAttachment(SUITE_ID, TASK_ID, "spec.md", "c3BlYw=="),
+                        new BenchSuiteRepository.SuiteTaskAttachment(
+                                SUITE_ID, TASK_ID, "reference/etalon.md", etalon)));
+        Mockito.when(suiteRepository.casMarkCellRunning(cell.getId())).thenReturn(1);
+        Mockito.when(suiteRepository.casLinkCellRun(cell.getId(), RUN_ID)).thenReturn(1);
+
+        job.dispatchBenchCells();
+
+        ArgumentCaptor<CreateRunCommand> captor = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(captor.capture(), Mockito.isNull());
+        Assertions.assertEquals(List.of(new UserFilePayload("spec.md", "c3BlYw==")),
+                captor.getValue().userFiles());
+    }
+
+    /** Legacy-полный парс конфига: имена reference/* кандидату тоже не отдаём. */
+    @Test
+    void candidatePackSkipsReferencePrefixedNamesFromLegacyConfig() {
+        String etalon = java.util.Base64.getEncoder()
+                .encodeToString("эталон".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        suite.setConfigJson(configJson(
+                new BenchSuiteConfig.Attachment("spec.md", "c3BlYw=="),
+                new BenchSuiteConfig.Attachment("reference/etalon.md", etalon)));
+        Mockito.when(suiteRepository.casMarkCellRunning(cell.getId())).thenReturn(1);
+        Mockito.when(suiteRepository.casLinkCellRun(cell.getId(), RUN_ID)).thenReturn(1);
+
+        job.dispatchBenchCells();
+
+        ArgumentCaptor<CreateRunCommand> captor = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(captor.capture(), Mockito.isNull());
+        Assertions.assertEquals(List.of(new UserFilePayload("spec.md", "c3BlYw==")),
+                captor.getValue().userFiles());
+    }
+
     @Test
     void casLossSkipsRunCreation() {
         Mockito.when(suiteRepository.casMarkCellRunning(cell.getId())).thenReturn(0);

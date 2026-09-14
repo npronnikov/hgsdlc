@@ -68,6 +68,11 @@ export interface TaskDto {
   diff: TaskDiff;
 }
 
+/** GET /projects/{id}/tasks/{taskId}/reference — файлы эталона (только текстовые). */
+export interface ReferenceFiles {
+  files: Array<{ name: string; content: string }>;
+}
+
 /**
  * Запись вердикта судьи: состав метрик задаёт сам судья, key — по-русски.
  * reason ∈ {no_etalon, run_not_finalized} (judge судьёй не пишется).

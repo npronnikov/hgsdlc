@@ -10,6 +10,7 @@ import type {
   CellDto,
   ExportFormat,
   OverridePayload,
+  ReferenceFiles,
   SuiteCreatePayload,
   SuiteDetails,
   SuiteListParams,
@@ -81,6 +82,13 @@ export function listBenchProjects(): Promise<BenchProject[]> {
 /** GET /benchmark/projects/{id}/tasks — каталог задач проекта. */
 export function listProjectTasks(projectId: string): Promise<TaskDto[]> {
   return apiRequest<TaskDto[]>(`/benchmark/projects/${encodeURIComponent(projectId)}/tasks`);
+}
+
+/** GET /benchmark/projects/{id}/tasks/{taskId}/reference — файлы эталона задачи. */
+export function getTaskReference(projectId: string, taskId: string): Promise<ReferenceFiles> {
+  return apiRequest<ReferenceFiles>(
+    `/benchmark/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/reference`,
+  );
 }
 
 /** GET /benchmark/projects/{id}/tasks-dir — текущий каталог задач (путь ФС, только роли бенчмарка). */

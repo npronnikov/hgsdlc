@@ -147,7 +147,7 @@ class BenchSuiteControllerTest extends BenchmarkRestTestBase {
                 .andExpect(jsonPath("$.error.details.errors.length()").value(2));
     }
 
-    /** Вложения сьюта: байты — в benchmark_suite_task_attachments, config_json — только имена. */
+    /** Вложения сьюта: байты — в benchmark_suite_task_attachments, config_json — только имена (эталон — там же). */
     @Test
     void createStoresAttachmentBytesOutsideConfigJson() throws Exception {
         writeTaskYaml(tasksDir, "with-attachment", "easy", List.of(), Map.of("spec.md", "тело вложения"));
@@ -170,15 +170,22 @@ class BenchSuiteControllerTest extends BenchmarkRestTestBase {
                 String.class, UUID.fromString(suiteId));
         org.junit.jupiter.api.Assertions.assertNotNull(configJson);
         org.junit.jupiter.api.Assertions.assertTrue(configJson.contains("spec.md"), configJson);
+        org.junit.jupiter.api.Assertions.assertTrue(configJson.contains("reference/etalon.md"), configJson);
         org.junit.jupiter.api.Assertions.assertFalse(configJson.contains("content_base64"), configJson);
 
-        var rows = jdbcTemplate.queryForMap(
+        var rows = jdbcTemplate.queryForList(
                 "SELECT file_name, content_base64 FROM benchmark_suite_task_attachments WHERE suite_id = ?",
                 UUID.fromString(suiteId));
-        org.junit.jupiter.api.Assertions.assertEquals("spec.md", rows.get("FILE_NAME"));
+        org.junit.jupiter.api.Assertions.assertEquals(2, rows.size());
         org.junit.jupiter.api.Assertions.assertEquals(
                 java.util.Base64.getEncoder().encodeToString("тело вложения".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-                rows.get("CONTENT_BASE64"));
+                rows.stream().filter(row -> "spec.md".equals(row.get("FILE_NAME")))
+                        .findFirst().orElseThrow().get("CONTENT_BASE64"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.Base64.getEncoder().encodeToString("эталон задачи with-attachment"
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                rows.stream().filter(row -> "reference/etalon.md".equals(row.get("FILE_NAME")))
+                        .findFirst().orElseThrow().get("CONTENT_BASE64"));
     }
 
     /** Контракт судьи доезжает task.yaml → индекс → config_json сьюта (оба режима: без judge = metrics=null). */
@@ -201,6 +208,7 @@ class BenchSuiteControllerTest extends BenchmarkRestTestBase {
                     - key: Тесты
                       what: Регресс-тест добавлен и зелёный.
                 """, java.nio.charset.StandardCharsets.UTF_8);
+        writeReference(tasksDir, "with-judge-contract", "эталон контракта");
         mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -229,6 +237,122 @@ class BenchSuiteControllerTest extends BenchmarkRestTestBase {
                         new BenchSuiteConfig.JudgeMetric(
                                 "Тесты", "Регресс-тест добавлен и зелёный.")),
                 config.taskOf(contractedTask.getId()).metrics());
+    }
+
+    // ── эталон reference/ (judge-only) ───────────────────────────────────────
+
+    private java.nio.file.Path seedReference(String taskKey, String content) throws Exception {
+        writeTaskYaml(tasksDir, taskKey, "easy", List.of());
+        writeReference(tasksDir, taskKey, content);
+        mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("benchTasksDir", tasksDir.toString()))))
+                .andExpect(status().isNoContent());
+        return tasksDir.resolve(taskKey).resolve("reference");
+    }
+
+    /** Содержимое эталона отдаёт живой GET; эталон, исчезнувший с диска после индексации, — 404. */
+    @Test
+    void getTaskReferenceServesFilesAnd404WhenMissingLive() throws Exception {
+        seedReference("with-reference", "чеклист эталона");
+        var refTask = taskJpa
+                .findByProjectIdAndTaskKey(project.getId(), "with-reference").orElseThrow();
+
+        mockMvc.perform(get("/api/benchmark/projects/{id}/tasks/{taskId}/reference",
+                        project.getId(), refTask.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.files.length()").value(1))
+                .andExpect(jsonPath("$.data.files[0].name").value("etalon.md"))
+                .andExpect(jsonPath("$.data.files[0].content").value("чеклист эталона"));
+
+        try (var walk = java.nio.file.Files.walk(tasksDir.resolve("with-reference").resolve("reference"))) {
+            walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+        }
+        mockMvc.perform(get("/api/benchmark/projects/{id}/tasks/{taskId}/reference",
+                        project.getId(), refTask.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    /** Эталон, ставший не-UTF-8 после индексации: живое чтение — понятная 400, а не битые байты. */
+    @Test
+    void getTaskReferenceRejectsNonUtf8Content() throws Exception {
+        java.nio.file.Path reference = seedReference("with-reference", "валидный эталон");
+        var refTask = taskJpa
+                .findByProjectIdAndTaskKey(project.getId(), "with-reference").orElseThrow();
+        java.nio.file.Files.write(reference.resolve("etalon.md"),
+                "эталон".getBytes(java.nio.charset.Charset.forName("windows-1251")));
+
+        mockMvc.perform(get("/api/benchmark/projects/{id}/tasks/{taskId}/reference",
+                        project.getId(), refTask.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message",
+                        org.hamcrest.Matchers.containsString("not valid UTF-8")));
+    }
+
+    /** Задача без непустого reference/ невалидна: не индексируется, соседние задачи живут. */
+    @Test
+    void reindexSkipsTaskWithoutReference() throws Exception {
+        java.nio.file.Path dir = tasksDir.resolve("no-reference");
+        java.nio.file.Files.createDirectories(dir);
+        java.nio.file.Files.writeString(dir.resolve("task.yaml"), """
+                schema: bench-task/1
+                id: no-reference
+                title: Без эталона
+                base_ref: main
+                difficulty: easy
+                instruction: |
+                  Почини баг.
+                """, java.nio.charset.StandardCharsets.UTF_8);
+        mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("benchTasksDir", tasksDir.toString()))))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/benchmark/projects/{id}/tasks", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.taskKey == 'no-reference')]").doesNotExist());
+    }
+
+    /** Старт сьюта снапшотит эталон строкой с префиксом reference/; в config_json — только имя. */
+    @Test
+    void createSnapshotsReferenceWithPrefixedName() throws Exception {
+        seedReference("with-reference", "тело эталона");
+        var refTask = taskJpa
+                .findByProjectIdAndTaskKey(project.getId(), "with-reference").orElseThrow();
+
+        Map<String, Object> body = createBody("Сьют с эталоном");
+        body.put("taskIds", List.of(refTask.getId()));
+        String created = postJson("/api/benchmark/suites", body)
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String suiteId = objectMapper.readTree(created).path("data").path("id").asText();
+
+        String configJson = jdbcTemplate.queryForObject(
+                "SELECT config_json FROM benchmark_suites WHERE id = ?",
+                String.class, UUID.fromString(suiteId));
+        BenchSuiteConfig config = BenchSuiteConfig.read(configJson);
+        Assertions.assertEquals(
+                List.of(new BenchSuiteConfig.Attachment("reference/etalon.md", null)),
+                config.taskOf(refTask.getId()).attachments());
+        Assertions.assertFalse(configJson.contains("content_base64"), configJson);
+
+        var rows = jdbcTemplate.queryForList(
+                "SELECT file_name, content_base64 FROM benchmark_suite_task_attachments"
+                        + " WHERE suite_id = ?",
+                UUID.fromString(suiteId));
+        Assertions.assertEquals(1, rows.size());
+        Assertions.assertEquals("reference/etalon.md", rows.getFirst().get("FILE_NAME"));
+        Assertions.assertEquals(
+                java.util.Base64.getEncoder()
+                        .encodeToString("тело эталона".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                rows.getFirst().get("CONTENT_BASE64"));
     }
 
     @Test

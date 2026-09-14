@@ -142,6 +142,14 @@ public class BenchSuiteController {
         return new TasksDirRequest(taskService.getProjectTasksDir(id));
     }
 
+    /** Эталон задачи (reference/, judge-only) — живое чтение из каталога; доступ как у tasks-dir. */
+    @GetMapping("/projects/{id}/tasks/{taskId}/reference")
+    public TaskReferenceDto getTaskReference(@PathVariable UUID id, @PathVariable UUID taskId) {
+        return new TaskReferenceDto(taskService.getReferenceFiles(id, taskId).stream()
+                .map(file -> new ReferenceFileDto(file.name(), file.content()))
+                .toList());
+    }
+
     /** Пустое значение сбрасывает каталог (валидация каталога и переиндексация — в сервисе). */
     @PutMapping("/projects/{id}/tasks-dir")
     public ResponseEntity<Void> setProjectTasksDir(
@@ -187,6 +195,10 @@ public class BenchSuiteController {
     record OverrideRequest(String metricKey, Double score, String comment) {}
 
     record TasksDirRequest(String benchTasksDir) {}
+
+    record ReferenceFileDto(String name, String content) {}
+
+    record TaskReferenceDto(List<ReferenceFileDto> files) {}
 
     record SuiteRowDto(
             UUID id,

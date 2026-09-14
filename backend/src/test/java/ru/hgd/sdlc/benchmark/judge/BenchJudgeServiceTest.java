@@ -329,6 +329,119 @@ class BenchJudgeServiceTest {
         Assertions.assertFalse(names.contains("spec-8.md"));
     }
 
+    // ── эталон reference/ в паке судьи ───────────────────────────────────────
+
+    private static String etalonBase64() {
+        return Base64.getEncoder().encodeToString("эталон".getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Судья получает и вложения, и эталон (строки с префиксом reference/), с правилом чеклиста в промпте. */
+    @Test
+    void judgePackIncludesReferenceFilesAndPromptRule() {
+        config = new BenchSuiteConfig(
+                BenchSuiteConfig.SCHEMA, List.of(),
+                Map.of(TASK_ID.toString(), new BenchSuiteConfig.TaskSnapshot(
+                        "fix-budget", "Fix budget rounding", "main",
+                        BASE_SHA, "taskhash1", "сделай хорошо",
+                        List.of(new BenchSuiteConfig.Attachment("spec.md", null),
+                                new BenchSuiteConfig.Attachment("reference/etalon.md", null)))),
+                new BenchSuiteConfig.Judge(JUDGE_FLOW, "1.0", JUDGE_MODEL));
+        suite.setConfigJson(BenchSuiteConfig.write(config));
+        Mockito.when(suiteRepository.findSuiteTaskAttachments(SUITE_ID, TASK_ID))
+                .thenReturn(List.of(
+                        new BenchSuiteRepository.SuiteTaskAttachment(SUITE_ID, TASK_ID, "spec.md", "c3BlYw=="),
+                        new BenchSuiteRepository.SuiteTaskAttachment(
+                                SUITE_ID, TASK_ID, "reference/etalon.md", etalonBase64())));
+        Mockito.<RunEntity>when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
+                .thenReturn(run(JUDGE_RUN_ID, RunStatus.CREATED));
+        Mockito.when(suiteRepository.casLinkCellJudgeRun(CELL_ID, JUDGE_RUN_ID)).thenReturn(1);
+
+        Assertions.assertTrue(service.evaluate(cell));
+
+        ArgumentCaptor<CreateRunCommand> captor = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(captor.capture(), Mockito.isNull());
+        List<UserFilePayload> files = captor.getValue().userFiles();
+        // '/' запрещён user-file контуром рана: эталон приезжает флэттнутым reference__*
+        Assertions.assertEquals(
+                List.of("task-snapshot.yaml", "spec.md", "reference__etalon.md", "diff-candidate.txt", "facts.json"),
+                files.stream().map(UserFilePayload::name).toList());
+        Assertions.assertEquals(etalonBase64(), files.get(2).contentBase64());
+        Assertions.assertTrue(
+                captor.getValue().featureRequest().contains("Эталонное решение приложено файлами reference__*"),
+                captor.getValue().featureRequest());
+        Assertions.assertTrue(
+                captor.getValue().featureRequest().contains("сравнивать похожесть кода нельзя"),
+                captor.getValue().featureRequest());
+    }
+
+    /** Legacy-конфиг с инлайн-эталоном (строк в таблице нет): судья всё равно его получает. */
+    @Test
+    void judgePackLegacyConfigIncludesInlineReference() {
+        config = new BenchSuiteConfig(
+                BenchSuiteConfig.SCHEMA, List.of(),
+                Map.of(TASK_ID.toString(), new BenchSuiteConfig.TaskSnapshot(
+                        "fix-budget", "Fix budget rounding", "main",
+                        BASE_SHA, "taskhash1", "сделай хорошо",
+                        List.of(new BenchSuiteConfig.Attachment("spec.md", "c3BlYw=="),
+                                new BenchSuiteConfig.Attachment("reference/etalon.md", etalonBase64())))),
+                new BenchSuiteConfig.Judge(JUDGE_FLOW, "1.0", JUDGE_MODEL));
+        suite.setConfigJson(BenchSuiteConfig.write(config));
+        Mockito.<RunEntity>when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
+                .thenReturn(run(JUDGE_RUN_ID, RunStatus.CREATED));
+        Mockito.when(suiteRepository.casLinkCellJudgeRun(CELL_ID, JUDGE_RUN_ID)).thenReturn(1);
+
+        Assertions.assertTrue(service.evaluate(cell));
+
+        ArgumentCaptor<CreateRunCommand> captor = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(captor.capture(), Mockito.isNull());
+        List<UserFilePayload> files = captor.getValue().userFiles();
+        Assertions.assertEquals(
+                List.of("task-snapshot.yaml", "spec.md", "reference__etalon.md", "diff-candidate.txt", "facts.json"),
+                files.stream().map(UserFilePayload::name).toList());
+        Assertions.assertTrue(
+                captor.getValue().featureRequest().contains("файлами reference__*"),
+                captor.getValue().featureRequest());
+    }
+
+    /** Кап пака судьи считает эталон вместе с вложениями: snapshot + 7 + diff + facts = 10. */
+    @Test
+    void judgePackCapsReferenceTogetherWithAttachments() {
+        List<BenchSuiteConfig.Attachment> meta = new java.util.ArrayList<>();
+        List<BenchSuiteRepository.SuiteTaskAttachment> rows = new java.util.ArrayList<>();
+        for (int index = 1; index <= 6; index++) {
+            meta.add(new BenchSuiteConfig.Attachment("spec-" + index + ".md", null));
+            rows.add(new BenchSuiteRepository.SuiteTaskAttachment(
+                    SUITE_ID, TASK_ID, "spec-" + index + ".md", "eA=="));
+        }
+        meta.add(new BenchSuiteConfig.Attachment("reference/etalon-1.md", null));
+        meta.add(new BenchSuiteConfig.Attachment("reference/etalon-2.md", null));
+        rows.add(new BenchSuiteRepository.SuiteTaskAttachment(
+                SUITE_ID, TASK_ID, "reference/etalon-1.md", "eA=="));
+        rows.add(new BenchSuiteRepository.SuiteTaskAttachment(
+                SUITE_ID, TASK_ID, "reference/etalon-2.md", "eA=="));
+        config = new BenchSuiteConfig(
+                BenchSuiteConfig.SCHEMA, List.of(),
+                Map.of(TASK_ID.toString(), new BenchSuiteConfig.TaskSnapshot(
+                        "fix-budget", "Fix budget rounding", "main",
+                        BASE_SHA, "taskhash1", "сделай хорошо", List.copyOf(meta))),
+                new BenchSuiteConfig.Judge(JUDGE_FLOW, "1.0", JUDGE_MODEL));
+        suite.setConfigJson(BenchSuiteConfig.write(config));
+        Mockito.when(suiteRepository.findSuiteTaskAttachments(SUITE_ID, TASK_ID)).thenReturn(rows);
+        Mockito.<RunEntity>when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
+                .thenReturn(run(JUDGE_RUN_ID, RunStatus.CREATED));
+        Mockito.when(suiteRepository.casLinkCellJudgeRun(CELL_ID, JUDGE_RUN_ID)).thenReturn(1);
+
+        Assertions.assertTrue(service.evaluate(cell));
+
+        ArgumentCaptor<CreateRunCommand> captor = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(captor.capture(), Mockito.isNull());
+        List<String> names = captor.getValue().userFiles().stream().map(UserFilePayload::name).toList();
+        // snapshot + 6 вложений + 1 эталон (кап 7) + diff + facts = 10; второй эталон срезан
+        Assertions.assertEquals(10, names.size());
+        Assertions.assertTrue(names.contains("reference__etalon-1.md"));
+        Assertions.assertFalse(names.contains("reference__etalon-2.md"));
+    }
+
     /** Провал сбора фактов ≠ пустой дифф: судья вслепую не запускается, кэш не читается/не пишется. */
     @Test
     void factsCollectionFailureRetriesThenGivesUpAsJudgeFailed() {
@@ -504,13 +617,15 @@ class BenchJudgeServiceTest {
         Assertions.assertTrue(snapshot.contains("what: \"описание метрики Тесты\""), snapshot);
     }
 
-    /** Без контракта промпт и снимок не меняются: динамический режим жив. */
+    /** Без контракта промпт и снимок не меняются: динамический режим жив (правило эталона — всегда). */
     @Test
     void dynamicPromptAndSnapshotStayContractFree() {
         CreateRunCommand command = launchCapturedCommand();
 
         Assertions.assertTrue(command.featureRequest().contains("задаёшь ТЫ"), command.featureRequest());
         Assertions.assertFalse(command.featureRequest().contains("фиксирован контрактом"),
+                command.featureRequest());
+        Assertions.assertTrue(command.featureRequest().contains("файлами reference__*"),
                 command.featureRequest());
         String snapshot = new String(Base64.getDecoder().decode(command.userFiles().getFirst().contentBase64()),
                 StandardCharsets.UTF_8);

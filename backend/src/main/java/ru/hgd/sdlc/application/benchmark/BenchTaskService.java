@@ -42,13 +42,20 @@ import java.util.regex.Pattern;
 /**
  * Каталог задач бенчмарка: каталог-директория проекта (projects.bench_tasks_dir) →
  * индексация в benchmark_tasks (find-or-create по project+task_key, task_hash = sha256
- * нормализованного yaml + всех вложений: имя+байты). Чтение файлов — только через readFileSecurely.
+ * нормализованного yaml + всех вложений: имя+байты + файлов reference/: имя+байты).
+ * Эталон reference/ обязателен: задача без него невалидна (warn-лог + пропуск, как у
+ * битого task.yaml). Чтение файлов — только через readFileSecurely.
  */
 @Service
 public class BenchTaskService {
 
     public static final String SCHEMA_VERSION = "bench-task/1";
     public static final Pattern TASK_ID_PATTERN = Pattern.compile("^[a-z0-9-]{1,64}$");
+
+    /** Подпапка задачи с эталонным решением (judge-only): конвенция каталога, ключей в task.yaml нет. */
+    public static final String REFERENCE_DIR = "reference";
+    /** Префикс имён эталона в снапшоте сьюта/паке судьи: дискриминатор «кандидат этого не получает». */
+    public static final String REFERENCE_PREFIX = "reference/";
 
     private static final Logger log = LoggerFactory.getLogger(BenchTaskService.class);
     private static final long MAX_TASK_YAML_READ_BYTES = 256L * 1024;
@@ -224,11 +231,7 @@ public class BenchTaskService {
      */
     public TaskDetail loadTask(UUID projectId, UUID taskId) {
         Project project = requireProject(projectId);
-        BenchTaskEntity entity = taskRepository.findById(taskId)
-                .orElseThrow(() -> new NotFoundException("bench task not found: " + taskId));
-        if (!entity.getProjectId().equals(projectId)) {
-            throw new NotFoundException("bench task not found: " + taskId);
-        }
+        BenchTaskEntity entity = requireTask(projectId, taskId);
         String dir = project.getBenchTasksDir();
         if (dir == null || dir.isBlank()) {
             throw new ValidationException("project has no bench tasks directory set: " + projectId);
@@ -245,7 +248,40 @@ public class BenchTaskService {
         }
         List<AttachmentFile> attachments = readAttachments(tasksDir.resolve(entity.getTaskKey()),
                 parsed.model(), entity.getTaskKey());
-        return new TaskDetail(entity.getId(), parsed.model(), parsed.taskHash(), attachments);
+        List<AttachmentFile> referenceFiles = referencePack(parsed.reference(), attachments,
+                entity.getTaskKey());
+        return new TaskDetail(entity.getId(), parsed.model(), parsed.taskHash(), attachments, referenceFiles);
+    }
+
+    /** Живой просмотр эталона из каталога (визард): UTF-8 текст; нет папки/файлов — 404. */
+    public List<ReferenceFileContent> getReferenceFiles(UUID projectId, UUID taskId) {
+        BenchTaskEntity entity = requireTask(projectId, taskId);
+        Project project = requireProject(projectId);
+        String dir = project.getBenchTasksDir();
+        if (dir == null || dir.isBlank()) {
+            throw new ValidationException("project has no bench tasks directory set: " + projectId);
+        }
+        Path taskDir = Path.of(dir).toAbsolutePath().normalize().resolve(entity.getTaskKey());
+        if (!workspacePort.exists(taskDir.resolve(REFERENCE_DIR))) {
+            throw new NotFoundException("bench task has no reference: " + entity.getTaskKey());
+        }
+        List<ReferenceFile> files = readReferenceFiles(taskDir, entity.getTaskKey());
+        if (files.isEmpty()) {
+            throw new NotFoundException("bench task has no reference: " + entity.getTaskKey());
+        }
+        return files.stream()
+                .map(file -> new ReferenceFileContent(
+                        file.name(), new String(file.content(), StandardCharsets.UTF_8)))
+                .toList();
+    }
+
+    private BenchTaskEntity requireTask(UUID projectId, UUID taskId) {
+        BenchTaskEntity entity = taskRepository.findById(taskId)
+                .orElseThrow(() -> new NotFoundException("bench task not found: " + taskId));
+        if (!entity.getProjectId().equals(projectId)) {
+            throw new NotFoundException("bench task not found: " + taskId);
+        }
+        return entity;
     }
 
     // ── парсинг task.yaml (bench-task/1) ──────────────────────────────────────
@@ -378,6 +414,11 @@ public class BenchTaskService {
                 throw new ValidationException(
                         "task '" + id + "': duplicate attachment path: " + path);
             }
+            // reference/ зарезервирован под эталон (judge-only): путаница каналов недопустима
+            if (path.startsWith(REFERENCE_PREFIX)) {
+                throw new ValidationException("task '" + id
+                        + "': attachment path is reserved for reference files: " + path);
+            }
             for (String segment : path.split("/")) {
                 if (segment.isEmpty() || segment.equals(".") || segment.equals("..")
                         || segment.startsWith(".")) {
@@ -460,7 +501,9 @@ public class BenchTaskService {
 
     // ── внутренний контур ────────────────────────────────────────────────────
 
-    private record ParsedTask(BenchTaskModel model, String taskHash) {}
+    private record ParsedTask(BenchTaskModel model, String taskHash, List<ReferenceFile> reference) {}
+
+    private record ReferenceFile(String name, byte[] content) {}
 
     private ParsedTask parseTaskDir(Path tasksDir, String taskKey) {
         Path taskDir = tasksDir.resolve(taskKey);
@@ -477,7 +520,14 @@ public class BenchTaskService {
             }
             String raw = new String(read.content(), StandardCharsets.UTF_8);
             BenchTaskModel model = parse(raw, taskKey);
-            return new ParsedTask(model, catalogHash(taskDir, model, taskKey, normalize(raw)));
+            List<ReferenceFile> reference = readReferenceFiles(taskDir, taskKey);
+            // эталон обязателен: задача без него невалидна — warn + пропуск, как у битого task.yaml
+            if (reference.isEmpty()) {
+                log.warn("bench_task_reference_missing task={}", taskKey);
+                return null;
+            }
+            return new ParsedTask(model, catalogHash(taskDir, model, taskKey, normalize(raw), reference),
+                    reference);
         } catch (IOException | RuntimeException ex) {
             log.warn("bench_task_index_failed task={} error={}", taskKey, ex.getMessage());
             return null;
@@ -485,11 +535,70 @@ public class BenchTaskService {
     }
 
     /**
-     * task_hash = sha256(нормализованный task.yaml + каждое вложение: имя+байты):
-     * правка файла вложения без правки task.yaml — дрейф индекса, а не молчаливое
-     * устаревшее попадание в судейский кэш.
+     * Файлы reference/ (эталон для судьи): плоский набор текстовых UTF-8 файлов, лимиты
+     * как у вложений (5MB/файл). Скрытые файлы и подпапки эталоном не считаются.
      */
-    private String catalogHash(Path taskDir, BenchTaskModel model, String taskKey, String normalizedYaml) {
+    private List<ReferenceFile> readReferenceFiles(Path taskDir, String taskKey) {
+        Path referenceDir = taskDir.resolve(REFERENCE_DIR);
+        if (!workspacePort.exists(referenceDir) || !workspacePort.isDirectory(referenceDir)) {
+            return List.of();
+        }
+        List<Path> children;
+        try {
+            children = workspacePort.listDirectChildren(referenceDir);
+        } catch (IOException ex) {
+            throw new ValidationException("task '" + taskKey + "': reference directory is not readable");
+        }
+        List<ReferenceFile> files = new ArrayList<>();
+        Set<String> seenLower = new java.util.HashSet<>();
+        for (Path child : children) {
+            if (workspacePort.isDirectory(child)) {
+                continue;
+            }
+            String name = child.getFileName().toString();
+            if (name.startsWith(".")) {
+                continue;
+            }
+            if (files.size() >= MAX_ATTACHMENTS) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': too many reference files (max " + MAX_ATTACHMENTS + ")");
+            }
+            if (!TEXT_ATTACHMENT_EXTENSIONS.contains(extensionOf(name))) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': unsupported reference file type: " + name);
+            }
+            if (!seenLower.add(name.toLowerCase(Locale.ROOT))) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': duplicate reference file name: " + name);
+            }
+            WorkspacePort.SecureReadResult read;
+            try {
+                read = workspacePort.readFileSecurely(referenceDir, child, MAX_ATTACHMENT_FILE_BYTES + 1);
+            } catch (IOException ex) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': reference file is not readable: " + name);
+            }
+            if (read.size() > MAX_ATTACHMENT_FILE_BYTES) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': reference file too large (max 5 MB): " + name);
+            }
+            if (!isUtf8(read.content())) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': reference file is not valid UTF-8 text: " + name);
+            }
+            files.add(new ReferenceFile(name, read.content()));
+        }
+        return files;
+    }
+
+    /**
+     * task_hash = sha256(нормализованный task.yaml + каждое вложение: имя+байты + каждый
+     * файл reference/: имя+байты): правка файла вложения или эталона без правки task.yaml —
+     * дрейф индекса, а не молчаливое устаревшее попадание в судейский кэш.
+     */
+    private String catalogHash(
+            Path taskDir, BenchTaskModel model, String taskKey, String normalizedYaml,
+            List<ReferenceFile> reference) {
         StringBuilder input = new StringBuilder(ChecksumUtil.sha256(normalizedYaml));
         long totalBytes = 0L;
         for (BenchTaskModel.Attachment attachment : attachmentsOf(model)) {
@@ -500,6 +609,15 @@ public class BenchTaskService {
                         "task '" + taskKey + "': attachments exceed total size limit (max 10 MB)");
             }
             input.append('\n').append(attachment.path()).append('\n').append(ChecksumUtil.sha256(content));
+        }
+        for (ReferenceFile file : reference) {
+            totalBytes += file.content().length;
+            if (totalBytes > MAX_ATTACHMENT_TOTAL_BYTES) {
+                throw new ValidationException(
+                        "task '" + taskKey + "': attachments exceed total size limit (max 10 MB)");
+            }
+            input.append('\n').append(REFERENCE_DIR).append('/').append(file.name())
+                    .append('\n').append(ChecksumUtil.sha256(file.content()));
         }
         return ChecksumUtil.sha256(input.toString());
     }
@@ -618,18 +736,23 @@ public class BenchTaskService {
         }
         // текстовое вложение пака обязано быть UTF-8 (ран его нормализует): ловим на индексации,
         // а не planning_error-ом всех клеток после старта эксперимента
-        if (TEXT_ATTACHMENT_EXTENSIONS.contains(extension)) {
-            try {
-                StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                        .decode(java.nio.ByteBuffer.wrap(read.content()));
-            } catch (java.nio.charset.CharacterCodingException ex) {
-                throw new ValidationException("task '" + taskKey
-                        + "': attachment is not valid UTF-8 text: " + attachment.path());
-            }
+        if (TEXT_ATTACHMENT_EXTENSIONS.contains(extension) && !isUtf8(read.content())) {
+            throw new ValidationException("task '" + taskKey
+                    + "': attachment is not valid UTF-8 text: " + attachment.path());
         }
         return read.content();
+    }
+
+    private static boolean isUtf8(byte[] content) {
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(content));
+            return true;
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            return false;
+        }
     }
 
     /** Флэттенинг зеркалит контур run attachments: текст как есть, office → md/csv. */
@@ -677,10 +800,50 @@ public class BenchTaskService {
     /** Готовый user-file для снимка сюита: флэттенированное имя + контент base64. */
     public record AttachmentFile(String name, String contentBase64) {}
 
+    /**
+     * Эталон задачи для снапшота сьюта: имена reference/&lt;файл&gt; (дискриминатор — кандидат
+     * эти строки не получает), байты base64. Флэттнутое имя (reference__*) проверяется на
+     * конфликт с вложениями и на правила user-file рана.
+     */
+    private static List<AttachmentFile> referencePack(
+            List<ReferenceFile> reference, List<AttachmentFile> attachments, String taskKey) {
+        // имена эталона не должны конфликтовать с флэттнутыми вложениями пака
+        Set<String> names = new java.util.HashSet<>();
+        long totalPackBytes = 0L;
+        for (AttachmentFile file : attachments) {
+            names.add(file.name().toLowerCase(Locale.ROOT));
+            totalPackBytes += Base64.getDecoder().decode(file.contentBase64()).length;
+        }
+        List<AttachmentFile> files = new ArrayList<>(reference.size());
+        for (ReferenceFile file : reference) {
+            validatePackFileName(packFileName(REFERENCE_PREFIX + file.name()), names, taskKey);
+            if (file.content().length > MAX_PACK_FILE_BYTES) {
+                throw new ValidationException("task '" + taskKey
+                        + "': reference file exceeds pack limit (max 5 MB): " + file.name());
+            }
+            totalPackBytes += file.content().length;
+            if (totalPackBytes > MAX_PACK_TOTAL_BYTES) {
+                throw new ValidationException("task '" + taskKey
+                        + "': attachments and reference flatten to more than 9.5 MB (run user-files"
+                        + " limit minus judge pack headroom)");
+            }
+            files.add(new AttachmentFile(REFERENCE_PREFIX + file.name(), base64(file.content())));
+        }
+        return files;
+    }
+
+    /** Имя файла пака: '/' запрещён user-file контуром рана, эталонный префикс флэттнится. */
+    public static String packFileName(String name) {
+        return name.startsWith(REFERENCE_PREFIX) ? name.replace(REFERENCE_PREFIX, "reference__") : name;
+    }
+
+    public record ReferenceFileContent(String name, String content) {}
+
     public record TaskDetail(
             UUID taskId,
             BenchTaskModel task,
             String taskHash,
-            List<AttachmentFile> attachments
+            List<AttachmentFile> attachments,
+            List<AttachmentFile> referenceFiles
     ) {}
 }
