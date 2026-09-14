@@ -134,6 +134,7 @@ export interface FlowNodeData {
   isTerminal?: boolean;
   runStatus?: NodeRunStatus;
   errorCode?: string;
+  validationErrorCount?: number;
   edgeDirection?: EdgeDirection;
   workflowRank?: number;
   handleRouteTypes?: FlowHandleRouteTypes;
@@ -247,8 +248,11 @@ export interface PendingConnection {
   target: string;
 }
 
-/** Проблема валидации (validateFlow возвращает массив строк). */
-export type ValidationIssue = string;
+/** Структурированная проблема валидации. nodeId отсутствует для ошибок уровня Flow. */
+export interface ValidationIssue {
+  message: string;
+  nodeId?: string;
+}
 
 /** Flow snapshot как приходит с бэкенда (для LiveGraph). */
 export interface FlowSnapshot {

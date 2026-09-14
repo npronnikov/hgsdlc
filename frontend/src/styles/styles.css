@@ -2669,42 +2669,15 @@ body {
   overflow: hidden;
 }
 
-.flow-problems-bar {
-  width: 100%;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font: inherit;
-  font-size: var(--fs-12);
-  cursor: pointer;
+.flow-validation-alert.ant-alert {
+  border-left: 0;
+  border-radius: 0;
+  border-right: 0;
 }
 
-.flow-problems-bar:hover {
-  background: var(--surface-hover-strong);
-}
-
-.flow-problems-bar:focus-visible {
-  outline: 2px solid var(--focus-ring-primary);
-  outline-offset: -2px;
-}
-
-.flow-problems-title {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.flow-problems-bar .has-errors {
-  color: var(--status-err);
-}
-
-.flow-problems-bar .is-valid {
-  color: var(--status-ok);
+.flow-problems.has-errors {
+  border-color: color-mix(in srgb, var(--status-err) 52%, var(--border));
+  background: color-mix(in srgb, var(--status-err) 5%, var(--surface));
 }
 
 .flow-problems-body {
@@ -2714,14 +2687,44 @@ body {
   background: var(--surface-2);
 }
 
-.flow-validation-success {
-  padding: 10px 12px;
-  color: var(--status-ok);
-  background: transparent;
-}
-
 .flow-validation-list .ant-list-item {
   padding: 8px 12px;
+}
+
+.flow-validation-link {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--status-err);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 0;
+  text-align: left;
+  width: 100%;
+}
+
+.flow-validation-link:hover > :first-child {
+  text-decoration: underline;
+}
+
+.flow-validation-link:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--focus-ring-primary);
+  outline-offset: 2px;
+}
+
+.flow-validation-node-id {
+  background: color-mix(in srgb, var(--status-err) 10%, var(--surface));
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
 }
 
 .flow-panel-empty {
@@ -5120,6 +5123,42 @@ body {
 .flow-node.is-selected {
   border-color: var(--indigo);
   box-shadow: 0 0 0 2px var(--primary-focus);
+}
+
+.flow-node.is-invalid {
+  border-color: var(--status-err);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--status-err) 9%, transparent), transparent 58%),
+    var(--surface);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--status-err) 24%, transparent),
+    var(--shadow-1);
+}
+
+.flow-node.is-invalid.is-selected {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--status-err) 36%, transparent),
+    0 0 0 4px var(--primary-focus);
+}
+
+.flow-node-validation-badge {
+  align-items: center;
+  background: var(--status-err);
+  border-radius: 999px;
+  color: var(--text-inverse);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  height: 20px;
+  justify-content: center;
+  line-height: 1;
+  min-width: 20px;
+  padding: 0 6px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
 }
 
 /* Composited pulse: only opacity/transform animate (GPU), the ring shadow is static.

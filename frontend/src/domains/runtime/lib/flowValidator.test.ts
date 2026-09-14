@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { validateFlow } from './flowValidator';
+import { validateFlow, validateFlowIssues } from './flowValidator';
 import type { FlowGraphNode, FlowNodeData, FlowMetadata } from './types';
 
 function nodeWithMutation(path: string, scope = 'project'): FlowGraphNode {
@@ -130,5 +130,63 @@ describe('flowValidator mcp refs', () => {
     );
 
     expect(errors).toContain('mcp_refs are allowed only for AI nodes: prepare-context');
+  });
+});
+
+describe('flowValidator structured issues', () => {
+  it('associates a node validation issue with the node that caused it', () => {
+    const issues = validateFlowIssues(
+      [
+        {
+          id: 'prepare-context',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'command' as never,
+            mcpRefs: ['github'],
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'prepare-context', failureNodeId: 'end' }),
+      [],
+      [],
+    );
+
+    expect(issues).toContainEqual({
+      message: 'mcp_refs are allowed only for AI nodes: prepare-context',
+      nodeId: 'prepare-context',
+    });
+  });
+
+  it('links a flow-level reference error to the existing referenced node', () => {
+    const issues = validateFlowIssues(
+      [nodeWithMutation('src/App.java'), terminalNode()],
+      baseMeta({ failureNodeId: 'ai' }),
+      [],
+      [],
+    );
+
+    expect(issues).toContainEqual({
+      message: 'failure_node_id must reference terminal node: ai',
+      nodeId: 'ai',
+    });
+  });
+
+  it('links a duplicate ID error to the duplicated node ID', () => {
+    const issues = validateFlowIssues(
+      [terminalNode(), terminalNode()],
+      baseMeta({ startNodeId: 'end', failureNodeId: 'end' }),
+      [],
+      [],
+    );
+
+    expect(issues).toContainEqual({
+      message: 'Duplicate node ID: end',
+      nodeId: 'end',
+    });
   });
 });

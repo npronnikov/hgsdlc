@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Modal } from 'antd';
@@ -9,10 +9,14 @@ import type { EdgeDirection } from '../../lib';
 const testState = vi.hoisted(() => ({
   editor: null as Record<string, unknown> | null,
   editorHook: null as (() => Record<string, unknown>) | null,
+  deferReactFlowInit: false,
+  deferredReactFlowInit: null as (() => void) | null,
+  controlsProps: [] as Array<Record<string, unknown>>,
   fitView: vi.fn(),
   flowId: 'demo-flow',
   messageInfo: vi.fn(),
   monacoProps: [] as Array<Record<string, unknown>>,
+  outlineProps: [] as Array<Record<string, unknown>>,
   reactFlowProps: [] as Array<Record<string, unknown>>,
 }));
 
@@ -55,7 +59,10 @@ vi.mock('./FlowMetaPanel', () => ({
 }));
 
 vi.mock('./FlowOutline', () => ({
-  FlowOutline: () => <div>Flow outline</div>,
+  FlowOutline: (props: Record<string, unknown>) => {
+    testState.outlineProps.push(props);
+    return <div>Flow outline</div>;
+  },
 }));
 
 vi.mock('./NodeEditPanel', () => ({
@@ -79,12 +86,20 @@ vi.mock('reactflow', async () => {
     ...actual,
     ConnectionMode: { Loose: 'loose', Strict: 'strict' },
     Background: () => <div />,
-    Controls: () => <div />,
+    Controls: (props: Record<string, unknown>) => {
+      testState.controlsProps.push(props);
+      return <div />;
+    },
     ReactFlow: (props: Record<string, unknown>) => {
       testState.reactFlowProps.push(props);
       React.useEffect(() => {
         const onInit = props.onInit as ((instance: unknown) => void) | undefined;
-        onInit?.({ fitView: testState.fitView, project: (point: unknown) => point });
+        const initialize = () => onInit?.({ fitView: testState.fitView, project: (point: unknown) => point });
+        if (testState.deferReactFlowInit) {
+          testState.deferredReactFlowInit = initialize;
+        } else {
+          initialize();
+        }
       }, [props.onInit]);
       return (
         <div
@@ -106,10 +121,12 @@ function latestReactFlowProps(): Record<string, unknown> {
 type CanvasNodeProbe = {
   dragHandle?: string;
   id: string;
+  selected?: boolean;
   data: {
     connectionInProgress?: boolean;
     connectionExistingRoutes?: string[];
     connectionTargetState?: 'available' | 'existing' | 'unavailable';
+    validationErrorCount?: number;
   };
 };
 
@@ -121,6 +138,7 @@ function buildEditor(direction: EdgeDirection, overrides: Record<string, unknown
       scope: 'organization',
     },
     nodes: [],
+    setNodes: vi.fn(),
     edges: [],
     onNodesChange: vi.fn(),
     onNodeDragStop: vi.fn(),
@@ -155,6 +173,7 @@ function buildEditor(direction: EdgeDirection, overrides: Record<string, unknown
     publishLabel: 'Publish',
     releaseLabel: 'Release',
     flowVersionLabel: '1.0',
+    validationIssues: [],
     validationErrors: [],
     monacoTheme: 'vs',
     canEditCurrentDraft: true,
@@ -212,11 +231,15 @@ function mountYamlEditor(getValue: () => string): {
 
 describe('FlowEditorPage graph canvas', () => {
   beforeEach(() => {
-    testState.fitView.mockReset();
+    testState.deferReactFlowInit = false;
+    testState.deferredReactFlowInit = null;
+    testState.controlsProps = [];
+    testState.fitView.mockReset().mockReturnValue(true);
     testState.editorHook = null;
     testState.flowId = 'demo-flow';
     testState.messageInfo.mockReset();
     testState.monacoProps = [];
+    testState.outlineProps = [];
     testState.reactFlowProps = [];
     testState.editor = buildEditor('TB');
   });
@@ -977,6 +1000,552 @@ describe('FlowEditorPage graph canvas', () => {
     await screen.findByTestId('flow-canvas');
     const renderedNodes = latestReactFlowProps().nodes as CanvasNodeProbe[];
     expect(renderedNodes[0]?.dragHandle).toBe('.flow-node-drag-handle');
+  });
+
+  it('passes the number of linked validation errors into each canvas node', async () => {
+    testState.editor = buildEditor('TB', {
+      nodes: [{
+        id: 'broken',
+        type: 'flowNode',
+        position: { x: 0, y: 0 },
+        data: { id: 'broken', nodeKind: 'ai' },
+      }],
+      validationIssues: [
+        { message: 'Missing instruction', nodeId: 'broken' },
+        { message: 'Missing transition', nodeId: 'broken' },
+        { message: 'Missing coding agent' },
+      ],
+      validationErrors: ['Missing instruction', 'Missing transition', 'Missing coding agent'],
+    });
+    render(<FlowEditorPage />);
+
+    await screen.findByTestId('flow-canvas');
+    const renderedNodes = latestReactFlowProps().nodes as CanvasNodeProbe[];
+    expect(renderedNodes[0]?.data.validationErrorCount).toBe(2);
+  });
+
+  it('preserves selection changes already applied by React Flow', async () => {
+    testState.editor = buildEditor('TB', {
+      nodes: [
+        { id: 'selected', type: 'flowNode', position: { x: 0, y: 0 }, selected: true, data: { id: 'selected', nodeKind: 'ai' } },
+        { id: 'other', type: 'flowNode', position: { x: 0, y: 160 }, data: { id: 'other', nodeKind: 'terminal' } },
+      ],
+      selectedNodeId: null,
+    });
+    render(<FlowEditorPage />);
+
+    await screen.findByTestId('flow-canvas');
+    const renderedNodes = latestReactFlowProps().nodes as CanvasNodeProbe[];
+    expect(renderedNodes.find((node) => node.id === 'selected')?.selected).toBe(true);
+  });
+
+  it('selects the linked canvas node when a problem is clicked', async () => {
+    function useProblemSelectionEditor() {
+      const [nodes, setNodes] = useState([
+        { id: 'broken', type: 'flowNode', position: { x: 0, y: 0 }, data: { id: 'broken', nodeKind: 'ai' } },
+        { id: 'other', type: 'flowNode', position: { x: 0, y: 160 }, selected: true, data: { id: 'other', nodeKind: 'terminal' } },
+      ]);
+      const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+      return buildEditor('TB', {
+        nodes,
+        setNodes,
+        selectedNodeId,
+        setSelectedNodeId,
+        validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+        validationErrors: ['Missing instruction'],
+      });
+    }
+    testState.editorHook = useProblemSelectionEditor;
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+
+    const renderedNodes = latestReactFlowProps().nodes as CanvasNodeProbe[];
+    expect(renderedNodes.find((node) => node.id === 'broken')?.selected).toBe(true);
+    expect(renderedNodes.find((node) => node.id === 'other')?.selected).toBe(false);
+  });
+
+  it('includes node IDs in accessible names for otherwise identical problems', () => {
+    testState.editor = buildEditor('TB', {
+      nodes: [
+        { id: 'node-a', type: 'flowNode', position: { x: 0, y: 0 }, data: { id: 'node-a', nodeKind: 'ai' } },
+        { id: 'node-b', type: 'flowNode', position: { x: 0, y: 160 }, data: { id: 'node-b', nodeKind: 'ai' } },
+      ],
+      validationIssues: [
+        { message: 'Missing instruction', nodeId: 'node-a' },
+        { message: 'Missing instruction', nodeId: 'node-b' },
+      ],
+      validationErrors: ['Missing instruction', 'Missing instruction'],
+    });
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    expect(screen.getByRole('button', { name: 'Missing instruction node-a' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Missing instruction node-b' })).toBeInTheDocument();
+  });
+
+  it('keeps Problems hidden until Show errors opens it expanded', async () => {
+    testState.editor = buildEditor('TB', {
+      validationIssues: [
+        { message: 'Missing instruction', nodeId: 'broken' },
+        { message: 'Missing coding agent' },
+      ],
+      validationErrors: ['Missing instruction', 'Missing coding agent'],
+    });
+    render(<FlowEditorPage />);
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Flow contains 2 errors');
+    const showErrorsButton = screen.getByRole('button', { name: 'Show errors' });
+    expect(showErrorsButton).toHaveAttribute('aria-controls', 'flow-validation-problems');
+    expect(showErrorsButton).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
+    fireEvent.click(showErrorsButton);
+
+    expect(showErrorsButton).toHaveAttribute('aria-expanded', 'true');
+    const problemsPanel = screen.getByRole('region', { name: 'Problems' });
+    expect(within(problemsPanel).queryByText('Problems')).not.toBeInTheDocument();
+    expect(within(problemsPanel).queryByRole('button', { name: 'Collapse Problems' })).not.toBeInTheDocument();
+    expect(within(problemsPanel).getByRole('list')).toBeInTheDocument();
+    expect(screen.getByText('Missing instruction')).toBeInTheDocument();
+    expect(screen.getByText('Missing coding agent')).toBeInTheDocument();
+  });
+
+  it('hides the expanded Problems panel when Show errors is pressed again', () => {
+    testState.editor = buildEditor('TB', {
+      validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+      validationErrors: ['Missing instruction'],
+    });
+    render(<FlowEditorPage />);
+
+    const showErrorsButton = screen.getByRole('button', { name: 'Show errors' });
+    fireEvent.click(showErrorsButton);
+    expect(screen.getByRole('region', { name: 'Problems' })).toBeInTheDocument();
+
+    fireEvent.click(showErrorsButton);
+    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
+    expect(showErrorsButton).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('closes the Problems list when the last error is fixed', () => {
+    testState.editor = buildEditor('TB', {
+      validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+      validationErrors: ['Missing instruction'],
+    });
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    expect(screen.getByRole('region', { name: 'Problems' })).toBeInTheDocument();
+
+    testState.editor = buildEditor('TB');
+    rerender(<FlowEditorPage />);
+    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
+
+    testState.editor = buildEditor('TB', {
+      validationIssues: [{ message: 'Missing coding agent' }],
+      validationErrors: ['Missing coding agent'],
+    });
+    rerender(<FlowEditorPage />);
+    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show errors' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('does not expose Problems through the generic Views menu', async () => {
+    testState.editor = buildEditor('TB', {
+      validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+      validationErrors: ['Missing instruction'],
+    });
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Views/ }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByText('Problems')).not.toBeInTheDocument();
+  });
+
+  it('focuses the linked node and reopens the Inspector when a problem is clicked', async () => {
+    const brokenNode = {
+      id: 'broken',
+      type: 'flowNode',
+      position: { x: 120, y: 240 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const setSelectedNodeId = vi.fn();
+    const setShowYaml = vi.fn();
+    testState.editor = buildEditor('TB', {
+      nodes: [brokenNode],
+      setSelectedNodeId,
+      setShowYaml,
+      validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+      validationErrors: ['Missing instruction'],
+    });
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Inspector panel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+
+    expect(setSelectedNodeId).toHaveBeenCalledWith('broken');
+    expect(setShowYaml).toHaveBeenCalledWith(false);
+    expect(testState.fitView).toHaveBeenLastCalledWith({
+      nodes: [brokenNode],
+      duration: 400,
+      padding: 1.25,
+      maxZoom: 1.2,
+    });
+    expect(screen.getByRole('button', { name: 'Hide Inspector panel' })).toBeInTheDocument();
+  });
+
+  it('waits for the initial layout to render a problem node before focusing it', async () => {
+    const brokenNode = {
+      id: 'broken',
+      type: 'flowNode',
+      position: { x: 120, y: 240 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+    const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+    const validationErrors = ['Missing instruction'];
+    testState.editor = buildEditor('TB', {
+      nodes: [brokenNode],
+      flowInstance,
+      isReadOnly: true,
+      isEditing: false,
+      layoutPending: true,
+      hasLayoutForCurrentNodes: false,
+      validationIssues,
+      validationErrors,
+    });
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    expect(latestReactFlowProps().nodes).toEqual([]);
+    expect(testState.fitView).not.toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+
+    testState.editor = buildEditor('TB', {
+      nodes: [brokenNode],
+      flowInstance,
+      isReadOnly: true,
+      isEditing: false,
+      layoutPending: false,
+      layoutRevision: 1,
+      hasLayoutForCurrentNodes: true,
+      validationIssues,
+      validationErrors,
+    });
+    rerender(<FlowEditorPage />);
+    expect(latestReactFlowProps().nodes).toHaveLength(1);
+    expect(testState.fitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+  });
+
+  it('retries focusing a problem node after React Flow measures it', () => {
+    const brokenNode = {
+      id: 'broken',
+      type: 'flowNode',
+      position: { x: 120, y: 240 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+    const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+    testState.fitView.mockReturnValueOnce(false).mockReturnValue(true);
+    testState.editor = buildEditor('TB', {
+      nodes: [brokenNode],
+      flowInstance,
+      validationIssues,
+      validationErrors: ['Missing instruction'],
+    });
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    expect(testState.fitView).toHaveBeenCalledTimes(1);
+
+    const measuredNode = { ...brokenNode, width: 300, height: 104 };
+    testState.editor = buildEditor('TB', {
+      nodes: [measuredNode],
+      flowInstance,
+      validationIssues,
+      validationErrors: ['Missing instruction'],
+    });
+    rerender(<FlowEditorPage />);
+    expect(testState.fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [measuredNode] }));
+    expect(testState.fitView).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not let a scheduled layout fit override problem focus', async () => {
+    const brokenNode = {
+      id: 'broken',
+      type: 'flowNode',
+      position: { x: 120, y: 240 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    testState.editor = buildEditor('TB', {
+      nodes: [brokenNode],
+      layoutRevision: 1,
+      validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+      validationErrors: ['Missing instruction'],
+    });
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    expect(testState.fitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(testState.fitView).toHaveBeenCalledTimes(1);
+    expect(testState.fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+  });
+
+  it('refocuses the problem after node measurement triggers another layout', async () => {
+    const brokenNode = {
+      id: 'broken', type: 'flowNode', position: { x: 0, y: 0 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+    const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+    const editor = (node: typeof brokenNode, layoutRevision: number, layoutPending: boolean) => buildEditor('TB', {
+      nodes: [node], flowInstance, layoutRevision, layoutPending,
+      isReadOnly: true, isEditing: false,
+      validationIssues, validationErrors: ['Missing instruction'],
+    });
+    testState.fitView.mockReturnValueOnce(false).mockReturnValue(true);
+    testState.editor = editor(brokenNode, 1, false);
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    const measuredNode = { ...brokenNode, width: 320, height: 120 };
+    testState.editor = editor(measuredNode, 1, false);
+    rerender(<FlowEditorPage />);
+    expect(testState.fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [measuredNode] }));
+
+    testState.editor = editor(measuredNode, 1, true);
+    rerender(<FlowEditorPage />);
+    const layoutedNode = { ...measuredNode, position: { x: 400, y: 600 } };
+    testState.editor = editor(layoutedNode, 2, false);
+    rerender(<FlowEditorPage />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(testState.fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [layoutedNode] }));
+  });
+
+  it('waits for the new canvas instance when layout changes the canvas key', async () => {
+    const oldNode = {
+      id: 'broken', type: 'flowNode', position: { x: 0, y: 0 },
+      data: { id: 'broken', nodeKind: 'ai', edgeDirection: 'TB' },
+    };
+    const layoutedNode = {
+      ...oldNode,
+      position: { x: 400, y: 600 },
+      data: { ...oldNode.data, edgeDirection: 'LR' },
+    };
+    const staleFitView = vi.fn().mockReturnValue(true);
+    testState.deferReactFlowInit = true;
+    let finishLayout = () => {};
+    function useKeyedCanvasEditor() {
+      const [nodes, setNodes] = useState([oldNode]);
+      const [layoutPending, setLayoutPending] = useState(true);
+      const [layoutRevision, setLayoutRevision] = useState(0);
+      const [flowInstance, setFlowInstance] = useState<Record<string, unknown>>({
+        fitView: staleFitView, project: (point: unknown) => point,
+      });
+      finishLayout = () => {
+        setNodes([layoutedNode]);
+        setLayoutPending(false);
+        setLayoutRevision(1);
+      };
+      return buildEditor('TB', {
+        nodes, setNodes, layoutPending, layoutRevision,
+        hasLayoutForCurrentNodes: !layoutPending,
+        flowInstance, setFlowInstance,
+        isReadOnly: true, isEditing: false,
+        validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+        validationErrors: ['Missing instruction'],
+      });
+    }
+    testState.editorHook = useKeyedCanvasEditor;
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    act(() => finishLayout());
+    expect(staleFitView).not.toHaveBeenCalled();
+    expect(testState.fitView).not.toHaveBeenCalledWith(expect.objectContaining({ nodes: [layoutedNode] }));
+
+    act(() => testState.deferredReactFlowInit?.());
+    await waitFor(() => expect(testState.fitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [layoutedNode] })));
+  });
+
+  it('cancels pending problem focus when the user clicks elsewhere on the canvas', async () => {
+    const brokenNode = {
+      id: 'broken', type: 'flowNode', position: { x: 0, y: 0 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+    const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+    const editor = (layoutPending: boolean, layoutRevision: number) => buildEditor('TB', {
+      nodes: [brokenNode], flowInstance, layoutPending, layoutRevision,
+      hasLayoutForCurrentNodes: !layoutPending,
+      isReadOnly: true, isEditing: false,
+      validationIssues, validationErrors: ['Missing instruction'],
+    });
+    testState.editor = editor(true, 0);
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    act(() => (latestReactFlowProps().onPaneClick as () => void)());
+    testState.editor = editor(false, 1);
+    rerender(<FlowEditorPage />);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(testState.fitView).not.toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+  });
+
+  it('cancels pending problem focus when the user selects another node in Outline', () => {
+    const brokenNode = {
+      id: 'broken', type: 'flowNode', position: { x: 0, y: 0 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const otherNode = {
+      id: 'other', type: 'flowNode', position: { x: 0, y: 160 },
+      data: { id: 'other', nodeKind: 'terminal' },
+    };
+    const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+    const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+    const editor = (layoutPending: boolean) => buildEditor('TB', {
+      nodes: [brokenNode, otherNode], flowInstance, layoutPending,
+      hasLayoutForCurrentNodes: !layoutPending,
+      isReadOnly: true, isEditing: false,
+      validationIssues, validationErrors: ['Missing instruction'],
+    });
+    testState.editor = editor(true);
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByText('Outline'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    act(() => (testState.outlineProps.at(-1)?.onSelectNode as (nodeId: string) => void)('other'));
+    testState.editor = editor(false);
+    rerender(<FlowEditorPage />);
+    expect(testState.fitView).not.toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+  });
+
+  it('cancels problem focus on a user viewport gesture but not a programmatic move', () => {
+    const brokenNode = {
+      id: 'broken', type: 'flowNode', position: { x: 0, y: 0 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+    const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+    const editor = (layoutRevision: number) => buildEditor('TB', {
+      nodes: [brokenNode], flowInstance, layoutRevision,
+      isReadOnly: true, isEditing: false,
+      validationIssues, validationErrors: ['Missing instruction'],
+    });
+    testState.editor = editor(0);
+    const { rerender } = render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    const onMoveStart = latestReactFlowProps().onMoveStart as (event?: MouseEvent) => void;
+    act(() => onMoveStart?.(undefined));
+    testState.editor = editor(1);
+    rerender(<FlowEditorPage />);
+    expect(testState.fitView).toHaveBeenCalledTimes(2);
+
+    testState.fitView.mockClear();
+    act(() => onMoveStart?.(new WheelEvent('wheel')));
+    testState.editor = editor(2);
+    rerender(<FlowEditorPage />);
+    expect(testState.fitView).not.toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+  });
+
+  it.each(['onZoomIn', 'onZoomOut', 'onFitView'])(
+    'cancels pending problem focus when the user invokes Controls %s',
+    (controlAction) => {
+      const brokenNode = {
+        id: 'broken', type: 'flowNode', position: { x: 0, y: 0 },
+        data: { id: 'broken', nodeKind: 'ai' },
+      };
+      const flowInstance = { fitView: testState.fitView, project: (point: unknown) => point };
+      const validationIssues = [{ message: 'Missing instruction', nodeId: 'broken' }];
+      const editor = (layoutPending: boolean) => buildEditor('TB', {
+        nodes: [brokenNode], flowInstance, layoutPending,
+        hasLayoutForCurrentNodes: !layoutPending,
+        isReadOnly: true, isEditing: false,
+        validationIssues, validationErrors: ['Missing instruction'],
+      });
+      testState.editor = editor(true);
+      const { rerender } = render(<FlowEditorPage />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+      const controlHandler = testState.controlsProps.at(-1)?.[controlAction] as (() => void) | undefined;
+      expect(controlHandler).toBeTypeOf('function');
+      act(() => controlHandler?.());
+      testState.editor = editor(false);
+      rerender(<FlowEditorPage />);
+      expect(testState.fitView).not.toHaveBeenCalledWith(expect.objectContaining({ nodes: [brokenNode] }));
+    },
+  );
+
+  it('waits for the newly mounted graph before focusing a problem from YAML view', async () => {
+    const brokenNode = {
+      id: 'broken',
+      type: 'flowNode',
+      position: { x: 120, y: 240 },
+      data: { id: 'broken', nodeKind: 'ai' },
+    };
+    const staleFitView = vi.fn();
+    testState.deferReactFlowInit = true;
+    function useYamlProblemEditor() {
+      const [showYaml, setShowYaml] = useState(true);
+      const [flowInstance, setFlowInstance] = useState<Record<string, unknown>>({
+        fitView: staleFitView,
+        project: (point: unknown) => point,
+      });
+      return buildEditor('TB', {
+        nodes: [brokenNode],
+        layoutRevision: 1,
+        showYaml,
+        setShowYaml,
+        flowInstance,
+        setFlowInstance,
+        validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
+        validationErrors: ['Missing instruction'],
+      });
+    }
+    testState.editorHook = useYamlProblemEditor;
+    render(<FlowEditorPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
+    expect(await screen.findByTestId('flow-canvas')).toBeInTheDocument();
+    expect(staleFitView).not.toHaveBeenCalled();
+
+    act(() => testState.deferredReactFlowInit?.());
+    await waitFor(() => expect(testState.fitView).toHaveBeenCalledWith({
+      nodes: [brokenNode],
+      duration: 400,
+      padding: 1.25,
+      maxZoom: 1.2,
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(testState.fitView).toHaveBeenLastCalledWith({
+      nodes: [brokenNode],
+      duration: 400,
+      padding: 1.25,
+      maxZoom: 1.2,
+    });
   });
 
   it('resolves node collisions when dragging stops', async () => {

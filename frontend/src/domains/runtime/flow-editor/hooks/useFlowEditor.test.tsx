@@ -164,6 +164,21 @@ describe('useFlowEditor', () => {
     });
   });
 
+  it('exposes node-linked validation issues alongside the text-only error list', async () => {
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.flowMeta.flowId).toBe('my-flow'));
+
+    expect(result.current.validationIssues).toContainEqual({
+      message: 'Start AI node requires instruction: ai-1',
+      nodeId: 'ai-1',
+    });
+    expect(result.current.validationErrors).toContain('Start AI node requires instruction: ai-1');
+  });
+
   it('clears selected node when creating a new draft from the current published flow', async () => {
     const { result } = renderHook(
       () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
