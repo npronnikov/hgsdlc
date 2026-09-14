@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.auth.initialize;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,7 @@ import java.util.*;
 import java.time.Instant;
 
 @Component
+@ConditionalOnProperty(prefix = "auth.initialization", name = "mode", havingValue = "seed")
 @Slf4j
 public class SeedUserInitializer implements ApplicationRunner {
     private final UserRepository userRepository;
