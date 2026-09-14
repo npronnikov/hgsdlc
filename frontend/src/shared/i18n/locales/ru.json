@@ -1829,7 +1829,7 @@
     "placeholderSelectFlow": "Выберите flow для запуска",
     "artifactsRepositoryLabel": "Репозиторий для хранения артефактов уровня проекта",
     "validationSelectArtifactsRepo": "Выберите репозиторий для артефактов проекта",
-    "fieldFeatureRequest": "Запрос функции",
+    "fieldFeatureRequest": "Задача",
     "validationDescribeFeature": "Опишите запрос функции",
     "placeholderDescribeChange": "Опишите запрошенное изменение",
     "envVarsTitle": "Переменные окружения",
