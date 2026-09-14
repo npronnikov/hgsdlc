@@ -58,7 +58,7 @@ cd backend && ./gradlew test
 
 | kind | исполнитель |
 |------|-------------|
-| `ai` | `AiNodeExecutor` → стратегии `ClaudeCodingAgentStrategy` / `QwenCodingAgentStrategy` / `GigacodeCodingAgentStrategy` |
+| `ai` | `AiNodeExecutor` → стратегии `ClaudeCodingAgentStrategy` / `QwenCodingAgentStrategy` / `GigacodeCodingAgentStrategy` / `CodexCodingAgentStrategy` / `OpenCodeCodingAgentStrategy` |
 | `command` | `CommandNodeExecutor` |
 | `human_approval` | `HumanApprovalNodeExecutor` (создаёт гейт, ждёт решения) |
 | `human_input` | `HumanInputNodeExecutor` (создаёт гейт, ждёт данных) |
@@ -98,7 +98,7 @@ ru.hgd.sdlc.
 **Каждый новый SQL-файл миграции надо регистрировать в:**
 `backend/src/main/resources/db/changelog/db.changelog-master.yaml`
 
-Файлы нумеруются по порядку: `NNN-description.sql`. Текущий максимум — `098`.
+Файлы нумеруются по порядку: `NNN-description.sql`. Текущий максимум — `101`.
 Формат файла:
 ```sql
 --liquibase formatted sql
@@ -112,7 +112,7 @@ Hibernate работает в режиме `validate` — если таблиц�
 
 - Контроллеры возвращают `record`-типы прямо внутри класса контроллера (не отдельные файлы)
 - Репозитории — Spring Data JPA интерфейсы
-- Исключения из `ru.hgd.sdlc.common.*` (NotFoundException, ValidationException, ConflictException, ForbiddenException)
+- Исключения из `ru.hgd.sdlc.domain.shared.*` (NotFoundException, ValidationException, ConflictException, ForbiddenException); пакет `ru.hgd.sdlc.common.*` — легаси, `ArchitectureTest` запрещает на него зависеть
 - `@ExceptionHandler` локально в контроллере, не глобальный `@ControllerAdvice`
 - Frontend: фичи в `frontend/src/domains/<name>/<feature>/` (слои `api/model/ui/hooks`); API через `apiRequest()` из `frontend/src/shared/api/request.ts` (Bearer-токен автоматически); есть `npm run typecheck` (`tsc --noEmit`); машинные границы импортов — в `frontend/eslint.config.js`
 

@@ -25,7 +25,7 @@
 - Keep controllers thin; place business rules in application/domain services.
 
 ## Testing Guidelines
-- Backend uses JUnit 5, Spring Boot Test, Mockito, ArchUnit, and Testcontainers.
+- Backend uses JUnit 5, Spring Boot Test, Mockito, and ArchUnit; embedded H2 only — the Testcontainers dependency is present in `build.gradle.kts` but unused in test sources.
 - Name tests `*Test.java`; use descriptive method names (`scenarioExpectedOutcome`).
 - Prefer unit tests for services and focused integration tests for REST/controllers.
 - Run full backend suite before PR: `cd backend && ./gradlew test`.
