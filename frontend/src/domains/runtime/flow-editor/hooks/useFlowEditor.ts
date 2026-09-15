@@ -292,8 +292,24 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- validation (derived) ----
   const validationIssues = useMemo(
-    () => validateFlowIssues(nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t),
-    [nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t],
+    () => validateFlowIssues(
+      nodesSlice.nodes,
+      flowMeta,
+      catalogSlice.skillsCatalog,
+      catalogSlice.subagentsCatalog,
+      t,
+      catalogSlice.mcpServersCatalog,
+      catalogSlice.mcpServersLoaded,
+    ),
+    [
+      nodesSlice.nodes,
+      flowMeta,
+      catalogSlice.skillsCatalog,
+      catalogSlice.subagentsCatalog,
+      catalogSlice.mcpServersCatalog,
+      catalogSlice.mcpServersLoaded,
+      t,
+    ],
   );
   const validationErrors = useMemo(
     () => validationIssues.map((issue) => issue.message),

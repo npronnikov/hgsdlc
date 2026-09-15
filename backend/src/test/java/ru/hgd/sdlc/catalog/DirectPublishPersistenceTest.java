@@ -70,14 +70,22 @@ class DirectPublishPersistenceTest extends RuntimeIntegrationTestBase {
                 .codingAgent("codex")
                 .flowYaml("""
                         id: %s
+                        version: "0.1"
+                        canonical_name: %s@0.1
                         title: Team direct publish flow
                         start_node_id: start
                         failure_node_id: fail
                         
                         nodes:
                           - id: start
+                            title: Complete
                             type: terminal
-                        """.formatted(flowId))
+                            execution_context: []
+                          - id: fail
+                            title: Failed
+                            type: terminal
+                            execution_context: []
+                        """.formatted(flowId, flowId))
                 .teamCode("qa")
                 .platformCode("BACK")
                 .tags(List.of("test"))

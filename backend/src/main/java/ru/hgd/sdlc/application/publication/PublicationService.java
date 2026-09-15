@@ -4,6 +4,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
@@ -43,6 +45,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     private final SkillRepository skillRepository;
     private final SubagentRepository subagentRepository;
     private final WorkflowRepository workflowRepository;
+    private final FlowYamlParser flowYamlParser;
+    private final McpFlowReferenceValidator mcpFlowReferenceValidator;
     private final PublicationPipeline publicationPipeline;
     private final PublicationTxService publicationTxService;
 
@@ -51,6 +55,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
             SkillRepository skillRepository,
             SubagentRepository subagentRepository,
             WorkflowRepository workflowRepository,
+            FlowYamlParser flowYamlParser,
+            McpFlowReferenceValidator mcpFlowReferenceValidator,
             PublicationPipeline publicationPipeline,
             PublicationTxService publicationTxService
     ) {
@@ -58,6 +64,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         this.skillRepository = skillRepository;
         this.subagentRepository = subagentRepository;
         this.workflowRepository = workflowRepository;
+        this.flowYamlParser = flowYamlParser;
+        this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
         this.publicationPipeline = publicationPipeline;
         this.publicationTxService = publicationTxService;
     }
@@ -66,6 +74,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     @Transactional
     public FlowVersion directPublishFlow(FlowVersion flow, String actorId) {
+        validateFlowMcpReferences(flow);
         Instant now = Instant.now();
         PublicationJob job = buildDirectJob(PublicationEntityType.FLOW, flow.getFlowId(), flow.getVersion(), now);
         publicationRepository.saveJob(job);
@@ -240,6 +249,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         FlowVersion flow = workflowRepository
                 .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
                 .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
+        validateFlowMcpReferences(flow);
         String approverId = publicationTxService.approveRequest(request, approver);
         return runPublishJob(flow, request, approverId);
     }
@@ -393,6 +403,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         FlowVersion flow = workflowRepository
                 .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
                 .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
+        validateFlowMcpReferences(flow);
         publicationTxService.retryRequest(request);
         return runPublishJob(flow, request, user.getUsername());
     }
@@ -485,6 +496,14 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         request.setLastError(null);
         request.setUpdatedAt(now);
         publicationRepository.saveRequest(request);
+    }
+
+    private void validateFlowMcpReferences(FlowVersion flow) {
+        var model = flowYamlParser.parse(flow.getFlowYaml());
+        List<String> errors = mcpFlowReferenceValidator.validate(model);
+        if (!errors.isEmpty()) {
+            throw new ValidationException(errors.getFirst(), errors);
+        }
     }
 
     /**

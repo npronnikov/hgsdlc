@@ -49,6 +49,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     private final WorkflowRepository repository;
     private final SkillRepository skillRepository;
     private final SubagentRepository subagentRepository;
+    private final McpFlowReferenceValidator mcpFlowReferenceValidator;
     private final FlowYamlParser flowYamlParser;
     private final FlowValidator flowValidator;
     private final PublicationService publicationService;
@@ -58,6 +59,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             WorkflowRepository repository,
             SkillRepository skillRepository,
             SubagentRepository subagentRepository,
+            McpFlowReferenceValidator mcpFlowReferenceValidator,
             FlowYamlParser flowYamlParser,
             FlowValidator flowValidator,
             PublicationService publicationService,
@@ -66,6 +68,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         this.repository = repository;
         this.skillRepository = skillRepository;
         this.subagentRepository = subagentRepository;
+        this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
         this.flowYamlParser = flowYamlParser;
         this.flowValidator = flowValidator;
         this.publicationService = publicationService;
@@ -559,6 +562,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         if (!mismatchedSubagents.isEmpty()) {
             referenceErrors.add("Referenced subagents mismatch coding_agent: " + String.join(", ", mismatchedSubagents));
         }
+        referenceErrors.addAll(mcpFlowReferenceValidator.validate(model));
         if (!referenceErrors.isEmpty()) {
             throw new ValidationException(referenceErrors.getFirst(), referenceErrors);
         }

@@ -73,6 +73,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
+import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -1056,7 +1057,7 @@ class RunLifecycleServiceTest {
                                 .id("draft")
                                 .nodeKind("ai")
                                 .instruction("Implement")
-                                .mcpRefs(List.of("github"))
+                                .mcpRefs(List.of("GitHub", "missing"))
                                 .build(),
                         NodeModel.builder().id("done").nodeKind("terminal").build()
                 ))
@@ -1083,11 +1084,26 @@ class RunLifecycleServiceTest {
                 Map.of()
         );
 
-        RunEntity run = serviceWithMcp(new EmptyMcpRepository()).createRun(command, null);
+        McpServerSettingsRepository mcpRepository = Mockito.mock(McpServerSettingsRepository.class);
+        Mockito.when(mcpRepository.findAll()).thenReturn(List.of(McpServerSettingEntity.builder()
+                .id(UUID.randomUUID())
+                .canonicalName("github")
+                .enabled(true)
+                .transport(McpTransport.STDIO)
+                .configJson("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}")
+                .requiredEnvJson("[]")
+                .build()));
+        var createdRunArgs = stubCreateRunCapturingArgs();
+
+        RunEntity run = serviceWithMcp(mcpRepository).createRun(command, null);
 
         McpRunSnapshot snapshot = objectMapper.readValue(run.getMcpSnapshotJson(), McpRunSnapshot.class);
+        Assertions.assertEquals(List.of("github", "missing"), snapshot.nodeBindings().get("draft").requestedRefs());
+        Assertions.assertEquals(List.of("github"), snapshot.nodeBindings().get("draft").resolvedRefs());
         Assertions.assertEquals("MCP_REF_NOT_FOUND", snapshot.warnings().getFirst().code());
-        Assertions.assertEquals("github", snapshot.warnings().getFirst().mcpRef());
+        Assertions.assertEquals("missing", snapshot.warnings().getFirst().mcpRef());
+        FlowModel runtimeFlowSnapshot = objectMapper.readValue((String) createdRunArgs.get()[4], FlowModel.class);
+        Assertions.assertEquals(List.of("github"), runtimeFlowSnapshot.getNodes().getFirst().getMcpRefs());
     }
 
     @Test

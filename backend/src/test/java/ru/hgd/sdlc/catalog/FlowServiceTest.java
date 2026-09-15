@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.application.catalog.workflow.FlowService;
+import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.command.SaveFlowCommand;
@@ -16,11 +17,13 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 
 import java.time.Instant;
 import java.util.List;
@@ -37,6 +40,7 @@ class FlowServiceTest {
     private ClockPort mockClock;
     private SkillRepository mockSkillRepository;
     private SubagentRepository mockSubagentRepository;
+    private McpServerSettingsRepository mockMcpServerSettingsRepository;
     private FlowService service;
 
     @BeforeEach
@@ -48,10 +52,12 @@ class FlowServiceTest {
         mockClock = Mockito.mock(ClockPort.class);
         mockSkillRepository = Mockito.mock(SkillRepository.class);
         mockSubagentRepository = Mockito.mock(SubagentRepository.class);
+        mockMcpServerSettingsRepository = Mockito.mock(McpServerSettingsRepository.class);
         service = new FlowService(
                 repository,
                 mockSkillRepository,
                 mockSubagentRepository,
+                new McpFlowReferenceValidator(mockMcpServerSettingsRepository),
                 mockFlowYamlParser,
                 mockFlowValidator,
                 mockPublicationService,
@@ -251,6 +257,48 @@ class FlowServiceTest {
                 () -> service.save(saveCommand("my-flow", "some-yaml", true)));
         Assertions.assertTrue(
                 thrown.getMessage().contains("Referenced subagents not published: reviewer@1.0"),
+                "unexpected message: " + thrown.getMessage());
+    }
+
+    @Test
+    void publishRejectsMissingMcpRef() {
+        setupValidFlowMocksWithNode("my-flow", NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .mcpRefs(List.of("github"))
+                .build());
+        Mockito.when(mockFlowValidator.validateForPublish(Mockito.any())).thenReturn(List.of());
+
+        ValidationException thrown = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.save(saveCommand("my-flow", "some-yaml", true)));
+
+        Assertions.assertTrue(
+                thrown.getMessage().contains("Referenced MCP servers not found: github"),
+                "unexpected message: " + thrown.getMessage());
+    }
+
+    @Test
+    void publishRejectsDisabledMcpRef() {
+        setupValidFlowMocksWithNode("my-flow", NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .mcpRefs(List.of("github"))
+                .build());
+        Mockito.when(mockFlowValidator.validateForPublish(Mockito.any())).thenReturn(List.of());
+        Mockito.when(mockMcpServerSettingsRepository.findByCanonicalName("github"))
+                .thenReturn(Optional.of(McpServerSettingEntity.builder()
+                        .id(UUID.randomUUID())
+                        .canonicalName("github")
+                        .enabled(false)
+                        .build()));
+
+        ValidationException thrown = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.save(saveCommand("my-flow", "some-yaml", true)));
+
+        Assertions.assertTrue(
+                thrown.getMessage().contains("Referenced MCP servers disabled: github"),
                 "unexpected message: " + thrown.getMessage());
     }
 

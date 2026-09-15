@@ -28,6 +28,7 @@ export interface UseFlowCatalogResult {
   skillOptions: SelectOption[];
   subagentOptions: SelectOption[];
   mcpServerOptions: SelectOption[];
+  mcpServersLoaded: boolean;
   reload: () => void;
 }
 
@@ -36,19 +37,33 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
   const [skillsCatalog, setSkillsCatalog] = useState<CatalogItem[]>([]);
   const [subagentsCatalog, setSubagentsCatalog] = useState<CatalogItem[]>([]);
   const [mcpServersCatalog, setMcpServersCatalog] = useState<CatalogItem[]>([]);
+  const [mcpServersLoaded, setMcpServersLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([querySkills(), querySubagents(), queryMcpServers()])
-      .then(([skills, subagents, mcpServers]) => {
-        if (cancelled) return;
-        setSkillsCatalog(skills);
-        setSubagentsCatalog(subagents);
-        setMcpServersCatalog(mcpServers);
+    setMcpServersLoaded(false);
+    void querySkills()
+      .then((skills) => {
+        if (!cancelled) setSkillsCatalog(skills);
       })
       .catch((err: unknown) => {
+        if (!cancelled) message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
+      });
+    void querySubagents()
+      .then((subagents) => {
+        if (!cancelled) setSubagentsCatalog(subagents);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
+      });
+    void queryMcpServers()
+      .then((mcpServers) => {
         if (cancelled) return;
-        message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
+        setMcpServersCatalog(mcpServers);
+        setMcpServersLoaded(true);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
       });
     return () => {
       cancelled = true;
@@ -91,11 +106,21 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
   ), [mcpServersCatalog]);
 
   const reload = (): void => {
-    Promise.all([querySkills(), querySubagents(), queryMcpServers()])
-      .then(([skills, subagents, mcpServers]) => {
-        setSkillsCatalog(skills);
-        setSubagentsCatalog(subagents);
+    setMcpServersLoaded(false);
+    void querySkills()
+      .then(setSkillsCatalog)
+      .catch((err: unknown) => {
+        message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
+      });
+    void querySubagents()
+      .then(setSubagentsCatalog)
+      .catch((err: unknown) => {
+        message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
+      });
+    void queryMcpServers()
+      .then((mcpServers) => {
         setMcpServersCatalog(mcpServers);
+        setMcpServersLoaded(true);
       })
       .catch((err: unknown) => {
         message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
@@ -109,6 +134,7 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
     skillOptions,
     subagentOptions,
     mcpServerOptions,
+    mcpServersLoaded,
     reload,
   };
 }

@@ -131,6 +131,102 @@ describe('flowValidator mcp refs', () => {
 
     expect(errors).toContain('mcp_refs are allowed only for AI nodes: prepare-context');
   });
+
+  it('reports an MCP ref that is absent from the loaded server catalog', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'implement',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'ai' as never,
+            mcpRefs: ['github'],
+            instruction: 'Implement',
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'implement', failureNodeId: 'end' }),
+      [],
+      [],
+      undefined,
+      [],
+      true,
+    );
+
+    expect(errors).toContain('MCP server not found: github');
+  });
+
+  it('reports an MCP ref that points to a disabled server', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'implement',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'ai' as never,
+            mcpRefs: ['GitHub'],
+            instruction: 'Implement',
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'implement', failureNodeId: 'end' }),
+      [],
+      [],
+      undefined,
+      [{
+        key: 'github',
+        name: 'github',
+        description: '',
+        scope: 'organization',
+        status: 'disabled',
+        version: '',
+        canonical: 'github',
+        enabled: false,
+      }],
+      true,
+    );
+
+    expect(errors).toContain('MCP server is disabled: GitHub');
+  });
+
+  it('does not report missing MCP refs before the server catalog is loaded', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'implement',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'ai' as never,
+            mcpRefs: ['github'],
+            instruction: 'Implement',
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'implement', failureNodeId: 'end' }),
+      [],
+      [],
+      undefined,
+      [],
+      false,
+    );
+
+    expect(errors).not.toContain('MCP server not found: github');
+  });
 });
 
 describe('flowValidator structured issues', () => {

@@ -12,11 +12,19 @@ import { useFlowCatalog } from './useFlowCatalog';
  * в список вообще не попадает.
  */
 const requested: string[] = [];
+let failSkills = false;
+let hangSkills = false;
 
 vi.mock('@shared/api/request', () => ({
   apiRequest: vi.fn(async (path: string) => {
     requested.push(path);
     if (path.startsWith('/skills')) {
+      if (hangSkills) {
+        return new Promise(() => {});
+      }
+      if (failSkills) {
+        throw new Error('skills unavailable');
+      }
       return [
         {
           skill_id: 'my-skill', name: 'My Skill', canonical_name: 'my-skill@1.0',
@@ -28,6 +36,15 @@ vi.mock('@shared/api/request', () => ({
         },
       ];
     }
+    if (path === '/settings/mcp-servers') {
+      return [{
+        id: 'mcp-1',
+        canonical_name: 'github',
+        description: 'GitHub',
+        enabled: true,
+        transport: 'STDIO',
+      }];
+    }
     return [];
   }),
 }));
@@ -35,6 +52,8 @@ vi.mock('@shared/api/request', () => ({
 describe('useFlowCatalog draft handling', () => {
   beforeEach(() => {
     requested.length = 0;
+    failSkills = false;
+    hangSkills = false;
   });
 
   it('requests catalog lists with include_drafts', async () => {
@@ -57,5 +76,23 @@ describe('useFlowCatalog draft handling', () => {
     const draft = result.current.skillOptions.find((option) => option.value === 'my-skill@1.1');
     expect(String(draft?.label)).toMatch(/1\.1/);
     expect(String(draft?.label)).not.toEqual(String(result.current.skillOptions[0]?.label));
+  });
+
+  it('finishes loading the MCP catalog when an unrelated catalog request fails', async () => {
+    failSkills = true;
+
+    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude' }));
+
+    await waitFor(() => expect(result.current.mcpServersLoaded).toBe(true));
+    expect(result.current.mcpServersCatalog.map((server) => server.canonical)).toEqual(['github']);
+  });
+
+  it('finishes loading the MCP catalog without waiting for an unrelated request', async () => {
+    hangSkills = true;
+
+    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude' }));
+
+    await waitFor(() => expect(result.current.mcpServersLoaded).toBe(true));
+    expect(result.current.mcpServersCatalog.map((server) => server.canonical)).toEqual(['github']);
   });
 });

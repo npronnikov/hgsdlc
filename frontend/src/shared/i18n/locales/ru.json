@@ -937,6 +937,8 @@
     "valSkillRefsAiOnly": "skill_refs разрешены только для AI-узлов: {{nodeId}}",
     "valSubagentRefsAiOnly": "subagent_refs разрешены только для AI-узлов: {{nodeId}}",
     "valMcpRefsAiOnly": "mcp_refs разрешены только для AI-узлов: {{nodeId}}",
+    "valMcpRefNotFound": "MCP-сервер не найден: {{ref}}",
+    "valMcpRefDisabled": "MCP-сервер отключён: {{ref}}",
     "valSkillRefNotFound": "Навык не найден: {{ref}}",
     "valSkillRefNotPublished": "Навык не опубликован — сценарий нельзя опубликовать с этой ссылкой: {{ref}}",
     "valSkillRefAgentMismatch": "Навык не соответствует coding_agent: {{ref}}",

@@ -201,6 +201,8 @@ export function validateFlowIssues(
   skillsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
   subagentsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
   t: TFunction = i18n.t,
+  mcpServersCatalog: ReadonlyArray<CatalogItem> | null | undefined = [],
+  mcpServersLoaded = false,
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   let activeNodeId: string | undefined;
@@ -253,6 +255,9 @@ export function validateFlowIssues(
   const subagentsByCanonical = new Map<string, CatalogItem>(
     (subagentsCatalog ?? []).map((subagent) => [subagent.canonical, subagent]),
   );
+  const mcpServersByCanonical = new Map<string, CatalogItem>(
+    (mcpServersCatalog ?? []).map((server) => [server.canonical.trim().toLowerCase(), server]),
+  );
 
   nodes.forEach((node) => {
     activeNodeId = node.id;
@@ -270,6 +275,22 @@ export function validateFlowIssues(
     }
     if (data.mcpRefs && data.mcpRefs.length > 0 && kind !== 'ai') {
       errors.push(t('flowEditor.valMcpRefsAiOnly', { nodeId: node.id }));
+    }
+    if (kind === 'ai' && data.mcpRefs && mcpServersLoaded) {
+      data.mcpRefs.forEach((ref) => {
+        const normalizedRef = String(ref ?? '').trim().toLowerCase();
+        if (!normalizedRef) {
+          return;
+        }
+        const server = mcpServersByCanonical.get(normalizedRef);
+        if (!server) {
+          errors.push(t('flowEditor.valMcpRefNotFound', { ref }));
+          return;
+        }
+        if (server.enabled === false) {
+          errors.push(t('flowEditor.valMcpRefDisabled', { ref }));
+        }
+      });
     }
     if (data.skillRefs && skillsByCanonical.size > 0) {
       data.skillRefs.forEach((ref) => {
@@ -663,7 +684,9 @@ export function validateFlow(
   skillsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
   subagentsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
   t: TFunction = i18n.t,
+  mcpServersCatalog: ReadonlyArray<CatalogItem> | null | undefined = [],
+  mcpServersLoaded = false,
 ): string[] {
-  return validateFlowIssues(nodes, meta, skillsCatalog, subagentsCatalog, t)
+  return validateFlowIssues(nodes, meta, skillsCatalog, subagentsCatalog, t, mcpServersCatalog, mcpServersLoaded)
     .map((issue) => issue.message);
 }

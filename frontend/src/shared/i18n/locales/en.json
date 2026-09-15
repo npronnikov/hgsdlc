@@ -939,6 +939,8 @@
     "valSkillRefsAiOnly": "skill_refs are allowed only for AI nodes: {{nodeId}}",
     "valSubagentRefsAiOnly": "subagent_refs are allowed only for AI nodes: {{nodeId}}",
     "valMcpRefsAiOnly": "mcp_refs are allowed only for AI nodes: {{nodeId}}",
+    "valMcpRefNotFound": "MCP server not found: {{ref}}",
+    "valMcpRefDisabled": "MCP server is disabled: {{ref}}",
     "valSkillRefNotFound": "Skill ref not found: {{ref}}",
     "valSkillRefNotPublished": "Skill is not published — the flow cannot be published with this ref: {{ref}}",
     "valSkillRefAgentMismatch": "Skill ref does not match coding_agent: {{ref}}",

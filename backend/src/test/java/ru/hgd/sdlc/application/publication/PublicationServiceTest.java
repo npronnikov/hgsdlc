@@ -7,6 +7,10 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -15,6 +19,8 @@ import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
@@ -39,6 +45,8 @@ class PublicationServiceTest {
     private SettingsService settingsService;
     private CatalogScmProviderResolver catalogScmProviderResolver;
     private PublicationTxService publicationTxService;
+    private FlowYamlParser flowYamlParser;
+    private McpFlowReferenceValidator mcpFlowReferenceValidator;
     private PublicationService service;
 
     @BeforeEach
@@ -50,6 +58,8 @@ class PublicationServiceTest {
         settingsService = Mockito.mock(SettingsService.class);
         catalogScmProviderResolver = Mockito.mock(CatalogScmProviderResolver.class);
         publicationTxService = Mockito.mock(PublicationTxService.class);
+        flowYamlParser = Mockito.mock(FlowYamlParser.class);
+        mcpFlowReferenceValidator = Mockito.mock(McpFlowReferenceValidator.class);
         PublicationPipeline publicationPipeline = new PublicationPipeline(
                 publicationRepository,
                 Mockito.mock(CatalogYamlWriter.class),
@@ -59,7 +69,14 @@ class PublicationServiceTest {
                 catalogScmProviderResolver
         );
         service = new PublicationService(
-                publicationRepository, skillRepository, subagentRepository, workflowRepository, publicationPipeline, publicationTxService
+                publicationRepository,
+                skillRepository,
+                subagentRepository,
+                workflowRepository,
+                flowYamlParser,
+                mcpFlowReferenceValidator,
+                publicationPipeline,
+                publicationTxService
         );
     }
 
@@ -125,6 +142,63 @@ class PublicationServiceTest {
                 () -> service.approveSkillPublication("skill-a", "1.0", approver)
         );
         Assertions.assertEquals("Publication request is not pending approval", ex.getMessage());
+    }
+
+    @Test
+    void approveFlowPublicationRejectsMcpRefThatBecameUnavailable() {
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+        PublicationRequest request = pendingRequest("flow-a", "1.0", PublicationEntityType.FLOW, "alice");
+        FlowVersion flow = flowWithMissingMcp();
+        stubMissingMcpValidation(flow);
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.FLOW, "flow-a", "1.0"
+        )).thenReturn(Optional.of(request));
+        Mockito.when(workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc("flow-a", "1.0"))
+                .thenReturn(Optional.of(flow));
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.approveFlowPublication("flow-a", "1.0", approver)
+        );
+
+        Assertions.assertEquals("Referenced MCP servers not found: github", ex.getMessage());
+        Mockito.verify(publicationTxService, Mockito.never()).approveRequest(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void retryFlowPublicationRejectsMcpRefThatRemainsUnavailable() {
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+        PublicationRequest request = pendingRequest("flow-a", "1.0", PublicationEntityType.FLOW, "alice");
+        request.setStatus(PublicationStatus.FAILED);
+        FlowVersion flow = flowWithMissingMcp();
+        stubMissingMcpValidation(flow);
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.FLOW, "flow-a", "1.0"
+        )).thenReturn(Optional.of(request));
+        Mockito.when(workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc("flow-a", "1.0"))
+                .thenReturn(Optional.of(flow));
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.retryFlowPublication("flow-a", "1.0", approver)
+        );
+
+        Assertions.assertEquals("Referenced MCP servers not found: github", ex.getMessage());
+        Mockito.verify(publicationTxService, Mockito.never()).retryRequest(Mockito.any());
+    }
+
+    @Test
+    void directFlowPublicationRejectsMcpRefThatBecameUnavailable() {
+        FlowVersion flow = flowWithMissingMcp();
+        stubMissingMcpValidation(flow);
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.directPublishFlow(flow, "alice")
+        );
+
+        Assertions.assertEquals("Referenced MCP servers not found: github", ex.getMessage());
+        Mockito.verify(publicationRepository, Mockito.never()).saveJob(Mockito.any());
     }
 
     @Test
@@ -382,6 +456,34 @@ class PublicationServiceTest {
                 .enabled(true)
                 .createdAt(Instant.now())
                 .build();
+    }
+
+    private FlowVersion flowWithMissingMcp() {
+        return FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("flow-a")
+                .version("1.0")
+                .canonicalName("flow-a@1.0")
+                .scope("team")
+                .status(FlowStatus.DRAFT)
+                .flowYaml("id: flow-a\n")
+                .savedAt(Instant.now())
+                .savedBy("alice")
+                .build();
+    }
+
+    private void stubMissingMcpValidation(FlowVersion flow) {
+        FlowModel model = FlowModel.builder()
+                .id(flow.getFlowId())
+                .nodes(List.of(NodeModel.builder()
+                        .id("implement")
+                        .type("ai")
+                        .mcpRefs(List.of("github"))
+                        .build()))
+                .build();
+        Mockito.when(flowYamlParser.parse(flow.getFlowYaml())).thenReturn(model);
+        Mockito.when(mcpFlowReferenceValidator.validate(model))
+                .thenReturn(List.of("Referenced MCP servers not found: github"));
     }
 
     private PublicationRequest pendingRequest(String entityId, String version,

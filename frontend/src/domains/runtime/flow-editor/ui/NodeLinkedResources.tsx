@@ -121,7 +121,9 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           <Text className="muted">{t('flowEditor.labelAiOnly')}</Text>
         </div>
         <Select
-          mode="tags"
+          mode="multiple"
+          showSearch
+          optionFilterProp="label"
           options={mcpServerOptions}
           value={(data.mcpRefs as string[]) || []}
           disabled={isReadOnly}

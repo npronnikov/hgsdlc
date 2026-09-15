@@ -260,6 +260,7 @@ public class RunLifecycleService {
                             flowVersion.getCodingAgent(),
                             stringifyEnv(command.env())
                     );
+            applyResolvedMcpRefs(flowModel, mcpSnapshot);
             createdAt = clockPort.now();
             String flowSnapshotJson = jsonPayloads.toJson(flowModel);
             String manifestJson = jsonPayloads.toJson(manifestEntries);
@@ -347,6 +348,18 @@ public class RunLifecycleService {
     private boolean hasAiNodes(FlowModel flowModel) {
         List<NodeModel> nodes = flowModel.getNodes() == null ? List.of() : flowModel.getNodes();
         return nodes.stream().anyMatch(this::isAiNode);
+    }
+
+    private void applyResolvedMcpRefs(FlowModel flowModel, McpRunSnapshot snapshot) {
+        if (snapshot == null || flowModel.getNodes() == null) {
+            return;
+        }
+        for (NodeModel node : flowModel.getNodes()) {
+            McpRunSnapshot.NodeBinding binding = snapshot.nodeBindings().get(node.getId());
+            if (binding != null) {
+                node.setMcpRefs(binding.resolvedRefs());
+            }
+        }
     }
 
     private boolean isAiNode(NodeModel node) {

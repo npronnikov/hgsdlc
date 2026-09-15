@@ -8,6 +8,8 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
 import ru.hgd.sdlc.application.publication.PublicationPipeline;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.publication.PublicationTxService;
@@ -61,6 +63,8 @@ class PublicationServiceTest {
                 mockSkillRepository,
                 mockSubagentRepository,
                 mockWorkflowRepository,
+                Mockito.mock(FlowYamlParser.class),
+                Mockito.mock(McpFlowReferenceValidator.class),
                 mockPipeline,
                 Mockito.mock(PublicationTxService.class)
         );
