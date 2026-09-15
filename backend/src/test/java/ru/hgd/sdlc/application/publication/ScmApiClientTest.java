@@ -148,7 +148,7 @@ class ScmApiClientTest {
     void sourceControlClientUsesTenantAwarePullRequestEndpoint() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         List<RequestCapture> requests = new ArrayList<>();
-        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
             RequestCapture capture = capture(exchange);
             requests.add(capture);
             Assertions.assertEquals("POST", exchange.getRequestMethod());
@@ -187,40 +187,18 @@ class ScmApiClientTest {
     }
 
     @Test
-    void sourceControlClientResolvesTenantFromConfiguredHost() throws Exception {
+    void sourceControlClientResolvesTenantFromConfiguredHost() {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
 
-        Assertions.assertEquals(
-                "167df516-b484-48d5-ac64-d8645d456db9",
-                sourceControlClient.resolveTenantId("https://sc-ci.sber.ru")
-        );
-        Assertions.assertEquals(
-                "e9a9e2bf-2b75-403e-aaa3-14175864dc43",
-                sourceControlClient.resolveTenantId("https://sc-cd.sber.ru")
-        );
-        Assertions.assertEquals(
-                "1bf865d5-535e-444b-819b-6dce215e8770",
-                sourceControlClient.resolveTenantId("https://api.sc-ci-gs.sberbank.ru")
-        );
-        Assertions.assertEquals(
-                "834c8e52-0834-4c14-91bb-f6bbfa1400ef",
-                sourceControlClient.resolveTenantId("https://sc-ci-ift.sigma.sbrf.ru")
-        );
-        Assertions.assertEquals(
-                "4ceb3f9d-f35c-435b-83d3-ab9f51bb65ca",
-                sourceControlClient.resolveTenantId("https://sc-cd-ift.sigma.sbrf.ru")
-        );
-        Assertions.assertEquals(
-                "167df516-b484-48d5-ac64-d8645d456db9",
-                sourceControlClient.resolveTenantId("http://127.0.0.1:8080")
-        );
+        Assertions.assertEquals("test-tenant", sourceControlClient.resolveTenantId("https://api.scm.example.com"));
+        Assertions.assertEquals("test-tenant", sourceControlClient.resolveTenantId("http://127.0.0.1:8080"));
     }
 
     @Test
     void sourceControlClientOmitsOptionalBodyWhenDescriptionIsMissing() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         List<RequestCapture> requests = new ArrayList<>();
-        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
             RequestCapture capture = capture(exchange);
             requests.add(capture);
             Assertions.assertFalse(capture.body().contains("\"body\""));
@@ -250,8 +228,8 @@ class ScmApiClientTest {
     @Test
     void sourceControlClientFallsBackToRelativeLocation() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
-        String location = "repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/112";
-        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+        String location = "repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls/112";
+        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
             exchange.getResponseHeaders().set("Location", location);
             respond(exchange, 201, "{}");
         });
@@ -276,7 +254,7 @@ class ScmApiClientTest {
     @Test
     void sourceControlClientParsesSwaggerPrState() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
-        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/113", exchange -> {
+        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls/113", exchange -> {
             Assertions.assertEquals("GET", exchange.getRequestMethod());
             Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             respond(exchange, 200, """
@@ -320,7 +298,7 @@ class ScmApiClientTest {
     void routerCreatesSourceControlPullRequestFromSpacedProviderName() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         ScmPrService sourceControlRouter = new ScmApiClientRouter(List.of(sourceControlClient));
-        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange ->
+        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange ->
                 respond(exchange, 201, """
                         {"index": 114, "html_url": "http://127.0.0.1/sc/pulls/114"}
                         """));

@@ -378,11 +378,16 @@ public class RuntimeSettingsAssembler {
         String resolvedGitCertificateKey = gitCertificateKey == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE_KEY)
                 : gitCertificateKey;
+        UUID currentCatalogScmProviderId = uuidOrNull(currentSettingValue(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY));
         UUID resolvedCatalogScmProviderId = catalogScmProviderId == null
-                ? uuidOrNull(currentSettingValue(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY))
+                ? currentCatalogScmProviderId
                 : catalogScmProviderId;
         if (resolvedCatalogScmProviderId != null && scmProviderConfigService != null) {
-            scmProviderConfigService.getRequired(resolvedCatalogScmProviderId);
+            if (resolvedCatalogScmProviderId.equals(currentCatalogScmProviderId)) {
+                scmProviderConfigService.validateExists(resolvedCatalogScmProviderId);
+            } else {
+                scmProviderConfigService.getRequired(resolvedCatalogScmProviderId);
+            }
         }
 
         String resolvedLocalGitUsername = localGitUsername == null

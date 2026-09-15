@@ -112,9 +112,13 @@ export function ProjectsPage(): JSX.Element {
     () => teams.map((team) => ({ value: team.id, label: team.name })),
     [teams],
   );
-  const scmProviderOptions = useMemo(
-    () => scmProviders.map((provider) => ({ value: provider.id, label: provider.name })),
+  const enabledScmProviders = useMemo(
+    () => scmProviders.filter((provider) => provider.enabled === true),
     [scmProviders],
+  );
+  const scmProviderOptions = useMemo(
+    () => enabledScmProviders.map((provider) => ({ value: provider.id, label: provider.name })),
+    [enabledScmProviders],
   );
   const selectedScmProvider = useMemo(
     () => scmProviders.find((provider) => provider.id === selectedScmProviderId),
@@ -148,19 +152,19 @@ export function ProjectsPage(): JSX.Element {
     form.resetFields();
     form.setFieldsValue({
       repositories: repositoriesForForm({ repo_url: '', default_branch: 'main' }),
-      scm_provider_id: scmProviders.length === 1 ? scmProviders[0]?.id : undefined,
+      scm_provider_id: enabledScmProviders.length === 1 ? enabledScmProviders[0]?.id : undefined,
     });
     if (!canAssignTeam && lockedTeamId) {
       form.setFieldsValue({ team_id: lockedTeamId });
     }
-  }, [canAssignTeam, editingProject, form, isModalOpen, lockedTeamId, scmProviders]);
+  }, [canAssignTeam, editingProject, enabledScmProviders, form, isModalOpen, lockedTeamId]);
 
   useEffect(() => {
-    if (!isModalOpen || editingProject || form.getFieldValue('scm_provider_id') || scmProviders.length !== 1) {
+    if (!isModalOpen || editingProject || form.getFieldValue('scm_provider_id') || enabledScmProviders.length !== 1) {
       return;
     }
-    form.setFieldValue('scm_provider_id', scmProviders[0]?.id);
-  }, [editingProject, form, isModalOpen, scmProviders]);
+    form.setFieldValue('scm_provider_id', enabledScmProviders[0]?.id);
+  }, [editingProject, enabledScmProviders, form, isModalOpen]);
 
   useEffect(() => {
     if (!isModalOpen || canAssignTeam || editingProject || !lockedTeamId) {

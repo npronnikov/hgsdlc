@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -25,6 +26,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
+@ConditionalOnProperty(prefix = "scm.providers.github", name = "enabled", havingValue = "true", matchIfMissing = false)
 public class GithubScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "github";
@@ -34,8 +36,10 @@ public class GithubScmApiClient implements ScmApiClient {
     private final Pattern apiPrPath;
     private final String defaultApiBaseUrl;
     private final boolean defaultProvider;
+    private final Duration requestTimeout;
 
     public GithubScmApiClient(ScmProviderProperties scmProviderProperties) {
+        this.requestTimeout = scmProviderProperties.getRequestTimeout();
         ScmProviderProperties.Provider config = scmProviderProperties.requireProvider(SCM_PROVIDER);
         this.uiPrPath = config.uiPrPathPattern();
         this.apiPrPath = config.apiPrPathPattern();
@@ -110,7 +114,7 @@ public class GithubScmApiClient implements ScmApiClient {
             );
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(scmApiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/vnd.github+json")
                     .header("Authorization", "Bearer " + scmApiToken)
@@ -145,6 +149,7 @@ public class GithubScmApiClient implements ScmApiClient {
             String gitUsername
     ) throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .timeout(requestTimeout)
                 .uri(URI.create(apiBaseUrl + "/repos/" + pr.owner() + "/" + pr.repo() + "/pulls/" + pr.number()))
                 .GET()
                 .header("Accept", "application/vnd.github+json")
@@ -183,7 +188,7 @@ public class GithubScmApiClient implements ScmApiClient {
             String query = "state=open&head=" + urlEncode(head) + "&base=" + urlEncode(targetBranch);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls?" + query))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header("Accept", "application/vnd.github+json")
                     .header("Authorization", "Bearer " + token)
                     .header("X-GitHub-Api-Version", "2022-11-28")

@@ -347,7 +347,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     rules={[{ required: true, message: t('projectSettings.selectScmProvider') }]}
                   >
                     <Select
-                      options={scmProviders.map((provider) => ({
+                      options={scmProviders.filter((provider) => provider.enabled === true).map((provider) => ({
                         value: provider.id,
                         label: provider.name,
                       }))}

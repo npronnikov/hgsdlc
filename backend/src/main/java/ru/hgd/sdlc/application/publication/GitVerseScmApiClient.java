@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -24,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
+@ConditionalOnProperty(prefix = "scm.providers.gitea", name = "enabled", havingValue = "true", matchIfMissing = false)
 public class GitVerseScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "gitea";
@@ -34,8 +36,10 @@ public class GitVerseScmApiClient implements ScmApiClient {
     private final Pattern apiPrPath;
     private final String defaultApiBaseUrl;
     private final boolean defaultProvider;
+    private final Duration requestTimeout;
 
     public GitVerseScmApiClient(ScmProviderProperties scmProviderProperties) {
+        this.requestTimeout = scmProviderProperties.getRequestTimeout();
         ScmProviderProperties.Provider config = scmProviderProperties.requireProvider(SCM_PROVIDER);
         this.uiPrPath = config.uiPrPathPattern();
         this.apiPrPath = config.apiPrPathPattern();
@@ -111,7 +115,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
             );
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(resolvedApiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", ACCEPT_HEADER)
                     .header("Authorization", "Bearer " + scmApiToken)
@@ -146,6 +150,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
     ) throws IOException, InterruptedException {
         String resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .timeout(requestTimeout)
                 .uri(URI.create(resolvedApiBaseUrl + "/repos/" + pr.owner() + "/" + pr.repo() + "/pulls/" + pr.number()))
                 .GET()
                 .header("Accept", ACCEPT_HEADER);
@@ -193,7 +198,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
                                     + "/"
                                     + urlEncode(workBranch)
                     ))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header("Accept", ACCEPT_HEADER)
                     .header("Authorization", "Bearer " + token)
                     .GET()

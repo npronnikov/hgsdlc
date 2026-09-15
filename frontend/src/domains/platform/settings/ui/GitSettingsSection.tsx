@@ -50,6 +50,7 @@ export function GitSettingsSection({
                 <summary style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
                   <span style={{ fontWeight: 600, minWidth: 0 }}>{provider.name}</span>
                   <Tag>{providerLabel}</Tag>
+                  {provider.enabled !== true && <Tag color="warning">{t('settingsPage.scmProviderDisabled')}</Tag>}
                   <span
                     className="mono"
                     style={{

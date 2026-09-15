@@ -27,7 +27,7 @@ export function CatalogSettingsSection({
           <Select
             style={{ width: 260 }}
             placeholder={t('settingsPage.selectProvider')}
-            options={scmProviderConfigs.map((provider) => ({
+            options={scmProviderConfigs.filter((provider) => provider.enabled === true).map((provider) => ({
               value: provider.id,
               label: provider.name,
             }))}

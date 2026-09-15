@@ -106,7 +106,9 @@ export function SettingsPage(): JSX.Element {
       scmProviderOptions.find((option) => option.default_provider)?.value ||
       scmProviderOptions[0]?.value ||
       '';
-    const providerType = provider?.scm_provider || defaultProviderType;
+    const providerType = provider
+      ? scmProviderOptions.find((option) => option.value === provider.scm_provider)?.value
+      : defaultProviderType;
     const defaultApiBaseUrl =
       scmProviderOptions.find((option) => option.value === providerType)?.default_api_base_url ||
       '';
@@ -139,7 +141,7 @@ export function SettingsPage(): JSX.Element {
               {activeSection === 'Git Settings' && (
                 <Button
                   onClick={() => handleOpenProviderModal(null)}
-                  disabled={isReadOnlySettings}
+                  disabled={isReadOnlySettings || scmProviderOptions.length === 0}
                 >
                   {t('settingsPage.addScmProvider')}
                 </Button>

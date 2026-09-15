@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
@@ -26,6 +27,7 @@ import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.pa
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
 
 @Component
+@ConditionalOnProperty(prefix = "scm.providers.bitbucket-cloud", name = "enabled", havingValue = "true", matchIfMissing = false)
 public class BitbucketCloudScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "bitbucket-cloud";
@@ -35,8 +37,10 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
     private final Pattern apiPrPath;
     private final String defaultApiBaseUrl;
     private final boolean defaultProvider;
+    private final Duration requestTimeout;
 
     public BitbucketCloudScmApiClient(ScmProviderProperties scmProviderProperties) {
+        this.requestTimeout = scmProviderProperties.getRequestTimeout();
         ScmProviderProperties.Provider config = scmProviderProperties.requireProvider(SCM_PROVIDER);
         this.uiPrPath = config.uiPrPathPattern();
         this.apiPrPath = config.apiPrPathPattern();
@@ -105,7 +109,7 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(scmApiBaseUrl + "/repositories/" + repo.owner() + "/" + repo.repo() + "/pullrequests"))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("Authorization", "Bearer " + scmApiToken)
@@ -139,6 +143,7 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
             String gitUsername
     ) throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .timeout(requestTimeout)
                 .uri(URI.create(apiBaseUrl + "/repositories/" + pr.owner() + "/" + pr.repo() + "/pullrequests/" + pr.number()))
                 .GET()
                 .header("Accept", "application/json");
@@ -164,7 +169,7 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
             while (next != null) {
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(next)
-                        .timeout(Duration.ofSeconds(30))
+                        .timeout(requestTimeout)
                         .header("Accept", "application/json")
                         .header("Authorization", "Bearer " + token)
                         .GET()
