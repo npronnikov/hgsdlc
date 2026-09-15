@@ -38,6 +38,31 @@ vi.mock('reactflow', async () => {
 });
 
 describe('FlowNode', () => {
+  it('renders an invalid node with a visible validation error count', () => {
+    const { container } = render(
+      <FlowNode
+        id="broken"
+        selected={false}
+        type="flowNode"
+        zIndex={0}
+        isConnectable
+        xPos={0}
+        yPos={0}
+        dragging={false}
+        data={{
+          id: 'broken',
+          title: 'Broken node',
+          nodeKind: 'ai',
+          validationErrorCount: 2,
+        }}
+      />,
+    );
+
+    expect(container.firstElementChild).toHaveClass('is-invalid');
+    expect(screen.getByText('2')).toHaveClass('flow-node-validation-badge');
+    expect(screen.getByRole('status', { name: '2 problems' })).toBeInTheDocument();
+  });
+
   it('renders main handles top-bottom and rework handles on the left in top-bottom layout', () => {
     render(
       <FlowNode

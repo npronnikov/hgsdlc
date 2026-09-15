@@ -76,6 +76,7 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
   const hasCustomRoute = Object.values(handleRouteTypes).includes('custom');
   const connectionTargetState = nodeData.connectionTargetState;
   const connectionInProgress = nodeData.connectionInProgress === true;
+  const validationErrorCount = Number(nodeData.validationErrorCount ?? 0);
   const connectionStateClass = connectionTargetState
     ? `is-connection-target-${connectionTargetState}`
     : '';
@@ -124,7 +125,7 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
   const titleAttr = typeof nodeData.title === 'string' ? nodeData.title : undefined;
   return (
     <div
-      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${connectionStateClass} ${statusClass} ${selected ? 'is-selected' : ''}`}
+      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${connectionStateClass} ${statusClass} ${selected ? 'is-selected' : ''} ${validationErrorCount > 0 ? 'is-invalid' : ''}`}
     >
       <Handle
         id="easy-connect-source"
@@ -187,6 +188,15 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
           <div className="flow-node-meta">{(visuals.labelKey && t(visuals.labelKey)) || nodeData.typeLabel}</div>
         </div>
         {nodeData.isStart && <span className="flow-node-start">{t('flowEditor.badgeStart')}</span>}
+        {validationErrorCount > 0 && (
+          <span
+            className="flow-node-validation-badge"
+            role="status"
+            aria-label={t('flowEditor.problemsCount', { count: validationErrorCount })}
+          >
+            {validationErrorCount}
+          </span>
+        )}
         {nodeData.runStatus === 'running' && (
           <span className="flow-node-run-badge is-running">running</span>
         )}

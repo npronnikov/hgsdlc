@@ -32,6 +32,9 @@ test('multi-repo-changes-view: в ране мульти-репо изменён�
     await page.goto(`/#/run-console?runId=${world.runId}`);
     await page.getByTestId('run-status').waitFor({ state: 'visible', timeout: 30000 });
     await page.getByText('Code', { exact: true }).click();
+    // Уведомление о гейте перекрывает Changes; наведение курсора приостанавливает его таймер.
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.ant-notification-notice')).toHaveCount(0, { timeout: 10000 });
     await page.getByText(/^Changes \(\d+\)/).click();
     await page.getByRole('button', { name: /Sample\.java/ }).waitFor({ state: 'visible', timeout: 15000 });
   });

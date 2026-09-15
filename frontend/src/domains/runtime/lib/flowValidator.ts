@@ -52,11 +52,15 @@ export const RESERVED_REPOSITORY_ALIASES = new Set([
 
 type DataLike = FlowNodeData;
 
+interface ValidationIssueSink {
+  push: (message: string) => number;
+}
+
 function hasGlobPattern(path: unknown): boolean {
   return typeof path === 'string' && path.includes('*');
 }
 
-function validateRepositoryAlias(alias: unknown, errors: ValidationIssue[], t: TFunction): void {
+function validateRepositoryAlias(alias: unknown, errors: ValidationIssueSink, t: TFunction): void {
   const normalized = String(alias ?? '').trim();
   if (!normalized) {
     errors.push(t('flowEditor.valRepoAliasRequired'));
@@ -74,7 +78,7 @@ function validateRepositoryAlias(alias: unknown, errors: ValidationIssue[], t: T
 function validateRelativeProjectPath(
   path: unknown,
   original: unknown,
-  errors: ValidationIssue[],
+  errors: ValidationIssueSink,
   t: TFunction,
 ): void {
   const normalized = String(path ?? '').trim();
@@ -91,7 +95,7 @@ function validateProjectPathForMultirepoMode(
   multirepo: boolean,
   nodeId: string,
   path: unknown,
-  errors: ValidationIssue[],
+  errors: ValidationIssueSink,
   t: TFunction,
 ): void {
   const normalized = String(path ?? '').trim();
@@ -191,14 +195,18 @@ function computeCyclicExecutorEdges(
   return cyclicEdges;
 }
 
-export function validateFlow(
+export function validateFlowIssues(
   nodes: ReadonlyArray<FlowGraphNode>,
   meta: FlowMetadata,
   skillsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
   subagentsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
   t: TFunction = i18n.t,
 ): ValidationIssue[] {
-  const errors: ValidationIssue[] = [];
+  const issues: ValidationIssue[] = [];
+  let activeNodeId: string | undefined;
+  const errors: ValidationIssueSink = {
+    push: (message) => issues.push({ message, ...(activeNodeId ? { nodeId: activeNodeId } : {}) }),
+  };
   const nodeIds = nodes.map((node) => node.id);
   const uniqueIds = new Set(nodeIds);
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
@@ -219,7 +227,9 @@ export function validateFlow(
     const failureNode = nodesById.get(meta.failureNodeId);
     const failureKind = normalizeNodeKind(failureNode?.data ?? {});
     if (failureKind !== 'terminal') {
+      activeNodeId = meta.failureNodeId;
       errors.push(t('flowEditor.valFailureNodeTerminal', { id: meta.failureNodeId }));
+      activeNodeId = undefined;
     }
   }
   if (!meta.codingAgent) {
@@ -229,7 +239,9 @@ export function validateFlow(
     const seen = new Set<string>();
     nodeIds.forEach((id) => {
       if (seen.has(id)) {
+        activeNodeId = id;
         errors.push(t('flowEditor.valDuplicateNodeId', { id }));
+        activeNodeId = undefined;
       }
       seen.add(id);
     });
@@ -243,6 +255,7 @@ export function validateFlow(
   );
 
   nodes.forEach((node) => {
+    activeNodeId = node.id;
     const data = (node.data ?? {}) as FlowNodeData;
     const kind = normalizeNodeKind(data);
     const routingType = String(data.routingType ?? '').trim().toLowerCase();
@@ -538,6 +551,7 @@ export function validateFlow(
       }
     }
   });
+  activeNodeId = undefined;
 
   if (meta.startNodeId && uniqueIds.has(meta.startNodeId)) {
     const edges = buildEdges([...nodes]);
@@ -560,14 +574,17 @@ export function validateFlow(
     }
     nodeIds.forEach((id) => {
       if (!visited.has(id)) {
+        activeNodeId = id;
         errors.push(t('flowEditor.valUnreachableNode', { id }));
       }
     });
+    activeNodeId = undefined;
   }
 
   const contractsByNode = buildHumanInputArtifactContracts(nodes);
 
   nodes.forEach((node) => {
+    activeNodeId = node.id;
     const data = (node.data ?? {}) as FlowNodeData;
     const kind = normalizeNodeKind(data);
     if (kind !== 'human_input') return;
@@ -636,5 +653,17 @@ export function validateFlow(
     });
   });
 
-  return errors;
+  return issues;
+}
+
+/** Backward-compatible text-only validation API used by save/publish callers. */
+export function validateFlow(
+  nodes: ReadonlyArray<FlowGraphNode>,
+  meta: FlowMetadata,
+  skillsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
+  subagentsCatalog: ReadonlyArray<CatalogItem> | null | undefined,
+  t: TFunction = i18n.t,
+): string[] {
+  return validateFlowIssues(nodes, meta, skillsCatalog, subagentsCatalog, t)
+    .map((issue) => issue.message);
 }

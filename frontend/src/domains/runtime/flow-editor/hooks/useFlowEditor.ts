@@ -21,7 +21,7 @@ import { fetchRuntimeSettings } from '@shared/api/lookups';
 import { loadFlow as loadFlowApi, withdrawFlowPublication } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
 import { emptyFlow } from '../model';
-import { parseFlowYaml, validateFlow } from '../../lib';
+import { parseFlowYaml, validateFlowIssues } from '../../lib';
 import type {
   EdgeDirection,
   FlowGraphNode,
@@ -31,6 +31,7 @@ import type {
   FlowVersionOption,
   PendingConnection,
   FlowContextMenu,
+  ValidationIssue,
 } from '../../lib/types';
 import { useFlowCatalog } from './useFlowCatalog';
 import { useFlowVersions } from './useFlowVersions';
@@ -139,6 +140,7 @@ export interface UseFlowEditorResult {
   openPublishDialog: () => void;
   deleteCurrentDraft: () => Promise<void>;
   // validation
+  validationIssues: ValidationIssue[];
   validationErrors: string[];
   isReadOnly: boolean;
   // meta handlers
@@ -289,9 +291,13 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
 
   // ---- validation (derived) ----
-  const validationErrors = useMemo(
-    () => validateFlow(nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t),
+  const validationIssues = useMemo(
+    () => validateFlowIssues(nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t),
     [nodesSlice.nodes, flowMeta, catalogSlice.skillsCatalog, catalogSlice.subagentsCatalog, t],
+  );
+  const validationErrors = useMemo(
+    () => validationIssues.map((issue) => issue.message),
+    [validationIssues],
   );
 
   // ---- loadFlow: перезагрузка flow с бэка. Используется useEffect'ом на смене
@@ -518,6 +524,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     confirmPublish: publicationSlice.confirmPublish,
     openPublishDialog: publicationSlice.openPublishDialog,
     deleteCurrentDraft: publicationSlice.deleteCurrentDraft,
+    validationIssues,
     validationErrors,
     isReadOnly,
     updateFlowMeta,

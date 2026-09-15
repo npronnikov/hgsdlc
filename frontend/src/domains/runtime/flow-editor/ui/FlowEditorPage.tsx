@@ -4,16 +4,16 @@
  * Порт frontend/src/pages/FlowEditor.jsx с тем же DOM/className/testid контрактом:
  * 3-колоночный flow-editor-workspace (left=Flow / center=canvas / right=Inspector),
  * каждый боковой колонка обёрнут в FlowWorkspacePanel chrome, под канвасом —
- * collapsible flow-problems bar. ReactFlow-канвас не менялся.
+ * список ошибок по запросу. ReactFlow-канвас не менялся.
  *
  * Использует useFlowEditor (композитор 5 под-хуков) и под-компоненты graph/editor/ui.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Background, ConnectionMode, Controls, ReactFlow } from 'reactflow';
+import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
   BugOutlined,
   CompressOutlined,
@@ -44,7 +44,7 @@ import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
 import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
-import { findFlowYamlNodeIdAtOffset } from '../../lib';
+import { findFlowYamlNodeIdAtOffset, type ValidationIssue } from '../../lib';
 
 const { Text } = Typography;
 const EXISTING_CONNECTION_FEEDBACK_MS = 1600;
@@ -68,7 +68,6 @@ const NODE_LIBRARY_ENTRIES: Array<{ kind: string; labelKey: string; description:
 const PANEL_OPTIONS = [
   { key: 'library', labelKey: 'flowEditor.panelFlow' },
   { key: 'inspector', labelKey: 'flowEditor.panelInspector' },
-  { key: 'validation', labelKey: 'flowEditor.panelProblems' },
 ];
 
 const YAML_VIEW_OPTIONS: Record<string, unknown> = {
@@ -178,7 +177,7 @@ export function FlowEditorPage(): JSX.Element {
   useFlowEditProposal(editor, flowId, isCreateMode);
 
   const {
-    flowMeta, nodes, edges, onNodesChange, onNodeDragStop,
+    flowMeta, nodes, setNodes, edges, onNodesChange, onNodeDragStop,
     layoutPending, layoutRevision, hasLayoutForCurrentNodes,
     showYaml, setShowYaml,
     rawFlowYaml,
@@ -193,6 +192,7 @@ export function FlowEditorPage(): JSX.Element {
     graphDirection, setGraphDirection,
     publishLabel, releaseLabel,
     flowVersionLabel,
+    validationIssues,
     validationErrors,
     monacoTheme,
     canEditCurrentDraft,
@@ -212,7 +212,13 @@ export function FlowEditorPage(): JSX.Element {
 
   const [yamlEditorValue, setYamlEditorValue] = useState<string>('');
   const [visiblePanels, setVisiblePanels] = useState<string[]>(PANEL_OPTIONS.map(({ key }) => key));
-  const [problemsExpanded, setProblemsExpanded] = useState<boolean>(false);
+  const [pendingProblemNodeId, setPendingProblemNodeId] = useState<string | null>(null);
+  const problemFocusPendingRef = useRef(false);
+  const problemFocusNodeIdRef = useRef<string | null>(null);
+  const [activeFlowCanvasKey, setActiveFlowCanvasKey] = useState<string | null>(null);
+  const setFlowInstanceRef = useRef(setFlowInstance);
+  setFlowInstanceRef.current = setFlowInstance;
+  const layoutFitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [connectionSourceNodeId, setConnectionSourceNodeId] = useState<string | null>(null);
   const [recentExistingConnection, setRecentExistingConnection] = useState<{
     source: string;
@@ -594,7 +600,33 @@ export function FlowEditorPage(): JSX.Element {
   const canvasCardRef = useRef<HTMLDivElement>(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const problemCount = validationErrors.length;
-  const problemsLabel = t('flowEditor.problemsCount', { count: problemCount });
+  useEffect(() => {
+    if (problemCount === 0) {
+      problemFocusNodeIdRef.current = null;
+      setVisiblePanels((current) => (
+        current.includes('validation')
+          ? current.filter((item) => item !== 'validation')
+          : current
+      ));
+    }
+  }, [problemCount]);
+  useEffect(() => {
+    const nodeId = problemFocusNodeIdRef.current;
+    if (nodeId && !validationIssues.some((issue) => issue.nodeId === nodeId)) {
+      problemFocusNodeIdRef.current = null;
+      problemFocusPendingRef.current = false;
+      setPendingProblemNodeId(null);
+    }
+  }, [validationIssues]);
+  const validationErrorCountByNode = useMemo(() => {
+    const counts = new Map<string, number>();
+    validationIssues.forEach((issue) => {
+      if (issue.nodeId) {
+        counts.set(issue.nodeId, (counts.get(issue.nodeId) ?? 0) + 1);
+      }
+    });
+    return counts;
+  }, [validationIssues]);
   const canShowDebugRun = canOpenDebugRun({
     canManageCatalog,
     debugFlowTarget,
@@ -605,14 +637,29 @@ export function FlowEditorPage(): JSX.Element {
   });
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
   const flowCanvasKey = nodes[0]?.data?.edgeDirection || 'none';
+  const handleFlowInit = useCallback((instance: ReactFlowInstance) => {
+    setFlowInstanceRef.current(instance);
+    setActiveFlowCanvasKey(flowCanvasKey);
+  }, [flowCanvasKey]);
 
   useEffect(() => {
-    if (!flowInstance || layoutRevision === 0) return;
+    if (!flowInstance || activeFlowCanvasKey !== flowCanvasKey || layoutRevision === 0) return;
+    if (problemFocusNodeIdRef.current) {
+      problemFocusPendingRef.current = true;
+      setPendingProblemNodeId(problemFocusNodeIdRef.current);
+      return;
+    }
+    if (problemFocusPendingRef.current) return;
     const timer = setTimeout(() => {
+      layoutFitTimerRef.current = null;
       void flowInstance.fitView({ duration: 400, padding: 0.15 });
     }, 100);
-    return () => clearTimeout(timer);
-  }, [flowInstance, layoutRevision]);
+    layoutFitTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (layoutFitTimerRef.current === timer) layoutFitTimerRef.current = null;
+    };
+  }, [activeFlowCanvasKey, flowCanvasKey, flowInstance, layoutRevision]);
 
   const isPanelVisible = (key: string): boolean => visiblePanels.includes(key);
   const togglePanel = (key: string): void => {
@@ -622,6 +669,61 @@ export function FlowEditorPage(): JSX.Element {
         : [...current, key]
     ));
   };
+  const toggleProblems = (): void => {
+    setVisiblePanels((current) => (
+      current.includes('validation')
+        ? current.filter((item) => item !== 'validation')
+        : [...current, 'validation']
+    ));
+  };
+  const clearProblemFocus = (): void => {
+    problemFocusNodeIdRef.current = null;
+    problemFocusPendingRef.current = false;
+    setPendingProblemNodeId(null);
+  };
+  const handleProblemClick = (issue: ValidationIssue): void => {
+    if (!issue.nodeId || !nodes.some((node) => node.id === issue.nodeId)) {
+      return;
+    }
+    setNodes((current) => current.map((node) => ({
+      ...node,
+      selected: node.id === issue.nodeId,
+    })));
+    setSelectedNodeId(issue.nodeId);
+    setContextMenu(null);
+    if (showYaml) {
+      setFlowInstance(null);
+    }
+    setShowYaml(false);
+    setVisiblePanels((current) => (
+      current.includes('inspector') ? current : [...current, 'inspector']
+    ));
+    if (layoutFitTimerRef.current !== null) {
+      clearTimeout(layoutFitTimerRef.current);
+      layoutFitTimerRef.current = null;
+    }
+    problemFocusPendingRef.current = true;
+    problemFocusNodeIdRef.current = issue.nodeId;
+    setPendingProblemNodeId(issue.nodeId);
+  };
+
+  useEffect(() => {
+    if (!pendingProblemNodeId || showYaml || !flowInstance || activeFlowCanvasKey !== flowCanvasKey || layoutPending) {
+      return;
+    }
+    const targetNode = nodes.find((node) => node.id === pendingProblemNodeId);
+    if (targetNode) {
+      const focused = flowInstance.fitView({
+        nodes: [targetNode],
+        duration: 400,
+        padding: 1.25,
+        maxZoom: 1.2,
+      });
+      if (!focused) return;
+    }
+    problemFocusPendingRef.current = false;
+    setPendingProblemNodeId(null);
+  }, [activeFlowCanvasKey, flowCanvasKey, flowInstance, layoutPending, nodes, pendingProblemNodeId, showYaml]);
   const viewsMenu = {
     items: PANEL_OPTIONS.map(({ key, labelKey }) => {
       const isVisible = isPanelVisible(key);
@@ -639,6 +741,7 @@ export function FlowEditorPage(): JSX.Element {
   };
 
   const handleOutlineSelect = (nodeId: string): void => {
+    clearProblemFocus();
     setSelectedNodeId(nodeId);
     setContextMenu(null);
   };
@@ -740,6 +843,7 @@ export function FlowEditorPage(): JSX.Element {
       data: {
         ...node.data,
         connectionInProgress: Boolean(connectionSourceNodeId),
+        validationErrorCount: validationErrorCountByNode.get(node.id) ?? 0,
       },
     }));
     if (!connectionSourceNodeId) {
@@ -779,7 +883,7 @@ export function FlowEditorPage(): JSX.Element {
         },
       };
     });
-  }, [connectionSourceNodeId, getRouteOptions, hasLayoutForCurrentNodes, isReadOnly, layoutPending, nodes, recentExistingConnection]);
+  }, [connectionSourceNodeId, getRouteOptions, hasLayoutForCurrentNodes, isReadOnly, layoutPending, nodes, recentExistingConnection, validationErrorCountByNode]);
 
   const edgesForCanvas = useMemo(() => {
     const sourceId = connectionSourceNodeId ?? recentExistingConnection?.source ?? selectedNodeId;
@@ -1022,6 +1126,25 @@ export function FlowEditorPage(): JSX.Element {
                 YAML
               </button>
             </div>
+            {problemCount > 0 && (
+              <Alert
+                className="flow-validation-alert"
+                type="error"
+                showIcon
+                message={t('flowEditor.validationAlertTitle', { count: problemCount })}
+                action={(
+                  <Button
+                    danger
+                    size="small"
+                    aria-controls="flow-validation-problems"
+                    aria-expanded={isPanelVisible('validation')}
+                    onClick={toggleProblems}
+                  >
+                    {t('flowEditor.validationShowErrors')}
+                  </Button>
+                )}
+              />
+            )}
             <div className="flow-canvas" ref={flowWrapperRef}>
               {showYaml ? (
                 <Editor
@@ -1101,14 +1224,19 @@ export function FlowEditorPage(): JSX.Element {
                     isValidConnection={(connection) => connection.source !== connection.target}
                     minZoom={FLOW_EDITOR_MIN_ZOOM}
                     fitView
-                    onInit={setFlowInstance}
+                    onInit={handleFlowInit}
+                    onMoveStart={(event) => {
+                      if (event) clearProblemFocus();
+                    }}
                     onConnectStart={(_, params) => handleConnectStart(params?.nodeId)}
                     onConnectEnd={clearConnectionCandidates}
                     onNodeClick={(_, node) => {
+                      clearProblemFocus();
                       setSelectedNodeId(node.id);
                       setContextMenu(null);
                     }}
                     onPaneClick={() => {
+                      clearProblemFocus();
                       setSelectedNodeId(null);
                       setContextMenu(null);
                     }}
@@ -1128,6 +1256,7 @@ export function FlowEditorPage(): JSX.Element {
                         return;
                       }
                       event.preventDefault();
+                      clearProblemFocus();
                       setSelectedNodeId(node.id);
                       setContextMenu({
                         x: event.clientX,
@@ -1139,7 +1268,11 @@ export function FlowEditorPage(): JSX.Element {
                     proOptions={{ hideAttribution: true }}
                   >
                     <Background gap={20} color="#e2e8f0" />
-                    <Controls />
+                    <Controls
+                      onZoomIn={clearProblemFocus}
+                      onZoomOut={clearProblemFocus}
+                      onFitView={clearProblemFocus}
+                    />
                   </ReactFlow>
                 </>
               )}
@@ -1201,34 +1334,32 @@ export function FlowEditorPage(): JSX.Element {
               )}
             </div>
           </Card>
-          {isPanelVisible('validation') && (
+          {problemCount > 0 && isPanelVisible('validation') && (
             <section
-              className={`flow-problems${problemsExpanded ? ' is-expanded' : ''}`}
+              id="flow-validation-problems"
+              className="flow-problems has-errors"
               aria-label={t('flowEditor.panelProblems')}
             >
-              <button
-                type="button"
-                className="flow-problems-bar"
-                aria-label={problemsExpanded ? t('flowEditor.ariaProblemsCollapse') : t('flowEditor.ariaProblemsExpand')}
-                aria-expanded={problemsExpanded}
-                onClick={() => setProblemsExpanded((value) => !value)}
-              >
-                <span className="flow-problems-title">{t('flowEditor.panelProblems')}</span>
-                <span className={problemCount ? 'has-errors' : 'is-valid'}>{problemsLabel}</span>
-              </button>
-              {problemsExpanded && (
-                <div className="flow-problems-body">
-                  {problemCount === 0 ? (
-                    <div className="flow-validation-success">{t('flowEditor.validationNoErrors')}</div>
-                  ) : (
-                    <List
-                      className="flow-validation-list"
-                      dataSource={validationErrors}
-                      renderItem={(item) => <List.Item className="card-muted">{item}</List.Item>}
-                    />
+              <div className="flow-problems-body">
+                <List
+                  className="flow-validation-list"
+                  dataSource={validationIssues}
+                  renderItem={(issue) => (
+                    <List.Item className="card-muted">
+                      {issue.nodeId ? (
+                        <button
+                          type="button"
+                          className="flow-validation-link"
+                          onClick={() => handleProblemClick(issue)}
+                        >
+                          <span>{issue.message}</span>
+                          <span className="flow-validation-node-id">{issue.nodeId}</span>
+                        </button>
+                      ) : issue.message}
+                    </List.Item>
                   )}
-                </div>
-              )}
+                />
+              </div>
             </section>
           )}
         </section>
