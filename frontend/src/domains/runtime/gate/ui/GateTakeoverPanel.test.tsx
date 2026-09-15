@@ -126,7 +126,7 @@ describe('GateTakeoverPanel', () => {
     expect(
       screen.getByText('Изменения из перехвата будут импортированы и останутся без одобрения.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Gate останется открытым')).toBeInTheDocument();
+    expect(screen.getByText('Гейт останется открытым')).toBeInTheDocument();
     expect(screen.getByText('Коммит одобрения не будет создан.')).toBeInTheDocument();
   });
 
@@ -144,7 +144,7 @@ describe('GateTakeoverPanel', () => {
         'Изменения из перехвата будут импортированы и одобрены. Будет создан коммит одобрения.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('Flow продолжится')).toBeInTheDocument();
+    expect(screen.getByText('Сценарий продолжится')).toBeInTheDocument();
   });
 
   it('start-режим НЕ показывает expected remote HEAD SHA', () => {

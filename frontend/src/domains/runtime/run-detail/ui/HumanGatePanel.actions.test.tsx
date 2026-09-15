@@ -545,7 +545,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     fireEvent.click(screen.getByTestId('gate-takeover-end'));
     fireEvent.click(await screen.findByText('Завершить без одобрения'));
     expect(await screen.findByText('Завершить перехват без одобрения')).toBeInTheDocument();
-    expect(screen.getByText('Gate останется открытым')).toBeInTheDocument();
+    expect(screen.getByText('Гейт останется открытым')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Вернуться к проверке' }));
 
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
