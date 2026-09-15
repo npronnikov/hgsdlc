@@ -25,7 +25,7 @@ auth:
 
 catalog:
   seed:
-    repo-url: https://gitverse.ru/kakvsbere/hgsdlc-catalog.git
+    repo-url: https://git.example.com/test-owner/test-repo.git
     default-branch: main
 
 bench:

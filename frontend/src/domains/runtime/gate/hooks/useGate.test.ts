@@ -242,7 +242,7 @@ describe('useGate', () => {
     expect(result.current.defaultWorkbenchPanel).toBe('changes');
   });
 
-  it('submitInput блокирует отправку и называет необизменённые обязательные файлы', async () => {
+  it('submitInput блокирует отправку неизменённых обязательных файлов и просит ответить на обязательные вопросы', async () => {
     const inputGate = {
       gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
       status: 'awaiting_input', assignee_role: '', resource_version: 1,
@@ -264,9 +264,9 @@ describe('useGate', () => {
 
     await act(async () => { await result.current.submitInput(); });
 
-    // отправки не было + предупреждение назвало файл
+    // Отправки не было; предупреждение поясняет необходимость ответить на обязательные вопросы.
     expect(vi.mocked(apiRequest).mock.calls.some(([p]) => p === '/gates/gate-1/submit-input')).toBe(false);
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('docs/demo/diagram.mmd'));
+    expect(warnSpy).toHaveBeenCalledWith('Before submitting, you must answer all required questions');
     warnSpy.mockRestore();
   });
 

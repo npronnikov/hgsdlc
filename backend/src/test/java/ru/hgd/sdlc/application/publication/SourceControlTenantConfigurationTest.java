@@ -11,7 +11,6 @@ import org.springframework.boot.context.properties.bind.PropertySourcesPlacehold
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -115,7 +114,7 @@ class SourceControlTenantConfigurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"team-tenant", "team_01.prod~a", "167df516-b484-48d5-ac64-d8645d456db9"})
+    @ValueSource(strings = {"team-tenant", "team_01.prod~a", "12345678-1234-4234-8234-123456789abc"})
     void safeTenantSegmentsAreAcceptedForBothMapAndFallback(String tenant) throws Exception {
         SourceControlScmApiClient client = client("default-tenant-id: '" + tenant
                 + "'\ntenants-by-host:\n  scm.example.com: '" + tenant + "'\n");
@@ -133,14 +132,20 @@ class SourceControlTenantConfigurationTest {
     }
 
     @Test
-    void bundledYamlContainsExistingMappingsWithoutImplicitFallback() throws Exception {
-        SourceControlScmApiClient client = new SourceControlScmApiClient(
-                properties(new ClassPathResource("application.yml")));
-        assertEquals("167df516-b484-48d5-ac64-d8645d456db9", client.resolveTenantId("https://api.sc-ci.sber.ru"));
-        assertEquals("e9a9e2bf-2b75-403e-aaa3-14175864dc43", client.resolveTenantId("https://sc-cd.sber.ru"));
-        assertEquals("1bf865d5-535e-444b-819b-6dce215e8770", client.resolveTenantId("https://sc-ci-gs.sberbank.ru"));
-        assertEquals("834c8e52-0834-4c14-91bb-f6bbfa1400ef", client.resolveTenantId("https://sc-ci-ift.sigma.sbrf.ru"));
-        assertEquals("4ceb3f9d-f35c-435b-83d3-ab9f51bb65ca", client.resolveTenantId("https://sc-cd-ift.sigma.sbrf.ru"));
+    void yamlResolvesMultipleHostMappingsWithoutImplicitFallback() throws Exception {
+        SourceControlScmApiClient client = client("""
+                tenants-by-host:
+                  host-a.example.com: tenant-a
+                  host-b.example.com: tenant-b
+                  host-c.example.com: tenant-c
+                  host-d.example.com: tenant-d
+                  host-e.example.com: tenant-e
+                """);
+        assertEquals("tenant-a", client.resolveTenantId("https://api.host-a.example.com"));
+        assertEquals("tenant-b", client.resolveTenantId("https://host-b.example.com"));
+        assertEquals("tenant-c", client.resolveTenantId("https://host-c.example.com"));
+        assertEquals("tenant-d", client.resolveTenantId("https://host-d.example.com"));
+        assertEquals("tenant-e", client.resolveTenantId("https://host-e.example.com"));
         assertThrows(ValidationException.class, () -> client.resolveTenantId("https://unknown.example.com"));
     }
 

@@ -148,7 +148,7 @@ class ScmApiClientTest {
     void sourceControlClientUsesTenantAwarePullRequestEndpoint() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         List<RequestCapture> requests = new ArrayList<>();
-        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+        server.createContext("/sc/api/v3/repos/test-tenant/test-owner/test-repo/pulls", exchange -> {
             RequestCapture capture = capture(exchange);
             requests.add(capture);
             Assertions.assertEquals("POST", exchange.getRequestMethod());
@@ -170,7 +170,7 @@ class ScmApiClientTest {
         server.start();
 
         PrResult result = sourceControlClient.createOrFindPullRequest(
-                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "https://scm.example.com/scm/test-owner/test-repo.git",
                 "main",
                 "source-control",
                 baseUrl(),
@@ -198,7 +198,7 @@ class ScmApiClientTest {
     void sourceControlClientOmitsOptionalBodyWhenDescriptionIsMissing() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         List<RequestCapture> requests = new ArrayList<>();
-        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+        server.createContext("/sc/api/v3/repos/test-tenant/test-owner/test-repo/pulls", exchange -> {
             RequestCapture capture = capture(exchange);
             requests.add(capture);
             Assertions.assertFalse(capture.body().contains("\"body\""));
@@ -209,7 +209,7 @@ class ScmApiClientTest {
         server.start();
 
         PrResult result = sourceControlClient.createOrFindPullRequest(
-                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "https://scm.example.com/scm/test-owner/test-repo.git",
                 "main",
                 "source-control",
                 baseUrl(),
@@ -228,15 +228,15 @@ class ScmApiClientTest {
     @Test
     void sourceControlClientFallsBackToRelativeLocation() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
-        String location = "repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls/112";
-        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+        String location = "repos/test-tenant/test-owner/test-repo/pulls/112";
+        server.createContext("/sc/api/v3/repos/test-tenant/test-owner/test-repo/pulls", exchange -> {
             exchange.getResponseHeaders().set("Location", location);
             respond(exchange, 201, "{}");
         });
         server.start();
 
         PrResult result = sourceControlClient.createOrFindPullRequest(
-                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "https://scm.example.com/scm/test-owner/test-repo.git",
                 "main",
                 "source-control",
                 baseUrl() + "/sc/api/v3",
@@ -254,7 +254,7 @@ class ScmApiClientTest {
     @Test
     void sourceControlClientParsesSwaggerPrState() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
-        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls/113", exchange -> {
+        server.createContext("/sc/api/v3/repos/test-tenant/test-owner/test-repo/pulls/113", exchange -> {
             Assertions.assertEquals("GET", exchange.getRequestMethod());
             Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             respond(exchange, 200, """
@@ -268,7 +268,7 @@ class ScmApiClientTest {
         server.start();
 
         PrState state = sourceControlClient.fetchPrState(
-                new PrCoordinates("DEVOPS", "mcp-sourcecontrol", 113),
+                new PrCoordinates("test-owner", "test-repo", 113),
                 "secret",
                 "source-control",
                 baseUrl(),
@@ -298,14 +298,14 @@ class ScmApiClientTest {
     void routerCreatesSourceControlPullRequestFromSpacedProviderName() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         ScmPrService sourceControlRouter = new ScmApiClientRouter(List.of(sourceControlClient));
-        server.createContext("/sc/api/v3/repos/test-tenant/DEVOPS/mcp-sourcecontrol/pulls", exchange ->
+        server.createContext("/sc/api/v3/repos/test-tenant/test-owner/test-repo/pulls", exchange ->
                 respond(exchange, 201, """
                         {"index": 114, "html_url": "http://127.0.0.1/sc/pulls/114"}
                         """));
         server.start();
 
         PrResult result = sourceControlRouter.createOrFindPullRequest(
-                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "https://scm.example.com/scm/test-owner/test-repo.git",
                 "main",
                 "source control",
                 baseUrl(),
@@ -509,7 +509,7 @@ class ScmApiClientTest {
         ru.hgd.sdlc.domain.shared.ValidationException exception = Assertions.assertThrows(
                 ru.hgd.sdlc.domain.shared.ValidationException.class,
                 () -> sourceControlClient.createOrFindPullRequest(
-                        "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                        "https://scm.example.com/scm/test-owner/test-repo.git",
                         base,
                         "source-control",
                         baseUrl(),

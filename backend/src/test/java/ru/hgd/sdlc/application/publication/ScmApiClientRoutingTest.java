@@ -66,12 +66,12 @@ class ScmApiClientRoutingTest {
                     prService.parsePrUrl("https://bitbucket.example.com/users/john/repos/catalog/pull-requests/106")
             );
             Assertions.assertEquals(
-                    new PrCoordinates("DEVOPS", "mcp-sourcecontrol", 107),
-                    prService.parsePrUrl("https://sc-ci.sber.ru/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/107")
+                    new PrCoordinates("test-owner", "test-repo", 107),
+                    prService.parsePrUrl("https://scm.example.com/sc/api/v3/repos/test-tenant/test-owner/test-repo/pulls/107")
             );
             Assertions.assertEquals(
-                    new PrCoordinates("UPF-SOURCE", "catalog", 2),
-                    prService.parsePrUrl("https://sc-ci.sber.ru/sc/UPF-SOURCE/catalog/pulls/2")
+                    new PrCoordinates("other-owner", "other-repo", 2),
+                    prService.parsePrUrl("https://scm.example.com/sc/other-owner/other-repo/pulls/2")
             );
         }
     }
