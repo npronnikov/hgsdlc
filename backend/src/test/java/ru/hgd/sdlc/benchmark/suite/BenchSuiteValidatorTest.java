@@ -207,10 +207,21 @@ class BenchSuiteValidatorTest {
     }
 
     @Test
-    void duplicateFlowPinIsRejected() {
-        expectError(cmd(variants(v("Direct", "bench-impl", "3.1.0", null),
+    void duplicateFlowPlusModelIsRejected() {
+        expectError(cmd(variants(v("Direct", "bench-impl", "3.1.0", "claude-sonnet"),
                 new StartBenchSuiteCommand.Variant("Copy", "bench-impl", "3.1.0", "claude-sonnet"))),
-                e -> e.contains("duplicate flow pin: bench-impl@3.1.0"));
+                e -> e.contains("duplicate flow+model: bench-impl@3.1.0 · claude-sonnet"));
+        expectError(cmd(variants(v("Direct", "bench-impl", "3.1.0", null),
+                new StartBenchSuiteCommand.Variant("Copy", "bench-impl", "3.1.0", null))),
+                e -> e.contains("duplicate flow+model: bench-impl@3.1.0"));
+    }
+
+    @Test
+    void sameFlowWithDifferentModelsPasses() {
+        BenchSuiteService.Report report = service.validate(cmd(variants(
+                v("Sonnet", "bench-impl", "3.1.0", "claude-sonnet"),
+                v("Default", "bench-impl", "3.1.0", null))));
+        Assertions.assertTrue(report.ok(), String.join("; ", report.errors()));
     }
 
     @Test
@@ -406,7 +417,7 @@ class BenchSuiteValidatorTest {
         expectError(cmd(variants(
                 new StartBenchSuiteCommand.Variant("Direct", "bench-impl@3.1.0", "3.1.0", null),
                 new StartBenchSuiteCommand.Variant("Copy", "bench-impl@3.1.0", "3.1.0", null))),
-                e -> e.equals("duplicate flow pin: bench-impl@3.1.0"));
+                e -> e.equals("duplicate flow+model: bench-impl@3.1.0"));
     }
 
     @Test

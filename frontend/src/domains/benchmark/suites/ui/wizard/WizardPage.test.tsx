@@ -1,6 +1,6 @@
 /**
  * Смоук мастера запуска: рендер с дырами, автоселект задач по проекту, гварды
- * дубля пина, инлайн-подтверждение и сабмит POST /suites с редиректом.
+ * дубля пина, сабмит POST /suites сразу по кнопке и редирект.
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -55,6 +55,33 @@ function renderWizard() {
 
 const goButton = () => screen.getByRole('button', { name: /Запустить/ });
 
+// AntD Select: открыть дропдаун контрола с id и кликнуть опцию по title
+// (дропдауны живут в портале на body; при повторных открытиях берём последний)
+const pickOption = (root: HTMLElement, selectId: string, optionTitle: string): void => {
+  const select = root.querySelector(`#${selectId}`)?.closest('.ant-select');
+  fireEvent.mouseDown(select!.querySelector('.ant-select-selector')!);
+  fireEvent.click(screen.getAllByTitle(optionTitle).at(-1)!);
+};
+
+// выпадашки слотов кандидатов (сценарий/модель): порядок [флоу0, модель0, флоу1, модель1];
+// закрытые дропдауны AntD в jsdom не вычищаются из DOM — читаем только открытый,
+// иначе при переоткрытии раннего селекта последним в DOM висит чужой
+const variantSelects = (root: HTMLElement): NodeListOf<Element> => root.querySelectorAll('.r2 .ant-select');
+const lastDropdownOptions = (): string[] => {
+  const dropdowns = Array.from(
+    document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'),
+  );
+  return Array.from(dropdowns.at(-1)?.querySelectorAll('.ant-select-item-option') ?? []).map((o) => o.textContent);
+};
+const openVariantSelect = (root: HTMLElement, idx: number): void => {
+  const select = variantSelects(root)[idx]!;
+  fireEvent.mouseDown(select.querySelector('.ant-select-selector')!);
+};
+const pickVariantOption = async (optionTitle: string): Promise<void> => {
+  await waitFor(() => expect(lastDropdownOptions()).toContain(optionTitle));
+  fireEvent.click(screen.getAllByTitle(optionTitle).at(-1)!);
+};
+
 describe('WizardPage', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
@@ -89,27 +116,24 @@ describe('WizardPage', () => {
   it('показывает дыры черновика, пины опубликованных флоу и дефолт судьи из bench.judge.flow', async () => {
     const { container } = renderWizard();
 
-    expect(screen.getByText('Собранный бенчмарк')).toBeInTheDocument();
-    expect(screen.getByText('Запуск бенчмарка')).toBeInTheDocument();
+    expect(screen.getByText('Параметры бенчмарка')).toBeInTheDocument();
     await waitFor(() => expect(goButton()).toBeDisabled());
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
     expect(goButton()).toHaveAttribute('title', 'не хватает: названия · подписи · модели кандидатов · проекта');
 
     // пины «canonical@version» в селектах слотов, судья — дефолт из настройки
-    const flowSelect = container.querySelector('select.r-sel') as HTMLSelectElement;
-    expect(Array.from(flowSelect.options).map((o) => o.value)).toEqual(['flow-a@1.0', 'flow-b@2.0']);
-    const judgeSelect = container.querySelector('.hero-cond select') as HTMLSelectElement;
-    expect(judgeSelect.value).toBe('bench-judge@1.0');
-    expect(Array.from(judgeSelect.options).map((o) => o.value)).toEqual([
-      'bench-judge@1.0',
-      'flow-a@1.0',
-      'flow-b@2.0',
-    ]);
+    openVariantSelect(container, 0);
+    await waitFor(() => expect(lastDropdownOptions()).toEqual(['flow-a@1.0', 'flow-b@2.0']));
+    await pickVariantOption('flow-a@1.0'); // дефолт слота — закрывает дропдаун
+    const judgeSelect = container.querySelector('#wiz-judge')?.closest('.ant-select');
+    expect(judgeSelect?.textContent).toContain('bench-judge@1.0');
+    fireEvent.mouseDown(judgeSelect!.querySelector('.ant-select-selector')!);
+    expect(lastDropdownOptions()).toEqual(['bench-judge@1.0', 'flow-a@1.0', 'flow-b@2.0']);
   });
 
-  it('проект автоселектит задачи; дубль пина блокирует запуск янтарём', async () => {
+  it('проект автоселектит задачи; дубль комбинации флоу+модель блокирует запуск янтарём', async () => {
     const { container } = renderWizard();
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
 
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
@@ -117,37 +141,45 @@ describe('WizardPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
       target: { value: 'Мой бенчмарк' },
     });
-    const projectSelect = container.querySelector('#wiz-project') as HTMLSelectElement;
-    fireEvent.change(projectSelect, { target: { value: 'p1' } });
-    const modelSelects = container.querySelectorAll('select.r-sel');
-    fireEvent.change(modelSelects[1]!, { target: { value: 'claude-sonnet' } });
-    fireEvent.change(modelSelects[3]!, { target: { value: 'claude-sonnet' } });
+    pickOption(container, 'wiz-project', 'Kopeyka');
+    openVariantSelect(container, 1);
+    await pickVariantOption('claude-sonnet');
+    openVariantSelect(container, 3);
+    await pickVariantOption('claude-sonnet');
 
     await waitFor(() => expect(goButton()).toBeEnabled());
-    expect(screen.getByText('готово к запуску · ⌘↩')).toBeInTheDocument();
     expect(
       screen.getByText((_, el) => el?.textContent === 'Задачи · 2/2' && el.tagName === 'B'),
     ).toBeInTheDocument();
 
-    const selects = container.querySelectorAll('select.r-sel');
-    fireEvent.change(selects[2]!, { target: { value: 'flow-a@1.0' } });
+    openVariantSelect(container, 2);
+    await pickVariantOption('flow-a@1.0');
     await waitFor(() => expect(container.querySelectorAll('.rslot.dup')).toHaveLength(2));
     expect(goButton()).toBeDisabled();
-    expect(goButton()).toHaveAttribute('title', 'дубль пина flow-a@1.0');
+    expect(goButton()).toHaveAttribute('title', 'дубль флоу+модель flow-a@1.0 · claude-sonnet');
 
-    fireEvent.change(selects[2]!, { target: { value: 'flow-b@2.0' } });
+    // та же флоу, но другая модель — комбинация уникальна, дубля нет
+    openVariantSelect(container, 3);
+    await pickVariantOption('claude-haiku');
+    await waitFor(() => expect(container.querySelectorAll('.rslot.dup')).toHaveLength(0));
+    expect(goButton()).toBeEnabled();
+
+    openVariantSelect(container, 3);
+    await pickVariantOption('claude-sonnet');
+    await waitFor(() => expect(container.querySelectorAll('.rslot.dup')).toHaveLength(2));
+
+    openVariantSelect(container, 2);
+    await pickVariantOption('flow-b@2.0');
     await waitFor(() => expect(goButton()).toBeEnabled());
-  });
+  }, 25000);
 
   it('контроль «эталон» есть у каждой задачи и открывает модалку с файлами reference/, не переключая выбор', async () => {
     vi.mocked(getTaskReference).mockResolvedValue({
       files: [{ name: 'checklist.md', content: 'чеклист: BOM и заголовки CSV' }],
     });
     const { container } = renderWizard();
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
-    fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
-      target: { value: 'p1' },
-    });
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
+    pickOption(container, 'wiz-project', 'Kopeyka');
     const counter = () =>
       screen.getByText((_, el) => el?.textContent === 'Задачи · 2/2' && el.tagName === 'B');
     await waitFor(() => expect(counter()).toBeInTheDocument());
@@ -161,11 +193,11 @@ describe('WizardPage', () => {
     expect(screen.getByText('checklist.md')).toBeInTheDocument();
     expect(screen.getByText('чеклист: BOM и заголовки CSV')).toBeInTheDocument();
     expect(counter()).toBeInTheDocument();
-  });
+  }, 15000);
 
-  it('инлайн-подтверждение 5с сабмитит POST /suites и редиректит на /benchmark/:id', async () => {
+  it('кнопка «Запустить» сразу сабмитит POST /suites и редиректит на /benchmark/:id', async () => {
     const { container } = renderWizard();
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
 
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
@@ -173,20 +205,14 @@ describe('WizardPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
       target: { value: 'Мой бенчмарк' },
     });
-    fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
-      target: { value: 'p1' },
-    });
-    const modelSelects = container.querySelectorAll('select.r-sel');
-    fireEvent.change(modelSelects[1]!, { target: { value: 'claude-sonnet' } });
-    fireEvent.change(modelSelects[3]!, { target: { value: 'claude-sonnet' } });
+    pickOption(container, 'wiz-project', 'Kopeyka');
+    openVariantSelect(container, 1);
+    await pickVariantOption('claude-sonnet');
+    openVariantSelect(container, 3);
+    await pickVariantOption('claude-sonnet');
     await waitFor(() => expect(goButton()).toBeEnabled());
 
     fireEvent.click(goButton());
-    expect(container.textContent).toContain(
-      'запустить 2 × 2 = 4 запуска? гейты: авто · судья: bench-judge@1.0',
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '▶ Запустить ⌘↩' }));
     await waitFor(() => expect(createSuite).toHaveBeenCalledTimes(1));
     expect(vi.mocked(createSuite)).toHaveBeenCalledWith({
       name: 'Мой бенчмарк',
@@ -201,7 +227,7 @@ describe('WizardPage', () => {
       taskIds: ['t1', 't2'],
     });
     expect(await screen.findByText('SUITE DETAIL')).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('провал загрузки флоу виден ошибкой и дырой, пустые пины не считаются дублем', async () => {
     mocks.apiRequest.mockImplementation(async (path: string) => {
@@ -212,7 +238,7 @@ describe('WizardPage', () => {
       throw new Error(`unexpected apiRequest: ${path}`);
     });
     const { container } = renderWizard();
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
     await waitFor(() =>
       expect(vi.mocked(message.errorFrom)).toHaveBeenCalledWith(
         expect.any(Error),
@@ -226,15 +252,12 @@ describe('WizardPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
       target: { value: 'Мой бенчмарк' },
     });
-    fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
-      target: { value: 'p1' },
-    });
+    pickOption(container, 'wiz-project', 'Kopeyka');
 
     await waitFor(() => expect(screen.getByText('флоу кандидатов')).toBeInTheDocument());
     expect(goButton()).toBeDisabled();
     expect(goButton()).toHaveAttribute('title', 'не хватает: флоу кандидатов · модели кандидатов');
     expect(container.querySelectorAll('.rslot.dup')).toHaveLength(0);
-    expect(screen.queryByText('готово к запуску · ⌘↩')).not.toBeInTheDocument();
   });
 
   it('авто-выбор задач проекта капится 200 (MAX_TASKS бэкенда) с предупреждением', async () => {
@@ -247,7 +270,7 @@ describe('WizardPage', () => {
     }));
     vi.mocked(listProjectTasks).mockResolvedValue(many);
     const { container } = renderWizard();
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
 
     const labels = container.querySelectorAll('input.r-lab');
     fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
@@ -255,12 +278,11 @@ describe('WizardPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
       target: { value: 'Мой бенчмарк' },
     });
-    fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
-      target: { value: 'p1' },
-    });
-    const modelSelects = container.querySelectorAll('select.r-sel');
-    fireEvent.change(modelSelects[1]!, { target: { value: 'claude-sonnet' } });
-    fireEvent.change(modelSelects[3]!, { target: { value: 'claude-sonnet' } });
+    pickOption(container, 'wiz-project', 'Kopeyka');
+    openVariantSelect(container, 1);
+    await pickVariantOption('claude-sonnet');
+    openVariantSelect(container, 3);
+    await pickVariantOption('claude-sonnet');
 
     await waitFor(() =>
       expect(
@@ -273,13 +295,13 @@ describe('WizardPage', () => {
     await waitFor(() => expect(goButton()).toBeEnabled());
 
     fireEvent.click(goButton());
-    fireEvent.click(screen.getByRole('button', { name: '▶ Запустить ⌘↩' }));
     await waitFor(() => expect(createSuite).toHaveBeenCalledTimes(1));
     const taskIds = vi.mocked(createSuite).mock.calls[0]![0]!.taskIds;
     expect(taskIds).toHaveLength(200);
     expect(taskIds[0]).toBe('t0');
     expect(taskIds[199]).toBe('t199');
-  });
+    // 205 строк AntD-таблицы в jsdom медленнее дефолтного таймаута
+  }, 15000);
 
   it('«выбрать все» не превышает лимит 200 задач', async () => {
     const many: TaskDto[] = Array.from({ length: 205 }, (_, i) => ({
@@ -291,10 +313,8 @@ describe('WizardPage', () => {
     }));
     vi.mocked(listProjectTasks).mockResolvedValue(many);
     const { container } = renderWizard();
-    await waitFor(() => expect(container.querySelectorAll('select.r-sel').length).toBe(4));
-    fireEvent.change(container.querySelector('#wiz-project') as HTMLSelectElement, {
-      target: { value: 'p1' },
-    });
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
+    pickOption(container, 'wiz-project', 'Kopeyka');
     await waitFor(() =>
       expect(
         screen.getByText((_, el) => el?.textContent === 'Задачи · 200/205' && el.tagName === 'B'),

@@ -1,7 +1,6 @@
 /**
  * Чистые вычисления макета бенчмарк-v2 (01-mockup-spec §4–§5). RU-тексты по
- * умолчанию — дословно из макета; подпись времени принимает units для
- * i18n-подмены (ключи bench.cell.metrics.unit*).
+ * умолчанию — дословно из макета.
  */
 
 import { SCORE_LADDER, SCORE_NULL_COLOR } from './constants';
@@ -48,19 +47,18 @@ export function fmtScore(v: number | null): string {
   return v % 1 ? v.toFixed(1) : String(v);
 }
 
+/** k → m → b, округление до сотых. */
 export function fmtTok(t: number): string {
-  return t >= 1000 ? `${(t / 1000).toFixed(1)}k` : String(t);
+  if (t >= 1_000_000_000) return `${(t / 1_000_000_000).toFixed(2)}b`;
+  if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(2)}m`;
+  return t >= 1000 ? `${(t / 1000).toFixed(2)}k` : String(t);
 }
 
-export interface DurUnits {
-  min: string;
-  sec: string;
-}
-
-const RU_DUR_UNITS: DurUnits = { min: 'мин', sec: 'с' };
-
-export function fmtMs(ms: number, units: DurUnits = RU_DUR_UNITS): string {
-  return ms >= 60000 ? `${(ms / 60000).toFixed(1)} ${units.min}` : `${Math.round(ms / 1000)} ${units.sec}`;
+/** «чч:мм:сс»; часы не ограничены двумя разрядами. */
+export function fmtMs(ms: number): string {
+  const s = Math.round(ms / 1000);
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
 
 export function pluralWord(n: number, one: string, few: string, many: string): string {
@@ -101,7 +99,7 @@ function round1(v: number): number {
   return Math.round(v * 10) / 10;
 }
 
-/** «−1.6» / «+0.3» / «0» — минус U+2212, как margin вердикта реестра. */
+/** «−1.6» / «+0.3» / «0» — минус U+2212; используется в diff «почему проиграл». */
 export function fmtDelta(v: number): string {
   const r = round1(v);
   const abs = fmtScore(Math.abs(r));

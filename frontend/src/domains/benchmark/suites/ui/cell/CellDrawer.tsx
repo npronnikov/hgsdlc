@@ -23,8 +23,6 @@ const CONFIRM_TIMEOUT_MS = 5_000;
 export interface CellDrawerProps {
   suite: SuiteDetails;
   cell: CellDto | null;
-  /** победа строки — кольцо на lg-бейдже. */
-  winnerColor: string | null;
   initialTab?: 'judge' | 'human';
   /** преседект метрики override (слова-ссылки «требуют человека»). */
   preselectMetric?: string | null;
@@ -96,7 +94,6 @@ function SplitAction({ kind, ask, runId, enabled, onRun, onAsk, onConfirm, onDec
 export function CellDrawer({
   suite,
   cell,
-  winnerColor,
   initialTab = 'judge',
   preselectMetric,
   onClose,
@@ -410,7 +407,7 @@ export function CellDrawer({
         </div>
         <div className="drw-meta">
           <span className={`tag ${tag.tone}`}>{t(`bench.cell.status.${cell.status}`)}</span>
-          <ScoreBadge score={cell.agg} lg ringColor={winnerColor} />
+          <ScoreBadge score={cell.agg} lg />
           <AxStrip
             judgeOut={cell.judgeOut}
             status={cell.status}

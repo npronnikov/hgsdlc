@@ -1,8 +1,7 @@
 /**
  * Мастер запуска эксперимента (01-mockup-spec §9): кнопки — в панели хедера
  * («▶ Запустить · N»), hero-скелет, каталог задач, легенда. Cmd/Ctrl+Enter —
- * подтвердить/запустить (§10.2); слова-ссылки «не хватает: …» — фокус с
- * flash-анимацией (§10.4).
+ * запуск (§10.2); слова-ссылки «не хватает: …» — фокус с flash-анимацией (§10.4).
  */
 
 import { useCallback, useEffect, useRef } from 'react';
@@ -10,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Button } from 'antd';
 import { HeaderActionsPortal } from '@app/shell';
-import { useAuth, message } from '@shared/index';
+import { message } from '@shared/index';
 import { useWizard, type WizardHoleId } from '../../hooks/useWizard';
 import { WizardHero } from './WizardHero';
 import { TaskCatalog } from './TaskCatalog';
@@ -27,7 +26,6 @@ export function WizardPage(): JSX.Element {
   const { t } = useTranslation();
   const vm = useWizard();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const rootRef = useRef<HTMLDivElement>(null);
 
   const doSubmit = useCallback(async () => {
@@ -68,34 +66,30 @@ export function WizardPage(): JSX.Element {
       return;
     }
     if (id === 'model') {
-      rootRef.current?.querySelectorAll<HTMLSelectElement>('.rslot select.r-sel').forEach((sel) => {
+      // пустая модель — селект показывает плейсхолдер-опцию «—»
+      rootRef.current?.querySelectorAll('.rslot .r2 .ant-select').forEach((sel) => {
         const slot = sel.closest('.rslot');
-        if (!sel.value && slot) flash(slot);
+        const item = sel.querySelector('.ant-select-selection-item');
+        if (slot && (!item || item.textContent === '—')) flash(slot);
       });
       return;
     }
     rootRef.current?.querySelectorAll('.rslot.dup').forEach(flash);
   }, []);
 
-  // Cmd/Ctrl+Enter: открытый confirm — сабмит, иначе — запрос подтверждения.
-  const vmRef = useRef(vm);
-  vmRef.current = vm;
+  // Cmd/Ctrl+Enter — запуск без подтверждения.
   const submitRef = useRef(doSubmit);
   submitRef.current = doSubmit;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
-        const current = vmRef.current;
-        if (current.confirming) void submitRef.current();
-        else current.askConfirm();
+        void submitRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  const now = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
   return (
     <div className="bench-wizard" ref={rootRef}>
@@ -108,29 +102,15 @@ export function WizardPage(): JSX.Element {
             disabled={!vm.ready}
             loading={vm.submitting}
             title={vm.ready ? t('bench.wizard.launchReadyHint') : vm.needText}
-            onClick={vm.askConfirm}
+            onClick={() => void doSubmit()}
           >
-            {t('bench.wizard.launch')} · {vm.runs}{' '}
-            {t('bench.plural.runs', { count: vm.runs })} <span className="kbd">⌘↩</span>
+            {t('bench.wizard.launch')}
           </Button>
         </div>
       </HeaderActionsPortal>
-      <h1 className="page-title">{t('bench.wizard.title')}</h1>
-      <WizardHero
-        vm={vm}
-        login={user?.username ?? ''}
-        now={now}
-        onCancel={() => navigate('/benchmark')}
-        onSubmit={() => void doSubmit()}
-        onFocusTarget={focusTarget}
-      />
-      <TaskCatalog vm={vm} />
-      <div className="legend-note">
-        <div>
-          <span className="lgly">● ■ ◆ ✦ ⬢</span> — {t('bench.wizard.legendGlyphs')} · ◌ {t('bench.wizard.legendDraft')} · ▶ {t('bench.wizard.legendReady')}
-        </div>
-        <div>{t('bench.wizard.legendSquare')}</div>
-        <div>{t('bench.wizard.legendRules')}</div>
+      <div className="wiz-cols">
+        <WizardHero vm={vm} onFocusTarget={focusTarget} />
+        <TaskCatalog vm={vm} />
       </div>
     </div>
   );

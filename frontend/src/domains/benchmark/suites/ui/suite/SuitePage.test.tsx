@@ -109,18 +109,6 @@ function renderPage(): ReturnType<typeof render> {
   );
 }
 
-/** Сценарий находки #21: t2 терминальны раньше t1 — byCand=[1,1] без привязки к задаче. */
-function buildRunningSuite(): SuiteDetails {
-  const base = buildSuite();
-  const cells: CellDto[] = [
-    { ...base.cells[0]!, status: 'running', judgeOut: [], needsHuman: false, agg: null, metrics: null },
-    { ...base.cells[2]!, status: 'done' },
-    { ...base.cells[1]!, status: 'pending' },
-    { ...base.cells[3]!, status: 'failed' },
-  ];
-  return { ...base, status: 'running', byCand: [1, 1], cells };
-}
-
 describe('SuitePage', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
@@ -140,24 +128,31 @@ describe('SuitePage', () => {
     const { container } = renderPage();
 
     expect(await screen.findByText('Эксперимент: промпт-стратегии')).toBeInTheDocument();
-    expect(screen.getByText('Матрица · задачи × кандидаты')).toBeInTheDocument();
+    // угловая ячейка задаёт оси матрицы: вправо — кандидаты, вниз — задачи
+    expect(screen.getByText('Кандидаты →')).toBeInTheDocument();
+    expect(screen.getByText('Задачи ↓')).toBeInTheDocument();
     expect(screen.getByText('add-csv-export')).toBeInTheDocument();
     expect(screen.getByText('fix-pagination')).toBeInTheDocument();
-    // итог клетки done — среднее известных score (4.8+2)/2 = 3.4 (бейдж + чип кандидата)
+    // итог клетки done — среднее известных score (4.8+2)/2 = 3.4 (бейдж матрицы)
     expect(screen.getAllByText('3.4').length).toBeGreaterThan(0);
-    // вердикт-фразы в hero больше нет; «из 5» — только у чипов со скором
+    // бары и скор-чипы из hero убраны: «/ 5» в hero нет
     const hero = container.querySelector('.hero') as HTMLElement;
     expect(hero).not.toBeNull();
-    expect(within(hero).queryAllByText('из 5').length).toBe(1);
+    expect(within(hero).queryAllByText('/ 5').length).toBe(0);
     // строка внимания: needsHuman из клетки c1 + judge_failed из c3 с bulk-перезапуском
     expect(screen.getByText(/требуют человека 1/)).toBeInTheDocument();
     expect(screen.getByText(/judge_failed 1/)).toBeInTheDocument();
-    // Σ-метрики кандидата 'a' — в шапке его колонки (сумма, не среднее): 800 · 1.2k · 300 · 1.1 мин
+    // Σ-метрики кандидата 'a' — в шапке его колонки (сумма, не среднее);
+    // тогл «Токены» по умолчанию выключен: видна только Σ-время
     const headChips = container.querySelectorAll('.tbl.matrix thead th');
     expect(headChips[1]!.textContent).toContain('claude / direct');
+    expect(headChips[1]!.textContent).toContain('00:01:05');
+    expect(headChips[1]!.textContent).not.toContain('1.20k');
+    // тогл «да» — чипы токенов возвращаются: 00:01:05 · 800 · 1.20k · 300
+    fireEvent.click(document.querySelector('#hg-header-actions-root .tokens-toggle .ant-switch')!);
     expect(headChips[1]!.textContent).toContain('800');
     expect(headChips[1]!.textContent).toContain('300');
-    expect(headChips[1]!.textContent).toContain('1.1 мин');
+    expect(headChips[1]!.textContent).toContain('1.20k');
     // у кандидата 'b' нет клеток с метриками — чипов в шапке нет; футера больше нет
     expect(headChips[2]!.querySelector('.mrow')).toBeNull();
     expect(container.querySelector('.mfoot')).toBeNull();
@@ -169,15 +164,16 @@ describe('SuitePage', () => {
     expect(headChips[2]!.textContent).toContain('модель по умолчанию');
   });
 
-  it('шапка колонки: Σ-скор «из 5»; строка задачи: чип сложности', async () => {
+  it('шапка колонки: Σ-скор «/ 5»; строка задачи: чип сложности', async () => {
     const { container } = renderPage();
-    await screen.findByText('Матрица · задачи × кандидаты');
+    await screen.findByText('add-csv-export');
 
     const headChips = container.querySelectorAll('.tbl.matrix thead th');
-    // кандидат 'a': «3.4 из 5»; 'b': итога нет — пусто
+    // кандидат 'a': «3.4 / 5» и Σ-чипы справа; 'b': ничего не посчитано — прочерки
     expect(headChips[1]!.querySelector('.vavg-score')!.textContent).toBe('3.4');
-    expect(headChips[1]!.querySelector('.vavg-delta')!.textContent).toBe('из 5');
-    expect(headChips[2]!.querySelector('.vavg')).toBeNull();
+    expect(headChips[1]!.querySelector('.vavg-delta')!.textContent).toBe('/ 5');
+    expect(headChips[2]!.querySelector('.vavg-score')!.textContent).toBe('—');
+    expect(headChips[2]!.querySelector('.vavg-delta')!.textContent).toBe('—');
 
     // сложность из task.diff: t1 medium → «средняя», t2 easy → «лёгкая»
     const rows = container.querySelectorAll('.task-cell');
@@ -187,7 +183,7 @@ describe('SuitePage', () => {
 
   it('открывает дровер клетки: вердикт судьи, override требует комментарий при ≠ 5', async () => {
     const { container } = renderPage();
-    await screen.findByText('Матрица · задачи × кандидаты');
+    await screen.findByText('add-csv-export');
 
     fireEvent.click(container.querySelectorAll('.cell-btn')[0]!);
     expect(await screen.findByText(/ВЕРДИКТ СУДЬИ/)).toBeInTheDocument();
@@ -234,28 +230,12 @@ describe('SuitePage', () => {
   it('⟳ «перезапустить все» в строке внимания гонит rerun судьи по всем judge_failed клеткам', async () => {
     vi.mocked(rerunCellJudge).mockResolvedValue({} as CellDto);
     renderPage();
-    await screen.findByText('Матрица · задачи × кандидаты');
+    await screen.findByText('add-csv-export');
 
     fireEvent.click(screen.getByText('⟳ перезапустить все'));
 
     await waitFor(() => expect(rerunCellJudge).toHaveBeenCalledWith('s1', 'c3'));
     expect(rerunCellJudge).toHaveBeenCalledTimes(1);
-  });
-
-  it('hero-WorkBar красит квадрат по клетке (task_j × variant_i), не по счётчику byCand', async () => {
-    vi.mocked(getSuite).mockResolvedValue(buildRunningSuite());
-    const { container } = renderPage();
-    await screen.findByText('Эксперимент: промпт-стратегии');
-
-    const sq = container.querySelectorAll('.workbar .sq');
-    expect(sq.length).toBe(4);
-    // сегмент 'a' (#1677ff): t1 running → пульс полупрозрачным; t2 done → цвет кандидата
-    expect(sq[0]).toHaveClass('live');
-    expect(sq[0]).toHaveStyle({ background: 'rgba(22, 119, 255, 0.57)' });
-    expect(sq[1]).toHaveStyle({ background: 'rgb(22, 119, 255)' });
-    // сегмент 'b' (#722ed1): t1 pending → дорожка; t2 failed → красный (как иконка в матрице)
-    expect(sq[2]).toHaveStyle({ background: 'rgba(114, 46, 209, 0.18)' });
-    expect(sq[3]).toHaveStyle({ background: 'rgb(207, 19, 34)' });
   });
 
   it('«Обновить» при ошибке загрузки не показывает тост «Обновлено»', async () => {
@@ -266,5 +246,37 @@ describe('SuitePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
     await waitFor(() => expect(vi.mocked(message.errorFrom)).toHaveBeenCalled());
     expect(vi.mocked(message.success)).not.toHaveBeenCalled();
+  });
+
+  it('фильтр кандидатов в панели хедера прячет колонки матрицы (3 кандидатов)', async () => {
+    const withThird = {
+      ...buildSuite(),
+      variants: [
+        ...buildSuite().variants,
+        { ordinal: 2, key: 'c', label: 'claude / plan', flow: 'f-plan', version: '1.0', model: null },
+      ],
+      avgByCand: [...buildSuite().avgByCand, null],
+    };
+    vi.mocked(getSuite).mockResolvedValue(withThird);
+    const { container } = renderPage();
+    await screen.findByText('add-csv-export');
+
+    // 3 кандидата → фильтр в панели; 2 кандидата → фильтра нет (см. тесты выше)
+    expect(container.querySelectorAll('.tbl.matrix thead th')).toHaveLength(4);
+    const filter = document.querySelector('#hg-header-actions-root .cand-filter');
+    expect(filter).not.toBeNull();
+
+    // снимаем кандидата 'c' — колонка уходит, клетки и Σ остаются согласованы
+    fireEvent.mouseDown(filter!.querySelector('.ant-select-selector')!);
+    const option = await screen.findAllByTitle('◆ claude / plan');
+    fireEvent.click(option.at(-1)!);
+    await waitFor(() => expect(container.querySelectorAll('.tbl.matrix thead th')).toHaveLength(3));
+    expect(container.querySelectorAll('.cell-btn')).toHaveLength(4); // 2 задачи × 2 колонки
+
+    fireEvent.mouseDown(filter!.querySelector('.ant-select-selector')!);
+    const optB = await screen.findAllByTitle('■ claude / TDD');
+    fireEvent.click(optB.at(-1)!);
+    await waitFor(() => expect(container.querySelectorAll('.tbl.matrix thead th')).toHaveLength(2));
+    expect(container.querySelectorAll('.cell-btn')).toHaveLength(2); // 2 задачи × 1 колонку
   });
 });

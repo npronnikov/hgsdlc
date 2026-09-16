@@ -61,12 +61,13 @@ describe('форматтеры', () => {
     expect(fmtScore(4)).toBe('4');
     expect(fmtScore(4.25)).toBe('4.3');
     expect(fmtTok(999)).toBe('999');
-    expect(fmtTok(1234)).toBe('1.2k');
-    expect(fmtMs(59999)).toBe('60 с');
-    expect(fmtMs(60000)).toBe('1.0 мин');
-    expect(fmtMs(150000)).toBe('2.5 мин');
-    expect(fmtMs(150000, { min: 'min', sec: 's' })).toBe('2.5 min');
-    expect(fmtMs(45000, { min: 'min', sec: 's' })).toBe('45 s');
+    expect(fmtTok(1234)).toBe('1.23k');
+    expect(fmtTok(1_250_000)).toBe('1.25m');
+    expect(fmtTok(2_500_000_000)).toBe('2.50b');
+    expect(fmtMs(45000)).toBe('00:00:45');
+    expect(fmtMs(59999)).toBe('00:01:00');
+    expect(fmtMs(150000)).toBe('00:02:30');
+    expect(fmtMs(3_723_000)).toBe('01:02:03');
   });
 });
 

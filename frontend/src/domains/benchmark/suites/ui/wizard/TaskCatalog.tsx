@@ -1,14 +1,15 @@
 /**
  * Каталог задач мастера (01-mockup-spec §9.4): фильтры поиск/тег/сложность,
- * выбрать все/снять все, строки-чекбоксы с tstrip кандидатов, hover-связка
- * строки ↔ квадраты hero-бара через data-sq. Без проекта — плашка-подсказка.
- * Контроль «эталон» есть у каждой задачи (reference/ обязателен) — открывает
- * модалку с его файлами.
+ * выбрать все/снять все, таблица задач в формате списка ранов (AntD Table):
+ * чекбоксы выбора, ячейка-заголовок в две линии, сложность, контроль «эталон»
+ * (reference/ обязателен) — модалка с его файлами.
+ * hover-связка строки ↔ квадраты hero-бара через data-sq. Без проекта — Empty.
  */
 
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Modal } from 'antd';
-import { CAND_COLORS, candGlyph } from '../../model/constants';
+import { Card, Empty, Modal, Table } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import type { TaskDiff, TaskDto } from '../../model/types';
 import type { UseWizardResult } from '../../hooks/useWizard';
 import { useTaskReference } from '../../hooks/useTaskReference';
@@ -20,6 +21,7 @@ interface TaskCatalogProps {
 }
 
 const DIFF_OPTIONS: TaskDiff[] = ['easy', 'medium', 'hard'];
+const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 
 /** Подсветка квадратов hero-бара при наведении на строку каталога (макет wizHover). */
 function hoverTask(id: string, on: boolean): void {
@@ -40,38 +42,78 @@ export function TaskCatalog({ vm }: TaskCatalogProps) {
     filteredTasks,
     tagOptions,
     taskIds,
-    variants,
     toggleTask,
     selectAllFiltered,
     clearTasks,
   } = vm;
 
-  const tstripTitle = t('bench.wizard.tstripHint', {
-    glyphs: variants.map((_, i) => candGlyph(i)).join(' '),
-  });
-
-  // чип живёт в кликабельной строке-чекбоксе — выбор задачи не переключаем
+  // чип живёт в кликабельной строке — выбор задачи не переключаем
   const showReference = (e: { stopPropagation: () => void }, task: TaskDto): void => {
     e.stopPropagation();
     reference.open(projectId, task);
   };
 
-  return (
-    <div className="card" id="wiz-tasks">
-      <div className="wiz-tasks-head">
-        <b className="wiz-tasks-count">
-          {t('bench.wizard.tasksTitle')} ·{' '}
-          {projectId ? (
-            <>
-              <b>{taskIds.length}</b>/{projectTasks.length}
-            </>
-          ) : (
-            '—'
-          )}
-        </b>
-        <span className="qmark" title={t('bench.wizard.tasksHint')}>
-          ?
+  const columns: ColumnsType<TaskDto> = [
+    {
+      title: t('bench.wizard.colTask'),
+      dataIndex: 'title',
+      key: 'title',
+      render: (_, task): ReactNode => {
+        const sel = taskIds.includes(task.id);
+        return (
+          <div className="wiz-task-cell">
+            <div className="wiz-task-main">
+              <div className="name" style={sel ? { fontWeight: 600 } : undefined}>
+                {task.title}
+              </div>
+              <div className="id">
+                #{task.taskKey} · {task.tags.join(', ')}
+              </div>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: t('bench.wizard.colDiff'),
+      key: 'diff',
+      width: 120,
+      render: (_, task): ReactNode => <DiffChip diff={task.diff} />,
+    },
+    {
+      title: t('bench.wizard.colReference'),
+      key: 'reference',
+      width: 120,
+      render: (_, task): ReactNode => (
+        <span
+          className="diff-chip ref-chip"
+          role="button"
+          tabIndex={0}
+          title={t('bench.wizard.referenceChipHint')}
+          onClick={(e) => showReference(e, task)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              showReference(e, task);
+            }
+          }}
+        >
+          <i />
+          {t('bench.wizard.referenceChip')}
         </span>
+      ),
+    },
+  ];
+
+  return (
+    <Card className="wiz-card" id="wiz-tasks">
+      <div className="wiz-tasks-head">
+        {projectId && (
+          <b className="wiz-tasks-count">
+            {t('bench.wizard.tasksTitle')} ·{' '}
+            <b>{taskIds.length}</b>/{projectTasks.length}
+          </b>
+        )}
         {projectId && (
           <>
             <span className="spacer" />
@@ -110,72 +152,46 @@ export function TaskCatalog({ vm }: TaskCatalogProps) {
           </>
         )}
       </div>
-      {projectId ? (
-        <div className="sel-list wiz-tasks-list">
-          {tasksLoading && <div className="empty wiz-tasks-loading">{t('bench.wizard.tasksLoading')}</div>}
-          {!tasksLoading &&
-            filteredTasks.map((task) => {
-              const sel = taskIds.includes(task.id);
-              return (
-                <div
-                  key={task.id}
-                  className={`task-row${sel ? ' sel' : ''}`}
-                  role="checkbox"
-                  aria-checked={sel}
-                  tabIndex={0}
-                  onClick={() => toggleTask(task.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      toggleTask(task.id);
-                    }
-                  }}
-                  onMouseEnter={() => hoverTask(task.id, true)}
-                  onMouseLeave={() => hoverTask(task.id, false)}
-                >
-                  <span className="tstrip" title={tstripTitle}>
-                    {variants.map((_, i) => (
-                      <i key={i} style={sel ? { background: CAND_COLORS[i % CAND_COLORS.length] } : undefined} />
-                    ))}
-                  </span>
-                  <span className="tt">
-                    <div className="name" style={sel ? { fontWeight: 600 } : undefined}>
-                      {task.title}
-                    </div>
-                    <div className="id">
-                      #{task.taskKey} · {task.tags.join(', ')}
-                    </div>
-                    <DiffChip diff={task.diff} />
-                    <span
-                      className="diff-chip ref-chip"
-                      role="button"
-                      tabIndex={0}
-                      title={t('bench.wizard.referenceChipHint')}
-                      onClick={(e) => showReference(e, task)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          showReference(e, task);
-                        }
-                      }}
-                    >
-                      <i />
-                      {t('bench.wizard.referenceChip')}
-                    </span>
-                  </span>
-                </div>
-              );
-            })}
-          {!tasksLoading && filteredTasks.length === 0 && (
-            <div className="empty wiz-tasks-empty">{t('bench.wizard.emptyFilter')}</div>
-          )}
-        </div>
-      ) : (
-        <div className="empty wiz-tasks-empty">
-          <div className="big">{t('bench.wizard.noProjectTitle')}</div>
-          <div className="hint">{t('bench.wizard.noProjectHint')}</div>
-        </div>
-      )}
+      <Table<TaskDto>
+        rowKey="id"
+        loading={tasksLoading}
+        columns={columns}
+        dataSource={projectId ? filteredTasks : []}
+        tableLayout="fixed"
+        pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: PAGE_SIZE_OPTIONS, hideOnSinglePage: true }}
+        locale={{
+          emptyText: projectId ? (
+            <Empty description={t('bench.wizard.emptyFilter')} />
+          ) : (
+            <Empty
+              className="wiz-tasks-empty"
+              description={
+                <>
+                  <div className="big">{t('bench.wizard.noProjectTitle')}</div>
+                  <div className="hint">{t('bench.wizard.noProjectHint')}</div>
+                </>
+              }
+            />
+          ),
+        }}
+        rowSelection={{
+          selectedRowKeys: taskIds,
+          onSelect: (task, selected) => {
+            if (selected !== taskIds.includes(task.id)) toggleTask(task.id);
+          },
+          // масс-выбор — только через линк «выбрать все»: он держит лимит 200 с предупреждением
+          onSelectAll: (selected) => (selected ? selectAllFiltered() : clearTasks()),
+        }}
+        onRow={(task) => ({
+          onClick: (e) => {
+            if ((e.target as HTMLElement).closest('.ant-table-selection-column')) return;
+            toggleTask(task.id);
+          },
+          onMouseEnter: () => hoverTask(task.id, true),
+          onMouseLeave: () => hoverTask(task.id, false),
+          style: { cursor: 'pointer' },
+        })}
+      />
       <Modal
         open={reference.task != null}
         title={t('bench.wizard.referenceTitle', { task: reference.task?.title ?? '' })}
@@ -192,6 +208,6 @@ export function TaskCatalog({ vm }: TaskCatalogProps) {
           </div>
         ))}
       </Modal>
-    </div>
+    </Card>
   );
 }

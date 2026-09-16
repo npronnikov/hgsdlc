@@ -49,7 +49,6 @@ function renderDrawer(): ReturnType<typeof render> {
       <CellDrawer
         suite={SUITE}
         cell={CELL}
-        winnerColor={null}
         onClose={vi.fn()}
         onOverride={vi.fn(() => Promise.resolve(null))}
         onRerun={vi.fn(() => Promise.resolve())}
@@ -114,7 +113,6 @@ describe('CellDrawer', () => {
     };
     const props = {
       suite,
-      winnerColor: null,
       onClose: vi.fn(),
       onOverride: vi.fn(() => Promise.resolve(null)),
       onRerun: vi.fn(() => Promise.resolve()),

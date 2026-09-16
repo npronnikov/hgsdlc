@@ -1149,9 +1149,16 @@ body {
   z-index: 10;
 }
 
+/* крошки — по контенту с потолком: панель действий не резервирует 65% хедера,
+ * а занимает остаток; длинные крошки усекаются эллипсисом, не наползая на панель */
 .hg-header-main {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+
+.hg-header-main .ant-space-item {
+  min-width: 0;
 }
 
 .hg-header-right {
@@ -1159,7 +1166,7 @@ body {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  flex: 0 1 65%;
+  flex: 1 1 auto;
   min-width: 0;
   margin-left: 12px;
 }
@@ -1198,6 +1205,8 @@ body {
   align-items: center;
   gap: 8px;
   color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .hg-breadcrumb-chips {
@@ -1206,6 +1215,8 @@ body {
   gap: 6px;
   margin-left: 2px;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .hg-breadcrumbs button {
@@ -1216,6 +1227,10 @@ body {
   padding: 2px 4px;
   border-radius: 8px;
   line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hg-breadcrumbs button:hover {

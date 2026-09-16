@@ -47,7 +47,6 @@ const JUDGE_TAG = 'benchmark_judge';
 export const MAX_VARIANTS = 10;
 // зеркало BenchSuiteService.MAX_TASKS — сервер жёстко отклоняет больше
 const MAX_TASKS = 200;
-const CONFIRM_TIMEOUT_MS = 5000;
 
 /** BE resolveFlow для вариантов требует точный canonical_name каталога — с версией. */
 function pinToVariantInput(pin: string, label: string, model: string | null): VariantCreateInput {
@@ -100,7 +99,6 @@ export function useWizard() {
   const [judgeFlow, setJudgeFlow] = useState('');
   const [projectId, setProjectId] = useState('');
   const [filter, setFilter] = useState<WizardTaskFilter>({ q: '', tag: '', diff: '' });
-  const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
 
@@ -112,13 +110,6 @@ export function useWizard() {
   const [pinsLoaded, setPinsLoaded] = useState(false);
   const [judgeDefault, setJudgeDefault] = useState<string | null>(null);
   const [judgePins, setJudgePins] = useState<string[]>([]);
-
-  const confirmTimer = useRef<number | null>(null);
-  const clearConfirmTimer = () => {
-    if (confirmTimer.current != null) window.clearTimeout(confirmTimer.current);
-    confirmTimer.current = null;
-  };
-  useEffect(() => clearConfirmTimer, []);
 
   // Начальная загрузка: опубликованные флоу (пины), настройки (агент + bench.judge.flow),
   // проекты с задачами, модели ACP-каталога агента.
@@ -222,12 +213,14 @@ export function useWizard() {
     return list;
   }, [name, variants, projectId, M, modelOptions, judgeFlow, t]);
 
-  const { dupIdx, dupPin } = useMemo(() => {
-    const pins = variants.map((v) => v.flow);
+  const { dupIdx, dupCombo } = useMemo(() => {
+    // дубль — повтор комбинации флоу+модель (null-модель = дефолт каталога, тоже значение)
+    const keys = variants.map((v) => `${v.flow} ${v.model ?? ''}`);
     const idx = variants
-      .map((v, i) => (v.flow && pins.indexOf(v.flow) !== pins.lastIndexOf(v.flow) ? i : -1))
+      .map((_, i) => (variants[i]!.flow && keys.indexOf(keys[i]!) !== keys.lastIndexOf(keys[i]!) ? i : -1))
       .filter((i) => i >= 0);
-    return { dupIdx: idx, dupPin: idx.length ? variants[idx[0]!]!.flow : null };
+    const first = idx.length ? variants[idx[0]!]! : null;
+    return { dupIdx: idx, dupCombo: first ? `${first.flow} · ${first.model ?? '—'}` : null };
   }, [variants]);
 
   const ready = holes.length === 0 && dupIdx.length === 0 && K >= MIN_VARIANTS;
@@ -235,9 +228,9 @@ export function useWizard() {
     const parts: string[] = [];
     if (K < MIN_VARIANTS) parts.push(t('bench.wizard.kGuard'));
     if (holes.length) parts.push(`${t('bench.wizard.need')} ${holes.map((h) => h.text).join(' · ')}`);
-    if (dupIdx.length) parts.push(`${t('bench.wizard.dupPin')} ${dupPin}`);
+    if (dupIdx.length) parts.push(`${t('bench.wizard.dupCombo')} ${dupCombo}`);
     return parts.join(' · ') || t('bench.wizard.needOk');
-  }, [K, holes, dupIdx, dupPin, t]);
+  }, [K, holes, dupIdx, dupCombo, t]);
 
   const filteredTasks = useMemo(() => {
     const q = filter.q.trim().toLowerCase();
@@ -332,18 +325,6 @@ export function useWizard() {
 
   const clearTasks = useCallback(() => setTaskIds([]), []);
 
-  const askConfirm = useCallback(() => {
-    if (!ready || submitting) return;
-    setConfirming(true);
-    clearConfirmTimer();
-    confirmTimer.current = window.setTimeout(() => setConfirming(false), CONFIRM_TIMEOUT_MS);
-  }, [ready, submitting]);
-
-  const cancelConfirm = useCallback(() => {
-    clearConfirmTimer();
-    setConfirming(false);
-  }, []);
-
   const submit = useCallback(async (): Promise<string | null> => {
     if (!ready || submitting || submittedId) return null;
     setSubmitting(true);
@@ -357,8 +338,6 @@ export function useWizard() {
         taskIds,
       };
       const suite = await createSuite(payload);
-      clearConfirmTimer();
-      setConfirming(false);
       setSubmittedId(suite.id);
       return suite.id;
     } catch (err) {
@@ -394,13 +373,12 @@ export function useWizard() {
     merged,
     holes,
     dupIdx,
-    dupPin,
+    dupCombo,
     ready,
     needText,
     filteredTasks,
     tagOptions,
     // режимы
-    confirming,
     submitting,
     submittedId,
     // действия
@@ -417,8 +395,6 @@ export function useWizard() {
     toggleTask,
     selectAllFiltered,
     clearTasks,
-    askConfirm,
-    cancelConfirm,
     submit,
   };
 }

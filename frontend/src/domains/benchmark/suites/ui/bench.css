@@ -44,11 +44,16 @@
   --bg: #0a0c10;
 }
 
+/* деталка эксперимента и мастер растягиваются на всю ширину области контента */
 .bench-suite,
 .bench-wizard {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 0 4px 48px;
+  padding: 0 0 48px;
+}
+
+.bench-suite {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .bench-suite,
@@ -132,7 +137,7 @@
 .bench-page .sc-shape { color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 .bench-page .st-ic { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; font-size: 17px; font-weight: 700; line-height: 1; }
-.bench-page .st-ic .dot { width: 13px; height: 13px; border-radius: 50%; background: #1677ff; animation: stpulse 1.6s ease-in-out infinite; }
+.bench-page .st-ic .dot { width: 13px; height: 13px; border-radius: 50%; background: #1677ff; animation: stpulse 3.2s ease-in-out infinite; }
 @keyframes stpulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
 .bench-page .workbar,
@@ -153,9 +158,9 @@
 .bench-page .workbar .pf-track,
 .bench-wizard .workbar .pf-track { height: 10px; flex: 1; border-radius: 0 2px 2px 0; }
 
-.bench-page .workbar .sq.live { animation: sqpulse 1.6s ease-in-out infinite; }
-.bench-page .workbar .pf-edge { height: 10px; width: 5px; flex: none; animation: sqpulse 1.6s ease-in-out infinite; }
-.bench-wizard .workbar .pf-edge { height: 10px; width: 5px; flex: none; animation: sqpulse 1.6s ease-in-out infinite; }
+.bench-page .workbar .sq.live { animation: sqpulse 3.2s ease-in-out infinite; }
+.bench-page .workbar .pf-edge { height: 10px; width: 5px; flex: none; animation: sqpulse 3.2s ease-in-out infinite; }
+.bench-wizard .workbar .pf-edge { height: 10px; width: 5px; flex: none; animation: sqpulse 3.2s ease-in-out infinite; }
 @keyframes sqpulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.12; } }
 
 .bench-page .worknums,
@@ -174,20 +179,53 @@
 .bench-wizard .verdict { font-size: 12.5px; color: var(--text-2); text-align: center; margin-top: 2px; }
 .bench-page .verdict .gly { font-size: 11px; }
 
-.bench-wizard .hero-cap,
 .bench-suite .hero-cap { font-size: 11px; letter-spacing: 0.8px; color: var(--text-3); text-transform: uppercase; }
-.bench-wizard .hero-cap { display: flex; align-items: center; gap: 8px; }
 
-.bench-wizard .hero-row,
-.bench-suite .hero-row { display: grid; grid-template-columns: 44px 25% 1fr; gap: 0 10px; margin-top: 10px; align-items: start; }
+/* верхняя область: две отдельные панели рядом, как карточка матрицы ниже */
+.bench-suite .hero-cards { display: flex; gap: 12px; align-items: stretch; }
+.bench-suite .hero-cards .hero-card { flex: 1; min-width: 0; }
+.bench-suite .hero-cards .prog-card { flex: none; }
+/* рамка со светом как у нод на странице запусков; работающий бенч —
+ * синяя рамка пульсирует с подсветкой-шадов */
+.bench-suite .hero-cards .prog-card {
+  border-color: var(--border-2);
+  box-shadow: 0 0 0 3px rgba(140, 150, 165, 0.12);
+}
+.bench-suite .hero-cards .prog-card.live {
+  border-color: var(--status-running, #3b82f6);
+  animation: bench-live-glow 3.2s ease-in-out infinite;
+}
+.bench-suite .hero-cards .prog-card.done {
+  border-color: color-mix(in srgb, var(--status-success, #059669) 45%, transparent);
+  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--status-success, #059669) 15%, transparent);
+}
+.bench-suite .hero-cards .prog-card.failed {
+  border-color: color-mix(in srgb, var(--status-failed, #b91c1c) 45%, transparent);
+  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--status-failed, #b91c1c) 15%, transparent);
+}
+@keyframes bench-live-glow {
+  0%, 100% { box-shadow: 0 0 8px 2px rgba(var(--status-running-rgb, 59, 130, 246), 0.4); }
+  50% { box-shadow: 0 0 8px 2px rgba(var(--status-running-rgb, 59, 130, 246), 0.08); }
+}
+.bench-suite .prog-card .ant-card-body { justify-content: center; }
+.bench-suite .hero { display: grid; gap: 10px; }
+.bench-suite .hero-row { display: flex; align-items: center; gap: 10px; }
+.bench-suite .hero-row .st-ic { flex: none; }
 
-.bench-wizard .hero-cond,
-.bench-suite .hero-cond { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; font-size: 13px; color: var(--text-2); }
+/* прогресс ранов в правой панели: «2 / 10» — done крупнее и темнее */
+.bench-suite .hero-prog { display: grid; justify-items: stretch; text-align: center; gap: 6px; }
+.bench-suite .hero-prog .cnt { font-variant-numeric: tabular-nums; }
+.bench-suite .hero-prog .cnt b { font-size: 19px; font-weight: 600; color: var(--text); }
+.bench-suite .hero-prog .cnt .rest { font-size: 14px; color: var(--text-3); }
+.bench-suite .hero-prog .meta { font-size: 13px; color: var(--text-2); white-space: nowrap; border-top: 1px solid var(--border); padding-top: 6px; }
+
+.bench-suite .hero-cond { border-top: 1px solid var(--border); padding-top: 10px; }
+.bench-suite .hero-cond { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--text-2); }
+.bench-suite .hero-cond .meta-right { margin-left: auto; white-space: nowrap; }
 
 .bench-suite .hero-cond .runcount { font-variant-numeric: tabular-nums; }
 .bench-suite .hero-cond .runcount .brk { color: var(--err); }
 
-.bench-wizard .cond,
 .bench-suite .hero-cond .cond { display: inline-flex; align-items: center; gap: 7px; }
 
 .bench-wizard .hint,
@@ -214,7 +252,7 @@
 .bench-drawer .qmark { vertical-align: middle; }
 
 .bench-suite .mchip,
-.bench-drawer .mchip { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; }
+.bench-drawer .mchip { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .bench-suite .msq,
 .bench-drawer .msq { width: 7px; height: 7px; border-radius: 2px; flex: none; }
 
@@ -222,9 +260,6 @@
 .bench-wizard .empty { text-align: center; color: var(--text-3); padding: 44px 0; }
 .bench-registry .empty .big,
 .bench-wizard .empty .big { font-size: 15px; margin-bottom: 10px; color: var(--text-2); }
-
-.bench-page .legend-note,
-.bench-wizard .legend-note { color: var(--text-3); font-size: 12px; margin-top: 10px; line-height: 1.7; }
 
 .bench-drawer .wiz-confirm,
 .bench-header-controls .wiz-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -237,9 +272,10 @@
 
 /* ── реестр ── */
 
-.bench-registry .page-title { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
-.bench-registry .page-sub { color: var(--text-3); font-size: 13px; margin: 0 0 16px; }
 .bench-header-controls { flex-wrap: wrap; margin-bottom: 0; }
+/* фильтр кандидатов в панели хедера: показать 2–3 колонки из всех (до 10) */
+.bench-header-controls .cand-filter { min-width: 200px; max-width: 340px; }
+.bench-header-controls .tokens-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); cursor: pointer; }
 
 .bench-registry .bench-col-status { display: inline-block; width: 100%; height: 16px; }
 .bench-registry .bench-name { font-weight: 600; }
@@ -248,42 +284,99 @@
 .bench-registry .bench-hint b { color: var(--text-2); font-weight: 600; }
 .bench-registry tr.muted > td { opacity: 0.55; }
 
+/* сводка реестра: KPI-плитки как на страницах Запусков и Заявок;
+ * тон — цветная рамка (rgba, тема-независимая — работает и в тёмной) */
+.bench-registry { gap: 12px; }
+.bench-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.bench-summary-card { border: 1px solid var(--border-2); border-radius: var(--radius-lg, 8px); }
+.bench-summary-card .ant-card-body { display: grid; gap: 2px; padding-top: 10px; padding-bottom: 10px; }
+.bench-summary-card .card-label { font-size: 11px; }
+.bench-summary-value { font-size: 20px; line-height: 1.15; font-weight: 700; margin: 2px 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bench-summary-card-live { border-color: rgba(22, 119, 255, 0.35); }
+.bench-summary-card-done { border-color: rgba(82, 196, 26, 0.40); }
+.bench-summary-card-failed { border-color: rgba(255, 77, 79, 0.40); }
+
+/* карточка таблицы тянется на остаток высоты (cards-page — flex column),
+ * sticky-шапка и scroll.y требуют overflow: hidden на карточке */
+.bench-registry .bench-table-card { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: hidden; }
+.bench-registry .bench-table-card .ant-card-body { padding: 8px; min-width: 0; overflow: hidden; }
+
+/* колонка «Проект»: имя + вторая строка «гейты · судья» (mono-пин) */
+.bench-registry .pmeta .p-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench-registry .pmeta .p-sub { color: var(--text-3); font-size: 12px; margin-top: 1px; display: flex; gap: 5px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.bench-registry .pmeta .p-sub code { font-family: var(--mono); font-size: 11.5px; }
+
 /* ── страница эксперимента ── */
 
-.bench-suite .hero { border: 1.5px solid var(--border-2); border-radius: 10px; background: var(--surface); padding: 12px 16px 14px; margin-bottom: 16px; }
 .bench-suite .hero.muted { opacity: 0.6; }
-.bench-suite .hero-name { font-size: 19px; font-weight: 600; word-break: break-word; }
+.bench-suite .hero-name { font-size: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .bench-suite .rowattn { margin-top: 3px; font-size: 12.5px; display: flex; gap: 6px; flex-wrap: wrap; }
 .bench-suite .hero-cond .cond code { font-size: 11.5px; }
 
-.bench-suite .tbl.matrix { width: 100%; border-collapse: collapse; table-layout: fixed; }
+/* карточка матрицы: белая карточка (wiz-card) даёт падинг-отступ, а скроллит
+ * отдельная обёртка .tbl-scroll с нулевыми падингами — контент проскользить
+ * может только ПОД липкими шапкой/колонкой, белых щелей внутри скроллера
+ * нет. Строки едут по вертикали (шапка липнет к верху обёртки), кандидаты —
+ * по горизонтали (колонка задач заморожена слева). border-collapse:
+ * separate обязателен: collapse на sticky-ячейках заставляет Chrome
+ * перерисовывать шапку и замороженную колонку каждый кадр. Пол ширины =
+ * 230px задач + var(--cand-min) на кандидата (--k/--cand-min ставит
+ * SuitePage: токены включены → строка «скор + чипы» влезает без переносов) */
+.bench-suite .tbl.matrix {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: calc(230px + var(--cand-min, 180px) * var(--k, 2));
+}
 .bench-suite .tbl.matrix th,
 .bench-suite .tbl.matrix td { border-bottom: 1px solid var(--border); padding: 7px 8px; text-align: left; vertical-align: top; }
-.bench-suite .tbl.matrix thead th { position: sticky; top: 52px; z-index: 5; background: var(--surface); font-weight: 600; font-size: 13px; }
+.bench-suite .tbl-scroll { overflow: auto; max-height: calc(100vh - 120px); }
+/* липнет сам thead (у th содержащим блоком является строка — хода нет);
+ * z:5 держит группу шапки над клетками колонки задач (z:4) */
+.bench-suite .tbl.matrix thead { position: sticky; top: 0; z-index: 5; }
+.bench-suite .tbl.matrix thead th { background: var(--bg); font-weight: 600; font-size: 13px; }
+/* колонка задач заморожена слева: угловая ячейка — выше всех (z:6), клетки
+ * колонки (z:4) проезжают под шапкой (z:5) */
+.bench-suite .tbl.matrix thead th.task-col { position: sticky; left: 0; z-index: 6; }
+.bench-suite .tbl.matrix tbody td.task-cell { position: sticky; left: 0; z-index: 4; background: var(--bg); }
 .bench-suite .tbl.matrix .task-col { min-width: 230px; width: 230px; }
+/* угловая ячейка задаёт оси матрицы: вправо — кандидаты, вниз — задачи;
+ * th остаётся table-cell (flex сломал бы ширину колонки) — метки абсолютом,
+ * thead уже position: sticky */
+.bench-suite .tbl.matrix th.axis { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.bench-suite .tbl.matrix th.axis .ax-cand { position: absolute; top: 7px; right: 8px; }
+.bench-suite .tbl.matrix th.axis .ax-task { position: absolute; bottom: 7px; left: 8px; }
 .bench-suite .tbl.matrix .vhead { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .bench-suite .tbl.matrix .vhead .gly { font-size: 14px; }
 .bench-suite .tbl.matrix .vmeta { font-family: var(--mono); font-size: 11px; color: var(--text-3); margin-top: 1px; word-break: break-all; }
 
 .bench-suite .task-cell .task-key { font-family: var(--mono); font-weight: 600; font-size: 12.5px; word-break: break-all; }
 .bench-suite .task-cell .task-title { color: var(--text-3); font-size: 12.5px; margin-top: 1px; }
-
 .bench-suite .cell-btn { width: 100%; border: 1px solid transparent; background: none; text-align: left; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; font-family: inherit; font-size: inherit; color: inherit; }
-.bench-suite .cell-btn:hover { border-color: var(--bench-primary); box-shadow: 0 2px 8px rgba(22, 119, 255, 0.12); }
+/* первая колонка — тайтлы задач: фон чуть темнее, как у шапки */
+.bench-suite .tbl.matrix tbody td.task-cell { background: var(--bg); }
+/* клетка при наведении — едва заметная рамка с мягкой тенью */
+.bench-suite .cell-btn:hover { border-color: #dce0e6; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18); }
 .bench-suite .cell-btn.eval { border-style: dashed; }
-.bench-suite .cell-btn .row1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* скор и чипы метрик — строго одной строкой; ширины колонки под это хватает
+ * пол (var(--cand-min) растёт при включённых токенах), перенос не нужен */
+.bench-suite .cell-btn .row1 { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .bench-suite .cell-btn .row2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bench-suite .cell-ic { margin-left: auto; font-weight: 700; font-size: 15px; display: inline-flex; }
-.bench-suite .cell-ic .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bench-primary); animation: sqpulse 1.6s ease-in-out infinite; }
+.bench-suite .cell-ic .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bench-primary); animation: sqpulse 3.2s ease-in-out infinite; }
 
-.bench-suite .tbl.matrix th .mrow { gap: 8px; margin-top: 3px; }
+/* Σ-чипы шапки: одной строкой за скором (чип не рвётся — nowrap + flex:none
+ * в базовом правиле .mchip); ширину держит пол колонки */
+.bench-suite .tbl.matrix th .mrow { gap: 8px; margin-top: 3px; flex-wrap: nowrap; }
 .bench-suite .tbl.matrix th .mchip { font-size: 11.5px; }
 .bench-suite .mrow { display: inline-flex; gap: 12px; flex-wrap: wrap; }
 .bench-suite .cell-btn .mchip { font-size: 11.5px; }
 
-/* Σ-скор в шапке колонки: «4.8 из 5»; сложность задачи в строке и каталоге мастера */
-.bench-suite .tbl.matrix .vavg { display: flex; align-items: baseline; gap: 4px; margin-top: 3px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+/* Σ-скор в шапке колонки: «4.8 / 5» и Σ-чипы — одной строкой за скором */
+.bench-suite .tbl.matrix .vavg { display: flex; align-items: baseline; flex-wrap: nowrap; gap: 4px; margin-top: 3px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.bench-suite .tbl.matrix .vavg .mrow { gap: 8px; margin-left: 4px; margin-top: 0; }
 .bench-suite .tbl.matrix .vavg .vavg-score { font-size: 15px; font-weight: 700; }
 .bench-suite .tbl.matrix .vavg .vavg-delta { font-size: 11.5px; color: #8c8c8c; }
 .bench-suite .task-cell .diff-chip, .bench-wizard .diff-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11.5px; line-height: 1.4; color: #595959; white-space: nowrap; }
@@ -306,17 +399,18 @@
 .axm.j-fail { border: 1px solid #b9c0c9; background: repeating-linear-gradient(45deg, transparent 0 1px, #e5e8ec 1px 2px); }
 .axm.human { background: var(--gold, #d48806); }
 .axm.wait { border: 1.5px solid var(--gold, #d48806); }
-.axm.livem { background: var(--bench-primary, #1677ff); animation: sqpulse 1.6s ease-in-out infinite; }
+.axm.livem { background: var(--bench-primary, #1677ff); animation: sqpulse 3.2s ease-in-out infinite; }
 .bench-drawer .axstrip .axm { cursor: pointer; }
 
-.score { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 24px; border-radius: 6px; font-weight: 700; font-size: 14px; padding: 0 6px; font-variant-numeric: tabular-nums; }
-.score.lg { min-width: 44px; height: 34px; font-size: 19px; border-radius: 8px; }
-.score.s6 { color: #389e0d; background: #f6ffed; border: 1px solid #b7eb8f; }
-.score.s5 { color: #0958d9; background: #e6f4ff; border: 1px solid #91caff; }
-.score.s34 { color: #d46b08; background: #fff7e6; border: 1px solid #ffd591; }
-.score.s12 { color: #cf1322; background: #fff2f0; border: 1px solid #ffa39e; }
-.score.unk { color: var(--text-3, rgba(0, 0, 0, 0.45)); background: rgba(0, 0, 0, 0.04); border: 1px dashed #d9d9d9; font-weight: 500; font-size: 12px; }
-.win-ring { display: inline-flex; border-radius: 8px; }
+/* балл — цветной текст без пиллю: «4.8 / 5» */
+.score { font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+.score.lg { font-size: 19px; }
+.score .of5 { font-weight: 400; font-size: 12px; color: #8c8c8c; margin-left: 2px; }
+.score.s6 { color: #389e0d; }
+.score.s5 { color: #0958d9; }
+.score.s34 { color: #d46b08; }
+.score.s12 { color: #cf1322; }
+.score.unk { color: var(--text-3, rgba(0, 0, 0, 0.45)); font-weight: 500; font-size: 12px; }
 
 .tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
 .tag.plain { background: rgba(0, 0, 0, 0.04); color: var(--text-2, rgba(0, 0, 0, 0.65)); }
@@ -328,52 +422,41 @@
 
 /* ── мастер запуска ── */
 
-.bench-wizard h1.page-title { font-size: 20px; font-weight: 600; margin: 0 0 16px; }
+/* две карточки: слева параметры бенчмарка, справа таблица задач; тянутся на одну высоту */
+.bench-wizard .wiz-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: stretch; }
+@media (max-width: 1280px) { .bench-wizard .wiz-cols { grid-template-columns: 1fr; } }
 
-.bench-wizard .kbd,
-.bench-header-controls .kbd { font-size: 10.5px; border: 1px solid #e5e8ec; border-radius: 4px; padding: 0 4px; opacity: 0.75; }
-
-.bench-wizard .hero { border: 1.5px dashed var(--border-2); border-radius: 10px; background: var(--surface); padding: 12px 16px 14px; margin-bottom: 16px; }
-.bench-wizard .hero-x { margin-left: auto; border: none; background: none; color: var(--text-3); cursor: pointer; font-size: 13px; }
-.bench-wizard .hero-x:hover { color: var(--err); }
-.bench-wizard .draft-ic { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 2px dashed #b9c0c9; border-radius: 50%; color: #b9c0c9; }
-.bench-wizard .go-ic { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; color: var(--bench-primary); font-size: 18px; cursor: pointer; }
-.bench-wizard .name-ipt { width: 100%; border: none; background: transparent; font-size: 15px; font-weight: 600; padding: 2px 0; border-bottom: 1px dashed transparent; font-family: inherit; color: var(--text); }
-.bench-wizard .name-ipt:focus { outline: none; border-bottom-color: #b9c0c9; }
-.bench-wizard .name-ipt.bad { border-bottom-color: var(--warn); }
-.bench-wizard .wiz-name-hint { color: var(--text-3); font-size: 12px; margin-top: 3px; }
+/* карточки — как на странице запуска прогона: Card с bordered-секциями внутри */
+.bench-wizard .wiz-card .ant-card-body,
+.bench-suite .wiz-card .ant-card-body { display: flex; flex-direction: column; gap: 12px; }
+.bench-wizard .wiz-section,
+.bench-suite .wiz-section { display: grid; gap: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 10px 12px; background: var(--surface); }
+.bench-wizard .wiz-section-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.bench-wizard .wiz-section .ant-form-item,
+.bench-wizard .wiz-section .ant-form-item:last-child { margin-bottom: 0; }
+.bench-wizard .wiz-cands { margin-top: auto; }
 
 .bench-wizard .pf-track.dash { background: #fafbfc; border: 1px dashed #d3d8de; }
 .bench-wizard .hsq.hl { filter: brightness(0.65); }
 
 .bench-wizard .recipes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
-.bench-wizard .recipes .rslot { flex: 1 1 calc(50% - 3px); max-width: calc(50% - 3px); }
+.bench-wizard .recipes .rslot { flex: 1 1 100%; max-width: none; }
 .bench-wizard .rslot { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 5px 7px 6px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .bench-wizard .rslot.ghost { border-style: dashed; border-color: var(--border-2); align-items: center; justify-content: center; background: none; }
 .bench-wizard .rslot .r1 { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .bench-wizard .rslot .r-lab { flex: 1; min-width: 0; border: none; background: none; font-weight: 600; font-size: 13px; padding: 1px 0; border-bottom: 1px dashed transparent; font-family: inherit; color: var(--text); }
+.bench-wizard .rslot .r-lab::placeholder { color: var(--text-3); opacity: 1; }
 .bench-wizard .rslot .r-lab:focus { outline: none; border-bottom-color: #b9c0c9; }
 .bench-wizard .rslot .r-x { border: none; background: none; color: var(--text-3); cursor: pointer; font-size: 12px; padding: 0 2px; }
 .bench-wizard .rslot .r-x:hover:not(:disabled) { color: var(--err); }
 .bench-wizard .rslot .r-x:disabled { opacity: 0.45; cursor: not-allowed; }
 .bench-wizard .rslot .r2 { display: flex; flex-direction: column; gap: 4px; }
-.bench-wizard .r-sel { flex: 1; min-width: 0; width: 100%; border: 1px solid transparent; border-radius: 4px; font-size: 11.5px; color: var(--text-2); font-family: var(--mono); background: transparent; padding: 1px 3px; }
-.bench-wizard .r-sel:hover,
-.bench-wizard .r-sel:focus { border-color: var(--border-2); background: #fff; outline: none; }
+/* выпадашки сценарий/модель — как поля старта рана, шрифтом чуть меньше */
+.bench-wizard .rslot .r2 .ant-select { font-size: 12.5px; }
 .bench-wizard .rslot.dup { border-color: var(--warn); }
 
 .bench-wizard .need { color: var(--gold); font-weight: 600; }
-.bench-wizard .ready-v { color: #389e0d; font-weight: 600; }
-.bench-wizard .wiz-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
 
-.bench-wizard .cond.off { color: var(--text-3); }
-.bench-wizard .cond-sel { border: 1px solid var(--border-2); border-radius: 6px; font-size: 12px; padding: 1px 6px; background: #fff; color: var(--text); font-family: inherit; max-width: 280px; }
-.bench-wizard .segc { display: inline-flex; border: 1px solid var(--border-2); border-radius: 6px; overflow: hidden; }
-.bench-wizard .segc button { border: none; background: #fff; padding: 2px 10px; font-size: 12px; cursor: pointer; color: var(--text-2); font-family: inherit; }
-.bench-wizard .segc button + button { border-left: 1px solid var(--border-2); }
-.bench-wizard .segc button.on { background: var(--bench-primary); color: #fff; }
-
-.bench-wizard .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
 .bench-wizard .wiz-tasks-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .bench-wizard .wiz-tasks-count { font-size: 13px; color: var(--text-3); }
 .bench-wizard .wiz-tasks-count b { color: var(--text); }
@@ -381,20 +464,12 @@
 .bench-wizard .ipt { border: 1px solid var(--border-2); border-radius: 6px; padding: 5px 10px; font-size: 14px; background: #fff; color: var(--text); min-width: 0; font-family: inherit; }
 .bench-wizard .ipt:focus { outline: none; border-color: var(--bench-primary); box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12); }
 .bench-wizard .wiz-tasks-search { width: 200px; }
-.bench-wizard .wiz-tasks-list { max-height: 420px; }
-.bench-wizard .sel-list { border: 1px solid var(--border); border-radius: 8px; max-height: 360px; overflow-y: auto; }
-.bench-wizard .task-row { display: flex; align-items: center; gap: 10px; padding: 7px 6px; border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; }
-.bench-wizard .task-row:last-child { border-bottom: none; }
-.bench-wizard .task-row:hover { background: #fafbfc; }
-.bench-wizard .task-row.sel { background: var(--primary-bg); }
-.bench-wizard .task-row .tt { min-width: 0; }
-.bench-wizard .task-row .tt .id { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
-.bench-wizard .task-row .tt .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bench-wizard .tstrip { display: inline-flex; gap: 2px; flex: none; }
-.bench-wizard .tstrip i { width: 7px; height: 7px; border-radius: 2px; background: #eef0f3; }
-.bench-wizard .wiz-tasks-loading,
+.bench-wizard .wiz-task-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bench-wizard .wiz-task-main { min-width: 0; }
+.bench-wizard .wiz-task-main .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bench-wizard .wiz-task-main .id { font-family: var(--mono); font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bench-wizard .wiz-tasks-empty { padding: 22px; }
-.bench-wizard .wiz-tasks-empty.big { padding: 30px; }
+.bench-wizard .wiz-tasks-empty .big { font-size: 15px; margin-bottom: 10px; color: var(--text-2); }
 
 /* ── дровер клетки (портал на body) ── */
 
@@ -446,4 +521,3 @@
 .bench-drawer .split .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .bench-drawer .split .btn + .btn { border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .bench-drawer .ant-drawer-footer { border-top: 1px solid var(--border-2); }
-.bench-page .legend-note .lgly { letter-spacing: 2px; }

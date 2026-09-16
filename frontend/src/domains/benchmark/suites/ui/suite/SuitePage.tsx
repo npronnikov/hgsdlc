@@ -1,29 +1,28 @@
 /**
  * SuitePage — страница эксперимента /benchmark/:suiteId (макет §7): тулбар в панели
- * хедера (Экспорт ▾/Отменить…/Обновить/＋ Новый), hero со статусом/прогрессом/строкой
- * внимания, hero-cond (гейты · судья · проект · N/N запусков), матрица «задачи ×
- * кандидаты» (в шапках колонок — Σ-скор + дельта к эталону и Σ-метрики; в лейбле
- * строки — чипы сильной/слабой метрики задачи), легенда.
- * Составные части hero/матрицы (HeroWorkBar/CondChips/RowAttention/MatrixCell) —
+ * хедера (Экспорт ▾/Отменить…/Обновить/＋ Новый), hero со статусом/строкой внимания,
+ * hero-cond (гейты · судья · проект · N/N запусков), матрица в стиле мастера
+ * (Card без заголовка; угловая ячейка задаёт оси: вправо — кандидаты, вниз —
+ * задачи; в шапках колонок — Σ-скор и Σ-метрики).
+ * Составные части hero/матрицы (CondChips/RowAttention/MatrixCell) —
  * локальные функции файла, других потребителей у них нет.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Alert, Button, Card, Dropdown, Result, Spin, Tooltip, message } from 'antd';
+import { Alert, Button, Card, Dropdown, Result, Select, Spin, Switch, Tooltip, message } from 'antd';
 import type { CellDto, ExportFormat, GatesMode, SuiteDetails, SuiteStatus, VariantConfig } from '../../model/types';
-import { MERGE_THRESHOLD, candColor, candGlyph, gatesI18nKey } from '../../model/constants';
+import { candColor, candGlyph, gatesI18nKey } from '../../model/constants';
 import { HeaderActionsPortal } from '@app/shell';
-import { dateNoYear, flowPin, fmtScore, needsHuman, scoreColor, taskWinnerKeys, workSquareState } from '../../model/derived';
+import { dateNoYear, flowPin, fmtScore, needsHuman, scoreColor } from '../../model/derived';
 import { useSuite } from '../../hooks/useSuite';
 import { CellDrawer } from '../cell/CellDrawer';
-import { CandChips } from '../registry/CandChips';
 import { SuiteStatusIcon } from '../registry/SuiteStatusIcon';
 import { AxStrip } from './AxStrip';
 import { DiffChip } from '../DiffChip';
 import { ALink } from '../ALink';
-import { M_COLORS, MetricChips, MetricSumChips, type VariantSumMetrics } from './MetricChips';
+import { MetricChips, MetricSumChips, type VariantSumMetrics } from './MetricChips';
 import { ScoreBadge } from './ScoreBadge';
 import '../bench.css';
 
@@ -40,13 +39,19 @@ interface DrawerState {
   preselectMetric: string | null;
 }
 
-/** Условия эксперимента в hero-cond (макет §7.3): гейты · судья · проект · N/N запусков. */
+/** Условия эксперимента в hero-cond (макет §7.3): проект · гейты · судья. */
 function CondChips({ suite }: { suite: SuiteDetails }): JSX.Element {
   const { t } = useTranslation();
   const gates = gatesI18nKey(suite.gates as GatesMode);
-  const runs = suite.shape.tasks * suite.shape.variants;
   return (
     <div className="hero-cond">
+      {suite.project ? (
+        <Tooltip title={t('bench.suite.condProjectHint')}>
+          <span className="cond">
+            {t('bench.suite.condProject')} · {suite.project}
+          </span>
+        </Tooltip>
+      ) : null}
       <Tooltip title={t(`bench.gates.${gates}Hint`)}>
         <span className="cond">
           {t('bench.suite.condGates')} · {t(`bench.gates.${gates}`)}
@@ -57,25 +62,8 @@ function CondChips({ suite }: { suite: SuiteDetails }): JSX.Element {
           {t('bench.suite.condJudge')} · <code>{suite.judgeFlow}</code>
         </span>
       </Tooltip>
-      {suite.project ? (
-        <Tooltip title={t('bench.suite.condProjectHint')}>
-          <span className="cond">
-            {t('bench.suite.condProject')} · {suite.project}
-          </span>
-        </Tooltip>
-      ) : null}
-      <span className="cond runcount">
-        {suite.shape.tasks} {t('bench.plural.tasks', { count: suite.shape.tasks })}
-        {' · '}
-        {suite.shape.variants} {t('bench.plural.variants', { count: suite.shape.variants })}
-        {' · '}
-        {suite.doneCount}/{runs} {t('bench.plural.runs', { count: runs })}
-        {suite.status === 'failed' && suite.doneCount < runs ? (
-          <>
-            {' '}
-            <span className="brk">{t('bench.suite.brk')}</span>
-          </>
-        ) : null}
+      <span className="cond meta-right">
+        {suite.author} · {dateNoYear(suite.createdAt)}
       </span>
     </div>
   );
@@ -127,135 +115,35 @@ function RowAttention({ suite, onOpenCell, onRerunJudges }: { suite: SuiteDetail
   );
 }
 
-/** Легенда деталки: глифы, судейские квадраты, шкала и метрики — живыми цветами. */
-function SuiteLegend(): JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <div className="legend-note">
-      <div>
-        <span className="lgly">● ■ ◆ ✦ ⬢</span> — {t('bench.suite.legendGlyphs')}
-      </div>
-      <div>{t('bench.suite.legendJudgeSquares')}</div>
-      <div>
-        {t('bench.suite.legendScale')}{' '}
-        <b style={{ color: scoreColor(5) }}>4.8–5</b>
-        {' · '}
-        <b style={{ color: scoreColor(4.2) }}>4–4.8</b>
-        {' · '}
-        <b style={{ color: scoreColor(3.2) }}>3–4</b>
-        {' · '}
-        <b style={{ color: scoreColor(1) }}>0–3</b>
-        {' · '}
-        {t('bench.suite.legendWin')}
-      </div>
-      <div>
-        {t('bench.suite.legendMetricsIntro')}{' '}
-        <b style={{ color: M_COLORS.tokOut }}>{t('bench.suite.legendMOut')}</b>
-        {' · '}
-        <b style={{ color: M_COLORS.tokIn }}>{t('bench.suite.legendMIn')}</b>
-        {' · '}
-        <b style={{ color: M_COLORS.tokCached }}>{t('bench.suite.legendMCached')}</b>
-        {' · '}
-        <b style={{ color: M_COLORS.dur }}>{t('bench.suite.legendMDur')}</b>
-      </div>
-    </div>
-  );
-}
-
 const CELL_ICONS: Record<string, { mark: string; color: string; titleKey: string; withCode?: boolean }> = {
   done: { mark: '✓', color: '#389e0d', titleKey: 'bench.cell.icDone' },
   failed: { mark: '✕', color: '#cf1322', titleKey: 'bench.cell.icFailed', withCode: true },
   skipped: { mark: '−', color: '#8c8c8c', titleKey: 'bench.cell.icSkipped', withCode: true },
 };
 
-/**
- * Hero-WorkBar страницы эксперимента: квадрат j сегмента i закрашивается по
- * статусу клетки (task_j × variant_i) — счётчик byCand «первые n готовы» врёт,
- * когда задачи завершаются не по порядку. Реестровый WorkBar (без клеток)
- * остаётся на счётчике; при M×K ≥ 100 квадраты сливаются в линии — там счётчик
- * корректен. Цвета failed/skipped — как иконки этих же статусов в матрице.
- */
-function HeroWorkBar({ suite, variants, cellMap, onOpenCell }: {
-  suite: SuiteDetails;
-  variants: VariantConfig[];
-  cellMap: Map<string, CellDto>;
-  onOpenCell: (cell: CellDto) => void;
-}): JSX.Element {
+/** Прогресс в правой панели hero: счётчик ранов «done / total» и мета —
+ * сколько в бенчмарке кандидатов и задач. */
+function HeroProgress({ suite }: { suite: SuiteDetails }): JSX.Element {
   const { t } = useTranslation();
-  const live = suite.status === 'running' || suite.status === 'evaluating';
-  const M = suite.shape.tasks;
-  const merged = M * suite.shape.variants >= MERGE_THRESHOLD;
-
+  const total = suite.shape.tasks * suite.shape.variants;
   return (
-    <div className="workbar">
-      {variants.map((v) => {
-        const glyph = candGlyph(v.ordinal);
-        const color = candColor(v.ordinal);
-        const track = live ? `${color}2e` : '#eef0f3';
-        const done = suite.byCand[v.ordinal] ?? 0;
-        const segTitle = t('bench.common.workbarSegHint', { glyph, done, total: M });
-        if (merged) {
-          return (
-            <Tooltip key={v.key} title={segTitle}>
-              <div className="seg prop">
-                <div
-                  className="pf"
-                  style={{ width: `${Math.round((done / M) * 1000) / 10}%`, background: color }}
-                />
-                {live && done < M && <div className="pf-edge" style={{ background: `${color}91` }} />}
-                <div className="pf-track" style={{ background: track }} />
-              </div>
-            </Tooltip>
-          );
-        }
-        return (
-          <Tooltip key={v.key} title={segTitle}>
-            <div className="seg">
-              {suite.tasks.map((task) => {
-                const cell = cellMap.get(`${v.key} ${task.id}`);
-                const state = workSquareState(cell?.status);
-                const run = live && state === 'run';
-                const bg =
-                  state === 'done'
-                    ? color
-                    : state === 'failed'
-                      ? CELL_ICONS.failed!.color
-                      : state === 'skipped'
-                        ? CELL_ICONS.skipped!.color
-                        : run
-                          ? `${color}91`
-                          : track;
-                return (
-                  <div
-                    key={task.id}
-                    className={`sq${run ? ' live' : ''}`}
-                    style={{ background: bg, cursor: 'pointer' }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={t('bench.common.workbarSqHint', { taskId: task.taskKey })}
-                    onClick={() => {
-                      if (cell) onOpenCell(cell);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        if (cell) onOpenCell(cell);
-                      }
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </Tooltip>
-        );
-      })}
+    <div className="hero-prog">
+      <span className="cnt">
+        <b>{suite.doneCount}</b>
+        <span className="rest"> / {total}</span>
+      </span>
+      <span className="meta">
+        {suite.shape.variants} {t('bench.plural.variants', { count: suite.shape.variants })}
+        {' · '}
+        {suite.shape.tasks} {t('bench.plural.tasks', { count: suite.shape.tasks })}
+      </span>
     </div>
   );
 }
 
 /** Клетка матрицы (макет §7.5): бейдж балла (+кольцо победы строки), чипы метрик,
  * статус-иконка; row2 — лента судьи (или «пишет вердикт»). Клик — дровер клетки. */
-function MatrixCell({ cell, winnerColor, onOpen }: { cell: CellDto | undefined; winnerColor: string | null; onOpen: (cell: CellDto) => void }): JSX.Element {
+function MatrixCell({ cell, onOpen, tokens }: { cell: CellDto | undefined; onOpen: (cell: CellDto) => void; tokens: boolean }): JSX.Element {
   const { t } = useTranslation();
   if (!cell) {
     return (
@@ -274,8 +162,8 @@ function MatrixCell({ cell, winnerColor, onOpen }: { cell: CellDto | undefined; 
         onClick={() => onOpen(cell)}
       >
         <span className="row1">
-          <ScoreBadge score={cell.agg} ringColor={winnerColor} />
-          {cell.metrics ? <MetricChips metrics={cell.metrics} /> : null}
+          <ScoreBadge score={cell.agg} />
+          {cell.metrics ? <MetricChips metrics={cell.metrics} tokens={tokens} /> : null}
           {icon ? (
             <Tooltip title={icon.withCode ? t(icon.titleKey, { code: cell.errorCode ?? '' }) : t(icon.titleKey)}>
               <span className="cell-ic" style={{ color: icon.color }}>
@@ -304,6 +192,10 @@ export function SuitePage(): JSX.Element {
   const vm = useSuite(suiteId);
   const [drawer, setDrawer] = useState<DrawerState | null>(null);
   const [cancelAsk, setCancelAsk] = useState(false);
+  // тогл панели «Токены»: по умолчанию чипы токенов скрыты (время остаётся)
+  const [showTokens, setShowTokens] = useState(false);
+  // null = фильтр не трогали, показываем всех; пустой выбор тоже = все
+  const [candFilter, setCandFilter] = useState<string[] | null>(null);
   const cancelTimer = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -317,6 +209,13 @@ export function SuitePage(): JSX.Element {
     () => [...(suite?.variants ?? [])].sort((a, b) => a.ordinal - b.ordinal),
     [suite?.variants],
   );
+  // видимые колонки: {v, i} — i это ordinal, по нему индексируется suite.avgByCand
+  const visible = useMemo(() => {
+    const all = variants.map((v, i) => ({ v, i }));
+    if (!candFilter) return all;
+    const filtered = all.filter(({ v }) => candFilter.includes(v.key));
+    return filtered.length ? filtered : all;
+  }, [variants, candFilter]);
 
   const openCell = (cell: CellDto, opts?: { humanTab?: boolean; preselectMetric?: string }): void => {
     setDrawer({
@@ -371,8 +270,7 @@ export function SuitePage(): JSX.Element {
   }
 
   const active = suite.status === 'running' || suite.status === 'evaluating';
-  const runs = suite.shape.tasks * suite.shape.variants;
-  const sumMetrics = variants.map((v) => {
+  const sumMetrics = visible.map(({ v }) => {
     const cells = suite.cells.filter((c) => c.variantKey === v.key && c.metrics);
     const m: VariantSumMetrics = { tokIn: 0, tokOut: 0, tokCached: 0, sumDurationMs: 0 };
     for (const c of cells) {
@@ -388,6 +286,28 @@ export function SuitePage(): JSX.Element {
     <div className={`bench-page bench-suite${MUTED.has(suite.status) ? ' term' : ''}`}>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls bench-header-controls">
+          {variants.length > 2 && (
+            <Select
+              mode="multiple"
+              className="cand-filter"
+              maxTagCount="responsive"
+              title={t('bench.suite.candFilterHint')}
+              placeholder={t('bench.suite.candFilterAll')}
+              value={candFilter ?? variants.map((v) => v.key)}
+              onChange={(keys: string[]) => setCandFilter(keys.length ? keys : null)}
+              options={variants.map((v) => ({ value: v.key, label: `${candGlyph(v.ordinal)} ${v.label}` }))}
+            />
+          )}
+          <label className="tokens-toggle" title={t('bench.suite.tokensToggleHint')}>
+            <span>{t('bench.suite.tokensToggle')}</span>
+            <Switch
+              size="small"
+              checkedChildren={t('bench.suite.tokensOn')}
+              unCheckedChildren={t('bench.suite.tokensOff')}
+              checked={showTokens}
+              onChange={setShowTokens}
+            />
+          </label>
           <Dropdown
             menu={{
               items: EXPORT_ITEMS.map((i) => ({ key: i.key, label: t(i.labelKey) })),
@@ -422,47 +342,35 @@ export function SuitePage(): JSX.Element {
         </div>
       </HeaderActionsPortal>
 
-      <div className={`hero solid${MUTED.has(suite.status) ? ' muted' : ''}`}>
-        <div className="hero-row">
-          <div>
-            <SuiteStatusIcon status={suite.status} />
-          </div>
-          <div>
-            <div className="hero-name">{suite.name}</div>
-            <div className="bench-hint">
-              <span className="sc-shape" title={t('bench.common.scaleHint')}>
-                {suite.shape.variants}×{suite.shape.tasks}
-              </span>
-              {' · '}
-              <b>
-                {runs} {t('bench.plural.runs', { count: runs })}
-              </b>
-              {' · '}
-              {suite.author}
-              {' · '}
-              {dateNoYear(suite.createdAt)}
+      <div className="hero-cards">
+        <Card className={`wiz-card prog-card${active ? ' live' : ''}${suite.status === 'completed' ? ' done' : ''}${suite.status === 'failed' ? ' failed' : ''}${MUTED.has(suite.status) ? ' muted' : ''}`}>
+          <HeroProgress suite={suite} />
+        </Card>
+        <Card className="wiz-card hero-card">
+          <div className={`hero${MUTED.has(suite.status) ? ' muted' : ''}`}>
+            <div className="hero-row">
+              <SuiteStatusIcon status={suite.status} />
+              <div className="hero-name">{suite.name}</div>
             </div>
-          </div>
-          <div>
-            <HeroWorkBar suite={suite} variants={variants} cellMap={vm.cellMap} onOpenCell={openCell} />
-            <CandChips
-              status={suite.status}
-              avgByCand={suite.avgByCand}
-              nReady={suite.nReady}
-              tasksTotal={suite.shape.tasks}
-            />
             <RowAttention suite={suite} onOpenCell={openCell} onRerunJudges={(cells) => void vm.rerunJudgesBulk(cells.map((c) => c.id))} />
+            <CondChips suite={suite} />
           </div>
-        </div>
-        <CondChips suite={suite} />
+        </Card>
       </div>
 
-      <Card title={t('bench.suite.matrixTitle')}>
-        <table className="tbl matrix">
+      <Card className="wiz-card matrix-card">
+        <div className="tbl-scroll">
+        <table
+          className="tbl matrix"
+          style={{ '--k': variants.length, '--cand-min': showTokens ? '360px' : '180px' } as CSSProperties}
+        >
           <thead>
             <tr>
-              <th className="task-col">{t('bench.suite.matrixColTask')}</th>
-              {variants.map((v, i) => {
+              <th className="task-col axis">
+                <span className="ax-cand">{t('bench.suite.axisCand')}</span>
+                <span className="ax-task">{t('bench.suite.axisTask')}</span>
+              </th>
+              {visible.map(({ v, i }) => {
                 const avg = suite.avgByCand[i] ?? null;
                 return (
                   <th key={v.key}>
@@ -480,15 +388,20 @@ export function SuitePage(): JSX.Element {
                         </Tooltip>
                       )}
                     </div>
-                    {avg != null ? (
-                      <div className="vavg">
-                        <span className="vavg-score" style={{ color: scoreColor(avg) }}>
-                          {fmtScore(avg)}
-                        </span>
-                        <span className="vavg-delta">{t('bench.suite.scoreOutOf5')}</span>
-                      </div>
-                    ) : null}
-                    {sumMetrics[i] ? <MetricSumChips metrics={sumMetrics[i]!} /> : null}
+                    <div className="vavg">
+                      <span
+                        className="vavg-score"
+                        style={avg != null ? { color: scoreColor(avg) } : undefined}
+                      >
+                        {avg != null ? fmtScore(avg) : '—'}
+                      </span>
+                      {avg != null && <span className="vavg-delta">{t('bench.suite.scoreOutOf5')}</span>}
+                      {sumMetrics[i] ? (
+                        <MetricSumChips metrics={sumMetrics[i]!} tokens={showTokens} />
+                      ) : (
+                        <span className="vavg-delta">—</span>
+                      )}
+                    </div>
                   </th>
                 );
               })}
@@ -496,8 +409,7 @@ export function SuitePage(): JSX.Element {
           </thead>
           <tbody>
             {suite.tasks.map((task) => {
-              const rowCells = variants.map((v) => vm.cellMap.get(`${v.key} ${task.id}`));
-              const winner = taskWinnerKeys(rowCells);
+              const rowCells = visible.map(({ v }) => vm.cellMap.get(`${v.key} ${task.id}`));
               return (
                 <tr key={task.id}>
                   <td className="task-cell">
@@ -506,36 +418,20 @@ export function SuitePage(): JSX.Element {
                     <DiffChip diff={task.diff} />
                   </td>
                   {rowCells.map((cell, i) => (
-                    <MatrixCell
-                      key={variants[i]!.key}
-                      cell={cell}
-                      winnerColor={
-                        cell && cell.agg != null && winner?.includes(cell.variantKey)
-                          ? candColor(variants[i]!.ordinal)
-                          : null
-                      }
-                      onOpen={openCell}
-                    />
+                    <MatrixCell key={visible[i]!.v.key} cell={cell} onOpen={openCell} tokens={showTokens} />
                   ))}
                 </tr>
               );
             })}
           </tbody>
         </table>
+        </div>
       </Card>
-      <SuiteLegend />
 
       {drawer && drawerCell ? (
         <CellDrawer
           suite={suite}
           cell={drawerCell}
-          winnerColor={(() => {
-            const row = variants.map((v) => vm.cellMap.get(`${v.key} ${drawerCell.taskId}`));
-            const winner = taskWinnerKeys(row);
-            if (drawerCell.agg == null || !winner?.includes(drawerCell.variantKey)) return null;
-            const v = variants.find((x) => x.key === drawerCell.variantKey);
-            return v ? candColor(v.ordinal) : null;
-          })()}
           initialTab={drawer.tab}
           preselectMetric={drawer.preselectMetric}
           onClose={() => setDrawer(null)}

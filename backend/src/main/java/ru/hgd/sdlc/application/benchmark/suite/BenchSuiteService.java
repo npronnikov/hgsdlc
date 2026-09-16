@@ -224,7 +224,7 @@ public class BenchSuiteService {
         }
         List<BenchSuiteConfig.Variant> resolvedVariants = new ArrayList<>();
         Set<String> usedKeys = new LinkedHashSet<>();
-        Set<String> usedPins = new LinkedHashSet<>();
+        Set<String> usedPins = new LinkedHashSet<>(); // флоу+модель — см. проверку дубля ниже
         for (int i = 0; i < variants.size(); i++) {
             StartBenchSuiteCommand.Variant variant = variants.get(i);
             if (variant == null) {
@@ -266,8 +266,9 @@ public class BenchSuiteService {
             String resolvedCanonical = resolved.getCanonicalName() == null ? canonical : resolved.getCanonicalName();
             String resolvedVersion = resolved.getVersion() == null ? version : resolved.getVersion();
             String pin = displayPin(resolvedCanonical, resolvedVersion);
-            if (!usedPins.add(pin)) {
-                errors.add("duplicate flow pin: " + pin);
+            // уникальна комбинация флоу+модель: один флоу на разных моделях — валидное сравнение
+            if (!usedPins.add(pin + '\n' + (model == null ? "" : model))) {
+                errors.add("duplicate flow+model: " + pin + (model == null ? "" : " · " + model));
                 continue;
             }
             resolvedVariants.add(new BenchSuiteConfig.Variant(
