@@ -5,7 +5,7 @@ COPY backend/settings.gradle.kts backend/build.gradle.kts backend/gradlew backen
 COPY backend/gradle ./gradle
 COPY backend/src ./src
 
-RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar
+RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar -PskipFrontend=true
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 

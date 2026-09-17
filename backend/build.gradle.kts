@@ -92,6 +92,7 @@ tasks.withType<Test> {
 }
 
 val generatedBuildInfoDir = layout.buildDirectory.dir("generated/resources")
+val skipFrontend = providers.gradleProperty("skipFrontend").map(String::toBoolean).getOrElse(false)
 val frontendDir = layout.projectDirectory.dir("../frontend")
 val frontendDistDir = frontendDir.dir("dist")
 val generatedFrontendResourcesDir = layout.buildDirectory.dir("generated/frontend-resources")
@@ -180,9 +181,11 @@ tasks.named("processResources") {
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
-    dependsOn(copyFrontendDist)
-    from(generatedFrontendStaticDir) {
-        into("BOOT-INF/classes/static")
+    if (!skipFrontend) {
+        dependsOn(copyFrontendDist)
+        from(generatedFrontendStaticDir) {
+            into("BOOT-INF/classes/static")
+        }
     }
 }
 
