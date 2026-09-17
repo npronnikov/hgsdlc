@@ -201,7 +201,7 @@ export async function streamAssistantMessage(
   onEvent: (event: StreamAssistantEvent) => void,
 ): Promise<boolean> {
   return streamAssistantChat({
-    url: `/api/assistant/conversations/${encodeURIComponent(conversationId)}/chat/stream`,
+    url: `${API_PREFIX}/assistant/conversations/${encodeURIComponent(conversationId)}/chat/stream`,
     body: context,
     headers: withIdempotencyKey(),
     signal,

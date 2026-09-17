@@ -10,9 +10,10 @@ import {
   listConversations,
 } from './assistantApi';
 
-// Both sides of the wire pinned in one place: must equal AssistantController's
+// Both sides of the wire pinned in one place: './api' (mount-relative prefix,
+// see @shared/api/request.ts) + AssistantController's route
 // @GetMapping("/conversations/{id}/chat/models") under @RequestMapping("/api/assistant").
-const CHAT_MODELS_URL = '/api/assistant/conversations/c1/chat/models';
+const CHAT_MODELS_URL = './api/assistant/conversations/c1/chat/models';
 
 const jsonResponse = (data: unknown): Response =>
   new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -51,7 +52,7 @@ describe('listConversations contextKey filter', () => {
     const page = await listConversations({ contextKey: 'run:r-1' });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/assistant/conversations?contextKey=run%3Ar-1',
+      './api/assistant/conversations?contextKey=run%3Ar-1',
       expect.anything(),
     );
     expect(page.items[0]!.context_key).toBe('run:r-1');
@@ -65,7 +66,7 @@ describe('listConversations contextKey filter', () => {
     await listConversations({ cursor: 'cur-1', limit: 10, contextKey: 'flow-editor:f-1' });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/assistant/conversations?cursor=cur-1&limit=10&contextKey=flow-editor%3Af-1',
+      './api/assistant/conversations?cursor=cur-1&limit=10&contextKey=flow-editor%3Af-1',
       expect.anything(),
     );
   });
@@ -76,7 +77,7 @@ describe('listConversations contextKey filter', () => {
 
     await listConversations();
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/assistant/conversations', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('./api/assistant/conversations', expect.anything());
   });
 
   it('withKind keeps context_key and defaults a missing kind to ASSISTANT', async () => {
@@ -114,7 +115,7 @@ describe('createConversation', () => {
     const row = await createConversation('run:r-1');
 
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe('/api/assistant/conversations');
+    expect(url).toBe('./api/assistant/conversations');
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toEqual({ context_key: 'run:r-1' });
     expect(row).toEqual(createdRow);
@@ -156,7 +157,7 @@ describe('fetchRunGates', () => {
 
     const rows = await fetchRunGates('r-1');
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/runs/r-1/gates', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('./api/runs/r-1/gates', expect.anything());
     expect(rows).toEqual(gates);
     expect(rows[0]!.chat_conversation_id).toBe('c-9');
     expect(rows[1]!.chat_title).toBeNull();
@@ -187,7 +188,7 @@ describe('fetchCurrentGateId', () => {
     const fetchMock = vi.fn(async () => jsonResponse({ gate_id: 'g-9' }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(fetchCurrentGateId('r-1')).resolves.toBe('g-9');
-    expect(fetchMock).toHaveBeenCalledWith('/api/runs/r-1/gates/current', expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith('./api/runs/r-1/gates/current', expect.anything());
 
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(null)));
     await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();

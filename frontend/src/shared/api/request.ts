@@ -1,12 +1,19 @@
 /**
  * Единый транспорт к бэкенду. Контракт сохранён дословно из frontend/src/api/request.js:
- *   - префикс /api;
+ *   - префикс ./api (относительный — резолвится от адреса страницы, см. API_PREFIX);
  *   - Bearer из localStorage['authToken'];
  *   - разворот конверта { status:'ok', data } → data;
  *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
  */
 
-export const API_PREFIX = '/api';
+// Префикс './api' относителен: браузер резолвит его от адреса страницы, поэтому
+// один и тот же билд работает и в корне домена ('/' → /api), и под любым
+// префиксом reverse-proxy ('/ui/path/' → /ui/path/api). Ассеты тоже относительны
+// (vite base './', см. vite.config.ts). При HashRouter путь документа после
+// загрузки не меняется, поэтому база стабильна весь сеанс. Канонический URL
+// должен иметь завершающий слэш ('url.ru/ui/path/'): без него относительная база
+// считается на каталог выше и запросы уйдут мимо (…/ui/api).
+export const API_PREFIX = './api';
 export const TOKEN_KEY = 'authToken';
 
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';

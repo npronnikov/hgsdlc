@@ -10,7 +10,14 @@ const previewPort = Number(process.env.VITE_PREVIEW_PORT) || 4173;
 
 const src = (p: string) => fileURLToPath(new URL(`./src/${p}`, import.meta.url));
 
+// База './' (относительная): дистрибутив не привязан к корню домена — один и тот
+// же билд работает и в корне, и под любым префиксом reverse-proxy (например
+// url.ru/ui/path/). Ассеты получают относительные URL, а API-префикс './api'
+// (см. src/shared/api/request.ts) браузер резолвит от адреса страницы.
+const base = './';
+
 export default defineConfig({
+  base,
   plugins: [react()],
   resolve: {
     alias: {

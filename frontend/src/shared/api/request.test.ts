@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiRequestError, apiRequest } from './request';
+import { API_PREFIX, ApiRequestError, apiRequest } from './request';
 
 function mockFetchOnce(status: number, body: unknown): void {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), {
@@ -71,5 +71,25 @@ describe('apiRequest error envelope', () => {
       status: 409,
       message: 'RUN_MODEL_CONFIRMATION_STALE: catalog changed',
     });
+  });
+});
+
+// './api' — префикс относительно точки монтирования приложения (vite base './'):
+// один билд работает и в корне домена, и под префиксом reverse-proxy. В тестах
+// fetch замокан и видит литерал как есть; реальную резолвицию проверяют нижние
+// ассерты через стандартный URL-алгоритм браузера.
+describe('API_PREFIX', () => {
+  it('is a mount-relative literal, not a domain-root absolute', () => {
+    expect(API_PREFIX).toBe('./api');
+  });
+
+  it('resolves against the document base like the browser will', () => {
+    const url = new URL(`${API_PREFIX}/auth/login`, document.baseURI);
+    expect(url.pathname).toBe('/api/auth/login');
+  });
+
+  it('follows a sub-path mount when the page lives at /ui/path/', () => {
+    const url = new URL(`${API_PREFIX}/auth/login`, 'http://stand.local/ui/path/');
+    expect(url.pathname).toBe('/ui/path/api/auth/login');
   });
 });

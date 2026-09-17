@@ -9,5 +9,5 @@ it('loads autonomy through the analytics endpoint with the selected period', asy
   }));
   vi.stubGlobal('fetch', fetch);
   expect(await getAnalyticsAutonomy('p1', '7d')).toEqual({ flows: [] });
-  expect(fetch).toHaveBeenCalledWith('/api/analytics/projects/p1/autonomy?period=7d', expect.any(Object));
+  expect(fetch).toHaveBeenCalledWith('./api/analytics/projects/p1/autonomy?period=7d', expect.any(Object));
 });
