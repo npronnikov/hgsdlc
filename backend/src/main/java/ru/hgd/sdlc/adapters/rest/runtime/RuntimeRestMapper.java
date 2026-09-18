@@ -134,7 +134,8 @@ public class RuntimeRestMapper {
             String teamName,
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
-            boolean includeAcpProcessMetadata
+            boolean includeAcpProcessMetadata,
+            boolean forcePublishAvailable
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -148,7 +149,8 @@ public class RuntimeRestMapper {
                 mcpWarnings(run.getMcpSnapshotJson()),
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
-                userFiles(run)
+                userFiles(run),
+                forcePublishAvailable
         );
     }
 
@@ -159,7 +161,8 @@ public class RuntimeRestMapper {
             String teamName,
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
-            boolean includeAcpProcessMetadata
+            boolean includeAcpProcessMetadata,
+            boolean forcePublishAvailable
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -173,7 +176,8 @@ public class RuntimeRestMapper {
                 mcpWarnings(run.getMcpSnapshotJson()),
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
-                userFiles(run)
+                userFiles(run),
+                forcePublishAvailable
         );
     }
 

@@ -59,6 +59,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final DiskSpacePort diskSpacePort;
     private final RunLaunchParamsService runLaunchParamsService;
     private final GateChatStore gateChatStore;
+    private final RunPublishService runPublishService;
 
     @Override
     @Transactional(readOnly = true)
@@ -88,6 +89,11 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     @Override
     public List<String> retryableNodeErrorCodes() {
         return runtimeRetryProperties == null ? List.of() : runtimeRetryProperties.getRetryableNodeErrorCodes();
+    }
+
+    @Override
+    public boolean isForcePublishAvailable(RunEntity run) {
+        return runPublishService.isForcePublishAvailable(run);
     }
 
     @Transactional(readOnly = true)

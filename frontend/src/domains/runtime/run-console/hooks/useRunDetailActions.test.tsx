@@ -5,6 +5,7 @@ const testState = vi.hoisted(() => ({
   cancelRun: vi.fn(),
   recoverRun: vi.fn(),
   retryPublish: vi.fn(),
+  forcePublish: vi.fn(),
   retryRun: vi.fn(),
   errorFrom: vi.fn(),
   success: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('../api', () => ({
   cancelRun: testState.cancelRun,
   recoverRun: testState.recoverRun,
   retryPublish: testState.retryPublish,
+  forcePublish: testState.forcePublish,
   retryRun: testState.retryRun,
 }));
 
@@ -168,6 +170,46 @@ describe('useRunDetailActions ownership', () => {
     expect(testState.success).toHaveBeenCalledTimes(1);
   });
 
+  it('force publish asks for confirmation and reports success after mutation', async () => {
+    let options: { onOk?: () => Promise<void> } | undefined;
+    testState.modalConfirm.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy: vi.fn() };
+    });
+    testState.forcePublish.mockResolvedValue({});
+    const onAfterMutation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
+    act(() => result.current.forcePublishAction());
+
+    expect(testState.forcePublish).not.toHaveBeenCalled();
+    expect(testState.modalConfirm).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await options?.onOk?.();
+    });
+
+    expect(testState.forcePublish).toHaveBeenCalledWith('run-a');
+    expect(onAfterMutation).toHaveBeenCalledTimes(1);
+    expect(testState.success).toHaveBeenCalledWith('runConsole.forcePublishRequested');
+  });
+
+  it('force publish surfaces error and refetches run on failure', async () => {
+    let options: { onOk?: () => Promise<void> } | undefined;
+    testState.modalConfirm.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy: vi.fn() };
+    });
+    testState.forcePublish.mockRejectedValue(new Error('workspace cleaned'));
+    const onAfterMutation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
+    act(() => result.current.forcePublishAction());
+    await act(async () => {
+      await options?.onOk?.();
+    });
+
+    expect(testState.errorFrom).toHaveBeenCalledWith(expect.anything(), 'runConsole.forcePublishFailed');
+    expect(onAfterMutation).toHaveBeenCalledTimes(1);
+  });
+
   it('does not start mutations or confirmations from callbacks captured by an old route', async () => {
     const onAfterMutation = vi.fn();
     const { result, rerender } = renderHook(
@@ -176,6 +218,7 @@ describe('useRunDetailActions ownership', () => {
     );
     const staleCancel = result.current.cancelRunAction;
     const stalePublish = result.current.retryPublishAction;
+    const staleForcePublish = result.current.forcePublishAction;
     const staleRecover = result.current.recoverRunAction;
     const staleRetryNode = result.current.retryNodeAction;
     rerender({ runId: 'run-b' });
@@ -183,12 +226,14 @@ describe('useRunDetailActions ownership', () => {
     await act(async () => {
       await staleCancel();
       await stalePublish();
+      staleForcePublish();
       await staleRecover();
       staleRetryNode();
     });
 
     expect(testState.cancelRun).not.toHaveBeenCalled();
     expect(testState.retryPublish).not.toHaveBeenCalled();
+    expect(testState.forcePublish).not.toHaveBeenCalled();
     expect(testState.recoverRun).not.toHaveBeenCalled();
     expect(testState.retryRun).not.toHaveBeenCalled();
     expect(testState.modalConfirm).not.toHaveBeenCalled();

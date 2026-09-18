@@ -113,7 +113,7 @@ export async function loadSkillContent(parsed: ParsedSkillRef): Promise<LoadedSk
 
 // ───────── POST: publish retry / run recover ─────────
 // Делегировано в lib/runTransports (общие POST-мутации с run-console/api).
-export { retryPublish, recoverRun } from '@domains/runtime/lib';
+export { retryPublish, forcePublish, recoverRun } from '@domains/runtime/lib';
 
 // ───────── GET: node artifacts list + content ─────────
 

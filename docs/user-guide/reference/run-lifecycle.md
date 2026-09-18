@@ -36,6 +36,7 @@ Runtime клонирует репозитории, материализует Pr
 - **Retry node** — вернуть workspace к checkpoint и повторить failed-ноду.
 - **Recover** — продолжить Run, оставшийся в recoverable состоянии после рестарта runtime.
 - **Retry publish** — повторить только публикацию для `PUBLISH_FAILED`.
+- **Force publish** — принудительно опубликовать работу упавшего Run (`FAILED`) штатным пайплайном: доступен, пока workspace не очищен, ошибка непользовательская и режим публикации не `local`. После очистки workspace кнопка недоступна — используйте Repeat run.
 - **Repeat run** — создать новый Run с параметрами предыдущего; нужен после очистки workspace.
 
 ## Publish modes

@@ -598,6 +598,18 @@ body {
   color: var(--overlay-item-hover-text) !important;
 }
 
+/* danger-пункты (например «Остановить») перекрашиваем общей темой —
+   общий цвет пунктов выше перебивает красный antd */
+.ant-dropdown .ant-dropdown-menu-item.ant-dropdown-menu-item-danger,
+.ant-dropdown .ant-dropdown-menu-submenu-title.ant-dropdown-menu-item-danger {
+  color: var(--danger) !important;
+}
+
+.ant-dropdown .ant-dropdown-menu-item.ant-dropdown-menu-item-danger:hover,
+.ant-dropdown .ant-dropdown-menu-submenu-title.ant-dropdown-menu-item-danger:hover {
+  color: var(--danger-hover) !important;
+}
+
 .ant-dropdown .ant-dropdown-menu-item-selected,
 .ant-select-dropdown .ant-select-item-option-selected:not(.ant-select-item-option-disabled),
 .ant-cascader-dropdown .ant-cascader-menu-item-active {

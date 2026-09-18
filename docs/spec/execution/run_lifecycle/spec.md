@@ -99,6 +99,7 @@ last_updated: 2026-05-31
 | `WAITING_PUBLISH` | `COMPLETED` | Публикация успешна |
 | `WAITING_PUBLISH` | `PUBLISH_FAILED` | Публикация не удалась |
 | `PUBLISH_FAILED` | `WAITING_PUBLISH` | Оператор запускает повтор публикации |
+| `FAILED` | `WAITING_PUBLISH` | Оператор принудительно публикует работу упавшего run (force publish) |
 | `FAILED` | `RUNNING` | Оператор повторяет (агентная нода) или сдаётся (путь сбоя) |
 | Любой нетерминальный | `CANCELLED` | Оператор отменяет |
 

@@ -1615,6 +1615,7 @@
     "failedLoadTemplate": "Failed to load rules template"
   },
   "runConsole": {
+    "actions": "Actions",
     "active": "Active",
     "auditEvents": "Audit Events",
     "cancelRunFailed": "Failed to cancel run",
@@ -1642,6 +1643,11 @@
     "nodeTitlePrefix": "Node: {{title}}",
     "noExecutionsYet": "No executions yet",
     "noRunsMatch": "No runs match current filters",
+    "forcePublish": "Publish changes",
+    "forcePublishContent": "The run failed, but the workspace keeps the work already done. The runtime will publish the current workspace state as-is (commit, push, PR — per publish mode).",
+    "forcePublishFailed": "Failed to publish changes",
+    "forcePublishRequested": "Publish changes requested",
+    "forcePublishTitle": "Publish work of the failed run?",
     "panelGraph": "Graph",
     "panelRun": "Run",
     "project": "Project",

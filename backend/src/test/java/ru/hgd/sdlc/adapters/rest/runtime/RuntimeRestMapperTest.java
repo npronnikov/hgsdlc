@@ -212,6 +212,7 @@ class RuntimeRestMapperTest {
                 null,
                 List.of(),
                 List.of(),
+                false,
                 false
         );
 
@@ -233,7 +234,8 @@ class RuntimeRestMapperTest {
                 null,
                 List.of(),
                 List.of(),
-                true
+                true,
+                false
         );
 
         Assertions.assertEquals("active", response.acpProcessStatus());
@@ -266,7 +268,7 @@ class RuntimeRestMapperTest {
                 {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_DISABLED","message":"disabled"}]}
                 """);
 
-        RuntimeController.RunResponse response = mapper.toRunResponse(run, null, null, null, List.of(), List.of(), false);
+        RuntimeController.RunResponse response = mapper.toRunResponse(run, null, null, null, List.of(), List.of(), false, false);
 
         Assertions.assertEquals("MCP_REF_DISABLED", ((List<?>) response.mcpWarnings()).stream()
                 .map(item -> (Map<?, ?>) item)
@@ -284,11 +286,28 @@ class RuntimeRestMapperTest {
                 null,
                 List.of(),
                 List.of("ACP_TIMEOUT", "AGENT_EXECUTION_FAILED"),
+                false,
                 false
         );
 
 
         Assertions.assertEquals(List.of("ACP_TIMEOUT", "AGENT_EXECUTION_FAILED"), response.retryableNodeErrorCodes());
+    }
+
+    @Test
+    void runResponseExposesForcePublishAvailableFlag() {
+        RuntimeController.RunResponse response = mapper.toRunResponse(
+                baseRun(),
+                null,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                false,
+                true
+        );
+
+        Assertions.assertTrue(response.forcePublishAvailable());
     }
 
     @Test
@@ -352,7 +371,7 @@ class RuntimeRestMapperTest {
 
         RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
         RuntimeController.RunResponse detail = mapper.toRunResponse(
-                run, null, null, null, List.of(), List.of(), false
+                run, null, null, null, List.of(), List.of(), false, false
         );
 
         Assertions.assertEquals("model-a", ((Map<?, ?>) created.modelResolution()).get("selected_model"));
@@ -363,7 +382,7 @@ class RuntimeRestMapperTest {
     @Test
     void legacyRunReturnsNullModelResolution() {
         RuntimeController.RunResponse detail = mapper.toRunResponse(
-                baseRun(), null, null, null, List.of(), List.of(), false
+                baseRun(), null, null, null, List.of(), List.of(), false, false
         );
 
         Assertions.assertNull(detail.modelResolution());

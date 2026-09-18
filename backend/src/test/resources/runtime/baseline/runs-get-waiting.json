@@ -191,6 +191,7 @@
       "title" : "Baseline Flow",
       "version" : "1.0"
     },
+    "force_publish_available" : false,
     "launch_source" : "run_console",
     "mcp_warnings" : [ ],
     "model_resolution" : null,

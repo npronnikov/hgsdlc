@@ -7,6 +7,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.analytics.AnalyticsErrorProperties;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -68,6 +69,7 @@ public class RunPublishService {
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderConfigService scmProviderConfigService;
     private final RunWorkflowLockService runWorkflowLockService;
+    private final AnalyticsErrorProperties analyticsErrorProperties;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
 
     public RunPublishService(
@@ -90,7 +92,8 @@ public class RunPublishService {
             InstructionTemplateRenderer templateRenderer,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
             ScmProviderConfigService scmProviderConfigService,
-            RunWorkflowLockService runWorkflowLockService
+            RunWorkflowLockService runWorkflowLockService,
+            AnalyticsErrorProperties analyticsErrorProperties
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
@@ -112,6 +115,7 @@ public class RunPublishService {
         this.acpProcessLifecyclePort = acpProcessLifecyclePort;
         this.scmProviderConfigService = scmProviderConfigService;
         this.runWorkflowLockService = runWorkflowLockService;
+        this.analyticsErrorProperties = analyticsErrorProperties;
     }
 
     public void dispatchPublish(UUID runId) {
@@ -138,6 +142,49 @@ public class RunPublishService {
         publishPipelineTxService.resetPublishForRetry(runId, actorId);
         dispatchPublish(runId);
         return getRun(runId);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunEntity forcePublish(UUID runId, String actorId) {
+        // per-run лок сериализует force-publish с зачисткой воркспейса и retry-publish
+        return runWorkflowLockService.withLock(runId, () -> forcePublishLocked(runId, actorId));
+    }
+
+    private RunEntity forcePublishLocked(UUID runId, String actorId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.FAILED) {
+            throw new ConflictException("Force publish is allowed only for failed runs");
+        }
+        if (run.getPublishStatus() == RunPublishStatus.SUCCEEDED) {
+            throw new ConflictException("Publish already succeeded for this run");
+        }
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
+        }
+        if (isHumanErrorCode(run.getErrorCode())) {
+            throw new ConflictException("Force publish is not supported for error code: " + run.getErrorCode());
+        }
+        if (run.getPublishMode() == RunPublishMode.LOCAL) {
+            throw new ConflictException("Force publish is not available for local publish mode");
+        }
+        publishPipelineTxService.resetPublishForForce(runId, actorId);
+        dispatchPublish(runId);
+        return getRun(runId);
+    }
+
+    /** Серверный признак доступности force-publish (RunResponse.force_publish_available). */
+    public boolean isForcePublishAvailable(RunEntity run) {
+        return run != null
+                && run.getStatus() == RunStatus.FAILED
+                && run.getPublishStatus() != RunPublishStatus.SUCCEEDED
+                && run.getClearedAt() == null
+                && !isHumanErrorCode(run.getErrorCode())
+                && run.getPublishMode() != null
+                && run.getPublishMode() != RunPublishMode.LOCAL;
+    }
+
+    private boolean isHumanErrorCode(String errorCode) {
+        return analyticsErrorProperties.getHumanErrorCodes().contains(AnalyticsErrorProperties.normalizeCode(errorCode));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

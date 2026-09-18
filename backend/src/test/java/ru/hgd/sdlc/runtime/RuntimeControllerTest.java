@@ -1413,6 +1413,129 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void forcePublishReturns409ForNonFailedStatus() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-force-publish-waiting@1.0", Instant.now().minusSeconds(600), RunStatus.WAITING_PUBLISH, false);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void forcePublishReturns409ForClearedRun() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-force-publish-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.PR);
+        run.setErrorCode("AGENT_EXECUTION_FAILED");
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void forcePublishReturns409ForHumanErrorCode() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-force-publish-human@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.PR);
+        run.setErrorCode("CHECKOUT_FAILED");
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void forcePublishReturns409ForLocalPublishMode() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-force-publish-local@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void forcePublishMovesFailedRunToWaitingPublish() throws Exception {
+        RunEntity run = persistRun(project, "ctrl-force-publish-ok@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.PR);
+        run.setErrorCode("AGENT_EXECUTION_FAILED");
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.run_id").value(run.getId().toString()));
+
+        // synthetic-воркспейс без репозиториев: асинхронный паближ падает,
+        // но сброс FAILED→WAITING_PUBLISH и аудит уже произошли детерминированно
+        boolean hasForceAudit = auditEventRepository.findByRunIdOrderBySequenceNoAsc(run.getId()).stream()
+                .anyMatch(event -> "publish_force_requested".equals(event.getEventType()));
+        Assertions.assertTrue(hasForceAudit, "Expected publish_force_requested audit event");
+    }
+
+    @Test
+    void productOwnerCannotForcePublishOwnTeamRun() throws Exception {
+        var team = createTeam("po-force-publish-run");
+        String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
+        RunEntity run = persistRun(ownProject, "po-force-publish-run@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.PR);
+        run.setErrorCode("AGENT_EXECUTION_FAILED");
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                        .header("Authorization", "Bearer " + productOwnerToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void runResponseExposesForcePublishAvailableFlag() throws Exception {
+        RunEntity eligible = persistRun(project, "ctrl-force-flag-eligible@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        eligible.setPublishMode(RunPublishMode.PR);
+        eligible.setErrorCode("AGENT_EXECUTION_FAILED");
+        runRepository.save(eligible);
+
+        RunEntity cleared = persistRun(project, "ctrl-force-flag-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        cleared.setPublishMode(RunPublishMode.PR);
+        cleared.setErrorCode("AGENT_EXECUTION_FAILED");
+        cleared.setClearedAt(Instant.now());
+        runRepository.save(cleared);
+
+        RunEntity humanError = persistRun(project, "ctrl-force-flag-human@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        humanError.setPublishMode(RunPublishMode.PR);
+        humanError.setErrorCode("CHECKOUT_FAILED");
+        runRepository.save(humanError);
+
+        RunEntity completed = persistRun(project, "ctrl-force-flag-completed@1.0", Instant.now().minusSeconds(600), RunStatus.COMPLETED, false);
+        completed.setPublishMode(RunPublishMode.PR);
+        runRepository.save(completed);
+
+        RunEntity localFailed = persistRun(project, "ctrl-force-flag-local@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+
+        mockMvc.perform(get("/api/runs/{runId}", eligible.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.force_publish_available").value(true));
+        mockMvc.perform(get("/api/runs/{runId}", cleared.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.force_publish_available").value(false));
+        mockMvc.perform(get("/api/runs/{runId}", humanError.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.force_publish_available").value(false));
+        mockMvc.perform(get("/api/runs/{runId}", completed.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.force_publish_available").value(false));
+        mockMvc.perform(get("/api/runs/{runId}", localFailed.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.force_publish_available").value(false));
+    }
+
+    @Test
     void gateReworkReturns409ForClearedRun() throws Exception {
         var flow = createPublishedFlow("ctrl-gate-rework-cleared-flow", approvalFlowYaml("ctrl-gate-rework-cleared-flow"), "implement-change");
 

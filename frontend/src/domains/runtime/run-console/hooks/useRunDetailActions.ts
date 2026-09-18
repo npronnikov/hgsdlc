@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from 'antd';
 import { message } from '@shared/index';
-import { cancelRun, recoverRun, retryPublish, retryRun } from '../api';
+import { cancelRun, forcePublish, recoverRun, retryPublish, retryRun } from '../api';
 
 /**
  * useRunDetailActions — POST-мутации run-уровня (RunDetailView):
@@ -21,6 +21,7 @@ export interface UseRunDetailActionsResult {
   recovering: boolean;
   cancelRunAction: () => Promise<void>;
   retryPublishAction: () => Promise<void>;
+  forcePublishAction: () => void;
   recoverRunAction: () => Promise<void>;
   retryNodeAction: () => void;
 }
@@ -99,6 +100,34 @@ export function useRunDetailActions({
     }
   };
 
+  const forcePublishAction = (): void => {
+    const action = startAction();
+    if (!action) return;
+    retryConfirmationRef.current?.destroy?.();
+    retryConfirmationRef.current = Modal.confirm({
+      title: t('runConsole.forcePublishTitle'),
+      content: t('runConsole.forcePublishContent'),
+      okText: t('runConsole.forcePublish'),
+      cancelText: t('common.cancel'),
+      onOk: async (): Promise<void> => {
+        if (!action.owns()) return;
+        try {
+          await forcePublish(action.owner);
+          if (!action.owns()) return;
+          await onAfterMutation();
+          if (!action.owns()) return;
+          message.success(t('runConsole.forcePublishRequested'));
+        } catch (err) {
+          if (!action.owns()) return;
+          message.errorFrom(err, t('runConsole.forcePublishFailed'));
+          // 409 «воркспейс очищен» приходит после зачистки при открытой странице —
+          // рефетчим ран, чтобы бейдж и заблокированная кнопка появились сразу
+          await onAfterMutation();
+        }
+      },
+    });
+  };
+
   const recoverRunAction = async (): Promise<void> => {
     const action = startAction();
     if (!action) return;
@@ -154,6 +183,7 @@ export function useRunDetailActions({
     recovering: recoveringOwner === runId,
     cancelRunAction,
     retryPublishAction,
+    forcePublishAction,
     recoverRunAction,
     retryNodeAction,
   };

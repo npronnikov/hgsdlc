@@ -30,7 +30,7 @@ public class AnalyticsErrorProperties {
         }
     }
 
-    static String normalizeCode(String code) {
+    public static String normalizeCode(String code) {
         return code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
     }
 

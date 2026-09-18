@@ -127,7 +127,7 @@ export function cancelRun(runId: string): Promise<unknown> {
 
 // POST /runs/{id}/publish/retry и /runs/{id}/recover — делегировано в lib/runTransports
 // (общие POST-мутации с run-detail/api).
-export { retryPublish, recoverRun } from '@domains/runtime/lib';
+export { retryPublish, forcePublish, recoverRun } from '@domains/runtime/lib';
 
 /**
  * Перестарт провалившегося узла (runtime сбросит workspace в чекпоинт и начнёт

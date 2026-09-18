@@ -256,6 +256,12 @@ describe('RunDetailView timeline graph navigation', () => {
   });
 });
 
+// Действия рана упакованы в выпадашку «Actions» — открываем её перед поиском пунктов меню.
+async function openRunActions(): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: /actions/i }));
+  await screen.findByRole('menu');
+}
+
 describe('RunDetailView takeover navigation', () => {
   beforeEach(() => {
     vi.mocked(apiRequest).mockReset();
@@ -340,7 +346,8 @@ describe('RunDetailView run summary', () => {
     renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /stop/i })).not.toBeInTheDocument();
   });
 
   it('hides retry action when backend retryable codes exclude failed error', async () => {
@@ -377,7 +384,8 @@ describe('RunDetailView run summary', () => {
     renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
-    expect(screen.queryByText('Retry node')).not.toBeInTheDocument();
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /retry node/i })).not.toBeInTheDocument();
   });
 
   it('opens the run flow graph in top-bottom direction', async () => {
@@ -491,7 +499,8 @@ describe('RunDetailView repeat run', () => {
     const navigatedTo: { current: string | null } = { current: null };
     renderView(navigatedTo);
 
-    fireEvent.click(await screen.findByRole('button', { name: /repeat run/i }));
+    await openRunActions();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /repeat run/i }));
 
     expect(navigatedTo.current).toBe('/run-launch?retryRunId=run-1');
   });
@@ -501,7 +510,8 @@ describe('RunDetailView repeat run', () => {
     renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /repeat run/i })).not.toBeInTheDocument();
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /repeat run/i })).not.toBeInTheDocument();
   });
 
   it('hides repeat run action for publish_failed run', async () => {
@@ -509,7 +519,10 @@ describe('RunDetailView repeat run', () => {
     renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /repeat run/i })).not.toBeInTheDocument();
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /repeat run/i })).not.toBeInTheDocument();
+    const retryPublish = screen.getByRole('menuitem', { name: /retry publish/i });
+    expect(retryPublish.querySelector('.ant-dropdown-menu-item-icon svg')).not.toBeNull();
   });
 
   it('hides repeat run action for a debug run', async () => {
@@ -517,6 +530,8 @@ describe('RunDetailView repeat run', () => {
     renderView();
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
+    // доступных действий нет — выпадашка «Actions» не рендерится вовсе
+    expect(screen.queryByRole('button', { name: /actions/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('repeat-run')).not.toBeInTheDocument();
   });
 });
@@ -676,9 +691,9 @@ describe('RunDetailView cleared run', () => {
 
     expect(await screen.findByTestId('run-cleared-tag')).toBeInTheDocument();
     expect(screen.getByTestId('run-cleared-tag')).toHaveTextContent('Cleared');
-    const retryNode = await screen.findByRole('button', { name: /retry node/i });
-    expect(retryNode).toBeDisabled();
-    expect(screen.getByTestId('repeat-run')).toBeEnabled();
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /retry node/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId('repeat-run')).toBeInTheDocument();
   });
 
   it('keeps node retry enabled for a non-cleared failed run', async () => {
@@ -711,8 +726,8 @@ describe('RunDetailView cleared run', () => {
     });
     renderView();
 
-    const retryNode = await screen.findByRole('button', { name: /retry node/i });
-    expect(retryNode).toBeEnabled();
+    await openRunActions();
+    expect(await screen.findByRole('menuitem', { name: /retry node/i })).toBeInTheDocument();
     expect(screen.queryByTestId('run-cleared-tag')).not.toBeInTheDocument();
   });
 });
@@ -747,26 +762,74 @@ describe('RunDetailView cleared run actions', () => {
       .filter((path) => path.includes(fragment));
   }
 
-  it('disables recover for a crashed cleared run and posts nothing on click', async () => {
+  it('hides recover for a crashed cleared run and posts nothing', async () => {
     mockClearedRunApi({ ...buildRunResponse(), status: 'crashed', cleared_at: '2026-09-01T00:00:00Z' });
     renderView();
 
-    const recover = await screen.findByRole('button', { name: /recover run/i });
-    expect(recover).toBeDisabled();
-    fireEvent.click(recover);
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /recover run/i })).not.toBeInTheDocument();
 
     expect(postedPathsContaining('/recover')).toHaveLength(0);
   });
 
-  it('disables retry publish for a publish_failed cleared run and posts nothing on click', async () => {
+  it('hides retry publish for a publish_failed cleared run and posts nothing', async () => {
     mockClearedRunApi({ ...buildRunResponse(), status: 'publish_failed', cleared_at: '2026-09-01T00:00:00Z' });
     renderView();
 
-    const retryPublish = await screen.findByRole('button', { name: /retry publish/i });
-    expect(retryPublish).toBeDisabled();
-    fireEvent.click(retryPublish);
+    expect(await screen.findByText('Team')).toBeInTheDocument();
+    // publish_failed активен — остаются Stop; повтор публикации недоступен
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /retry publish/i })).not.toBeInTheDocument();
 
     expect(postedPathsContaining('/publish/retry')).toHaveLength(0);
+  });
+
+  it('shows force publish for an eligible failed run and asks for confirmation', async () => {
+    mockClearedRunApi({
+      ...buildRunResponse(),
+      status: 'failed',
+      error_code: 'AGENT_EXECUTION_FAILED',
+      force_publish_available: true,
+    });
+    renderView();
+
+    await openRunActions();
+    const forcePublish = await screen.findByRole('menuitem', { name: /publish changes/i });
+    // перед пунктом — иконка стрелки вверх
+    expect(forcePublish.querySelector('.ant-dropdown-menu-item-icon svg')).not.toBeNull();
+    fireEvent.click(forcePublish);
+
+    // antd дублирует текст заголовка в .ant-modal-title и .ant-modal-header — берём все совпадения
+    const modalTitles = await screen.findAllByText('Publish work of the failed run?');
+    expect(modalTitles.length).toBeGreaterThan(0);
+    expect(postedPathsContaining('/publish/force')).toHaveLength(0);
+  });
+
+  it('hides force publish for a failed cleared run and posts nothing', async () => {
+    mockClearedRunApi({
+      ...buildRunResponse(),
+      status: 'failed',
+      error_code: 'AGENT_EXECUTION_FAILED',
+      cleared_at: '2026-09-01T00:00:00Z',
+    });
+    renderView();
+
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /publish changes/i })).not.toBeInTheDocument();
+
+    expect(postedPathsContaining('/publish/force')).toHaveLength(0);
+  });
+
+  it('hides force publish for a failed run without the server flag', async () => {
+    mockClearedRunApi({
+      ...buildRunResponse(),
+      status: 'failed',
+      error_code: 'CHECKOUT_FAILED',
+    });
+    renderView();
+
+    await openRunActions();
+    expect(screen.queryByRole('menuitem', { name: /publish changes/i })).not.toBeInTheDocument();
   });
 
   it('shows the cleared-run alert instead of the human gate panel on the Gate tab', async () => {

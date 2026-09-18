@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -11,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -18,6 +20,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -57,6 +60,74 @@ class PublishPipelineTxServiceTest {
 
         Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPublishStatus());
         Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
+    }
+
+    @Test
+    void resetPublishForForceMovesFailedRunToWaitingPublish() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.FAILED);
+        run.setPublishStatus(RunPublishStatus.SKIPPED);
+        run.setErrorCode("AGENT_EXECUTION_FAILED");
+        run.setErrorMessage("agent failed");
+        run.setFinishedAt(Instant.now());
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
+        AfterCommitHookDispatcher hookDispatcher = Mockito.mock(AfterCommitHookDispatcher.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                auditEventRepository,
+                new JsonPayloads(new ObjectMapper()),
+                hookDispatcher
+        );
+
+        RunEntity updated = service.resetPublishForForce(runId, "tester");
+
+        Assertions.assertEquals(RunStatus.WAITING_PUBLISH, updated.getStatus());
+        Assertions.assertEquals(RunPublishStatus.PENDING, updated.getPublishStatus());
+        Assertions.assertNull(updated.getPublishErrorStep());
+        Assertions.assertNull(updated.getErrorCode());
+        Assertions.assertNull(updated.getErrorMessage());
+        Assertions.assertNull(updated.getFinishedAt());
+        ArgumentCaptor<AuditEventEntity> auditCaptor = ArgumentCaptor.forClass(AuditEventEntity.class);
+        Mockito.verify(auditEventRepository).save(auditCaptor.capture());
+        Assertions.assertEquals("publish_force_requested", auditCaptor.getValue().getEventType());
+        Assertions.assertEquals(ActorType.HUMAN, auditCaptor.getValue().getActorType());
+        Assertions.assertTrue(auditCaptor.getValue().getPayloadJson().contains("AGENT_EXECUTION_FAILED"));
+        Mockito.verify(hookDispatcher).dispatch(runId, WebhookEvent.WAITING_PUBLISH);
+    }
+
+    @Test
+    void resetPublishForForceKeepsNonFailedRunUntouched() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.COMPLETED);
+        run.setPublishStatus(RunPublishStatus.SUCCEEDED);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                Mockito.mock(ExecutionAuditEventRepository.class),
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        RunEntity updated = service.resetPublishForForce(runId, "tester");
+
+        Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
+        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPublishStatus());
+        Mockito.verify(runRepository, Mockito.never()).save(ArgumentMatchers.any(RunEntity.class));
     }
 
     private PublishPipelineTxService newService(RunEntity run, NodeExecutionEntity nodeExecution) {

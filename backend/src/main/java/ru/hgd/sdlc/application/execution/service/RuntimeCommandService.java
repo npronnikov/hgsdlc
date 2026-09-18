@@ -206,6 +206,11 @@ public class RuntimeCommandService implements
         return runPublishService.retryPublish(runId, user == null ? "system" : user.getUsername());
     }
 
+    @Override
+    public RunEntity forcePublish(UUID runId, User user) {
+        return runPublishService.forcePublish(runId, user == null ? "system" : user.getUsername());
+    }
+
     public void dispatchStartRun(UUID runId) {
         taskExecutor.execute(() -> {
             try {

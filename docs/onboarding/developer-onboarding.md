@@ -979,6 +979,7 @@ stateDiagram-v2
     RUNNING --> CRASHED : backend restart reconciliation
     CRASHED --> RUNNING : POST /api/runs/{runId}/recover
     FAILED --> RUNNING : POST /api/runs/{runId}/retry\nconfigurable retryable error + rollback
+    FAILED --> WAITING_PUBLISH : POST /api/runs/{runId}/publish/force\nsalvage: workspace жив, ошибка непользовательская, publishMode != local
     RUNNING --> CANCELLED : user cancel
     QUEUED --> CANCELLED : user cancel
     WAITING_GATE --> CANCELLED : user cancel
@@ -988,6 +989,8 @@ stateDiagram-v2
 `QUEUED` — не ошибка: AI-нода ждёт свободного ACP process slot, ограниченного `acp_max_live_processes`. `AcpCapacityScheduler` возобновляет самые старые queued runs. `AcpProcessSweeper` освобождает idle processes по `acp_idle_timeout_seconds`; для открытого gate используется отдельный `acp_gate_idle_timeout_seconds`.
 
 > **Manual retry** (`POST /api/runs/{runId}/retry`): доступен для `FAILED`, если `run.error_code` входит в `runtime.retryable-node-error-codes`. Стандартный список включает validation/agent/session/ACP/summary/loop/command failures. Runtime находит последнюю failed execution, откатывает каждый repository к её `pre_attempt_sha` и создаёт новую попытку без изменения `run_id`. Flow-level автоматический retry настраивается отдельно через `retry_policy` AI-ноды.
+
+> **Force publish** (`POST /api/runs/{runId}/publish/force`, `RunPublishService.forcePublish`): принудительная публикация работы `FAILED`-рана штатным пайплайном (без `git push --force`). Условия: `status == FAILED`, workspace не очищен (`cleared_at == null`), `error_code` не входит в `runtime.human_error_codes` (неизвестные коды считаются непользовательскими), `publish_mode != local`. Переход выполняет `PublishPipelineTxService.resetPublishForForce` (аудит `publish_force_requested`), дальше — обычный паблиш: успех → `COMPLETED/SUCCEEDED`, ошибка → `PUBLISH_FAILED` с обычным retry. Доступность для UI отдаёт `RunResponse.force_publish_available`.
 
 **Ключевые поля RunEntity:**
 

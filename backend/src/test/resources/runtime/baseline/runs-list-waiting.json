@@ -62,6 +62,7 @@
     "finished_at" : null,
     "flow_canonical_name" : "baseline-flow@1.0",
     "flow_snapshot" : null,
+    "force_publish_available" : false,
     "launch_source" : "run_console",
     "mcp_warnings" : [ ],
     "model_resolution" : null,

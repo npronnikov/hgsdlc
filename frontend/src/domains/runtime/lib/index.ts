@@ -37,7 +37,7 @@ export {
   formatNodeExecutionDuration,
 } from './runConsoleFormat';
 
-export { postRun, retryPublish, recoverRun } from './runTransports';
+export { postRun, retryPublish, forcePublish, recoverRun } from './runTransports';
 
 export { encodeBase64 } from './base64';
 

@@ -23,6 +23,8 @@ public interface ExecutionStartUseCase {
 
     RunEntity retryPublish(UUID runId, User user);
 
+    RunEntity forcePublish(UUID runId, User user);
+
     GateAskResult askGate(UUID gateId, String question, String selectedDiff);
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model);

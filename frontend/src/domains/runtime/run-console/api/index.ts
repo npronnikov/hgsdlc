@@ -13,6 +13,7 @@ export {
   fetchRunAuditCount,
   cancelRun,
   retryPublish,
+  forcePublish,
   recoverRun,
   retryRun,
 } from './runConsoleApi';

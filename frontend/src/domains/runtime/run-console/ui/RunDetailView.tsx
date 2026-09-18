@@ -4,8 +4,10 @@ import { NavigateFunction, useNavigate } from 'react-router-dom';
 import {
   Alert, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
 } from 'antd';
+import type { MenuProps } from 'antd';
 import {
-  CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined, ReloadOutlined,
+  ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
 import {
@@ -107,6 +109,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     recovering,
     cancelRunAction,
     retryPublishAction,
+    forcePublishAction,
     recoverRunAction,
     retryNodeAction,
   } = useRunDetailActions({
@@ -477,6 +480,59 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     },
   });
 
+  // Действия над раном — только доступные: недоступные (в т.ч. из-за очищенного
+  // воркспейса) не показываем вовсе, меню всегда отражает реальный набор операций.
+  const runActions: MenuProps['items'] = [
+    ...(run.status === 'publish_failed' && !isRunCleared ? [{
+      key: 'retry-publish',
+      icon: <ArrowUpOutlined />,
+      label: t('runConsole.retryPublish'),
+    }] : []),
+    // Salvage-действие: публикация работы упавшего рана.
+    ...(run.status === 'failed' && run.force_publish_available ? [{
+      key: 'force-publish',
+      icon: <ArrowUpOutlined />,
+      label: t('runConsole.forcePublish'),
+    }] : []),
+    ...(run.status === 'crashed' && !isRunCleared ? [{
+      key: 'recover-run',
+      label: t('runConsole.recoverRun'),
+      disabled: recovering,
+    }] : []),
+    ...(canRetryNode ? [{
+      key: 'retry-node',
+      icon: <ReloadOutlined />,
+      label: t('runConsole.retryNode'),
+    }] : []),
+    // У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode.
+    ...(isRunTerminal(run.status) && !run.debug_mode ? [{
+      key: 'repeat-run',
+      icon: <ReloadOutlined />,
+      label: <span data-testid="repeat-run">{t('runConsole.repeatRun')}</span>,
+    }] : []),
+    ...(canStopRun ? [{
+      key: 'stop',
+      danger: true,
+      icon: <MinusCircleOutlined />,
+      label: t('runConsole.stop'),
+    }] : []),
+  ];
+  const onRunAction: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'retry-publish') {
+      void retryPublishAction();
+    } else if (key === 'force-publish') {
+      forcePublishAction();
+    } else if (key === 'recover-run') {
+      void recoverRunAction();
+    } else if (key === 'retry-node') {
+      retryNodeAction();
+    } else if (key === 'repeat-run') {
+      navigate(`/run-launch?retryRunId=${runId}`);
+    } else if (key === 'stop') {
+      void cancelRunAction();
+    }
+  };
+
   return (
     <div className="flow-debugger-page run-console-debug-page">
       <HeaderBreadcrumbChipsPortal>
@@ -490,64 +546,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space wrap>
-            {run.status === 'publish_failed' && !isRunCleared && (
-              <Button type="primary" onClick={() => void retryPublishAction()}>
-                {t('runConsole.retryPublish')}
-              </Button>
-            )}
-            {run.status === 'publish_failed' && isRunCleared && (
-              <Tooltip title={t('runConsole.clearedRunHint')}>
-                <span>
-                  <Button disabled>{t('runConsole.retryPublish')}</Button>
-                </span>
-              </Tooltip>
-            )}
-            {run.status === 'crashed' && !isRunCleared && (
-              <Button type="primary" onClick={() => void recoverRunAction()} loading={recovering}>
-                {t('runConsole.recoverRun')}
-              </Button>
-            )}
-            {run.status === 'crashed' && isRunCleared && (
-              <Tooltip title={t('runConsole.clearedRunHint')}>
-                <span>
-                  <Button disabled>{t('runConsole.recoverRun')}</Button>
-                </span>
-              </Tooltip>
-            )}
-            {canRetryNode && (
-              <Button type="primary" onClick={retryNodeAction} icon={<ReloadOutlined />}>
-                {t('runConsole.retryNode')}
-              </Button>
-            )}
-            {!canRetryNode && canRetryFailedNode && isRunCleared && (
-              <Tooltip title={t('runConsole.clearedRunHint')}>
-                <span>
-                  <Button disabled icon={<ReloadOutlined />}>
-                    {t('runConsole.retryNode')}
-                  </Button>
-                </span>
-              </Tooltip>
-            )}
-            {/* У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode. */}
-            {isRunTerminal(run.status) && !run.debug_mode && (
-              <Button
-                type="default"
-                icon={<ReloadOutlined />}
-                data-testid="repeat-run"
-                onClick={() => navigate(`/run-launch?retryRunId=${runId}`)}
-              >
-                {t('runConsole.repeatRun')}
-              </Button>
-            )}
-            {canStopRun && (
-              <Button
-                type="default"
-                danger
-                onClick={() => void cancelRunAction()}
-                icon={<MinusCircleOutlined />}
-              >
-                {t('runConsole.stop')}
-              </Button>
+            {runActions != null && runActions.length > 0 && (
+              <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
+                <Button>{t('runConsole.actions')} <DownOutlined /></Button>
+              </Dropdown>
             )}
             <Dropdown trigger={['click']} menu={viewsMenu}>
               <Button>{t('runConsole.views')} <DownOutlined /></Button>
