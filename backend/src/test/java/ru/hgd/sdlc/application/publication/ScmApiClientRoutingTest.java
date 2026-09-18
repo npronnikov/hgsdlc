@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.publication;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,6 +20,28 @@ import java.util.stream.Collectors;
 
 class ScmApiClientRoutingTest {
 
+    @ParameterizedTest
+    @CsvSource({
+            "github, /team/catalog/pull/42, team",
+            "github, /repos/team/catalog/pulls/42, team",
+            "gitea, /team/catalog/pulls/42, team",
+            "gitea, /api/v1/repos/team/catalog/pulls/42, team",
+            "bitbucket, /projects/team/repos/catalog/pull-requests/42, team",
+            "bitbucket, /rest/api/1.0/projects/team/repos/catalog/pull-requests/42, team",
+            "bitbucket, /users/john/repos/catalog/pull-requests/42, ~john",
+            "bitbucket-cloud, /team/catalog/pull-requests/42, team",
+            "bitbucket-cloud, /repositories/team/catalog/pullrequests/42, team",
+            "source-control, /sc/team/catalog/pulls/42, team",
+            "source-control, /sc/api/v3/repos/tenant/team/catalog/pulls/42, team"
+    })
+    void parsingPreservesExistingProviders(String provider, String path, String owner) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(TestConfig.class)) {
+            ScmPrService service = context.getBean(ScmPrService.class);
+            Assertions.assertEquals(new PrCoordinates(owner, "catalog", 42), service.parsePrUrl(
+                    "https://scm.example.com" + path));
+        }
+    }
+
     @Test
     void springChoosesProviderSpecificClientByProviderName() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(TestConfig.class)) {
@@ -27,6 +51,7 @@ class ScmApiClientRoutingTest {
                     .collect(Collectors.toMap(ScmApiClient::provider, client -> client));
 
             Assertions.assertInstanceOf(GithubScmApiClient.class, clients.get("github"));
+            Assertions.assertInstanceOf(GitlabScmApiClient.class, clients.get("gitlab"));
             Assertions.assertInstanceOf(GitVerseScmApiClient.class, clients.get("gitea"));
             Assertions.assertInstanceOf(BitbucketScmApiClient.class, clients.get("bitbucket"));
             Assertions.assertInstanceOf(BitbucketCloudScmApiClient.class, clients.get("bitbucket-cloud"));
@@ -34,10 +59,16 @@ class ScmApiClientRoutingTest {
             Assertions.assertNotNull(clients.get("bitbucket-cloud"));
             Assertions.assertEquals("https://api.gitverse.ru", clients.get("gitea").defaultApiBaseUrl());
             Assertions.assertEquals(
-                    java.util.List.of("github", "gitea", "bitbucket", "bitbucket-cloud", "source-control"),
+                    java.util.List.of("github", "gitlab", "gitea", "bitbucket", "bitbucket-cloud", "source-control"),
                     router.availableProviders().stream().map(ScmProviderOption::value).toList()
             );
             Assertions.assertEquals("github", router.defaultProvider());
+            Assertions.assertEquals("gitlab", router.normalizeScmProvider("GitLab"));
+            Assertions.assertEquals("https://gitlab.com", router.normalizeScmApiBaseUrl("gitlab", ""));
+            Assertions.assertEquals("https://gitlab.example.com",
+                    router.normalizeScmApiBaseUrl("gitlab", "https://gitlab.example.com/"));
+            Assertions.assertEquals(new PrCoordinates("group/sub", "catalog", 42),
+                    prService.parsePrUrl("https://gitlab.example.com/group/sub/catalog/-/merge_requests/42"));
             Assertions.assertEquals("source-control", router.normalizeScmProvider("source control"));
             Assertions.assertEquals("source-control", router.normalizeScmProvider("source_control"));
             Assertions.assertEquals("source-control", router.normalizeScmProvider("source-control"));
@@ -87,6 +118,11 @@ class ScmApiClientRoutingTest {
         @Bean
         GithubScmApiClient githubScmApiClient(ScmProviderProperties scmProviderProperties) {
             return new GithubScmApiClient(scmProviderProperties);
+        }
+
+        @Bean
+        GitlabScmApiClient gitlabScmApiClient(ScmProviderProperties scmProviderProperties) {
+            return new GitlabScmApiClient(scmProviderProperties);
         }
 
         @Bean

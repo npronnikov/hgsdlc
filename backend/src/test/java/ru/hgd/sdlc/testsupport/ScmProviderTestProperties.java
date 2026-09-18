@@ -19,6 +19,12 @@ public final class ScmProviderTestProperties {
                 "^/([^/]+)/([^/]+)/(?:pull|pulls)/(\\d+)$",
                 "^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\\d+)$"
         ));
+        providers.put("gitlab", provider(
+                false,
+                "https://gitlab.com",
+                "^/(?<project>[^/]+(?:/[^/]+)+)/-/merge_requests/(?<number>\\d+)$",
+                "^/api/v4/projects/(?<project>.+)/merge_requests/(?<number>\\d+)$"
+        ));
         providers.put("gitea", provider(
                 false,
                 "https://api.gitverse.ru",

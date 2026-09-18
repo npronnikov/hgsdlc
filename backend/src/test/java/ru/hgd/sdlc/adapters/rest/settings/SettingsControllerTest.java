@@ -545,6 +545,35 @@ class SettingsControllerTest {
     }
 
     @Test
+    void gitlabProviderCanBeCreatedWithDefaultApiUrl() throws Exception {
+        String token = loginAsAdmin();
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.scm_providers[?(@.value == 'gitlab')].label").value(hasItem("GitLab")))
+                .andExpect(jsonPath("$.data.scm_providers[?(@.value == 'gitlab')].default_api_base_url")
+                        .value(hasItem("https://gitlab.com")));
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", "GitLab " + UUID.randomUUID(),
+                "scm_provider", "gitlab",
+                "username", "gitlab-bot",
+                "api_token", "gitlab-test-token"
+        ));
+
+        mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.scm_provider").value("gitlab"))
+                .andExpect(jsonPath("$.data.api_base_url").value("https://gitlab.com"))
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.token_masked").value(true))
+                .andExpect(jsonPath("$.data.api_token").doesNotExist());
+    }
+
+    @Test
     void scmProvidersCrudMasksTokenAndReturnsConfiguredProvider() throws Exception {
         String token = loginAsAdmin();
         String providerName = "GitHub Enterprise " + Instant.now().toEpochMilli();

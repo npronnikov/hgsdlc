@@ -102,7 +102,7 @@ class ScmRequestTimeoutTest {
 
     private static Stream<Function<ScmProviderProperties, ScmApiClient>> providersWithExistingPrLookup() {
         return Stream.of(GithubScmApiClient::new, GitVerseScmApiClient::new,
-                BitbucketScmApiClient::new, BitbucketCloudScmApiClient::new);
+                BitbucketScmApiClient::new, BitbucketCloudScmApiClient::new, GitlabScmApiClient::new);
     }
 
     private static void createPullRequest(ScmApiClient client) {

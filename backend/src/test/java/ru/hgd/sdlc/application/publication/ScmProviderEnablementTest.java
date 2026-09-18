@@ -19,10 +19,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ScmProviderEnablementTest {
-    private static final List<String> PROVIDERS = List.of("github", "gitea", "bitbucket", "bitbucket-cloud", "source-control");
+    private static final List<String> PROVIDERS = List.of("github", "gitea", "bitbucket", "bitbucket-cloud", "source-control", "gitlab");
 
     @ParameterizedTest
-    @ValueSource(strings = {"github", "gitea", "bitbucket", "bitbucket-cloud", "source-control"})
+    @ValueSource(strings = {"github", "gitea", "bitbucket", "bitbucket-cloud", "source-control", "gitlab"})
     void onlyExplicitlyEnabledTypeIsAvailable(String provider) {
         runner().withPropertyValues("scm.providers." + provider + ".enabled=true").run(context -> {
             assertThat(context).hasNotFailed().hasSingleBean(ScmApiClient.class);
@@ -33,7 +33,7 @@ class ScmProviderEnablementTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"github", "gitea", "bitbucket", "bitbucket-cloud", "source-control"})
+    @ValueSource(strings = {"github", "gitea", "bitbucket", "bitbucket-cloud", "source-control", "gitlab"})
     void explicitlyDisabledTypeCannotBeUsed(String provider) {
         runner().withPropertyValues("scm.providers." + provider + ".enabled=false").run(context -> {
             assertThat(context).hasNotFailed().doesNotHaveBean(ScmApiClient.class);
@@ -85,7 +85,7 @@ class ScmProviderEnablementTest {
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(ScmProviderProperties.class)
     @Import({GithubScmApiClient.class, GitVerseScmApiClient.class, BitbucketScmApiClient.class,
-            BitbucketCloudScmApiClient.class, SourceControlScmApiClient.class, ScmApiClientRouter.class})
+            BitbucketCloudScmApiClient.class, SourceControlScmApiClient.class, GitlabScmApiClient.class, ScmApiClientRouter.class})
     static class Clients {
     }
 }

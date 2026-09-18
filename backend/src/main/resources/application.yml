@@ -159,6 +159,11 @@ scm:
       default-api-base-url: https://api.github.com
       ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
       api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
+    gitlab:
+      enabled: true
+      default-api-base-url: https://gitlab.com
+      ui-pr-path: ^/(?<project>[^/]+(?:/[^/]+)+)/-/merge_requests/(?<number>\d+)$
+      api-pr-path: ^/api/v4/projects/(?<project>.+)/merge_requests/(?<number>\d+)$
     gitea:
       enabled: true
       default-api-base-url: https://api.gitverse.ru
