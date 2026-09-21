@@ -1,5 +1,6 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page, type Request, type Response } from '@playwright/test';
 import { TESTIDS } from '../../frontend/src/shared/testids/testids';
+import { diagnosticBody, GateCheck } from '../lib/gate-ask';
 
 /**
  * Page object for the global floating AI-assistant overlay (AssistantOverlay).
@@ -106,6 +107,79 @@ export class AssistantConsole {
     await this.fill(question);
     await this.send();
     return this.waitForReply(timeoutMs);
+  }
+
+  /** Observe this gate turn before clicking; a fast answer need not show typing. */
+  async askGate(gateId: string, question: string, timeoutMs = 15000): Promise<string> {
+    const endpoint = new URL(`./api/gates/${encodeURIComponent(gateId)}/ask`, this.page.url());
+    const check = new GateCheck(`POST ${endpoint.pathname}`, timeoutMs);
+    const bubbles = this.page.getByTestId(TESTIDS.assistant.bubble('assistant'));
+    let baseline = 0;
+    let currentCount = 0;
+    let uiError = '';
+    let targetRequest: Request | undefined;
+    type Outcome = { response: Response } | { failure: string };
+    let settle!: (outcome: Outcome) => void;
+    const outcome = new Promise<Outcome>((resolve) => { settle = resolve; });
+    const onRequest = (request: Request) => {
+      if (targetRequest || request.method() !== 'POST') return;
+      const url = new URL(request.url());
+      if (url.origin !== endpoint.origin || url.pathname !== endpoint.pathname) return;
+      try {
+        if (request.postDataJSON()?.question !== question.trim()) return;
+      } catch { return; }
+      targetRequest = request;
+      check.stage = 'response';
+    };
+    const onResponse = (response: Response) => {
+      if (response.request() === targetRequest) settle({ response });
+    };
+    const onFailure = (request: Request) => {
+      if (request === targetRequest) settle({ failure: request.failure()?.errorText ?? 'request failed' });
+    };
+
+    try {
+      await this.page.getByTestId(TESTIDS.assistant.input).fill(question, { timeout: check.remaining() });
+      await expect(this.page.getByTestId(TESTIDS.assistant.send)).toBeEnabled({ timeout: check.remaining() });
+      baseline = await check.within(bubbles.count());
+      currentCount = baseline;
+      this.page.on('request', onRequest);
+      this.page.on('response', onResponse);
+      this.page.on('requestfailed', onFailure);
+      check.stage = 'click';
+      await this.page.getByTestId(TESTIDS.assistant.send).click({ timeout: check.remaining() });
+      if (!targetRequest) check.stage = 'request';
+      const result = await check.within(outcome);
+      if ('failure' in result) {
+        check.stage = 'transport';
+        throw new Error(result.failure);
+      }
+      check.stage = 'response-body';
+      const data = await check.readData(result.response);
+      if (!data || typeof data !== 'object' || !('answer' in data) ||
+          typeof data.answer !== 'string' || !data.answer.trim()) {
+        throw new Error('empty or invalid assistant answer');
+      }
+      const answer = data.answer.trim();
+      check.stage = 'ui';
+      await expect.poll(async () => {
+        const texts = await bubbles.allTextContents();
+        currentCount = texts.length;
+        uiError = (await this.window().getByRole('alert').allTextContents()).join(' ');
+        return currentCount > baseline && texts.at(-1)?.trim() === answer;
+      }, { timeout: check.remaining(), message: 'new assistant message matching this response' }).toBe(true);
+      return answer;
+    } catch (error) {
+      const reason = check.stage === 'ui'
+        ? `new assistant message missing or different; bubbles before=${baseline}, now=${currentCount}` +
+          (uiError ? `; UI error=${diagnosticBody(uiError)}` : '')
+        : error instanceof Error ? error.message : String(error);
+      throw check.error(reason);
+    } finally {
+      this.page.off('request', onRequest);
+      this.page.off('response', onResponse);
+      this.page.off('requestfailed', onFailure);
+    }
   }
 
   /**

@@ -1,8 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from '../../fixtures/assistant-test';
 import { World } from '../../fixtures/api-world';
 import { AssistantConsole } from '../../pages/AssistantConsole';
 import { RunConsolePage } from '../../pages/RunConsolePage';
 import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
+import { GateCheck, verifyGateHistory } from '../../lib/gate-ask';
+import { randomUUID } from 'node:crypto';
 
 /**
  * Единственный стабильный (стаб-агент) e2e ассистента: главный сценарий,
@@ -28,6 +31,8 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
   const assistant = new AssistantConsole(page);
   let flowId = '';
   let gateId = '';
+  const question = `Что было изменено в этом ране? ${randomUUID()}`;
+  let reply = '';
 
   await test.step('Дано: создан проект и flow ai-gate-smoke', async () => {
     await world.withProject();
@@ -52,7 +57,7 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     await assistant.open();
     await expect(page.getByTestId(TESTIDS.assistant.convoSelect)).toBeVisible();
     await expect(page.getByTestId(TESTIDS.assistant.sessionSelect)).toBeVisible({ timeout: 15000 });
-    const reply = await assistant.ask('Что было изменено в этом ране?');
+    reply = await assistant.askGate(gateId, question);
     expect(reply.trim().length, 'ответ ассистента непустой').toBeGreaterThan(0);
   });
 
@@ -65,10 +70,11 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     ).toBeVisible();
     await page.keyboard.press('Escape');
 
-    const res = await request.get(`/api/gates/${gateId}/chat`, { headers: world.authHeaders() });
-    const body = (await res.json()) as { data?: { role: string; content: string }[] };
-    const messages = body.data ?? [];
-    expect(messages.filter((m) => m.role === 'user' && m.content.trim().length > 0).length).toBeGreaterThan(0);
-    expect(messages.filter((m) => m.role === 'agent' && m.content.trim().length > 0).length).toBeGreaterThan(0);
+    const history = new GateCheck(`GET /api/gates/${gateId}/chat`, 10000);
+    history.stage = 'history-request';
+    const res = await request.get(`/api/gates/${gateId}/chat`, {
+      headers: world.authHeaders(), timeout: history.remaining(),
+    }).catch((error: Error) => { throw history.error(error.message.split('\n')[0]); });
+    await verifyGateHistory(res, gateId, question, reply);
   });
 });

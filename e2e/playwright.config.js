@@ -16,7 +16,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   globalSetup: './global-setup',
   use: {
-    baseURL: process.env.E2E_BASE_URL || 'http://localhost:4173',
+    baseURL: process.env.E2E_BASE_URL || 'http://127.0.0.1:4173',
     storageState: process.env.E2E_STORAGE_STATE || './storageState.json',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',

@@ -729,7 +729,7 @@ export class World {
     const dir = resolve(__dirname, '../.auth');
     mkdirSync(dir, { recursive: true });
     const path = resolve(dir, `${username}.json`);
-    const baseURL = process.env.E2E_BASE_URL || 'http://localhost:4173';
+    const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:4173';
     writeFileSync(
       path,
       JSON.stringify({

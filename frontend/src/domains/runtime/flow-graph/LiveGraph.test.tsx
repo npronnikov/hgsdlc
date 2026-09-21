@@ -9,6 +9,8 @@ const testState = vi.hoisted(() => ({
   fitView: vi.fn(),
   setCenter: vi.fn(),
   updateNodeInternals: vi.fn(),
+  viewportInitialized: true,
+  nodesMeasured: true,
 }));
 
 vi.mock('@domains/runtime/lib', async () => {
@@ -37,6 +39,14 @@ vi.mock('reactflow', async () => {
     useReactFlow: () => ({
       fitView: testState.fitView,
       setCenter: testState.setCenter,
+      viewportInitialized: testState.viewportInitialized,
+    }),
+    useStore: (selector: (state: unknown) => unknown) => selector({
+      width: 1000,
+      height: 600,
+      nodeInternals: new Map(((testState.reactFlowProps.at(-1)?.nodes ?? []) as Array<{ id: string }>).map(
+        (node) => [node.id, { ...node, width: testState.nodesMeasured ? 220 : 0, height: 90 }],
+      )),
     }),
     useUpdateNodeInternals: () => testState.updateNodeInternals,
   };
@@ -139,14 +149,127 @@ describe('LiveGraph ELK layout controller', () => {
     testState.layout.mockReset();
     testState.finalize.mockReset();
     testState.reactFlowProps = [];
-    testState.fitView.mockReset();
+    testState.fitView.mockReset().mockReturnValue(true);
+    testState.viewportInitialized = true;
+    testState.nodesMeasured = true;
     testState.setCenter.mockReset();
     testState.updateNodeInternals.mockReset();
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     document.body.innerHTML = '';
+  });
+
+  it('focuses a requested node and repeats the same target for a new click', async () => {
+    testState.layout.mockResolvedValue(layoutResult(['start', 'done'], 10));
+    const { rerender } = render(<LiveGraph flowSnapshot={snapshot()} isActive />);
+    await waitFor(() => expect((latestProps().edges as unknown[])).toHaveLength(1));
+    const props = { flowSnapshot: snapshot(), isActive: true };
+    rerender(<LiveGraph {...props} focusRequest={{ nodeId: 'start', requestId: 1 }} />);
+    expect(testState.fitView).toHaveBeenLastCalledWith({
+      nodes: [expect.objectContaining({ id: 'start' })], duration: 400, padding: 1.25, maxZoom: 1.2,
+    });
+    rerender(<LiveGraph {...props} focusRequest={{ nodeId: 'start', requestId: 2 }} />);
+    expect(testState.fitView).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for layout and viewport measurements and keeps only the latest request', async () => {
+    const pending = deferred<ReturnType<typeof layoutResult>>();
+    testState.layout.mockReturnValue(pending.promise);
+    testState.viewportInitialized = false;
+    testState.nodesMeasured = false;
+    const { rerender } = render(<LiveGraph flowSnapshot={snapshot()} focusRequest={{ nodeId: 'start', requestId: 1 }} />);
+    rerender(<LiveGraph flowSnapshot={snapshot()} focusRequest={{ nodeId: 'done', requestId: 2 }} />);
+    expect(testState.fitView).not.toHaveBeenCalled();
+    await act(async () => pending.resolve(layoutResult(['start', 'done'], 500)));
+    expect(testState.fitView).not.toHaveBeenCalled();
+    testState.viewportInitialized = true;
+    rerender(<LiveGraph flowSnapshot={snapshot()} focusRequest={{ nodeId: 'done', requestId: 2 }} />);
+    expect(testState.fitView).not.toHaveBeenCalled();
+    testState.nodesMeasured = true;
+    rerender(<LiveGraph flowSnapshot={snapshot()} focusRequest={{ nodeId: 'done', requestId: 2 }} />);
+    expect(testState.fitView).toHaveBeenCalledTimes(1);
+    expect(testState.fitView).toHaveBeenCalledWith(expect.objectContaining({
+      nodes: [expect.objectContaining({ id: 'done', position: { x: 920, y: 500 } })],
+    }));
+  });
+
+  it('cancels automatic timers and ignores polling after manual navigation', async () => {
+    vi.useFakeTimers();
+    testState.layout.mockResolvedValue(layoutResult(['start', 'done'], 10));
+    const { rerender } = render(<LiveGraph flowSnapshot={snapshot()} activeNodeId="done" isActive={false} />);
+    await act(async () => {});
+    const focusRequest = { nodeId: 'start', requestId: 1 };
+    rerender(<LiveGraph flowSnapshot={snapshot()} activeNodeId="done" isActive={false} focusRequest={focusRequest} />);
+    await act(async () => vi.advanceTimersByTime(500));
+    rerender(<LiveGraph flowSnapshot={snapshot()} activeNodeId="done" isActive={false} focusRequest={focusRequest}
+      nodeExecutions={[{ node_id: 'done', started_at: '2026-09-18', status: 'succeeded' }]} />);
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(testState.fitView).toHaveBeenCalledTimes(1);
+    expect(testState.setCenter).not.toHaveBeenCalled();
+  });
+
+  it('refocuses after direction layout and resumes following a subsequent active node change', async () => {
+    vi.useFakeTimers();
+    testState.layout.mockResolvedValueOnce(layoutResult(['start', 'done'], 10, 'TB'))
+      .mockResolvedValueOnce(layoutResult(['start', 'done'], 800, 'LR'));
+    const focusRequest = { nodeId: 'start', requestId: 1 };
+    const { rerender } = render(<LiveGraph flowSnapshot={snapshot()} isActive activeNodeId="done" focusRequest={focusRequest} />);
+    await act(async () => {});
+    // Simulate the store update after ReactFlow receives layouted nodes.
+    rerender(<LiveGraph flowSnapshot={snapshot()} isActive activeNodeId="done" focusRequest={focusRequest} />);
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    await act(async () => {});
+    rerender(<LiveGraph flowSnapshot={snapshot()} isActive activeNodeId="done" focusRequest={focusRequest} />);
+    expect(testState.fitView).toHaveBeenLastCalledWith(expect.objectContaining({
+      nodes: [expect.objectContaining({ id: 'start', position: { x: 800, y: 800 } })],
+    }));
+    rerender(<LiveGraph flowSnapshot={snapshot()} isActive activeNodeId="start" focusRequest={focusRequest} />);
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(testState.setCenter).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not consume an unsuccessful focus and retries when readiness changes', async () => {
+    testState.layout.mockResolvedValue(layoutResult(['start', 'done'], 10));
+    const { rerender } = render(<LiveGraph flowSnapshot={snapshot()} isActive />);
+    await waitFor(() => expect((latestProps().edges as unknown[])).toHaveLength(1));
+    testState.fitView.mockReturnValueOnce(false);
+    const focusRequest = { nodeId: 'start', requestId: 1 };
+    rerender(<LiveGraph flowSnapshot={snapshot()} isActive focusRequest={focusRequest} />);
+    testState.nodesMeasured = false;
+    rerender(<LiveGraph flowSnapshot={snapshot()} isActive focusRequest={focusRequest} />);
+    testState.nodesMeasured = true;
+    rerender(<LiveGraph flowSnapshot={snapshot()} isActive focusRequest={focusRequest} />);
+    expect(testState.fitView).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores missing targets and accepts the next valid request', async () => {
+    vi.useFakeTimers();
+    testState.layout.mockResolvedValue(layoutResult(['start', 'done'], 10));
+    const { rerender, unmount } = render(<LiveGraph flowSnapshot={snapshot()} activeNodeId="done"
+      focusRequest={{ nodeId: 'missing', requestId: 1 }} />);
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(testState.fitView).not.toHaveBeenCalled();
+    expect(testState.setCenter).not.toHaveBeenCalled();
+    rerender(<LiveGraph flowSnapshot={snapshot()} activeNodeId="done" focusRequest={{ nodeId: 'start', requestId: 2 }} />);
+    expect(testState.fitView).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(testState.fitView).toHaveBeenCalledTimes(1);
+    expect(testState.setCenter).not.toHaveBeenCalled();
+  });
+
+  it('preserves automatic centering and fit without a manual request', async () => {
+    vi.useFakeTimers();
+    testState.layout.mockResolvedValue(layoutResult(['start', 'done'], 10));
+    render(<LiveGraph flowSnapshot={snapshot()} activeNodeId="done" isActive={false} />);
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(testState.setCenter).toHaveBeenCalledWith(540, 55, { zoom: 1.2, duration: 400 });
+    expect(testState.fitView).toHaveBeenCalledWith({ duration: 400, padding: 0.15 });
   });
 
   it('relayouts for structural snapshot and direction changes, not status-only polling', async () => {

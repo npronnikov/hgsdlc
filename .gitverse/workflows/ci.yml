@@ -30,7 +30,7 @@ permissions:
 #
 # Падение сборки/линта отсекает дорогие прогоны, а e2e не ждёт юнит-тесты —
 # стартует сразу после сборки. Компиляция не дублируется бустом: setup-gradle
-# кэширует build cache между job'ами, `--build-cache` даёт cache-hit на class'ах.
+# `actions/cache` переносит Gradle cache между job'ами, `--build-cache` даёт cache-hit на class'ах.
 # Цена параллельности — npm ci в каждом frontend-job'е (~15-25s с кэшем setup-node).
 jobs:
   backend-build:
@@ -48,12 +48,19 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+      - name: Cache Gradle
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('backend/**/*.gradle*', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       # Компиляция main + test и jar; сами тесты — в backend-test.
       - name: Build (no tests)
-        run: ./gradlew assemble testClasses --no-daemon --stacktrace --build-cache
+        run: ./gradlew assemble testClasses -PskipFrontend=true --no-daemon --stacktrace --build-cache
 
   backend-test:
     name: Backend (test)
@@ -71,15 +78,22 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+      - name: Cache Gradle
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('backend/**/*.gradle*', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Test
         run: ./gradlew test --no-daemon --stacktrace --build-cache
 
       - name: Upload test report
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
         with:
           name: backend-test-report
           path: backend/build/reports/tests/test
@@ -158,7 +172,7 @@ jobs:
 
       # Готовый dist переиспользуется job'ом e2e (vite preview без повторной сборки).
       - name: Upload dist artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
         with:
           name: frontend-dist
           path: frontend/dist
@@ -191,8 +205,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+      - name: Cache Gradle
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('backend/**/*.gradle*', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -219,7 +240,7 @@ jobs:
       # Кладём его по тому же пути, где его ждёт vite.config (frontend/dist),
       # чтобы `vite preview` поднял именно ту сборку, которую мы только что собрали.
       - name: Download frontend dist
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
         with:
           name: frontend-dist
           path: frontend/dist
@@ -239,8 +260,8 @@ jobs:
       - name: Wait for stand
         run: |
           chmod +x e2e/scripts/wait-for.sh
-          e2e/scripts/wait-for.sh http://localhost:8080/api/flows 180
-          e2e/scripts/wait-for.sh http://localhost:4173 60
+          e2e/scripts/wait-for.sh http://127.0.0.1:8080/api/flows 180
+          e2e/scripts/wait-for.sh http://127.0.0.1:4173 60
 
       # install идемпотентен: при попадании кэша браузеров шаг сводится к системным deps.
       - name: Install e2e deps + browser
@@ -253,12 +274,12 @@ jobs:
         working-directory: e2e
         # E2E_BASE_URL переключает playwright.config.js (`baseURL`) на тестируемый фронтенд.
         env:
-          E2E_BASE_URL: http://localhost:4173
+          E2E_BASE_URL: http://127.0.0.1:4173
         run: npx playwright test
 
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
         with:
           name: e2e-playwright-report
           path: e2e/playwright-report
@@ -266,7 +287,7 @@ jobs:
 
       - name: Upload stand logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
         with:
           name: e2e-stand-logs
           path: |

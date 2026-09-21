@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 
 // Dev/preview стенды на кастомных портах (можно переопределить через env).
-const apiTarget = process.env.VITE_API_TARGET || 'http://localhost:8080';
+const apiTarget = process.env.VITE_API_TARGET || 'http://127.0.0.1:8080';
 const devPort = Number(process.env.VITE_DEV_PORT) || 5173;
 const previewPort = Number(process.env.VITE_PREVIEW_PORT) || 4173;
 
@@ -27,10 +27,12 @@ export default defineConfig({
     },
   },
   server: {
+    host: '127.0.0.1',
     port: devPort,
     proxy: { '/api': apiTarget },
   },
   preview: {
+    host: '127.0.0.1',
     port: previewPort,
     proxy: { '/api': apiTarget },
   },

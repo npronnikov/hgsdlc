@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:4173';
+const BASE_URL = process.env.E2E_BASE_URL || 'http://127.0.0.1:4173';
 const STORAGE_STATE_PATH = process.env.E2E_STORAGE_STATE
   ? resolve(process.env.E2E_STORAGE_STATE)
   : resolve(__dirname, 'storageState.json');

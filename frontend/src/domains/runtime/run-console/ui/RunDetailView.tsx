@@ -115,6 +115,12 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState<string | null>(null);
+  const [graphFocusRequest, setGraphFocusRequest] = useState<{
+    runId: string;
+    nodeId: string;
+    requestId: number;
+  } | null>(null);
+  const graphFocusSequenceRef = useRef(0);
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
   const [detailTabKey, setDetailTabKey] = useState('run-info');
   const [centerTab, setCenterTab] = useState('graph');
@@ -140,6 +146,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   // Стабильные колбэки тяжёлых детей (LiveGraph/NodeDetailPanel обёрнуты в memo):
   // без этого новая ссылка на каждый рендер сводила бы memo на нет.
   const handleNodeClick = useCallback((node: { id?: string } | null) => {
+    setGraphFocusRequest(null);
     setSelectedNodeId(node?.id || null);
     setSelectedNodeExecutionId(null);
     setInfoScope('node');
@@ -152,6 +159,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
 
   const notificationGateId = run?.current_gate?.gate_id;
   useEffect(() => {
+    setGraphFocusRequest(null);
     setSelectedNodeId(null);
     setSelectedNodeExecutionId(null);
     setInfoScope('flow');
@@ -162,6 +170,14 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   useEffect(() => {
     storeVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, RUN_CONSOLE_PANEL_KEYS, visiblePanels);
   }, [visiblePanels]);
+
+  useEffect(() => {
+    // Leaving the canvas cancels its navigation intent; a later remount must
+    // not replay an old timeline click after active-node following has resumed.
+    if (centerTab !== 'graph' || !visiblePanels.includes('graph')) {
+      setGraphFocusRequest(null);
+    }
+  }, [centerTab, visiblePanels]);
 
   useEffect(() => {
     const notificationRequestId = ++notificationOwnerRef.current;
@@ -610,10 +626,12 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                     {centerTab === 'graph' && (
                       run.flow_snapshot ? (
                         <LiveGraph
+                          key={runId}
                           flowSnapshot={run.flow_snapshot}
                           nodeExecutions={nodes}
                           activeNodeId={run.current_node_id}
                           selectedNodeId={selectedNodeId}
+                          focusRequest={graphFocusRequest?.runId === runId ? graphFocusRequest : null}
                           isActive={canStopRun}
                           onNodeClick={handleNodeClick}
                           initialDirection="TB"
@@ -781,6 +799,13 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           setSelectedNodeExecutionId(exec.node_execution_id || null);
                           setInfoScope('node');
                           setDetailTabKey(exec.status === 'failed' ? 'audit' : 'log');
+                          setGraphFocusRequest(exec.node_id ? {
+                            runId,
+                            nodeId: exec.node_id,
+                            requestId: ++graphFocusSequenceRef.current,
+                          } : null);
+                          showPanel('graph');
+                          setCenterTab('graph');
                         }}
                       >
                         <span

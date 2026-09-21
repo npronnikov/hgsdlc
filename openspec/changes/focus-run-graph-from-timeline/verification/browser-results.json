@@ -1,0 +1,41 @@
+{
+  "results": [
+    {
+      "status": "running",
+      "center": {
+        "dx": 0,
+        "dy": 0.09375,
+        "width": 360,
+        "height": 124.800048828125
+      },
+      "repeatClick": true,
+      "otherAttempt": true,
+      "codeTab": true,
+      "hiddenGraph": true,
+      "stableAfterPolling": true
+    },
+    {
+      "status": "completed",
+      "center": {
+        "dx": 0,
+        "dy": 0.09375,
+        "width": 360,
+        "height": 124.800048828125
+      },
+      "repeatClick": true,
+      "otherAttempt": true,
+      "codeTab": true,
+      "hiddenGraph": true,
+      "stableAfterPolling": true
+    },
+    {
+      "editorReference": {
+        "dx": 0,
+        "dy": 0.09375,
+        "width": 360,
+        "height": 124.800048828125
+      }
+    }
+  ],
+  "errors": []
+}

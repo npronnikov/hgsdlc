@@ -2,11 +2,14 @@ import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { LiveGraphProps } from '@domains/runtime/flow-graph';
 import type { JSX } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { RunDetailView } from './RunDetailView';
 import { apiRequest } from '@shared/api/request';
 import { NOTIFIED_GATES_STORAGE_KEY } from '@domains/runtime/lib/notifiedGates';
+
+const graphRequests = vi.hoisted(() => [] as Array<LiveGraphProps['focusRequest']>);
 
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
@@ -51,16 +54,29 @@ vi.mock('@domains/runtime/run-detail', () => ({
       </button>
     </div>
   ),
-  NodeDetailPanel: ({ nodeModel }: { nodeModel: { id?: string } | null }) => (
-    <div>Node detail panel: {nodeModel?.id || 'none'}</div>
+  NodeDetailPanel: ({ nodeModel, nodeExecution, activeTabKey }: {
+    nodeModel: { id?: string } | null;
+    nodeExecution?: { node_execution_id?: string };
+    activeTabKey?: string;
+  }) => (
+    <div data-testid="node-details" data-execution={nodeExecution?.node_execution_id} data-tab={activeTabKey}>
+      Node detail panel: {nodeModel?.id || 'none'}
+    </div>
   ),
   NodeExecDuration: () => <span>0s</span>,
 }));
 
 vi.mock('@domains/runtime/flow-graph', () => ({
-  LiveGraph: ({ initialDirection }: { initialDirection?: string }) => (
-    <div data-testid="live-graph" data-initial-direction={initialDirection || ''}>Live graph</div>
-  ),
+  LiveGraph: ({ initialDirection, focusRequest, onNodeClick }: LiveGraphProps) => {
+    graphRequests.push(focusRequest);
+    return (
+      <div data-testid="live-graph" data-initial-direction={initialDirection || ''}
+        data-focus-node={focusRequest?.nodeId} data-focus-request={focusRequest?.requestId}>
+        Live graph
+        <button onClick={() => onNodeClick?.({ id: 'done' })}>Select graph node</button>
+      </div>
+    );
+  },
 }));
 
 // defineProperty с undefined оставляет ключ в window ('Notification' in window === true),
@@ -132,6 +148,113 @@ function mockGateRunApi(): void {
     throw new Error(`Unexpected API path: ${String(path)}`);
   });
 }
+
+describe('RunDetailView timeline graph navigation', () => {
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset();
+    window.localStorage.removeItem('runConsole.hiddenPanels');
+    graphRequests.length = 0;
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.removeItem('runConsole.hiddenPanels');
+  });
+
+  function mockTimeline(run = buildRunResponse()): void {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (/^\/runs\/run-[12]$/.test(path)) return { ...run, run_id: path.split('/').pop() };
+      if (/^\/runs\/run-[12]\/nodes$/.test(path)) return [
+        { node_execution_id: 'attempt-1', node_id: 'start', node_kind: 'ai', attempt_no: 1,
+          status: 'failed', started_at: '2026-09-18T10:00:00Z' },
+        { node_execution_id: 'attempt-2', node_id: 'start', node_kind: 'ai', attempt_no: 2,
+          status: 'succeeded', started_at: '2026-09-18T10:01:00Z' },
+      ];
+      if (path.endsWith('/audit/count')) return { count: 0 };
+      if (path === '/settings/runtime') return {};
+      if (path.startsWith('/projects')) return [];
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+  }
+
+  it('requests focus on every click and keeps the selected attempt and detail tab', async () => {
+    mockTimeline();
+    renderView();
+    const failed = await screen.findByRole('button', { name: /start.*#1/ });
+    fireEvent.click(failed);
+    expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+    const firstRequest = screen.getByTestId('live-graph').getAttribute('data-focus-request');
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-execution', 'attempt-1');
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-tab', 'audit');
+    fireEvent.click(failed);
+    expect(screen.getByTestId('live-graph').getAttribute('data-focus-request')).not.toBe(firstRequest);
+    fireEvent.click(screen.getByRole('button', { name: /start.*#2/ }));
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-execution', 'attempt-2');
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-tab', 'log');
+    expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+  });
+
+  it('opens a hidden graph when an execution is selected', async () => {
+    window.localStorage.setItem('runConsole.hiddenPanels', JSON.stringify(['graph']));
+    mockTimeline();
+    renderView();
+    const entry = await screen.findByRole('button', { name: /start.*#1/ });
+    expect(screen.queryByTestId('live-graph')).not.toBeInTheDocument();
+    fireEvent.click(entry);
+    expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+  });
+
+  it.each(['code', 'gate'])('opens graph from the %s tab on execution selection', async (tab) => {
+    mockTimeline(tab === 'gate' ? buildGateRunResponse() : buildRunResponse());
+    renderView();
+    const entry = await screen.findByRole('button', { name: /start.*#1/ });
+    if (tab === 'code') fireEvent.click(screen.getByTestId('run-center-tab-code'));
+    expect(screen.queryByTestId('live-graph')).not.toBeInTheDocument();
+    fireEvent.click(entry);
+    expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+  });
+
+  it('clears manual focus on graph click without losing node selection', async () => {
+    mockTimeline();
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: /start.*#1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select graph node' }));
+    expect(screen.getByTestId('live-graph')).not.toHaveAttribute('data-focus-node');
+    expect(screen.getByTestId('node-details')).toHaveTextContent('Node detail panel: done');
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-tab', 'info');
+  });
+
+  it('does not replay an old timeline request after leaving and reopening the graph', async () => {
+    mockTimeline();
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: /start.*#1/ }));
+    fireEvent.click(screen.getByTestId('run-center-tab-code'));
+    fireEvent.click(screen.getByTestId('run-center-tab-graph'));
+    expect(screen.getByTestId('live-graph')).not.toHaveAttribute('data-focus-node');
+    fireEvent.click(screen.getByRole('button', { name: /start.*#1/ }));
+    expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+  });
+
+  it('does not forward the previous run request when the run changes', async () => {
+    mockTimeline();
+    const { rerender } = render(<MemoryRouter><RunDetailView runId="run-1" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /start.*#1/ }));
+    expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+    graphRequests.length = 0;
+    rerender(<MemoryRouter><RunDetailView runId="run-2" /></MemoryRouter>);
+    await screen.findByTestId('live-graph');
+    expect(graphRequests.every((request) => !request)).toBe(true);
+  });
+
+  it('keeps execution details available without a snapshot', async () => {
+    mockTimeline({ ...buildRunResponse(), flow_snapshot: null });
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: /start.*#1/ }));
+    expect(screen.queryByTestId('live-graph')).not.toBeInTheDocument();
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-execution', 'attempt-1');
+    expect(screen.getByTestId('node-details')).toHaveAttribute('data-tab', 'audit');
+  });
+});
 
 describe('RunDetailView takeover navigation', () => {
   beforeEach(() => {

@@ -1,0 +1,101 @@
+package ru.hgd.sdlc.application.auth.initialize;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+
+import javax.sql.DataSource;
+import java.sql.SQLException;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(
+        classes = HgdSdlcApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+                "DB_URL=jdbc:h2:mem:unrelated_e2e;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
+                "DB_USERNAME=unrelated",
+                "DB_PASSWORD=unrelated"
+        }
+)
+@ActiveProfiles("e2e")
+@DirtiesContext
+class E2eProfileIntegrationTest {
+    @Autowired
+    private ApplicationContext context;
+    @Autowired
+    private DataSource dataSource;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private TeamRepository teamRepository;
+    @Autowired
+    private TestRestTemplate http;
+    @Autowired
+    private SystemSettingStore settings;
+
+    @Test
+    void standaloneProfileUsesMigratedTestDatabaseDespiteUnrelatedDatabaseSettings() throws SQLException {
+        assertThat(context.getEnvironment().getActiveProfiles()).containsExactly("e2e");
+        try (var connection = dataSource.getConnection()) {
+            assertThat(connection.getMetaData().getURL()).isEqualTo("jdbc:h2:mem:hgsdlc_e2e");
+            assertThat(connection.getMetaData().getUserName()).isEqualTo("SA");
+        }
+        var defaultTeam = teamRepository.findDefaultTeam().orElseThrow();
+        assertThat(defaultTeam.getId()).isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        assertThat(defaultTeam.getName()).isEqualTo("Default Team");
+        assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();
+        assertThat(context.getBeansOfType(SeedUserInitializer.class)).hasSize(1);
+    }
+
+    @Test
+    void seededAdministratorCanLoginAndAccessFlowsWithoutTeamRole() {
+        var users = userRepository.findAllByOrderByCreatedAtAsc();
+        assertThat(users).hasSize(1);
+        var admin = users.getFirst();
+        assertThat(admin.getUsername()).isEqualTo("admin");
+        assertThat(admin.getGlobalRole()).isEqualTo(GlobalRole.ADMIN);
+        assertThat(admin.getTeamRole()).isNull();
+        assertThat(admin.getTeamId()).isNull();
+
+        var login = http.postForEntity("/api/auth/login",
+                Map.of("username", "admin", "password", "admin"), JsonNode.class);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(login.getBody()).isNotNull();
+        String token = login.getBody().path("data").path("token").asText();
+        assertThat(token).isNotBlank();
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        var flows = http.exchange("/api/flows", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+        assertThat(flows.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void standaloneProfileSelectsStubRuntimeAndModelCatalog() {
+        assertThat(context.getBean(AcpRuntimePort.class)).isInstanceOf(StubAcpRuntimeAdapter.class);
+        var models = context.getBean(CodingAgentModelCatalogPort.class);
+        assertThat(models).isInstanceOf(StubCodingAgentModelCatalogAdapter.class);
+        assertThat(models.loadModels("claude")).isNotEmpty();
+        assertThat(settings.getRuntimeCodingAgent()).isEqualTo("claude");
+    }
+}

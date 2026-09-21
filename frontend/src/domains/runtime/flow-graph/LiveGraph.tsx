@@ -34,6 +34,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useStore,
   useUpdateNodeInternals,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
@@ -64,6 +65,7 @@ export interface LiveGraphProps {
   }> | null;
   activeNodeId?: string | null;
   selectedNodeId?: string | null;
+  focusRequest?: { nodeId: string; requestId: number } | null;
   isActive?: boolean;
   onNodeClick?: (node: { id: string; data?: Record<string, unknown> }) => void;
   initialDirection?: 'LR' | 'TB';
@@ -139,13 +141,23 @@ function LiveGraphCanvas({
   nodeExecutions,
   activeNodeId,
   selectedNodeId,
+  focusRequest,
   isActive,
   onNodeClick,
   direction,
 }: LiveGraphProps & { direction: LiveGraphDirection }): JSX.Element {
-  const { fitView, setCenter } = useReactFlow();
+  const { fitView, setCenter, viewportInitialized } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   const centeredActiveLayoutKeyRef = useRef('');
+  const fittedLayoutKeyRef = useRef('');
+  const manualFocusRef = useRef<{
+    nodeId: string;
+    requestId: number;
+    activeNodeId: string | null | undefined;
+    revision: number;
+    released: boolean;
+    missing: boolean;
+  } | null>(null);
   const layoutRequestRef = useRef(0);
   const currentLayoutKeyRef = useRef('');
   const routingFinalizeTokenRef = useRef('');
@@ -350,6 +362,16 @@ function LiveGraphCanvas({
     [currentNodes, statusSignature],
   );
 
+  const focusNode = nodes.find((node) => node.id === focusRequest?.nodeId);
+  // fitView reads ReactFlow's store, which can still hold the previous layout
+  // during this render. Subscribe to the target's measured, committed position.
+  const focusNodeReady = useStore((state) => {
+    const measured = focusNode && state.nodeInternals.get(focusNode.id);
+    return !!(state.width && state.height && measured?.width && measured.height
+      && measured.position.x === focusNode?.position.x
+      && measured.position.y === focusNode?.position.y);
+  });
+
   useEffect(() => {
     if (
       routedNodes.length > 0
@@ -365,27 +387,54 @@ function LiveGraphCanvas({
 
   useEffect(() => {
     const activeLayoutKey = `${activeNodeId ?? ''}\u0000${layout.revision}`;
-    if (!activeNodeId || layout.revision === 0 || activeLayoutKey === centeredActiveLayoutKeyRef.current) {
-      return undefined;
+    const fitLayoutKey = `${!!isActive}\u0000${layout.revision}`;
+    let manual = manualFocusRef.current;
+    if (focusRequest && (manual?.requestId !== focusRequest.requestId || manual.nodeId !== focusRequest.nodeId)) {
+      manual = { ...focusRequest, activeNodeId, revision: 0, released: false, missing: false };
+      manualFocusRef.current = manual;
     }
+    if (manual && !focusRequest) manual.released = true;
+    // A new active node can resume following only after the manual request was
+    // handled. Polling the same active node must never reclaim the viewport.
+    if (manual && manual.revision > 0 && manual.activeNodeId !== activeNodeId) {
+      manual.released = true;
+    }
+    if (manual && !manual.released) {
+      centeredActiveLayoutKeyRef.current = activeLayoutKey;
+      fittedLayoutKeyRef.current = fitLayoutKey;
+      if (layout.layoutKey !== layoutKey || layout.routingSignature !== routingSignature
+        || layout.revision === 0 || manual.missing || manual.revision === layout.revision) return;
+      if (!focusNode) {
+        manual.missing = true;
+        manual.revision = layout.revision;
+        return;
+      }
+      if (viewportInitialized && focusNodeReady && fitView({
+        nodes: [focusNode], duration: 400, padding: 1.25, maxZoom: 1.2,
+      })) {
+        manual.revision = layout.revision;
+        manual.activeNodeId = activeNodeId;
+      }
+      return;
+    }
+
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const node = nodes.find((n) => n.id === activeNodeId);
-    if (node) {
-      const timer = setTimeout(() => {
+    if (node && layout.revision > 0 && activeLayoutKey !== centeredActiveLayoutKeyRef.current) {
+      timers.push(setTimeout(() => {
         centeredActiveLayoutKeyRef.current = activeLayoutKey;
         setCenter(node.position.x + 110, node.position.y + 45, { zoom: 1.2, duration: 400 });
-      }, 50);
-      return () => clearTimeout(timer);
+      }, 50));
     }
-    return undefined;
-  }, [activeNodeId, layout.revision, nodes, setCenter]);
-
-  useEffect(() => {
-    if (!isActive && layout.revision > 0 && layout.nodes.length > 0) {
-      const timer = setTimeout(() => fitView({ duration: 400, padding: 0.15 }), 100);
-      return () => clearTimeout(timer);
+    if (!isActive && layout.revision > 0 && layout.nodes.length > 0 && fitLayoutKey !== fittedLayoutKeyRef.current) {
+      timers.push(setTimeout(() => {
+        fittedLayoutKeyRef.current = fitLayoutKey;
+        fitView({ duration: 400, padding: 0.15 });
+      }, 100));
     }
-    return undefined;
-  }, [isActive, fitView, layout.nodes, layout.revision]);
+    return () => timers.forEach(clearTimeout);
+  }, [activeNodeId, isActive, layout, layoutKey, routingSignature, nodes, setCenter, fitView,
+    focusRequest, focusNode, focusNodeReady, viewportInitialized]);
 
   const handleNodeClick = useCallback(
     (_event: unknown, node: { id: string; data?: Record<string, unknown> }) => {
@@ -401,7 +450,7 @@ function LiveGraphCanvas({
       edgeTypes={edgeTypes}
       nodeTypes={nodeTypes}
       onNodeClick={handleNodeClick}
-      fitView
+      fitView={!focusRequest && !manualFocusRef.current}
       fitViewOptions={{ padding: 0.15 }}
       nodesDraggable={false}
       nodesConnectable={false}
@@ -418,6 +467,7 @@ function LiveGraphImpl({
   nodeExecutions,
   activeNodeId,
   selectedNodeId,
+  focusRequest,
   isActive,
   onNodeClick,
   initialDirection = 'TB',
@@ -442,6 +492,7 @@ function LiveGraphImpl({
           nodeExecutions={nodeExecutions}
           activeNodeId={activeNodeId}
           selectedNodeId={selectedNodeId}
+          focusRequest={focusRequest}
           isActive={isActive}
           onNodeClick={onNodeClick}
           direction={direction}

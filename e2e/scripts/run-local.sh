@@ -70,8 +70,8 @@ done
 RUN_DIR="$E2E_DIR/.run/inst-$INSTANCE"
 mkdir -p "$RUN_DIR/test-results" "$RUN_DIR/report"
 
-BACKEND_URL="http://localhost:$BACKEND_PORT"
-FRONTEND_URL="http://localhost:$FRONTEND_PORT"
+BACKEND_URL="http://127.0.0.1:$BACKEND_PORT"
+FRONTEND_URL="http://127.0.0.1:$FRONTEND_PORT"
 
 # JAVA_HOME: на этой машине java на PATH — системная заглушка macOS (открывает установщик);
 # gradlew без JAVA_HOME подхватит её и завершится с ошибкой. Если JAVA_HOME уже задан —
