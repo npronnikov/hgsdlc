@@ -16,7 +16,7 @@
  * только делегирует в hooks/use*.
  */
 
-import { memo, useCallback, type ReactNode } from 'react';
+import { memo, useCallback, useState, type ReactNode } from 'react';
 import { Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -121,6 +121,7 @@ function NodeDetailPanelImpl({
   const { isDark } = useThemeMode();
   const { t } = useTranslation();
   const monacoTheme = getMonacoThemeName(isDark);
+  const [logControlsContainer, setLogControlsContainer] = useState<HTMLDivElement | null>(null);
 
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
   const normalizedNodeKind = String(nodeKind || '').toLowerCase();
@@ -361,6 +362,7 @@ function NodeDetailPanelImpl({
         runId={runId}
         nodeExecutionId={nodeExecution.node_execution_id}
         monacoTheme={monacoTheme}
+        controlsContainer={logControlsContainer}
       />
     </div>
   ) : (
@@ -598,6 +600,7 @@ function NodeDetailPanelImpl({
         onChange={onTabChange || undefined}
         destroyOnHidden
         className="node-detail-tabs"
+        tabBarExtraContent={<div ref={setLogControlsContainer} className="node-detail-log-controls-host" />}
         style={{ flex: 1, minHeight: 0 }}
         items={detailTabItems}
       />

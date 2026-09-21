@@ -1793,6 +1793,7 @@
     "producedArtifacts": "Созданные артефакты",
     "subagentRefs": "Ссылки на субагентов",
     "waitingForLog": "Ожидание лога...",
+    "jumpToLatestLog": "В конец лога",
     "noLog": "(нет лога)",
     "failedToLoadAudit": "Не удалось загрузить аудит",
     "publishRetryRequested": "Запрошен повтор публикации",

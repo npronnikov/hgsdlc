@@ -2162,20 +2162,115 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
   height: 100%;
   min-height: 0;
 }
 
-.node-detail-log-switch {
+.node-detail-log-controls {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
   flex: none;
 }
 
+.node-detail-log-controls-host:not(:empty) {
+  padding-left: 8px;
+}
+
 .node-detail-log-editor {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.node-detail-log-jump {
+  position: absolute;
+  bottom: 12px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  border-radius: 10px;
+  opacity: 0;
+  transform: translateY(6px);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 160ms ease-out, transform 160ms ease-out, visibility 0s linear 160ms;
+}
+
+.node-detail-log-jump.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+
+.node-detail-log-jump-face {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: 0 2px 8px var(--primary-focus);
+  font-size: 20px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.node-detail-log-jump:hover .node-detail-log-jump-face {
+  background: color-mix(in srgb, var(--primary) 18%, var(--surface));
+  border-color: var(--primary);
+}
+
+.node-detail-log-jump:active .node-detail-log-jump-face {
+  background: var(--surface-active-strong);
+  color: var(--primary-active);
+  border-color: var(--primary-active);
+}
+
+.node-detail-log-jump:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.node-log-tooltip-motion-enter,
+.node-log-tooltip-motion-appear {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.node-log-tooltip-motion-enter-active,
+.node-log-tooltip-motion-appear-active {
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+}
+
+.node-log-tooltip-motion-leave {
+  opacity: 1;
+}
+
+.node-log-tooltip-motion-leave-active {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-detail-log-jump,
+  .node-detail-log-jump-face,
+  .node-log-jump-tooltip {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
 }
 
 .node-detail-artifacts-layout {

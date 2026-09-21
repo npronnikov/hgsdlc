@@ -1791,6 +1791,7 @@
     "producedArtifacts": "Produced Artifacts",
     "subagentRefs": "Subagent Refs",
     "waitingForLog": "Waiting for log...",
+    "jumpToLatestLog": "Jump to end of log",
     "noLog": "(no log)",
     "failedToLoadAudit": "Failed to load audit",
     "publishRetryRequested": "Publish retry requested",
