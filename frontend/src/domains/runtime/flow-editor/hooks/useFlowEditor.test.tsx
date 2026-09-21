@@ -164,6 +164,80 @@ describe('useFlowEditor', () => {
     });
   });
 
+  it.each([true, false])('switches the complete saved snapshot A → B → A (changed topology: %s)', async (changedTopology) => {
+    const yamlA = '# original A comment\n' + FLOW_YAML;
+    const endB = changedTopology ? 'end-2' : 'end-1';
+    const yamlB = '# original B comment\n' + FLOW_YAML
+      .replaceAll('1.0', '2.0').replaceAll('end-1', endB)
+      .replace('My Flow', 'Flow B').replace('First node', 'Changed node');
+    const response = (version: string) => ({
+      flow_id: 'my-flow', version, canonical_name: `my-flow@${version}`,
+      title: version === '1.0' ? 'My Flow' : 'Flow B',
+      status: 'published', resource_version: version === '1.0' ? 7 : 8,
+      start_node_id: 'ai-1', failure_node_id: version === '1.0' ? 'end-1' : endB,
+      flow_yaml: version === '1.0' ? yamlA : yamlB,
+    });
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/my-flow') return response('1.0');
+      if (path === '/flows/my-flow/versions') return [response('1.0'), response('2.0')];
+      if (path.startsWith('/flows/my-flow/versions/')) return response(path.split('/').at(-1)!);
+      return [];
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }), { wrapper });
+    await waitFor(() => expect(result.current.versionOptions).toHaveLength(2));
+    expect(result.current.rawFlowYaml).toBe(yamlA);
+
+    for (const version of ['2.0', '1.0']) {
+      await act(async () => {
+        expect(await result.current.handleVersionSelect(version)).toBe(true);
+      });
+      const endId = version === '1.0' ? 'end-1' : endB;
+      await waitFor(() => expect(result.current.layoutPending).toBe(false));
+      expect(result.current.flowVersion).toBe(version);
+      expect(result.current.baseVersion).toBe(version);
+      expect(result.current.flowMeta).toMatchObject({
+        title: response(version).title, canonicalName: `my-flow@${version}`, failureNodeId: endId,
+      });
+      expect(result.current.resourceVersion).toBe(response(version).resource_version);
+      expect(result.current.nodes.map((node) => node.id)).toEqual(['ai-1', endId]);
+      expect(result.current.selectedNode?.data.title).toBe(version === '1.0' ? 'First node' : 'Changed node');
+      expect(result.current.edges).toEqual(expect.arrayContaining([
+        expect.objectContaining({ source: 'ai-1', target: endId }),
+      ]));
+      expect(result.current.rawFlowYaml).toBe(response(version).flow_yaml);
+    }
+  });
+
+  it('restores saved YAML when cancelling edits and reloading an existing draft', async () => {
+    const savedYaml = '# saved draft\n' + FLOW_YAML;
+    const response = {
+      flow_id: 'my-flow', version: '1.0', status: 'draft', resource_version: 7,
+      flow_yaml: savedYaml, title: 'My Flow', start_node_id: 'ai-1',
+    };
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/my-flow/versions') return [response];
+      if (path.startsWith('/flows/my-flow')) return response;
+      return [];
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }), { wrapper });
+    await waitFor(() => expect(result.current.versionOptions).toHaveLength(1));
+    await act(async () => { await result.current.beginEditDraft(); });
+    expect(result.current.isEditing).toBe(true);
+    act(() => {
+      expect(result.current.importFlowYaml(FLOW_YAML.replace('First node', 'Unsaved node'), { silent: true })).toBe(true);
+    });
+    expect(result.current.rawFlowYaml).not.toBe(savedYaml);
+    await act(async () => { expect(await result.current.cancelEdit()).toBe(true); });
+    expect(result.current.isEditing).toBe(false);
+    expect(result.current.rawFlowYaml).toBe(savedYaml);
+    expect(result.current.selectedNode?.data.title).toBe('First node');
+
+    act(() => { result.current.importFlowYaml(FLOW_YAML, { silent: true }); });
+    await act(async () => { await result.current.beginEditDraft(); });
+    expect(result.current.isEditing).toBe(true);
+    expect(result.current.rawFlowYaml).toBe(savedYaml);
+  });
+
   it('exposes node-linked validation issues alongside the text-only error list', async () => {
     const { result } = renderHook(
       () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),

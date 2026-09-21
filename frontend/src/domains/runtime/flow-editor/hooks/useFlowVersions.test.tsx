@@ -7,6 +7,7 @@ const testState = vi.hoisted(() => ({
   fetchVersions: vi.fn(),
   fetchFlowVersion: vi.fn(),
   messageErrorFrom: vi.fn(),
+  setRawFlowYaml: vi.fn(),
 }));
 
 vi.mock('../api', () => ({
@@ -51,6 +52,7 @@ function useVersionsHarness(flowId = 'flow-a', overrides: Record<string, unknown
     graphDirection: 'TB',
     flowMeta: { flowId } as FlowMetadata,
     setFlowMeta: vi.fn(),
+    setRawFlowYaml: testState.setRawFlowYaml,
     setNodes: vi.fn(),
     setSelectedNodeId: vi.fn(),
     isEditing: true,
@@ -85,7 +87,7 @@ describe('useFlowVersions request ownership', () => {
     await act(async () => {
       versionB.resolve({
         flow_id: 'flow-a', version: '2.0', status: 'published', resource_version: 2,
-        flow_yaml: 'nodes: []\n', start_node_id: '',
+        flow_yaml: '# B\nnodes: []\n', start_node_id: '',
       });
       await expect(completionB).resolves.toBe(true);
     });
@@ -98,11 +100,58 @@ describe('useFlowVersions request ownership', () => {
     });
 
     expect(result.current.flowVersion).toBe('2.0');
+    expect(testState.setRawFlowYaml).toHaveBeenCalledTimes(1);
+    expect(testState.setRawFlowYaml).toHaveBeenCalledWith('# B\nnodes: []\n');
     expect(setFlowMeta).toHaveBeenCalledTimes(1);
     expect(setNodes).toHaveBeenCalledTimes(1);
     expect(setSelectedNodeId).toHaveBeenCalledTimes(1);
     expect(setIsEditing).toHaveBeenCalledTimes(1);
     expect(testState.messageErrorFrom).not.toHaveBeenCalled();
+  });
+
+  it.each(['flow-b', 'create', 'unmount'])('does not apply a late YAML response after %s', async (destination) => {
+    const pending = deferred<Record<string, unknown>>();
+    testState.fetchFlowVersion.mockReturnValueOnce(pending.promise);
+    const setFlowMeta = vi.fn();
+    const setNodes = vi.fn();
+    const { result, rerender, unmount } = renderHook(
+      ({ flowId }) => useVersionsHarness(flowId, { setFlowMeta, setNodes }),
+      { initialProps: { flowId: 'flow-a' } },
+    );
+    let completion!: Promise<boolean>;
+    act(() => { completion = result.current.handleVersionSelect('2.0'); });
+    if (destination === 'unmount') unmount();
+    else rerender({ flowId: destination });
+    await act(async () => {
+      pending.resolve({ flow_id: 'flow-a', version: '2.0', flow_yaml: '# stale\nnodes: []\n' });
+      expect(await completion).toBe(false);
+    });
+    expect(testState.setRawFlowYaml).not.toHaveBeenCalled();
+    expect(setFlowMeta).not.toHaveBeenCalled();
+    expect(setNodes).not.toHaveBeenCalled();
+    expect(testState.messageErrorFrom).not.toHaveBeenCalled();
+  });
+
+  it.each(['network', 'parse'])('keeps the entire accepted snapshot after a %s error', async (failure) => {
+    const saved = { flow_id: 'flow-a', version: '1.0', status: 'published', resource_version: 4, flow_yaml: '# saved\nnodes: []\n' };
+    testState.fetchFlowVersion.mockResolvedValueOnce(saved);
+    if (failure === 'network') testState.fetchFlowVersion.mockRejectedValueOnce(new Error('offline'));
+    else testState.fetchFlowVersion.mockResolvedValueOnce({ ...saved, version: '2.0', flow_yaml: 'nodes: [invalid' });
+    const setFlowMeta = vi.fn();
+    const setNodes = vi.fn();
+    const setSelectedNodeId = vi.fn();
+    const setIsEditing = vi.fn();
+    const { result } = renderHook(() => useVersionsHarness('flow-a', { setFlowMeta, setNodes, setSelectedNodeId, setIsEditing }));
+    await act(async () => { expect(await result.current.handleVersionSelect('1.0')).toBe(true); });
+    await act(async () => { expect(await result.current.handleVersionSelect('2.0')).toBe(false); });
+    expect(result.current.flowVersion).toBe('1.0');
+    expect(result.current.baseVersion).toBe('1.0');
+    expect(result.current.resourceVersion).toBe(4);
+    expect(result.current.currentStatus).toBe('published');
+    expect(testState.setRawFlowYaml).toHaveBeenCalledTimes(1);
+    expect(testState.setRawFlowYaml).toHaveBeenCalledWith(saved.flow_yaml);
+    for (const setter of [setFlowMeta, setNodes, setSelectedNodeId, setIsEditing]) expect(setter).toHaveBeenCalledTimes(1);
+    expect(testState.messageErrorFrom).toHaveBeenCalledTimes(1);
   });
 
   it('invalidates a pending version selection and its error when the route changes', async () => {

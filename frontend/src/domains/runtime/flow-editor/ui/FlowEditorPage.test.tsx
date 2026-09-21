@@ -17,6 +17,7 @@ const testState = vi.hoisted(() => ({
   messageInfo: vi.fn(),
   monacoProps: [] as Array<Record<string, unknown>>,
   outlineProps: [] as Array<Record<string, unknown>>,
+  inspectorProps: [] as Array<Record<string, unknown>>,
   reactFlowProps: [] as Array<Record<string, unknown>>,
 }));
 
@@ -66,7 +67,10 @@ vi.mock('./FlowOutline', () => ({
 }));
 
 vi.mock('./NodeEditPanel', () => ({
-  NodeEditPanel: () => <div>Node edit panel</div>,
+  NodeEditPanel: (props: { editor: Record<string, unknown> }) => {
+    testState.inspectorProps.push(props.editor);
+    return <div>Node edit panel</div>;
+  },
 }));
 
 vi.mock('react-router-dom', async () => {
@@ -240,6 +244,7 @@ describe('FlowEditorPage graph canvas', () => {
     testState.messageInfo.mockReset();
     testState.monacoProps = [];
     testState.outlineProps = [];
+    testState.inspectorProps = [];
     testState.reactFlowProps = [];
     testState.editor = buildEditor('TB');
   });
@@ -248,6 +253,73 @@ describe('FlowEditorPage graph canvas', () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     document.body.innerHTML = '';
+  });
+
+  it.each([true, false])('shows the selected snapshot when YAML was initially open: %s', (yamlOpen) => {
+    const node = (title: string) => ({ id: 'same-id', position: { x: 0, y: 0 }, data: { title, instruction: title, edgeDirection: 'TB' } });
+    const snapshot = (version: string, showYaml: boolean) => buildEditor('TB', {
+      isEditing: false, isReadOnly: true, showYaml,
+      rawFlowYaml: `# original ${version}\nversion: "${version}"\n`,
+      flowVersionLabel: version,
+      nodes: [node(version)], selectedNode: node(version), selectedNodeId: 'same-id',
+    });
+    testState.editor = snapshot('1.0', yamlOpen);
+    const { rerender } = render(<FlowEditorPage />);
+    if (yamlOpen) expect(testState.monacoProps.at(-1)?.value).toContain('# original 1.0');
+    for (const version of ['2.0', '1.0']) {
+      testState.editor = snapshot(version, yamlOpen);
+      rerender(<FlowEditorPage />);
+      testState.editor = snapshot(version, true);
+      rerender(<FlowEditorPage />);
+      expect(testState.monacoProps.at(-1)?.value).toBe(`# original ${version}\nversion: "${version}"\n`);
+      testState.editor = snapshot(version, false);
+      rerender(<FlowEditorPage />);
+      expect(latestReactFlowProps().nodes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'same-id', data: expect.objectContaining({ title: version, instruction: version }) }),
+      ]));
+      expect(testState.inspectorProps.at(-1)?.selectedNode).toEqual(node(version));
+    }
+  });
+
+  it.each([true, false])('discards stale YAML and its timer on edit exit, with YAML visible: %s', (visibleOnExit) => {
+    vi.useFakeTimers();
+    const importFlowYaml = vi.fn().mockReturnValue(false);
+    const saved = '# saved A\nversion: "1.0"\n';
+    testState.editor = buildEditor('TB', { showYaml: true, rawFlowYaml: saved, importFlowYaml });
+    const { rerender } = render(<FlowEditorPage />);
+    const onChange = testState.monacoProps.at(-1)?.onChange as (value: string) => void;
+    act(() => onChange('nodes: [invalid'));
+    // A normal rerender must preserve an unfinished edit.
+    testState.editor = { ...testState.editor, buildFlowYaml: vi.fn(() => 'unrelated render') };
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe('nodes: [invalid');
+
+    testState.editor = { ...testState.editor, isEditing: false, isReadOnly: true, showYaml: visibleOnExit };
+    rerender(<FlowEditorPage />);
+    testState.editor = { ...testState.editor, showYaml: true };
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe(saved);
+    testState.editor = { ...testState.editor, rawFlowYaml: '# saved B\n', flowVersionLabel: '2.0' };
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe('# saved B\n');
+    testState.editor = { ...testState.editor, isEditing: true, isReadOnly: false };
+    rerender(<FlowEditorPage />);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(importFlowYaml).not.toHaveBeenCalled();
+  });
+
+  it('cancels pending YAML auto-apply on a route change during editing', () => {
+    vi.useFakeTimers();
+    const importFlowYaml = vi.fn();
+    testState.editor = buildEditor('TB', { showYaml: true, importFlowYaml });
+    const { rerender } = render(<FlowEditorPage />);
+    act(() => (testState.monacoProps.at(-1)?.onChange as (value: string) => void)('old route text'));
+    testState.flowId = 'flow-b';
+    testState.editor = buildEditor('TB', { showYaml: true, importFlowYaml, buildFlowYaml: () => 'flow B draft' });
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe('flow B draft');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(importFlowYaml).not.toHaveBeenCalled();
   });
 
   it('allows loose handle connections while editing the graph', async () => {

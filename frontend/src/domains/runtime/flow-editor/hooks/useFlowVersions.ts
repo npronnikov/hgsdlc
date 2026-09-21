@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { parse as parseYaml } from 'yaml';
 
 import { message } from '@shared/index';
 import { parseMajorMinor, DEFAULT_VERSION } from '@domains/catalog/lib';
@@ -42,6 +43,7 @@ export interface UseFlowVersionsDeps {
   graphDirection: EdgeDirection;
   flowMeta: FlowMetadata;
   setFlowMeta: (updater: (prev: FlowMetadata) => FlowMetadata) => void;
+  setRawFlowYaml: (value: string) => void;
   setNodes: (updater: (prev: FlowGraphNode[]) => FlowGraphNode[]) => void;
   setSelectedNodeId: (id: string | null) => void;
   isEditing: boolean;
@@ -95,7 +97,7 @@ function toVersionEntries(options: ReadonlyArray<FlowVersionOption>): VersionEnt
 export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResult {
   const {
     flowId, isCreateMode, canManageCatalog, graphDirection,
-    flowMeta, setFlowMeta, setNodes, setSelectedNodeId,
+    flowMeta, setFlowMeta, setRawFlowYaml, setNodes, setSelectedNodeId,
     setIsEditing,
   } = deps;
   const { t } = useTranslation();
@@ -244,10 +246,14 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       if (!shouldApply()) {
         return false;
       }
+      // The graph parser tolerates malformed YAML by returning an empty graph.
+      // A saved-version load must fail before replacing any part of the snapshot.
+      if (data.flow_yaml) parseYaml(data.flow_yaml);
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '', graphDirection);
       if (!shouldApply()) {
         return false;
       }
+      setRawFlowYaml(data.flow_yaml ?? '');
       setFlowMeta(() => flowResponseToMetaPatch(data, emptyFlow));
       if (Object.prototype.hasOwnProperty.call(data, 'version')) {
         const responseVersion = String(data.version ?? '');
@@ -268,7 +274,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
       return false;
     }
   }, [
-    versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setNodes,
+    versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setRawFlowYaml, setNodes,
     setSelectedNodeId, setIsEditing, t, versionSelectionOwner,
   ]);
 

@@ -278,6 +278,14 @@ export function FlowEditorPage(): JSX.Element {
     }
     const context = saveContextRef.current;
     if (context.identity !== saveContextIdentity || context.isEditing !== isEditing) {
+      if (context.identity !== saveContextIdentity || !isEditing) {
+        if (yamlAutoApplyTimerRef.current) {
+          clearTimeout(yamlAutoApplyTimerRef.current);
+          yamlAutoApplyTimerRef.current = null;
+        }
+        yamlDirtyRef.current = false;
+        yamlAppliedFromEditorRef.current = false;
+      }
       saveCoordinatorRef.current = null;
       saveContextRef.current = {
         identity: saveContextIdentity,
@@ -773,6 +781,15 @@ export function FlowEditorPage(): JSX.Element {
     if (!showYaml) {
       return;
     }
+    // Сохранённый снимок в режиме просмотра всегда авторитетен.
+    if (!isEditing) {
+      yamlDirtyRef.current = false;
+      yamlAppliedFromEditorRef.current = false;
+      const viewYaml = rawFlowYaml || buildFlowYaml();
+      yamlEditorValueRef.current = viewYaml;
+      setYamlEditorValue(viewYaml);
+      return;
+    }
     // Не затираем текст, который правит пользователь (dirty), и пропускаем один sync
     // сразу после apply из редактора (иначе buildFlowYaml() затрёт только что введённое).
     if (yamlDirtyRef.current) {
@@ -782,9 +799,7 @@ export function FlowEditorPage(): JSX.Element {
       yamlAppliedFromEditorRef.current = false;
       return;
     }
-    const viewYaml = isEditing
-      ? buildFlowYaml()
-      : (rawFlowYaml || buildFlowYaml());
+    const viewYaml = buildFlowYaml();
     yamlEditorValueRef.current = viewYaml;
     setYamlEditorValue(viewYaml);
   }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml]);

@@ -1,7 +1,7 @@
 /**
  * useFlowYaml — срез YAML view/импорт/экспорт.
  *
- * Владеет rawFlowYaml, showYaml; предоставляет buildFlowYaml (сериализация графа)
+ * Использует общий rawFlowYaml композитора, владеет showYaml; предоставляет buildFlowYaml (сериализация графа)
  * и importFlowYaml (парсинг YAML с meta). buildFlowYaml — детерминированная функция
  * от nodes + flowMeta + flowVersion.
  *
@@ -28,6 +28,8 @@ import type {
 } from '../../lib/types';
 
 export interface UseFlowYamlDeps {
+  rawFlowYaml: string;
+  setRawFlowYaml: (value: string) => void;
   nodes: FlowGraphNode[];
   flowMeta: FlowMetadata;
   flowVersion: string;
@@ -89,12 +91,12 @@ function yamlScalar(value: string | null | undefined): string {
 
 export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
   const {
+    rawFlowYaml, setRawFlowYaml,
     nodes, flowMeta, flowVersion, graphDirection,
     isCreateMode, selectedNodeId, setFlowMeta, setNodes, setSelectedNodeId,
   } = deps;
   const { t } = useTranslation();
 
-  const [rawFlowYaml, setRawFlowYaml] = useState<string>('');
   const [showYaml, setShowYaml] = useState<boolean>(false);
 
   const buildFlowYaml = (): string => {

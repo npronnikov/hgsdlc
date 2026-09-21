@@ -168,6 +168,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const { t } = useTranslation();
 
   const [flowMeta, setFlowMetaState] = useState<FlowMetadata>(emptyFlow);
+  const [rawFlowYaml, setRawFlowYaml] = useState('');
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [graphDirection, setGraphDirection] = useState<EdgeDirection>('TB');
   const [retryableNodeErrorCodes, setRetryableNodeErrorCodes] = useState<string[]>([]);
@@ -249,6 +250,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     graphDirection,
     flowMeta,
     setFlowMeta,
+    setRawFlowYaml,
     setNodes: nodesSlice.setNodes,
     setSelectedNodeId: nodesSlice.setSelectedNodeId,
     isEditing,
@@ -257,6 +259,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- yaml slice ----
   const yamlSlice = useFlowYaml({
+    rawFlowYaml,
+    setRawFlowYaml,
     nodes: nodesSlice.nodes,
     flowMeta,
     flowVersion: versionsSlice.flowVersion,
@@ -284,7 +288,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     currentStatus: versionsSlice.currentStatus,
     setCurrentStatus: versionsSlice.setCurrentStatus,
     buildFlowYaml: yamlSlice.buildFlowYaml,
-    setRawFlowYaml: yamlSlice.setRawFlowYaml,
+    setRawFlowYaml,
     loadFlowVersions: versionsSlice.loadFlowVersions,
     canDeleteDraft: versionsSlice.canDeleteDraft,
   });
@@ -339,7 +343,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       if (!shouldApply()) {
         return false;
       }
-      yamlSlice.setRawFlowYaml(data.flow_yaml ?? '');
+      setRawFlowYaml(data.flow_yaml ?? '');
       setFlowMetaState(() => flowResponseToMetaPatch(data, emptyFlow));
       if (Object.prototype.hasOwnProperty.call(data, 'version')) {
         const responseVersion = String(data.version ?? '');
@@ -381,7 +385,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       setFlowMetaState(emptyFlow);
       nodesSlice.setNodes(() => []);
       nodesSlice.setSelectedNodeId(null);
-      yamlSlice.setRawFlowYaml('');
+      setRawFlowYaml('');
       versionsSlice.setFlowVersion('0.1');
       versionsSlice.setBaseVersion('0.1');
       versionsSlice.setCurrentStatus('draft');
@@ -396,7 +400,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     setFlowMetaState(emptyFlow);
     nodesSlice.setNodes(() => []);
     nodesSlice.setSelectedNodeId(null);
-    yamlSlice.setRawFlowYaml('');
+    setRawFlowYaml('');
     versionsSlice.setFlowVersion('0.1');
     versionsSlice.setBaseVersion('0.1');
     versionsSlice.setCurrentStatus('');
