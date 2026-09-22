@@ -68,6 +68,7 @@ CI подключён; фактический результат зависит 
 | RBAC: role-scoped gate inbox | `gate-rbac-inbox` | положительная проверка (PO видит гейт через API), затем admin без team-роли его не видит |
 | Артефакты рана (аудит выполнения) | `run-artifacts` | артефакт есть в API, его **контент** читается и отображается на Artifacts |
 | Работа с кодом рана | `run-code-editor` | `GET /changes` непуст (workspace_ready), `GET /file` даёт hash, `PUT /file` (на гейте, не terminal/running) меняет content-hash, повторное чтение подтверждает |
+| Размер полей instruction | `instruction-resizing` | Реальные страницы Flow и gate с API-фикстурами: ручной resize семи вариантов полей, ввод без сброса высоты, сериализация/повторное открытие, защищённый draft и прокрутка на низком viewport; Monaco загружается из локальных frontend-зависимостей |
 | Lifecycle: cancel | `run-lifecycle-cancel` | `POST /runs/{id}/cancel` → `cancelled` + аудит `run_cancelled` |
 | Внешний запуск (API key) | `external-api-key-launch` | `POST /api/external/v1/runs/launch` с `Authorization: ApiKey` → ран на разрешённом проекте; чужой → 403 |
 | Мульти-репозитории | `multi-repo-checkout`, `project-repositories-patch` | ран клонирует все выбранные репо (разные alias + repo_url + base_head_sha); PATCH проекта меняет `project_type` MONOREPO↔MULTIREPO |

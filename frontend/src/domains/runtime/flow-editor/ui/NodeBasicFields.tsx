@@ -150,7 +150,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
             <Text className="muted">{t('flowEditor.fieldInstruction')}</Text>
             <div className="field-control">
               <Input.TextArea
-                className="node-inspector-instruction-editor"
+                className="node-inspector-instruction-editor instruction-textarea"
                 rows={16}
                 value={data.instruction as string}
                 disabled={isReadOnly}
@@ -178,8 +178,8 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
           <Text className="muted">{t('flowEditor.fieldInstructionForGate')}</Text>
           <div className="field-control">
             <Input.TextArea
-              className="node-inspector-instruction-editor"
-              autoSize={{ minRows: 4, maxRows: 10 }}
+              className="node-inspector-instruction-editor instruction-textarea"
+              rows={4}
               value={data.instruction as string}
               disabled={isReadOnly}
               title={t('flowEditor.tipGateInstruction')}
@@ -194,7 +194,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
           <Text className="muted">{t('flowEditor.fieldBashCommands')}</Text>
           <div className="field-control">
             <Input.TextArea
-              className="node-inspector-instruction-editor"
+              className="node-inspector-instruction-editor instruction-textarea"
               rows={4}
               value={data.instruction as string}
               placeholder={'#!/usr/bin/env bash\nset -euo pipefail\necho "Hello"'}

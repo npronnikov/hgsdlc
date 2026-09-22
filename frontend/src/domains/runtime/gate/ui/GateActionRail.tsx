@@ -293,7 +293,8 @@ export function GateActionRail({
 
                 <Text className="muted">{t('gate.instruction')}</Text>
                 <Input.TextArea
-                  autoSize={{ minRows: 4, maxRows: 12 }}
+                  className="instruction-textarea"
+                  rows={4}
                   data-testid={TESTIDS.gate.reworkInstruction}
                   value={reworkInstruction}
                   onChange={(event) => onReworkInstructionChange(event.target.value)}

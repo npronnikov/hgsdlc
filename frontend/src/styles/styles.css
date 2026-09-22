@@ -2926,10 +2926,14 @@ body {
   min-height: 0;
 }
 
-.node-inspector-instruction-editor {
-  height: 100% !important;
-  min-height: 360px;
+/* Keep native resize in control of height; rows supplies the initial size. */
+textarea.ant-input.instruction-textarea {
+  min-height: 32px;
+  max-width: 100%;
+  overflow: auto;
   resize: vertical;
+  /* Disabled fields do not receive AntD's mouse-active resize override. */
+  transition-property: border-color, background-color, box-shadow;
 }
 
 /* ===== /Flow editor workspace ===== */
