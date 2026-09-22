@@ -1,0 +1,29 @@
+{
+  "environment": "Real frontend on Vite; API responses controlled by Playwright; no live backend run",
+  "results": [
+    {
+      "view": "console",
+      "initialLists": 1,
+      "lists": 4,
+      "contents": 2,
+      "checks": [
+        "missing-to-available-without-reload",
+        "second-row-selection-preserved",
+        "same-id-version-2-content"
+      ],
+      "errors": []
+    },
+    {
+      "view": "debugger",
+      "initialLists": 1,
+      "lists": 4,
+      "contents": 2,
+      "checks": [
+        "missing-to-available-without-reload",
+        "second-row-selection-preserved",
+        "same-id-version-2-content"
+      ],
+      "errors": []
+    }
+  ]
+}
