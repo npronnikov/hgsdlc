@@ -44,7 +44,7 @@ hgsdlc run
 CLI скачивает проверенную JAR-версию, запускает ее через Java и ожидает health endpoint. Полезные команды:
 
 ```bash
-hgsdlc run --version 2.1.0
+hgsdlc run --version 2.2.0
 hgsdlc run --port 8081
 hgsdlc logs
 hgsdlc stop

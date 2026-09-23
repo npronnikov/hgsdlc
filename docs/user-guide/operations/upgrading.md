@@ -15,10 +15,10 @@ Production compose поддерживает обновление образов 
 В `.env.prod` перенесите текущие теги в `*_PREVIOUS_TAG` и задайте новые:
 
 ```dotenv
-BACKEND_PREVIOUS_TAG=2.0.0
-BACKEND_TAG=2.1.0
-FRONTEND_PREVIOUS_TAG=2.0.0
-FRONTEND_TAG=2.1.0
+BACKEND_PREVIOUS_TAG=2.1.0
+BACKEND_TAG=2.2.0
+FRONTEND_PREVIOUS_TAG=2.1.0
+FRONTEND_TAG=2.2.0
 ```
 
 Запустите:

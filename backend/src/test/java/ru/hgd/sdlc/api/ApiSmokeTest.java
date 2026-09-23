@@ -58,7 +58,7 @@ class ApiSmokeTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
-                .andExpect(jsonPath("$.data.version").value("2.1.0"))
+                .andExpect(jsonPath("$.data.version").value("2.2.0"))
                 .andExpect(jsonPath("$.data.nightly").value(false))
                 .andExpect(jsonPath("$.data.release_notes").value(org.hamcrest.Matchers.containsString("мультирепозиториев")))
                 .andExpect(jsonPath("$.data.release_notes").value(org.hamcrest.Matchers.containsString("MCP servers")))
