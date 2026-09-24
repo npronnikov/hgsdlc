@@ -166,6 +166,33 @@ class PublicationServiceTest {
     }
 
     @Test
+    void approveFlowPublicationTeamScopeStampsApproverViaCompleteFlowPublish() {
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+        PublicationRequest request = pendingRequest("flow-team", "1.0", PublicationEntityType.FLOW, "alice");
+        FlowVersion flow = teamScopeFlow("flow-team", "1.0");
+        Mockito.when(flowYamlParser.parse(flow.getFlowYaml()))
+                .thenReturn(FlowModel.builder().id("flow-team").nodes(List.of()).build());
+        Mockito.when(mcpFlowReferenceValidator.validate(Mockito.any())).thenReturn(List.of());
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.FLOW, "flow-team", "1.0"
+        )).thenReturn(Optional.of(request));
+        Mockito.when(workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc("flow-team", "1.0"))
+                .thenReturn(Optional.of(flow));
+        stubApprovedRequest(request, approver.getUsername());
+        PublicationJob job = runningFlowJob(request.getId(), "flow-team", "1.0");
+        stubStartedFlowPublish(flow, request, approver.getUsername(), job);
+        stubCompletedFlowPublish(flow, request, approver.getUsername(), job);
+
+        FlowVersion result = service.approveFlowPublication("flow-team", "1.0", approver);
+
+        Assertions.assertEquals(PublicationStatus.PUBLISHED, request.getStatus());
+        Assertions.assertEquals(PublicationStatus.PUBLISHED, result.getPublicationStatus());
+        Assertions.assertEquals(FlowStatus.PUBLISHED, result.getStatus());
+        Assertions.assertEquals("bob", result.getApprovedBy(),
+                "the flow branch must forward the approving actor into completeFlowPublish");
+    }
+
+    @Test
     void retryFlowPublicationRejectsMcpRefThatRemainsUnavailable() {
         User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest request = pendingRequest("flow-a", "1.0", PublicationEntityType.FLOW, "alice");
@@ -552,6 +579,7 @@ class PublicationServiceTest {
                         Mockito.same(skill),
                         Mockito.same(request),
                         Mockito.same(job),
+                        Mockito.any(),
                         Mockito.any()
                 ))
                 .thenAnswer(invocation -> {
@@ -569,6 +597,55 @@ class PublicationServiceTest {
                         skill.setStatus(SkillStatus.PUBLISHED);
                     }
                     return skill;
+                });
+    }
+
+    private void stubStartedFlowPublish(
+            FlowVersion flow,
+            PublicationRequest request,
+            String actor,
+            PublicationJob job
+    ) {
+        Mockito.when(publicationTxService.startFlowPublish(flow, request, actor))
+                .thenAnswer(invocation -> {
+                    flow.setPublicationStatus(PublicationStatus.PUBLISHING);
+                    flow.setLastPublishError(null);
+                    flow.setSavedAt(Instant.now());
+                    flow.setSavedBy(actor);
+                    request.setStatus(PublicationStatus.PUBLISHING);
+                    request.setUpdatedAt(Instant.now());
+                    request.setLastError(null);
+                    return job;
+                });
+    }
+
+    private void stubCompletedFlowPublish(
+            FlowVersion flow,
+            PublicationRequest request,
+            String actor,
+            PublicationJob job
+    ) {
+        Mockito.when(publicationTxService.completeFlowPublish(
+                        Mockito.same(flow),
+                        Mockito.same(request),
+                        Mockito.same(job),
+                        Mockito.any(),
+                        Mockito.eq(actor)
+                ))
+                .thenAnswer(invocation -> {
+                    PublicationPipeline.PublishResult result = invocation.getArgument(3);
+                    request.setStatus(result.awaitingMerge() ? PublicationStatus.PUBLISHING : PublicationStatus.PUBLISHED);
+                    request.setUpdatedAt(Instant.now());
+                    request.setLastError(null);
+                    flow.setPublishedCommitSha(result.commitSha());
+                    flow.setLastPublishError(null);
+                    if (!result.awaitingMerge()) {
+                        flow.setPublicationStatus(PublicationStatus.PUBLISHED);
+                        flow.setStatus(FlowStatus.PUBLISHED);
+                        if (flow.getApprovedBy() == null) flow.setApprovedBy(actor);
+                        if (flow.getApprovedAt() == null) flow.setApprovedAt(Instant.now());
+                    }
+                    return flow;
                 });
     }
 
@@ -610,6 +687,22 @@ class PublicationServiceTest {
                 .build();
     }
 
+    private PublicationJob runningFlowJob(UUID requestId, String entityId, String version) {
+        Instant now = Instant.now();
+        return PublicationJob.builder()
+                .id(UUID.randomUUID())
+                .requestId(requestId)
+                .entityType(PublicationEntityType.FLOW)
+                .entityId(entityId)
+                .version(version)
+                .status(ru.hgd.sdlc.domain.publication.PublicationJobStatus.RUNNING)
+                .step("prepare")
+                .attemptNo(1)
+                .startedAt(now)
+                .createdAt(now)
+                .build();
+    }
+
     private SkillVersion publishedSkill(String skillId, String version) {
         return SkillVersion.builder()
                 .id(UUID.randomUUID())
@@ -622,6 +715,20 @@ class PublicationServiceTest {
                 .publicationStatus(PublicationStatus.PENDING_APPROVAL)
                 .savedBy("test")
                 .savedAt(Instant.now())
+                .build();
+    }
+
+    private FlowVersion teamScopeFlow(String flowId, String version) {
+        return FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId(flowId)
+                .version(version)
+                .canonicalName(flowId + "@" + version)
+                .scope("team")
+                .status(FlowStatus.DRAFT)
+                .flowYaml("id: " + flowId + "\n")
+                .savedAt(Instant.now())
+                .savedBy("alice")
                 .build();
     }
 

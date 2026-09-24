@@ -59,5 +59,7 @@ public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryE
             @Param("updatedAt") Instant updatedAt
     );
 
-    void deleteByRunIdIn(Collection<UUID> runIds);
+    @Modifying
+    @Query("delete from RunRepositoryEntity repo where repo.runId in :runIds")
+    void deleteByRunIdIn(@Param("runIds") Collection<UUID> runIds);
 }

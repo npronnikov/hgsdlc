@@ -27,6 +27,8 @@ public interface PublicationRepository {
 
     PublicationApproval saveApproval(PublicationApproval publicationApproval);
 
+    List<PublicationApproval> findApprovalsByRequestIdOrderByCreatedAtDesc(UUID requestId);
+
     List<PublicationJob> findJobsByStatusOrderByCreatedAtDesc(PublicationJobStatus status);
 
     List<PublicationJob> findAllJobsByOrderByCreatedAtDesc();

@@ -54,7 +54,9 @@ public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionE
 
     List<NodeExecutionEntity> findByRunIdOrderByStartedAtDesc(UUID runId, Pageable pageable);
 
-    void deleteByRunIdIn(Collection<UUID> runIds);
+    @Modifying
+    @Query("delete from NodeExecutionEntity e where e.runId in :runIds")
+    void deleteByRunIdIn(@Param("runIds") Collection<UUID> runIds);
 
     Optional<NodeExecutionEntity> findByIdAndRunId(UUID id, UUID runId);
 

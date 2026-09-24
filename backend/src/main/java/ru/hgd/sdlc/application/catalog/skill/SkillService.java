@@ -155,7 +155,12 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
                 .toList();
     }
 
-    @Transactional
+    // Read-only guard + delegation only (transaction audit, defect H1). The former body
+    // mutated the entity inside an outer @Transactional and then called the publication
+    // pipeline: the auto-flushed version bump collided with startSkillPublish's
+    // REQUIRES_NEW merge of the stale snapshot — a deterministic 500 on EVERY call, with
+    // the request already committed APPROVED and the entity stuck PENDING_APPROVAL.
+    // The pipeline owns all writes; approvedBy/approvedAt land in completeSkillPublish.
     public SkillResult approvePublication(ApproveSkillPublicationCommand command) {
         String skillId = command.skillId();
         String version = command.version();
@@ -166,18 +171,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         if (entity.getPublicationStatus() != PublicationStatus.PENDING_APPROVAL) {
             throw new ValidationException("Skill is not pending approval");
         }
-        Instant now = clockPort.now();
-        entity.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
-        entity.setStatus(SkillStatus.PUBLISHED);
-        entity.setPublicationStatus(PublicationStatus.PUBLISHED);
-        entity.setApprovedBy(resolveSavedBy(user));
-        entity.setApprovedAt(now);
-        entity.setPublishedAt(now);
-        String packageChecksum = computePackageChecksumForVersion(entity);
-        entity.setChecksum(packageChecksum);
-        entity.setSavedAt(now);
-        entity.setSavedBy(resolveSavedBy(user));
-        repository.save(entity);
         return new SkillResult(publicationService.approveSkillPublication(skillId, version, user));
     }
 
@@ -577,34 +570,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
             return INITIAL_VERSION;
         }
         return baseMajor + ".0";
-    }
-
-    private String computePackageChecksumForVersion(SkillVersion version) {
-        List<SkillFileEntity> files = repository.findBySkillVersionIdOrderByPathAsc(version.getId());
-        if (files.isEmpty()) {
-            List<SkillPackageService.PreparedSkillFile> fallbackFiles = List.of(
-                    new SkillPackageService.PreparedSkillFile(
-                            "SKILL.md",
-                            SkillFileRole.INSTRUCTION,
-                            "text/markdown",
-                            false,
-                            skillPackageService.normalizeText(version.getSkillMarkdown()),
-                            version.getSkillMarkdown() == null ? 0L : version.getSkillMarkdown().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                    )
-            );
-            return skillPackageService.computePackageChecksum(fallbackFiles);
-        }
-        List<SkillPackageService.PreparedSkillFile> preparedFiles = files.stream()
-                .map(file -> new SkillPackageService.PreparedSkillFile(
-                        file.getPath(),
-                        file.getRole(),
-                        file.getMediaType(),
-                        file.isExecutable(),
-                        skillPackageService.normalizeText(file.getTextContent()),
-                        file.getSizeBytes()
-                ))
-                .toList();
-        return skillPackageService.computePackageChecksum(preparedFiles);
     }
 
     private int resolveBaseMajor(String baseVersion, List<SkillVersion> publishedVersions) {

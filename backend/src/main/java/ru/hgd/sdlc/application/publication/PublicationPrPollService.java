@@ -2,10 +2,10 @@ package ru.hgd.sdlc.application.publication;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
@@ -14,63 +14,28 @@ import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
-import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
-import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
-import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 @Service
+@RequiredArgsConstructor
 public class PublicationPrPollService {
     private static final Logger log = LoggerFactory.getLogger(PublicationPrPollService.class);
 
     private final PublicationRepository publicationRepository;
-    private final SkillRepository skillRepository;
-    private final SubagentRepository subagentRepository;
-    private final WorkflowRepository workflowRepository;
     private final CatalogScmProviderResolver catalogScmProviderResolver;
     private final SettingsRepository systemSettingRepository;
     private final CatalogGitClient catalogGitClient;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
-
-    public PublicationPrPollService(
-            PublicationRepository publicationRepository,
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
-            WorkflowRepository workflowRepository,
-            CatalogScmProviderResolver catalogScmProviderResolver,
-            SettingsRepository systemSettingRepository,
-            CatalogGitClient catalogGitClient,
-            ScmProviderRegistry scmProviderRegistry,
-            ScmPrService scmPrService
-    ) {
-        this.publicationRepository = publicationRepository;
-        this.skillRepository = skillRepository;
-        this.subagentRepository = subagentRepository;
-        this.workflowRepository = workflowRepository;
-        this.catalogScmProviderResolver = catalogScmProviderResolver;
-        this.systemSettingRepository = systemSettingRepository;
-        this.catalogGitClient = catalogGitClient;
-        this.scmProviderRegistry = scmProviderRegistry;
-        this.scmPrService = scmPrService;
-    }
+    private final PublicationTxService publicationTxService;
 
     @Scheduled(
             fixedDelayString = "${publication.pr-poll-interval-ms:60000}",
@@ -91,6 +56,7 @@ public class PublicationPrPollService {
         String token = providerConfig.getApiToken() == null ? "" : providerConfig.getApiToken();
         String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
         String gitUsername = providerConfig.getUsername();
+        boolean anyMerged = false;
         for (PublicationRequest request : publishing) {
             Optional<String> prUrlOpt = latestPrUrl(request.getId());
             if (prUrlOpt.isEmpty()) {
@@ -106,13 +72,20 @@ public class PublicationPrPollService {
                     continue;
                 }
                 if (state.merged()) {
-                    markPublished(request, defaultBranch, state.mergeCommitSha());
+                    publicationTxService.completePrMerge(request, defaultBranch, state.mergeCommitSha());
+                    anyMerged = true;
                 } else if (state.closed()) {
-                    markFailed(request, "PR closed without merge");
+                    publicationTxService.failPrMerge(request, "PR closed without merge");
                 }
             } catch (Exception ex) {
                 log.error("pr_poll_failed request_id={}", request.getId(), ex);
             }
+        }
+        // Git-sync is minutes-long (fetch/pull with 5-min timeouts): it used to run inside
+        // the per-request loop, delaying every later iteration. One sync after the loop is
+        // enough — it only updates the local clone, not the state above.
+        if (anyMerged) {
+            syncLocalCatalogRepo(defaultBranch);
         }
     }
 
@@ -121,103 +94,6 @@ public class PublicationPrPollService {
                 .map((job) -> job.getPrUrl())
                 .filter((url) -> url != null && !url.isBlank())
                 .findFirst();
-    }
-
-    private void markPublished(PublicationRequest request, String defaultBranch, String mergeCommitSha) {
-        request.setStatus(PublicationStatus.PUBLISHED);
-        request.setUpdatedAt(Instant.now());
-        request.setLastError(null);
-        publicationRepository.saveRequest(request);
-
-        switch (request.getEntityType()) {
-            case SKILL -> {
-                SkillVersion skill = skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
-                if (skill == null) {
-                    return;
-                }
-                skill.setStatus(SkillStatus.PUBLISHED);
-                skill.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
-                skill.setPublicationStatus(PublicationStatus.PUBLISHED);
-                skill.setPublishedAt(skill.getPublishedAt() == null ? Instant.now() : skill.getPublishedAt());
-                skill.setSourceRef(defaultBranch);
-                skill.setSourcePath("skills/" + skill.getSkillId() + "/" + skill.getVersion());
-                if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
-                    skill.setPublishedCommitSha(mergeCommitSha);
-                }
-                String checksum = skill.getChecksum();
-                if (checksum == null || checksum.isBlank()) {
-                    checksum = ChecksumUtil.sha256(skill.getSkillMarkdown());
-                }
-                skill.setChecksum(checksum);
-                skillRepository.save(skill);
-            }
-            case SUBAGENT -> {
-                SubagentVersion subagent = subagentRepository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
-                if (subagent == null) {
-                    return;
-                }
-                subagent.setStatus(SubagentStatus.PUBLISHED);
-                subagent.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
-                subagent.setPublicationStatus(PublicationStatus.PUBLISHED);
-                subagent.setPublishedAt(subagent.getPublishedAt() == null ? Instant.now() : subagent.getPublishedAt());
-                subagent.setSourceRef(defaultBranch);
-                subagent.setSourcePath("subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion());
-                if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
-                    subagent.setPublishedCommitSha(mergeCommitSha);
-                }
-                String checksum = subagent.getChecksum();
-                if (checksum == null || checksum.isBlank()) {
-                    checksum = ChecksumUtil.sha256(subagent.getDefinitionContent());
-                }
-                subagent.setChecksum(checksum);
-                subagentRepository.save(subagent);
-            }
-            case FLOW -> {
-                FlowVersion flow = workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
-                if (flow == null) {
-                    return;
-                }
-                flow.setStatus(FlowStatus.PUBLISHED);
-                flow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
-                flow.setPublicationStatus(PublicationStatus.PUBLISHED);
-                flow.setPublishedAt(flow.getPublishedAt() == null ? Instant.now() : flow.getPublishedAt());
-                flow.setSourceRef(defaultBranch);
-                flow.setSourcePath("flows/" + flow.getFlowId() + "/" + flow.getVersion());
-                if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
-                    flow.setPublishedCommitSha(mergeCommitSha);
-                }
-                flow.setChecksum(ChecksumUtil.sha256(flow.getFlowYaml()));
-                workflowRepository.save(flow);
-            }
-        }
-        syncLocalCatalogRepo(defaultBranch);
-    }
-
-    private void markFailed(PublicationRequest request, String error) {
-        request.setStatus(PublicationStatus.FAILED);
-        request.setUpdatedAt(Instant.now());
-        request.setLastError(error);
-        publicationRepository.saveRequest(request);
-        switch (request.getEntityType()) {
-            case SKILL -> skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
-                    .ifPresent((skill) -> {
-                        skill.setPublicationStatus(PublicationStatus.FAILED);
-                        skill.setLastPublishError(error);
-                        skillRepository.save(skill);
-                    });
-            case SUBAGENT -> subagentRepository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
-                    .ifPresent((subagent) -> {
-                        subagent.setPublicationStatus(PublicationStatus.FAILED);
-                        subagent.setLastPublishError(error);
-                        subagentRepository.save(subagent);
-                    });
-            case FLOW -> workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
-                    .ifPresent((flow) -> {
-                        flow.setPublicationStatus(PublicationStatus.FAILED);
-                        flow.setLastPublishError(error);
-                        workflowRepository.save(flow);
-                    });
-        }
     }
 
     private String valueOrDefault(String key, String fallback) {
@@ -229,20 +105,31 @@ public class PublicationPrPollService {
         return value.trim();
     }
 
+    /**
+     * Best-effort, never-throws sync of the local catalog clone (review fix #5): the settings
+     * reads and {@link CatalogGitClient#resolveCatalogRepoPath} can throw unchecked exceptions
+     * (InvalidPathException, DataAccessException) that used to escape the whole
+     * {@code @Scheduled} method once the call moved out of the per-request catch.
+     *
+     * Known trade-off (review finding #4): the sync runs once after the loop — if the process
+     * dies between the PUBLISHED commits and this sync, the local clone stays pre-merge until
+     * the next merged request or a manual catalog repair; finalized requests are never
+     * re-polled, so nothing retries the sync automatically.
+     */
     private void syncLocalCatalogRepo(String defaultBranch) {
-        if (defaultBranch == null || defaultBranch.isBlank()) {
-            return;
-        }
-        String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
-        if (repoUrl.isBlank()) {
-            return;
-        }
-        String workspaceRoot = valueOrDefault(SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace");
-        Path repoPath = CatalogGitClient.resolveCatalogRepoPath(workspaceRoot, repoUrl);
-        if (!Files.isDirectory(repoPath.resolve(".git"))) {
-            return;
-        }
         try {
+            if (defaultBranch == null || defaultBranch.isBlank()) {
+                return;
+            }
+            String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
+            if (repoUrl.isBlank()) {
+                return;
+            }
+            String workspaceRoot = valueOrDefault(SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace");
+            Path repoPath = CatalogGitClient.resolveCatalogRepoPath(workspaceRoot, repoUrl);
+            if (!Files.isDirectory(repoPath.resolve(".git"))) {
+                return;
+            }
             catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "remote", "set-url", "origin", repoUrl));
             catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "fetch", "--prune", "--tags", "origin"));
             try {
@@ -255,5 +142,4 @@ public class PublicationPrPollService {
             log.warn("Failed to sync local catalog clone after PR merge: {}", ex.getMessage());
         }
     }
-
 }

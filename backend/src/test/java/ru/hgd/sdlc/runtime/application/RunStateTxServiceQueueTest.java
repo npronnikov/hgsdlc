@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -99,6 +100,7 @@ class RunStateTxServiceQueueTest {
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 Mockito.mock(ExecutionGateInstanceRepository.class),
                 auditRepository,
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 clockPort,
                 Mockito.mock(AfterCommitHookDispatcher.class)

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.time.Instant;
@@ -14,7 +15,14 @@ public interface AcpProcessLifecyclePort {
 
     void suspendIdle(UUID runId);
 
-    CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command);
+    /**
+     * Terminate a leftover agent process and persist pid=null + {@code resultStatus} on a
+     * FRESH read of the run row. The caller must NOT save its own snapshot afterwards —
+     * the port's save bumps @Version and the caller's copy is stale by definition
+     * (deterministic OptimisticLockingFailureException; transaction audit, defect H2).
+     */
+    CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command,
+                                AcpProcessStatus resultStatus);
 
     enum CleanupResult {
         CLEANED,

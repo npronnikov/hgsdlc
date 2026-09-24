@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 
@@ -18,5 +21,7 @@ public interface ArtifactVersionJpaRepository extends JpaRepository<ArtifactVers
 
     List<ArtifactVersionEntity> findByRunIdAndNodeIdAndKind(UUID runId, String nodeId, ArtifactKind kind);
 
-    void deleteByRunIdIn(Collection<UUID> runIds);
+    @Modifying
+    @Query("delete from ArtifactVersionEntity a where a.runId in :runIds")
+    void deleteByRunIdIn(@Param("runIds") Collection<UUID> runIds);
 }

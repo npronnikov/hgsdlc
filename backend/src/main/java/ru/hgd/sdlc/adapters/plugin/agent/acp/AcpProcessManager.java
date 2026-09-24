@@ -251,9 +251,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     @Override
-    public CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command) {
+    public CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command,
+                                        AcpProcessStatus resultStatus) {
         if (pid == null) {
-            persistStopped(runId, AcpProcessStatus.SUSPENDED);
+            persistStopped(runId, resultStatus);
             return CleanupResult.CLEANED;
         }
         java.util.Optional<ProcessHandle> handle;
@@ -277,7 +278,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             return CleanupResult.SKIPPED;
         }
         handle.ifPresent(this::terminateProcessTree);
-        persistStopped(runId, AcpProcessStatus.SUSPENDED);
+        persistStopped(runId, resultStatus);
         return CleanupResult.CLEANED;
     }
 

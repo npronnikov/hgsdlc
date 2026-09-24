@@ -3,7 +3,6 @@ package ru.hgd.sdlc.runtime.application;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
@@ -17,11 +16,11 @@ import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
+import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
@@ -44,7 +43,6 @@ class RunCleanupServiceTest {
     private ExecutionRunScheduleRepository runScheduleRepository;
     private RunRepositoryRepository runRepositoryRepository;
     private ProjectRepository projectRepository;
-    private WebhookRepository webhookRepository;
     private BenchSuiteRepository benchSuiteRepository;
     private RunWorkspacePaths runWorkspacePaths;
     private WorkspacePort workspacePort;
@@ -62,7 +60,6 @@ class RunCleanupServiceTest {
         runScheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
-        webhookRepository = Mockito.mock(WebhookRepository.class);
         benchSuiteRepository = Mockito.mock(BenchSuiteRepository.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         workspacePort = Mockito.mock(WorkspacePort.class);
@@ -72,15 +69,19 @@ class RunCleanupServiceTest {
         service = new RunCleanupService(
                 runRepository,
                 gateInstanceRepository,
-                gateChatStore,
-                nodeExecutionRepository,
-                artifactVersionRepository,
-                auditEventRepository,
-                runScheduleRepository,
-                runRepositoryRepository,
-                projectRepository,
-                webhookRepository,
                 benchSuiteRepository,
+                // real TxService over the same mocks: the service delegates all DB writes to it
+                new RunCleanupTxService(
+                        gateChatStore,
+                        auditEventRepository,
+                        artifactVersionRepository,
+                        gateInstanceRepository,
+                        nodeExecutionRepository,
+                        runRepositoryRepository,
+                        runRepository,
+                        runScheduleRepository,
+                        projectRepository
+                ),
                 runWorkspacePaths,
                 workspacePort,
                 clockPort
@@ -146,7 +147,7 @@ class RunCleanupServiceTest {
         Assertions.assertEquals(1, result.candidateRunCount());
         Assertions.assertEquals(1, result.workspaceDirectoryCount());
         Mockito.verify(gateChatStore).deleteByGateIds(List.of(gateId));
-        Mockito.verify(webhookRepository).deleteRunDataByRunIds(List.of(oldRunId));
+        // run-hook rows need no explicit delete: FK ON DELETE CASCADE removes them with the run
         Mockito.verify(auditEventRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(artifactVersionRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(gateInstanceRepository).deleteByRunIdIn(List.of(oldRunId));
@@ -156,14 +157,13 @@ class RunCleanupServiceTest {
         Mockito.verify(workspacePort).deleteIfExists(workspacePath.resolve("child.txt"));
         Mockito.verify(workspacePort).deleteIfExists(workspacePath);
 
-        ArgumentCaptor<List<RunScheduleEntity>> schedulesCaptor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(runScheduleRepository).saveAll(schedulesCaptor.capture());
-        Assertions.assertNull(schedulesCaptor.getValue().get(0).getLastRunId());
-        Assertions.assertNull(schedulesCaptor.getValue().get(0).getLastRunStatus());
-
-        ArgumentCaptor<List<Project>> projectsCaptor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(projectRepository).saveAll(projectsCaptor.capture());
-        Assertions.assertNull(projectsCaptor.getValue().get(0).getLastRunId());
+        // The TxService loads schedules/projects fresh INSIDE its transaction (review fix #2:
+        // stale snapshots merged from the orchestrator could clobber a concurrently written
+        // last_run_id) and mutates the managed entities in place — pinned via the instances
+        // the mocked findByLastRunIdIn returns.
+        Assertions.assertNull(schedule.getLastRunId());
+        Assertions.assertNull(schedule.getLastRunStatus());
+        Assertions.assertNull(project.getLastRunId());
     }
 
     @Test
@@ -239,6 +239,116 @@ class RunCleanupServiceTest {
 
         Assertions.assertEquals(1, result.candidateRunCount());
         Mockito.verify(runRepository).deleteByIdIn(List.of(plainRunId));
-        Mockito.verify(webhookRepository).deleteRunDataByRunIds(List.of(plainRunId));
+        Mockito.verify(runRepository, Mockito.never()).deleteByIdIn(List.of(benchRunId));
+    }
+
+    /**
+     * Audit defect H3: an IOException from the recursive workspace deletion used to throw
+     * ValidationException INSIDE the DB transaction — rolling the rows back over directories
+     * that were already irreversibly deleted. Now the FS pass is best-effort AFTER the commit:
+     * rows are gone, and the stuck directory stays as an ORPHAN that no later purge rediscovers
+     * (candidates are derived from run rows that no longer exist) — an accepted disk-leak
+     * trade-off, not a retry, but strictly better than the reverse data-corrupting order.
+     */
+    @Test
+    void purgeRunsBeforeKeepsDeletedRowsWhenWorkspaceDeletionFails() throws Exception {
+        Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("flow@test")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.COMPLETED)
+                .currentNodeId("done")
+                .featureRequest("cleanup")
+                .createdBy("tester")
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .build();
+        Path workspacePath = Path.of("/tmp/workspaces/" + runId);
+
+        Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(run));
+        Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(runId))).thenReturn(List.of());
+        Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
+        Mockito.when(projectRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(workspacePath);
+        Mockito.when(workspacePort.exists(workspacePath)).thenReturn(true);
+        Mockito.when(workspacePort.isDirectory(workspacePath)).thenReturn(true);
+        Mockito.when(workspacePort.listDescendantsReverse(workspacePath))
+                .thenThrow(new java.io.IOException("directory not empty: agent still writing"));
+
+        PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
+
+        Assertions.assertEquals(1, result.candidateRunCount());
+        // The DB purge committed and the failure did not propagate to the caller.
+        Mockito.verify(runRepository).deleteByIdIn(List.of(runId));
+    }
+
+    /**
+     * DefaultWorkspaceAdapter.listDescendantsReverse consumes Files.walk(...) inside the
+     * method, so a mid-traversal read error surfaces as UncheckedIOException — a
+     * RuntimeException. The old catch (IOException only) let it escape after the purge
+     * commit and abort the whole REST call; must be swallowed like an IOException.
+     */
+    @Test
+    void purgeRunsBeforeKeepsDeletedRowsWhenWorkspaceListingThrowsUncheckedIo() throws Exception {
+        Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("flow@test")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.COMPLETED)
+                .currentNodeId("done")
+                .featureRequest("cleanup")
+                .createdBy("tester")
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .build();
+        Path workspacePath = Path.of("/tmp/workspaces/" + runId);
+
+        Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(run));
+        Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(runId))).thenReturn(List.of());
+        Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
+        Mockito.when(projectRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(workspacePath);
+        Mockito.when(workspacePort.exists(workspacePath)).thenReturn(true);
+        Mockito.when(workspacePort.isDirectory(workspacePath)).thenReturn(true);
+        Mockito.when(workspacePort.listDescendantsReverse(workspacePath))
+                .thenThrow(new java.io.UncheckedIOException(
+                        new java.io.IOException("directory read failed mid-walk")));
+
+        PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
+
+        Assertions.assertEquals(1, result.candidateRunCount());
+        // The DB purge committed and the RuntimeException did not propagate to the caller.
+        Mockito.verify(runRepository).deleteByIdIn(List.of(runId));
+    }
+
+    /** Активные/восстановимые раны не являются кандидатами: RUNNING с живым агентом, CRASHED — recoverable. */
+    @Test
+    void purgeRunsBeforeSkipsNonTerminalAndCrashedRuns() throws Exception {
+        Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
+        RunEntity running = RunEntity.builder()
+                .id(UUID.randomUUID()).status(RunStatus.RUNNING).createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .projectId(UUID.randomUUID()).targetBranch("main").flowCanonicalName("f")
+                .flowSnapshotJson("{}").currentNodeId("n").featureRequest("r").createdBy("t")
+                .build();
+        RunEntity crashed = RunEntity.builder()
+                .id(UUID.randomUUID()).status(RunStatus.CRASHED).createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .projectId(UUID.randomUUID()).targetBranch("main").flowCanonicalName("f")
+                .flowSnapshotJson("{}").currentNodeId("n").featureRequest("r").createdBy("t")
+                .build();
+
+        Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff))
+                .thenReturn(List.of(running, crashed));
+
+        PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
+
+        Assertions.assertEquals(0, result.candidateRunCount());
+        Mockito.verify(runRepository, Mockito.never()).deleteByIdIn(Mockito.any());
+        Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
     }
 }

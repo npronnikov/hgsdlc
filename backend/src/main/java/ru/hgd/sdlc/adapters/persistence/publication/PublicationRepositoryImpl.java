@@ -57,6 +57,10 @@ public class PublicationRepositoryImpl implements PublicationRepository {
         return publicationApprovalRepository.save(publicationApproval);
     }
     @Override
+    public List<PublicationApproval> findApprovalsByRequestIdOrderByCreatedAtDesc(UUID requestId) {
+        return publicationApprovalRepository.findByRequestIdOrderByCreatedAtDesc(requestId);
+    }
+    @Override
     public List<PublicationJob> findJobsByStatusOrderByCreatedAtDesc(PublicationJobStatus status) {
         return publicationJobRepository.findByStatusOrderByCreatedAtDesc(status);
     }

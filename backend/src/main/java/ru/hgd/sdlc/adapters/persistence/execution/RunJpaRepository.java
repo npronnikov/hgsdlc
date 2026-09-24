@@ -250,7 +250,9 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
 
-    void deleteByIdIn(Collection<UUID> runIds);
+    @Modifying
+    @Query("delete from RunEntity r where r.id in :runIds")
+    void deleteByIdIn(@Param("runIds") Collection<UUID> runIds);
 
     // деталь сьюта читает только токены судейских ранов — без жирных TEXT-колонок RunEntity
     @Query("""

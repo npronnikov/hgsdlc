@@ -13,7 +13,6 @@ import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -81,7 +80,6 @@ public class RunLifecycleService {
     private final AuthorizationService authorizationService;
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
-    private final RunRepositoryRepository runRepositoryRepository;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderUsageService scmProviderUsageService;
     private final McpRunSnapshotService mcpRunSnapshotService;
@@ -261,10 +259,36 @@ public class RunLifecycleService {
                             stringifyEnv(command.env())
                     );
             applyResolvedMcpRefs(flowModel, mcpSnapshot);
+            // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
+            // канонический createRun коммитит run + биндинги + снапшот + аудит одной транзакцией.
+            // All-or-nothing: сбой сериализации здесь абортирует создание рана целиком (с
+            // удалением воркспейса в catch) — ран с null-снапшотом больше не создаётся;
+            // это сознательная семантика M1, единая с сбоем сериализации flowSnapshotJson.
+            String mcpSnapshotJson = mcpRunSnapshotService == null || mcpSnapshot == null
+                    ? null
+                    : mcpRunSnapshotService.serialize(mcpSnapshot);
             createdAt = clockPort.now();
             String flowSnapshotJson = jsonPayloads.toJson(flowModel);
             String manifestJson = jsonPayloads.toJson(manifestEntries);
             createdBy = identityPort.resolveActorId(user);
+            java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
+            List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
+                    .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
+                            .id(UUID.randomUUID())
+                            .runId(runId)
+                            .projectRepositoryId(projectRepo.getId())
+                            .alias(projectRepo.getAlias())
+                            .repoUrl(projectRepo.getRepoUrl())
+                            .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
+                            .workBranch(workBranch)
+                            .selectionOrder(selectionOrder.getAndIncrement())
+                            .publishStatus(initialPublishStatus)
+                            .pushStatus(initialPushStatus)
+                            .prStatus(initialPrStatus)
+                            .createdAt(createdAt)
+                            .updatedAt(createdAt)
+                            .build())
+                    .toList();
             run = runStateTxService.createRun(
                     runId,
                     project.getId(),
@@ -293,7 +317,9 @@ public class RunLifecycleService {
                     gateMode == RunGateMode.SKIP_ALL_GATES,
                     debugMode,
                     command.scheduleId(),
-                    command.scheduledFor()
+                    command.scheduledFor(),
+                    runRepositories,
+                    mcpSnapshotJson
             );
         } catch (RuntimeException e) {
             bestEffortDeleteRunWorkspace(runWorkspaceRoot);
@@ -320,28 +346,6 @@ public class RunLifecycleService {
                 log.warn("user_files_attached audit failed for run_id={}", runId, ex);
             }
         }
-        if (mcpRunSnapshotService != null && mcpSnapshot != null) {
-            String serializedMcpSnapshot = mcpRunSnapshotService.serialize(mcpSnapshot);
-            run = runStateTxService.updateMcpSnapshot(runId, serializedMcpSnapshot);
-        }
-        java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
-        runRepositoryRepository.saveAll(selectedRepositories.stream()
-                .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
-                        .id(UUID.randomUUID())
-                        .runId(runId)
-                        .projectRepositoryId(projectRepo.getId())
-                        .alias(projectRepo.getAlias())
-                        .repoUrl(projectRepo.getRepoUrl())
-                        .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
-                        .workBranch(workBranch)
-                        .selectionOrder(selectionOrder.getAndIncrement())
-                        .publishStatus(initialPublishStatus)
-                        .pushStatus(initialPushStatus)
-                        .prStatus(initialPrStatus)
-                        .createdAt(createdAt)
-                        .updatedAt(createdAt)
-                        .build())
-                .toList());
         return run;
     }
 
@@ -593,21 +597,28 @@ public class RunLifecycleService {
                 List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
         )).orElse(List.of());
         for (RunEntity run : runs) {
-            AcpProcessLifecyclePort.CleanupResult cleanupResult = acpProcessLifecyclePort.cleanupOrphan(
-                    run.getId(),
-                    run.getAcpProcessPid(),
-                    run.getAcpProcessStartedAt(),
-                    run.getAcpProcessCommand()
-            );
-            if (cleanupResult != AcpProcessLifecyclePort.CleanupResult.CLEANED) {
-                continue;
+            // Recovery runs in an ApplicationRunner without a catch: one poisoned row must
+            // never abort application startup, so each orphan is isolated (audit defect H2).
+            try {
+                AcpProcessLifecyclePort.CleanupResult cleanupResult = acpProcessLifecyclePort.cleanupOrphan(
+                        run.getId(),
+                        run.getAcpProcessPid(),
+                        run.getAcpProcessStartedAt(),
+                        run.getAcpProcessCommand(),
+                        run.getStatus().isTerminal() ? AcpProcessStatus.STOPPED : AcpProcessStatus.SUSPENDED
+                );
+                if (cleanupResult != AcpProcessLifecyclePort.CleanupResult.CLEANED) {
+                    log.info("acp_orphan_cleanup_skipped runId={} result={}", run.getId(), cleanupResult);
+                }
+            } catch (RuntimeException ex) {
+                log.warn("acp_orphan_cleanup_failed runId={} error={}", run.getId(), ex.getMessage());
             }
-            run.setAcpProcessPid(null);
-            run.setAcpProcessStatus(run.getStatus().isTerminal()
-                    ? AcpProcessStatus.STOPPED
-                    : AcpProcessStatus.SUSPENDED);
-            runRepository.save(run);
         }
+        // The port persists pid=null + the requested status on a FRESH read of the row.
+        // Deliberately no save of the caller's snapshot here: it is stale against @Version
+        // the moment the port commits, and saving it deterministically threw
+        // OptimisticLockingFailureException — crashing startup after every hard restart
+        // that left a live acp_process_pid behind (transaction audit, defect H2).
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

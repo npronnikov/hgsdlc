@@ -35,6 +35,7 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -469,12 +470,14 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
     @Test
     void createRunIgnoresActiveBenchmarkRunsForConflictCheck() {
+        // канонический createRun: миграции не используют model/env/launch-параметры
         runStateTxService.createRun(
                 UUID.randomUUID(),
                 project.getId(),
                 "main",
                 "benchmark:" + UUID.randomUUID() + ":a",
                 "{}",
+                null,
                 RunLaunchSource.RUN_CONSOLE,
                 AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
                 null,
@@ -486,12 +489,19 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 RunPublishStatus.SKIPPED,
                 "complete",
                 "Benchmark arm",
+                null,
+                null,
                 "[]",
                 tempDir.resolve("workspace").resolve("benchmark-arm").toString(),
                 "benchmark-system",
                 Instant.now(),
+                RunGateMode.REQUIRE_ALL_GATES,
                 false,
-                false
+                false,
+                null,
+                null,
+                null,
+                null
         );
 
         RunEntity run = runtimeCommandService.createRun(

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -57,5 +58,7 @@ public interface GateInstanceJpaRepository extends JpaRepository<GateInstanceEnt
 
     List<GateInstanceEntity> findByRunIdInOrderByOpenedAtDesc(Collection<UUID> runIds);
 
-    void deleteByRunIdIn(Collection<UUID> runIds);
+    @Modifying
+    @Query("delete from GateInstanceEntity g where g.runId in :runIds")
+    void deleteByRunIdIn(@Param("runIds") Collection<UUID> runIds);
 }

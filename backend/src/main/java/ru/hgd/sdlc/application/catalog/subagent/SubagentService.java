@@ -140,7 +140,9 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     }
 
     @Override
-    @Transactional
+    // Read-only guard + delegation only (transaction audit, defect H1 — see the twin comment
+    // in SkillService#approvePublication). The publication pipeline owns all writes;
+    // approvedBy/approvedAt land in completeSubagentPublish.
     public SubagentResult approvePublication(ApproveSubagentPublicationCommand command) {
         requireApprover(command.user());
         SubagentVersion entity = repository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(command.subagentId(), command.version())
@@ -148,17 +150,6 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
         if (entity.getPublicationStatus() != PublicationStatus.PENDING_APPROVAL) {
             throw new ValidationException("Subagent is not pending approval");
         }
-        Instant now = clockPort.now();
-        entity.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
-        entity.setStatus(SubagentStatus.PUBLISHED);
-        entity.setPublicationStatus(PublicationStatus.PUBLISHED);
-        entity.setApprovedBy(resolveSavedBy(command.user()));
-        entity.setApprovedAt(now);
-        entity.setPublishedAt(now);
-        entity.setChecksum(ChecksumUtil.sha256(normalizeText(entity.getDefinitionContent())));
-        entity.setSavedAt(now);
-        entity.setSavedBy(resolveSavedBy(command.user()));
-        repository.save(entity);
         return new SubagentResult(publicationService.approveSubagentPublication(command.subagentId(), command.version(), command.user()));
     }
 

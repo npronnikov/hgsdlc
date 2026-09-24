@@ -442,7 +442,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         PublicationJob job = publicationTxService.startSkillPublish(skill, request, actor);
         try {
             PublicationPipeline.PublishResult result = publicationPipeline.publishSkill(skill, job);
-            return publicationTxService.completeSkillPublish(skill, request, job, result);
+            return publicationTxService.completeSkillPublish(skill, request, job, result, actor);
         } catch (Exception ex) {
             String error = errorMessage(ex);
             publicationTxService.failSkillPublish(skill, request, job, error);
@@ -454,7 +454,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         PublicationJob job = publicationTxService.startSubagentPublish(subagent, request, actor);
         try {
             PublicationPipeline.PublishResult result = publicationPipeline.publishSubagent(subagent, job);
-            return publicationTxService.completeSubagentPublish(subagent, request, job, result);
+            return publicationTxService.completeSubagentPublish(subagent, request, job, result, actor);
         } catch (Exception ex) {
             String error = errorMessage(ex);
             publicationTxService.failSubagentPublish(subagent, request, job, error);
@@ -466,7 +466,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         PublicationJob job = publicationTxService.startFlowPublish(flow, request, actor);
         try {
             PublicationPipeline.PublishResult result = publicationPipeline.publishFlow(flow, job);
-            return publicationTxService.completeFlowPublish(flow, request, job, result);
+            return publicationTxService.completeFlowPublish(flow, request, job, result, actor);
         } catch (Exception ex) {
             String error = errorMessage(ex);
             publicationTxService.failFlowPublish(flow, request, job, error);

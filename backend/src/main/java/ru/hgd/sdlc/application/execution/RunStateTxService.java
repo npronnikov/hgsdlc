@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.annotation.Propagation;
@@ -12,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -32,6 +34,7 @@ import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -49,6 +52,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
 public class RunStateTxService {
     private static final Logger log = LoggerFactory.getLogger(RunStateTxService.class);
     private static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
@@ -63,103 +67,10 @@ public class RunStateTxService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
+    private final RunRepositoryRepository runRepositoryRepository;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
     private final AfterCommitHookDispatcher hookDispatcher;
-
-    public RunStateTxService(
-            ExecutionRunRepository runRepository,
-            ExecutionRunScheduleRepository runScheduleRepository,
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            ExecutionGateInstanceRepository gateInstanceRepository,
-            ExecutionAuditEventRepository auditEventRepository,
-            JsonPayloads jsonPayloads,
-            ClockPort clockPort,
-            AfterCommitHookDispatcher hookDispatcher
-    ) {
-        this.runRepository = runRepository;
-        this.runScheduleRepository = runScheduleRepository;
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.gateInstanceRepository = gateInstanceRepository;
-        this.auditEventRepository = auditEventRepository;
-        this.jsonPayloads = jsonPayloads;
-        this.clockPort = clockPort;
-        this.hookDispatcher = hookDispatcher;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity createRun(
-            UUID runId,
-            UUID projectId,
-            String targetBranch,
-            String flowCanonicalName,
-            String flowSnapshotJson,
-            String modelResolutionJson,
-            RunLaunchSource launchSource,
-            AiSessionMode aiSessionMode,
-            String runSessionId,
-            RunPublishMode publishMode,
-            String workBranch,
-            PrCommitStrategy prCommitStrategy,
-            RunPublishStatus publishStatus,
-            RunPublishStatus pushStatus,
-            RunPublishStatus prStatus,
-            String currentNodeId,
-            String featureRequest,
-            String contextFileManifestJson,
-            String workspaceRoot,
-            String createdBy,
-            Instant createdAt,
-            RunGateMode gateMode,
-            boolean skipGates,
-            boolean debugMode
-    ) {
-        return createRun(
-                runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, modelResolutionJson,
-                launchSource, aiSessionMode, runSessionId, publishMode, workBranch, prCommitStrategy,
-                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, null, null,
-                contextFileManifestJson, workspaceRoot, createdBy, createdAt, gateMode, skipGates,
-                debugMode, null, null
-        );
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity createRun(
-            UUID runId,
-            UUID projectId,
-            String targetBranch,
-            String flowCanonicalName,
-            String flowSnapshotJson,
-            RunLaunchSource launchSource,
-            AiSessionMode aiSessionMode,
-            String runSessionId,
-            RunPublishMode publishMode,
-            String workBranch,
-            PrCommitStrategy prCommitStrategy,
-            RunPublishStatus publishStatus,
-            RunPublishStatus pushStatus,
-            RunPublishStatus prStatus,
-            String currentNodeId,
-            String featureRequest,
-            String environmentJson,
-            String contextFileManifestJson,
-            String workspaceRoot,
-            String createdBy,
-            Instant createdAt,
-            RunGateMode gateMode,
-            boolean skipGates,
-            boolean debugMode,
-            UUID scheduleId,
-            Instant scheduledFor
-    ) {
-        return createRun(
-                runId, projectId, targetBranch, flowCanonicalName, flowSnapshotJson, null,
-                launchSource, aiSessionMode, runSessionId, publishMode, workBranch, prCommitStrategy,
-                publishStatus, pushStatus, prStatus, currentNodeId, featureRequest, environmentJson, null,
-                contextFileManifestJson, workspaceRoot, createdBy, createdAt, gateMode, skipGates,
-                debugMode, scheduleId, scheduledFor
-        );
-    }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity createRun(
@@ -190,7 +101,9 @@ public class RunStateTxService {
             boolean skipGates,
             boolean debugMode,
             UUID scheduleId,
-            Instant scheduledFor
+            Instant scheduledFor,
+            List<RunRepositoryEntity> repositories,
+            String mcpSnapshotJson
     ) {
         RunEntity entity = RunEntity.builder()
                 .id(runId)
@@ -215,6 +128,7 @@ public class RunStateTxService {
                 .workspaceRoot(workspaceRoot)
                 .scheduleId(scheduleId)
                 .scheduledFor(scheduledFor)
+                .mcpSnapshotJson(mcpSnapshotJson)
                 .createdBy(createdBy)
                 .createdAt(createdAt)
                 .gateMode(gateMode)
@@ -222,6 +136,9 @@ public class RunStateTxService {
                 .debugMode(debugMode)
                 .build();
         runRepository.save(entity);
+        if (repositories != null && !repositories.isEmpty()) {
+            runRepositoryRepository.saveAll(repositories);
+        }
         appendAuditInternal(
                 runId,
                 null,
@@ -243,128 +160,6 @@ public class RunStateTxService {
                 )
         );
         return entity;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity createRun(
-            UUID runId,
-            UUID projectId,
-            String targetBranch,
-            String flowCanonicalName,
-            String flowSnapshotJson,
-            RunLaunchSource launchSource,
-            AiSessionMode aiSessionMode,
-            String runSessionId,
-            RunPublishMode publishMode,
-            String workBranch,
-            PrCommitStrategy prCommitStrategy,
-            RunPublishStatus publishStatus,
-            RunPublishStatus pushStatus,
-            RunPublishStatus prStatus,
-            String currentNodeId,
-            String featureRequest,
-            String contextFileManifestJson,
-            String workspaceRoot,
-            String createdBy,
-            Instant createdAt,
-            RunGateMode gateMode,
-            boolean skipGates,
-            boolean debugMode
-    ) {
-        return createRun(
-                runId,
-                projectId,
-                targetBranch,
-                flowCanonicalName,
-                flowSnapshotJson,
-                null,
-                launchSource,
-                aiSessionMode,
-                runSessionId,
-                publishMode,
-                workBranch,
-                prCommitStrategy,
-                publishStatus,
-                pushStatus,
-                prStatus,
-                currentNodeId,
-                featureRequest,
-                null,
-                null,
-                contextFileManifestJson,
-                workspaceRoot,
-                createdBy,
-                createdAt,
-                gateMode,
-                skipGates,
-                debugMode,
-                null,
-                null
-        );
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity createRun(
-            UUID runId,
-            UUID projectId,
-            String targetBranch,
-            String flowCanonicalName,
-            String flowSnapshotJson,
-            RunLaunchSource launchSource,
-            AiSessionMode aiSessionMode,
-            String runSessionId,
-            RunPublishMode publishMode,
-            String workBranch,
-            PrCommitStrategy prCommitStrategy,
-            RunPublishStatus publishStatus,
-            RunPublishStatus pushStatus,
-            RunPublishStatus prStatus,
-            String currentNodeId,
-            String featureRequest,
-            String contextFileManifestJson,
-            String workspaceRoot,
-            String createdBy,
-            Instant createdAt,
-            boolean skipGates,
-            boolean debugMode
-    ) {
-        return createRun(
-                runId,
-                projectId,
-                targetBranch,
-                flowCanonicalName,
-                flowSnapshotJson,
-                null,
-                launchSource,
-                aiSessionMode,
-                runSessionId,
-                publishMode,
-                workBranch,
-                prCommitStrategy,
-                publishStatus,
-                pushStatus,
-                prStatus,
-                currentNodeId,
-                featureRequest,
-                null,
-                null,
-                contextFileManifestJson,
-                workspaceRoot,
-                createdBy,
-                createdAt,
-                skipGates ? RunGateMode.SKIP_ALL_GATES : RunGateMode.REQUIRE_ALL_GATES,
-                skipGates,
-                debugMode,
-                null,
-                null
-        );
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity updateMcpSnapshot(UUID runId, String mcpSnapshotJson) {
-        RunEntity run = getRun(runId);
-        run.setMcpSnapshotJson(mcpSnapshotJson);
-        return runRepository.save(run);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

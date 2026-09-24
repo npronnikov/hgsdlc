@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository.RunLastActivity;
@@ -44,7 +45,9 @@ public interface AuditEventJpaRepository extends JpaRepository<AuditEventEntity,
 
     boolean existsByRunIdAndEventType(UUID runId, String eventType);
 
-    void deleteByRunIdIn(Collection<UUID> runIds);
+    @Modifying
+    @Query("delete from AuditEventEntity e where e.runId in :runIds")
+    void deleteByRunIdIn(@Param("runIds") Collection<UUID> runIds);
 
     @Query("""
             select new ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository$RunLastActivity(

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -35,6 +36,7 @@ class RunStateTxServiceBaseHeadShaTest {
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 Mockito.mock(ExecutionGateInstanceRepository.class),
                 Mockito.mock(ExecutionAuditEventRepository.class),
+                Mockito.mock(RunRepositoryRepository.class),
                 Mockito.mock(JsonPayloads.class),
                 Mockito.mock(ClockPort.class),
                 Mockito.mock(AfterCommitHookDispatcher.class)

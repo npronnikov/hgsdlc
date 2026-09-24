@@ -441,7 +441,8 @@ class AcpProcessManagerTest {
                     runId,
                     orphan.pid(),
                     recordedStartedAt,
-                    recordedCommand
+                    recordedCommand,
+                    AcpProcessStatus.SUSPENDED
             );
 
             Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.CLEANED, result);
@@ -489,7 +490,8 @@ class AcpProcessManagerTest {
                     runId,
                     orphan.pid(),
                     Instant.EPOCH,
-                    "definitely-not-the-recorded-command"
+                    "definitely-not-the-recorded-command",
+                    AcpProcessStatus.SUSPENDED
             );
 
             Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.SKIPPED, result);
@@ -526,7 +528,8 @@ class AcpProcessManagerTest {
                 runId,
                 Long.MAX_VALUE,
                 Instant.parse("2026-07-16T00:00:00Z"),
-                "qwen --acp"
+                "qwen --acp",
+                AcpProcessStatus.SUSPENDED
         );
 
         Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.CLEANED, result);

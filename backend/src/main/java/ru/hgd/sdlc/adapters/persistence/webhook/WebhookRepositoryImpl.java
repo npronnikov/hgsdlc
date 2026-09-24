@@ -8,7 +8,6 @@ import ru.hgd.sdlc.domain.webhook.RunInboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.RunOutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -122,15 +121,5 @@ public class WebhookRepositoryImpl implements WebhookRepository {
     @Override
     public List<OutboundHookRecordEntity> findOutboundHookRecords(UUID runId) {
         return outboundRecords.findByRunIdOrderByFiredAtDesc(runId);
-    }
-
-    @Override
-    public void deleteRunDataByRunIds(Collection<UUID> runIds) {
-        if (runIds == null || runIds.isEmpty()) {
-            return;
-        }
-        outboundRecords.deleteByRunIdIn(runIds);
-        runInboundHooks.deleteByRunIdIn(runIds);
-        runOutboundHooks.deleteByRunIdIn(runIds);
     }
 }

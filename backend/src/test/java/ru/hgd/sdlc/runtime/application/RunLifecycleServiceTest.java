@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.execution.mcp.McpSettingsResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
@@ -124,7 +123,6 @@ class RunLifecycleServiceTest {
     private ClockPort clockPort;
     private RunRepositorySelectionService runRepositorySelectionService;
     private MultirepoFlowPathService multirepoFlowPathService;
-    private RunRepositoryRepository runRepositoryRepository;
     private AcpProcessLifecyclePort acpProcessLifecyclePort;
     private RuntimeRetryProperties runtimeRetryProperties;
     private RunWorkspaceCleanupService runWorkspaceCleanupService;
@@ -157,13 +155,11 @@ class RunLifecycleServiceTest {
         clockPort = Mockito.mock(ClockPort.class);
         runRepositorySelectionService = Mockito.mock(RunRepositorySelectionService.class);
         multirepoFlowPathService = Mockito.mock(MultirepoFlowPathService.class);
-        runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
         runtimeRetryProperties = new RuntimeRetryProperties();
         runtimeRetryProperties.setRetryableNodeErrorCodes(DEFAULT_RETRYABLE_NODE_ERROR_CODES);
         runUserFileService = Mockito.mock(RunUserFileService.class);
         workspacePort = Mockito.mock(WorkspacePort.class);
-        Mockito.when(runRepositoryRepository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.isNull())).thenReturn("main");
@@ -193,7 +189,6 @@ class RunLifecycleServiceTest {
                 authorizationService,
                 runRepositorySelectionService,
                 multirepoFlowPathService,
-                runRepositoryRepository,
                 acpProcessLifecyclePort,
                 Mockito.mock(ScmProviderUsageService.class),
                 null,
@@ -918,6 +913,8 @@ class RunLifecycleServiceTest {
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -956,6 +953,8 @@ class RunLifecycleServiceTest {
                 Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
@@ -965,12 +964,12 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals("notes/input.md", savedNode.getExecutionContext().get(1).getPath());
         Assertions.assertEquals("main/openspec/changes/*/proposal.md", savedNode.getProducedArtifacts().getFirst().getPath());
         Assertions.assertEquals("main/src/main/java/App.java", savedNode.getExpectedMutations().getFirst().getPath());
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> repositories) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> repositories) ->
                 repositories.size() == 1
                         && "main".equals(repositories.getFirst().getAlias())
                         && "main".equals(repositories.getFirst().getTargetBranch())
                         && "main".equals(repositories.getFirst().getWorkBranch())
-        ));
+        );
     }
 
     @Test
@@ -1032,15 +1031,17 @@ class RunLifecycleServiceTest {
                 Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
                         && saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
                                 && "trunk".equals(repo.getTargetBranch()))
                         && saved.stream().anyMatch(repo -> "frontend".equals(repo.getAlias())
                                 && "develop".equals(repo.getTargetBranch()))
-        ));
+        );
     }
 
     @Test
@@ -1186,6 +1187,8 @@ class RunLifecycleServiceTest {
                 Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
@@ -1193,11 +1196,11 @@ class RunLifecycleServiceTest {
                 "web/src/App.java",
                 savedSnapshot.getNodes().getFirst().getExpectedMutations().getFirst().getPath()
         );
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
                         && saved.stream().anyMatch(repo -> "api".equals(repo.getAlias()))
                         && saved.stream().anyMatch(repo -> "web".equals(repo.getAlias()))
-        ));
+        );
     }
 
     @Test
@@ -1231,11 +1234,11 @@ class RunLifecycleServiceTest {
 
         service.createRun(command, null);
 
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 1
                         && "api".equals(saved.getFirst().getAlias())
                         && "develop".equals(saved.getFirst().getTargetBranch())
-        ));
+        );
     }
 
     @Test
@@ -1269,13 +1272,13 @@ class RunLifecycleServiceTest {
 
         service.createRun(command, null);
 
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
                         && saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
                                 && "trunk".equals(repo.getTargetBranch()))
                         && saved.stream().anyMatch(repo -> "frontend".equals(repo.getAlias())
                                 && "release/ui".equals(repo.getTargetBranch()))
-        ));
+        );
     }
 
     @Test
@@ -1316,11 +1319,11 @@ class RunLifecycleServiceTest {
                 Mockito.eq(java.util.Set.of("api", "docs")),
                 Mockito.eq(Map.of("backend", "api"))
         );
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
                         && saved.stream().anyMatch(repo -> "api".equals(repo.getAlias()))
                         && saved.stream().anyMatch(repo -> "docs".equals(repo.getAlias()))
-        ));
+        );
     }
 
     @Test
@@ -1382,12 +1385,14 @@ class RunLifecycleServiceTest {
                 Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+        verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
                         && "release/main".equals(repo.getTargetBranch()))
-        ));
+        );
     }
 
     @Test
@@ -1435,7 +1440,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any()
+                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any()
         )).thenThrow(insertFailure);
         Path runRoot = Path.of("/tmp/workspace/runs/run-1");
         Path userCtxDir = runRoot.resolve(".hgsdlc/user_ctx");
@@ -1604,7 +1610,7 @@ class RunLifecycleServiceTest {
         RunEntity run = Assertions.assertDoesNotThrow(() -> service.createRun(command, null));
 
         Assertions.assertEquals(RunStatus.CREATED, run.getStatus());
-        Mockito.verify(runRepositoryRepository).saveAll(Mockito.anyList());
+        verifyRunRepositoriesPassedToCreateRun(saved -> !saved.isEmpty());
     }
 
     @Test
@@ -1697,6 +1703,8 @@ class RunLifecycleServiceTest {
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -1735,6 +1743,8 @@ class RunLifecycleServiceTest {
                 Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
     }
@@ -1750,6 +1760,23 @@ class RunLifecycleServiceTest {
                 .build();
     }
 
+    /**
+     * M1 (tx audit): repo-биндинги уезжают в канонический createRun одной транзакцией с run-строкой,
+     * поэтому их содержание проверяем в аргументах createRun (позиция repositories), а не в saveAll.
+     */
+    private void verifyRunRepositoriesPassedToCreateRun(
+            org.mockito.ArgumentMatcher<List<RunRepositoryEntity>> repositoriesMatcher
+    ) {
+        Mockito.verify(runStateTxService).createRun(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
+                Mockito.argThat(repositoriesMatcher), Mockito.any()
+        );
+    }
+
     private java.util.concurrent.atomic.AtomicReference<Object[]> stubCreateRunCapturingArgs() {
         java.util.concurrent.atomic.AtomicReference<Object[]> captured = new java.util.concurrent.atomic.AtomicReference<>();
         Mockito.when(runStateTxService.createRun(
@@ -1757,12 +1784,14 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any()
+                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any()
         )).thenAnswer(invocation -> {
             captured.set(invocation.getArguments());
             return RunEntity.builder()
                     .id(invocation.getArgument(0))
                     .status(RunStatus.CREATED)
+                    .mcpSnapshotJson(invocation.getArgument(29))
                     .build();
         });
         return captured;
@@ -1896,17 +1925,14 @@ class RunLifecycleServiceTest {
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
                 .status(RunStatus.CREATED)
+                .mcpSnapshotJson(invocation.getArgument(29))
                 .build());
-        Mockito.when(runStateTxService.updateMcpSnapshot(Mockito.any(), Mockito.anyString()))
-                .thenAnswer(invocation -> RunEntity.builder()
-                        .id(invocation.getArgument(0))
-                        .status(RunStatus.CREATED)
-                        .mcpSnapshotJson(invocation.getArgument(1))
-                        .build());
     }
 
     private ProjectRepositoryEntity projectRepository(
@@ -2308,15 +2334,17 @@ class RunLifecycleServiceTest {
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
                 RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(waitingGateRun));
-        Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp"))
+        Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp",
+                        AcpProcessStatus.SUSPENDED))
                 .thenReturn(AcpProcessLifecyclePort.CleanupResult.CLEANED);
 
         service.recoverActiveRuns();
 
-        Mockito.verify(acpProcessLifecyclePort).cleanupOrphan(runId, 1234L, startedAt, "qwen --acp");
-        Assertions.assertNull(waitingGateRun.getAcpProcessPid());
-        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, waitingGateRun.getAcpProcessStatus());
-        Mockito.verify(runRepository).save(waitingGateRun);
+        Mockito.verify(acpProcessLifecyclePort).cleanupOrphan(runId, 1234L, startedAt, "qwen --acp",
+                AcpProcessStatus.SUSPENDED);
+        // The port owns the persist (fresh read inside); the caller must NOT save its own
+        // stale snapshot — that save was the deterministic startup crash (audit defect H2).
+        Mockito.verify(runRepository, Mockito.never()).save(Mockito.any(RunEntity.class));
         Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(runId, "backend_restart_reconciliation");
     }
 
@@ -2339,8 +2367,6 @@ class RunLifecycleServiceTest {
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
                 RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(runningRun));
-        Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp"))
-                .thenReturn(AcpProcessLifecyclePort.CleanupResult.CLEANED);
         Mockito.when(runStateTxService.markRunCrashed(runId, "backend_restart_reconciliation"))
                 .thenAnswer(invocation -> {
                     runningRun.setStatus(RunStatus.CRASHED);
@@ -2349,9 +2375,11 @@ class RunLifecycleServiceTest {
 
         service.recoverActiveRuns();
 
-        Assertions.assertNull(runningRun.getAcpProcessPid());
-        Assertions.assertEquals(AcpProcessStatus.STOPPED, runningRun.getAcpProcessStatus());
-        Mockito.verify(runRepository).save(runningRun);
+        // markRunCrashed mutated the shared instance to CRASHED (terminal) before the
+        // cleanup pass re-reads it, so the port is asked for STOPPED — and owns the persist.
+        Mockito.verify(acpProcessLifecyclePort).cleanupOrphan(runId, 1234L, startedAt, "qwen --acp",
+                AcpProcessStatus.STOPPED);
+        Mockito.verify(runRepository, Mockito.never()).save(Mockito.any(RunEntity.class));
     }
 
     @Test
@@ -2429,7 +2457,6 @@ class RunLifecycleServiceTest {
                 authorizationService,
                 runRepositorySelectionService,
                 multirepoFlowPathService,
-                runRepositoryRepository,
                 acpProcessLifecyclePort,
                 Mockito.mock(ScmProviderUsageService.class),
                 new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper),
