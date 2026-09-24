@@ -186,6 +186,8 @@ export interface StreamAssistantEvent {
   stopReason?: string;
   code?: string;
   message?: string;
+  /** Agent-side diagnosis (e.g. "ACP agent error -32603: Internal error"), shown under the message. */
+  detail?: string;
 }
 
 export async function streamAssistantChat({

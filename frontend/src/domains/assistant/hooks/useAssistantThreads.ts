@@ -411,7 +411,10 @@ export function useAssistantThreads({
           } else if (event.type === 'done') {
             turnReachedAgent = true;
           } else if (event.type === 'error') {
-            setError(event.message || event.code || t('assistant.streamFailed'));
+            // Деталь от агента (например, "ACP agent error -32603: Internal error") —
+            // второй строкой под нашим человекочитаемым сообщением.
+            const base = event.message || event.code || t('assistant.streamFailed');
+            setError(event.detail ? `${base}\n${event.detail}` : base);
             // Симметрично catch-abort: убираем пустой плейсхолдер (#19).
             dropEmptyPlaceholder(k, placeholderId);
           }

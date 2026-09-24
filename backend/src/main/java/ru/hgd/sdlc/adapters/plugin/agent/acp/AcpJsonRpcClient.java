@@ -264,9 +264,22 @@ public class AcpJsonRpcClient implements AutoCloseable {
         }
         if (node.has("error")) {
             JsonNode error = node.path("error");
+            int agentErrorCode = error.path("code").asInt();
+            String agentErrorMessage = error.path("message").asText("");
+            // Agent-originated error fields travel as structured details: safe to surface
+            // to clients (assistant UI shows them under the whitelisted message), unlike
+            // the exception message which for other codes may embed launch command / paths.
+            Map<String, Object> details = new java.util.HashMap<>();
+            details.put("agent_error_code", agentErrorCode);
+            details.put("agent_error_message", agentErrorMessage);
+            JsonNode errorData = error.path("data");
+            if (errorData != null && !errorData.isNull() && !errorData.isMissingNode()) {
+                details.put("agent_error_data", errorData.toString());
+            }
             future.completeExceptionally(new AcpRuntimeException(
                     "ACP_REQUEST_FAILED",
-                    "ACP agent error " + error.path("code").asInt() + ": " + error.path("message").asText()
+                    "ACP agent error " + agentErrorCode + ": " + agentErrorMessage,
+                    details
             ));
         } else {
             future.complete(node.get("result"));

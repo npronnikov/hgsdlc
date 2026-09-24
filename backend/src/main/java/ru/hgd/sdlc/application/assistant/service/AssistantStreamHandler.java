@@ -222,7 +222,10 @@ public class AssistantStreamHandler {
             }
             writeNdjsonLine(out, doneEvent(stopReason));
         } catch (Exception ex) {
-            log.warn("assistant stream turn failed: {}", ex.toString());
+            // Как в рантайме рана (error_code + error_message в аудите): код и редлагированный
+            // корневой диагноз — на WARN, полный стек — на DEBUG.
+            log.warn("assistant stream turn failed code={} rootCause={}", errorCode(ex), rootCauseSummary(ex));
+            log.debug("assistant stream turn failed: stack", ex);
             boolean gone = clientGone.get() || isClientGone(ex);
             String reply = snapshot(out, collected);
             // gone -> partial reply tagged interrupted (real text, cacheable); else a safe error note (error-flagged, not cached).
@@ -231,7 +234,6 @@ public class AssistantStreamHandler {
             String agentContent = joinPartial(reply, note);
             boolean persistOk = persistOnce(persisted,
                     () -> chatService.saveAgentReply(req.conversationId, agentContent, errorFlag, req.idempotencyKey));
-            logRootCause(ex);
             logTurnEvent(gone ? "aborted" : "error", req.userId, req.conversationId, req.screen,
                     req.entityIds == null ? 0 : req.entityIds.size(),
                     req.userMessage == null ? 0 : req.userMessage.length(),
@@ -244,7 +246,7 @@ public class AssistantStreamHandler {
                 if (!persistOk) {
                     writeQuiet(out, persistFailedEvent());
                 }
-                writeQuiet(out, errorEvent(errorCode(ex), safeErrorMessage(ex)));
+                writeQuiet(out, errorEvent(errorCode(ex), safeErrorMessage(ex), safeErrorDetail(ex)));
             }
         } finally {
             terminated.set(true);
@@ -254,7 +256,7 @@ public class AssistantStreamHandler {
 
     /** Pre-stream validation: emit a single in-band error line. */
     public void writeError(OutputStream out, String code, String message) throws IOException {
-        writeNdjsonLine(out, errorEvent(code, message));
+        writeNdjsonLine(out, errorEvent(code, message, ""));
     }
 
     /** Idempotent replay over the stream: replay the cached reply (redacted) then terminate. */
@@ -274,6 +276,35 @@ public class AssistantStreamHandler {
     /** Human-readable message derived ONLY from the whitelisted code. */
     public static String safeErrorMessage(Throwable ex) {
         return ERROR_MESSAGES.getOrDefault(errorCode(ex), "Assistant error.");
+    }
+
+    /**
+     * Client-safe technical detail shown UNDER the whitelisted message, mirroring the run
+     * runtime's error_message. Derived ONLY from structured AcpRuntimeException details
+     * (agent-produced JSON-RPC fields, redacted) — never from the raw exception message,
+     * which for other codes may embed launch command / workspace / OS text. Blank when the
+     * code carries no agent-side diagnosis.
+     */
+    public static String safeErrorDetail(Throwable ex) {
+        if (!(ex instanceof AcpRuntimeException acp) || acp.getDetails().isEmpty()) {
+            return "";
+        }
+        Object code = acp.getDetails().get("agent_error_code");
+        Object message = acp.getDetails().get("agent_error_message");
+        if (code == null || message == null) {
+            return "";
+        }
+        StringBuilder detail = new StringBuilder("ACP agent error ").append(code).append(": ")
+                .append(SecretRedactor.redact(String.valueOf(message)));
+        Object data = acp.getDetails().get("agent_error_data");
+        if (data != null) {
+            String redactedData = SecretRedactor.redact(String.valueOf(data));
+            if (redactedData.length() > 512) {
+                redactedData = redactedData.substring(0, 512) + "…";
+            }
+            detail.append(" (data: ").append(redactedData).append(')');
+        }
+        return detail.toString();
     }
 
     /** Safe message for a known code; the single source for client-facing text (never the raw cause). */
@@ -320,7 +351,8 @@ public class AssistantStreamHandler {
                 errorCode == null ? "-" : errorCode);
     }
 
-    private static void logRootCause(Throwable ex) {
+    /** Redacted root-cause message (server logs only; may still carry paths/commands). */
+    private static String rootCauseSummary(Throwable ex) {
         Throwable cause = ex;
         while (cause.getCause() != null && cause.getCause() != cause) {
             cause = cause.getCause();
@@ -329,8 +361,7 @@ public class AssistantStreamHandler {
         if (raw == null) {
             raw = ex.getClass().getSimpleName();
         }
-        // Root cause only at DEBUG, and only after secret-redaction.
-        log.debug("assistant turn root cause: {}", SecretRedactor.redact(raw));
+        return SecretRedactor.redact(raw);
     }
 
     // ---- internals ----
@@ -535,11 +566,16 @@ public class AssistantStreamHandler {
         return event;
     }
 
-    private static Map<String, Object> errorEvent(String code, String message) {
+    private static Map<String, Object> errorEvent(String code, String message, String detail) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", "error");
         event.put("code", code);
         event.put("message", message == null ? "" : message);
+        // Agent-side diagnosis (e.g. "ACP agent error -32603: Internal error") shown under
+        // the whitelisted message; blank for codes without an agent-originated cause.
+        if (detail != null && !detail.isBlank()) {
+            event.put("detail", detail);
+        }
         return event;
     }
 

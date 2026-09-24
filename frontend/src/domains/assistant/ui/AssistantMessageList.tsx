@@ -186,7 +186,15 @@ export function AssistantMessageList({
           />
         ))}
         {isTyping && <TypingBubble />}
-        {error && <Alert type="error" showIcon message={error} style={{ margin: 0 }} />}
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            message={error}
+            // Вторая строка (detail от агента) должна переноситься, а не склеиваться в одну.
+            style={{ margin: 0, whiteSpace: 'pre-line' }}
+          />
+        )}
         <div ref={bottomRef} />
       </div>
       {unread > 0 && (

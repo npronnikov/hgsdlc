@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -490,6 +491,28 @@ class AssistantStreamHandlerTest {
         assertEquals("acp_error", safe.getErrorCode());
         assertFalse(safe.getMessage().contains("/tmp/secret"));
         assertFalse(safe.getMessage().contains("boom"));
+    }
+
+    @Test
+    void safeErrorDetailDerivesOnlyFromStructuredAgentFields() {
+        // Agent-originated JSON-RPC fields (set by AcpJsonRpcClient) DO surface as detail…
+        AcpRuntimeException agentError = new AcpRuntimeException(
+                "ACP_REQUEST_FAILED",
+                "ACP agent error -32603: Internal error",
+                Map.of("agent_error_code", -32603, "agent_error_message", "Internal error"));
+        assertEquals("ACP agent error -32603: Internal error",
+                AssistantStreamHandler.safeErrorDetail(agentError));
+
+        // …but the raw exception message NEVER does: for other codes it may embed
+        // launch command / workspace / OS text (same #5 contract as the message itself).
+        AcpRuntimeException leaky = new AcpRuntimeException(
+                "ACP_PROCESS_START_FAILED",
+                "Failed to start: claude --api-key=XYZ /tmp/secret-ws");
+        assertEquals("", AssistantStreamHandler.safeErrorDetail(leaky));
+
+        // No structured details at all → no client-facing detail.
+        assertEquals("", AssistantStreamHandler.safeErrorDetail(
+                new IllegalStateException("boom: /tmp/secret leak")));
     }
 
     @Test
