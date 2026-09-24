@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
-import jakarta.servlet.http.HttpServletResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.DispatcherType;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +14,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter;
+import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.adapters.rest.auth.TokenAuthFilter;
 import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
@@ -35,18 +38,37 @@ public class SecurityConfig {
     }
 
     @Bean
+    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper) {
+        return new JsonAuthErrorHandler(objectMapper);
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenAuthFilter tokenAuthFilter,
-                                                   ApiKeyAuthFilter apiKeyAuthFilter) throws Exception {
+                                                   ApiKeyAuthFilter apiKeyAuthFilter,
+                                                   JsonAuthErrorHandler jsonAuthErrorHandler) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // ASYNC-диспетчеризация — только серверная (Tomcat прогоняет завершение/
+                        // обрыв async-запроса через цепочку ещё раз), поэтому авторизуем запрос
+                        // один раз — на исходном REQUEST-dispatch. На повторном прогоне стримы
+                        // (SSE/NDJSON) живут дольше сессии токена: logout/TTL истекает, контекст
+                        // пустеет, ответ уже закоммичен — и ExceptionTranslationFilter роняет
+                        // «Unable to handle the Spring Security Exception because the response
+                        // is already committed» с ERROR-стектрейсом в лог.
+                        .requestMatchers(new DispatcherTypeRequestMatcher(DispatcherType.ASYNC)).permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg", "/manifest.webmanifest").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
                         .requestMatchers("/api/webhooks/in/**").permitAll()
                         .requestMatchers("/h2-console/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
+                        // Страница ошибок Boot: ERROR-dispatch после sendError() из любого места
+                        // (в т.ч. рендер error page при обрыве async/SSE-запроса) проходит
+                        // security-цепочку заново. Без permitAll её отбивал anyRequest()
+                        // с пустым SecurityContext → AccessDeniedException в логах Tomcat.
+                        .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/external/v1/**").hasRole("API_KEY")
                         .requestMatchers("/api/analytics/**")
                         .hasAnyRole("ADMIN", "FLOW_CONFIGURATOR", "PRODUCT_OWNER", "TEAM_MEMBER")
@@ -54,8 +76,8 @@ public class SecurityConfig {
                 )
                 .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))
                 .exceptionHandling(exceptions -> exceptions
-                        .authenticationEntryPoint((request, response, authException) ->
-                                response.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
+                        .authenticationEntryPoint(jsonAuthErrorHandler)
+                        .accessDeniedHandler(jsonAuthErrorHandler))
                 .addFilterBefore(apiKeyAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(tokenAuthFilter, ApiKeyAuthFilter.class);
 

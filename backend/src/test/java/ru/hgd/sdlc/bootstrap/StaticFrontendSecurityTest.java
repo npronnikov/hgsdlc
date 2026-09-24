@@ -9,15 +9,22 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
+import ru.hgd.sdlc.domain.auth.User;
+
+import java.util.UUID;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 
 @SpringBootTest(classes = StaticFrontendSecurityTest.TestApplication.class)
@@ -70,6 +77,55 @@ class StaticFrontendSecurityTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    // Security-слой отвечает общим API-конвертом: фронт разбирает {status:'error', error:{code}}
+    // и по коду решает, что делать (401 → redirect на логин).
+    @Test
+    void unauthenticatedRequestGetsErrorEnvelope() throws Exception {
+        mockMvc.perform(get("/api/protected"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(jsonPath("$.status").value("error"))
+                .andExpect(jsonPath("$.error.code").value("unauthorized"));
+    }
+
+    // Аутентифицированный пользователь без нужной роли должен получать 403 (а не 401
+    // от вложенного sendError на ERROR-dispatch) — тоже в конверте.
+    @Test
+    void wrongRoleRequestGetsForbiddenEnvelope() throws Exception {
+        given(authQueryUseCase.authenticate(anyString())).willReturn(bearerUserWithoutRoles());
+        mockMvc.perform(get("/api/external/v1/echo").header("Authorization", "Bearer token"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(jsonPath("$.status").value("error"))
+                .andExpect(jsonPath("$.error.code").value("forbidden"));
+    }
+
+    // ERROR-dispatch (рендер /error после sendError, в т.ч. при обрыве async/SSE) не должен
+    // отбиваться security-цепочкой с пустым контекстом — иначе AccessDeniedException
+    // вылетает в Tomcat с ERROR-логом на ~200 строк.
+    @Test
+    void errorPageIsNotDeniedBySecurity() throws Exception {
+        mockMvc.perform(get("/error"))
+                .andExpect((ResultMatcher) result -> {
+                    int status = result.getResponse().getStatus();
+                    if (status == 401 || status == 403) {
+                        throw new AssertionError(
+                                "/error must not be denied by security filter chain, got " + status);
+                    }
+                });
+    }
+
+    private static User bearerUserWithoutRoles() {
+        return User.builder()
+                .id(UUID.randomUUID())
+                .username("no-roles")
+                .displayName("No Roles")
+                .passwordHash("hash")
+                .enabled(true)
+                .createdAt(java.time.Instant.now())
+                .build();
+    }
+
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import({SecurityConfig.class, StaticFrontendController.class})
@@ -79,6 +135,11 @@ class StaticFrontendSecurityTest {
             @GetMapping("/api/protected")
             String protectedEndpoint() {
                 return "protected";
+            }
+
+            @GetMapping("/api/external/v1/echo")
+            String externalEcho() {
+                return "echo";
             }
         }
     }

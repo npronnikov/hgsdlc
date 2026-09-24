@@ -26,9 +26,12 @@ export function notifyUnauthorized(path: string): void {
 }
 
 // Единственная копия текста 401-ошибки: на неё завязан контракт
-// useAssistantProposalEvents (message.startsWith('401')).
+// useAssistantProposalEvents (message.startsWith('401')). Тело ответа теперь
+// непустое (конверт {status:'error'} от security-слоя), поэтому префикс
+// гарантируем сами, а не полагаемся на пустое тело.
 export function unauthorizedError(text: string): Error {
-  return new Error(text || '401-Unauthorized: user is not authorized');
+  const body = (text ?? '').trim();
+  return new Error(body.startsWith('401') ? body : '401-Unauthorized: user is not authorized');
 }
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {

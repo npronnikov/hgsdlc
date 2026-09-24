@@ -42,4 +42,13 @@ public class TokenAuthFilter extends OncePerRequestFilter {
         }
         filterChain.doFilter(request, response);
     }
+
+    // AuthorizationFilter авторизует и ERROR-dispatch (в т.ч. include /error из Tomcat),
+    // а OncePerRequestFilter по умолчанию его пропускает — контекст оказывался пустым,
+    // и рендер страницы ошибки отбрасывался как Access Denied даже для валидного токена.
+    // Сессии stateless, заголовок в request сохраняется — повторная аутентификация безопасна.
+    @Override
+    protected boolean shouldNotFilterErrorDispatch() {
+        return false;
+    }
 }

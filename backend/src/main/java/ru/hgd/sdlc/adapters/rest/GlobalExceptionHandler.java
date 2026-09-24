@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
@@ -91,12 +93,18 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(ForbiddenException.class)
-    public ResponseEntity<ApiError> handleForbidden(ForbiddenException ex) {
+    public ResponseEntity<ApiError> handleForbidden(ForbiddenException ex, HttpServletRequest request) {
+        // Доменные проверки доступа (requireRunView и т.п.): 403 для легитимного пользователя —
+        // почти всегда рассинхрон прав, поэтому фиксируем путь одной строкой, без стектрейса.
+        log.warn("access_denied path={} detail={}", request.getRequestURI(), ex.getMessage());
         return error(HttpStatus.FORBIDDEN, "forbidden", ex.getMessage());
     }
 
     @ExceptionHandler({AuthorizationDeniedException.class, AccessDeniedException.class})
-    public ResponseEntity<ApiError> handleAccessDenied(RuntimeException ex) {
+    public ResponseEntity<ApiError> handleAccessDenied(RuntimeException ex, HttpServletRequest request) {
+        // @PreAuthorize-отказы: молчать нельзя (не видно ошибочных 403), полный стектрейс —
+        // шум; одна строка с URI достаточно для диагностики.
+        log.warn("access_denied path={} detail={}", request.getRequestURI(), ex.getMessage());
         return error(HttpStatus.FORBIDDEN, "forbidden", ex.getMessage());
     }
 
@@ -108,6 +116,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AuthException.class)
     public ResponseEntity<ApiError> handleAuth(AuthException ex) {
         return error(HttpStatus.UNAUTHORIZED, "unauthorized", ex.getMessage());
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public ResponseEntity<ApiError> handleAsyncClientGone(AsyncRequestNotUsableException ex) {
+        // Клиент ушёл посреди SSE/NDJSON-стрима (вкладка закрыта, разрыв сети, logout):
+        // Spring помечает async-ответ непригодным и диспетчеризует завершение. Это штатное
+        // окончание стрима, а не внутренняя ошибка — без ERROR-стектрейса, в DEBUG.
+        // Ответ уже не дойдёт (сокет мёртв), 204 ничего не пишет в закоммиченный поток.
+        log.debug("async_client_gone: {}", ex.getMessage());
+        return ResponseEntity.noContent().build();
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
