@@ -8,6 +8,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.dao.OptimisticLockingFailureException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
@@ -407,24 +408,35 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         eventPublisher.publishEvent(new AcpSlotFreedEvent());
     }
 
+    // The acp_process_* columns are telemetry: a lost race on @Version (the run row is a hot
+    // spot during a turn) must never surface — markStatus fires from the turn's finally path,
+    // and an exception here would replace the result of a minutes-long agent run.
     private void persistProcessState(UUID runId, AcpRunProcess process, AcpProcessStatus status, Long pid) {
-        runRepository.findById(runId).ifPresent(run -> {
-            run.setAcpProcessStatus(status);
-            run.setAcpProcessStartedAt(process.startedAt());
-            run.setAcpProcessLastSeenAt(process.lastSeenAt());
-            run.setAcpProcessCommand(process.command());
-            run.setAcpProcessPid(pid);
-            runRepository.save(run);
-        });
+        try {
+            runRepository.findById(runId).ifPresent(run -> {
+                run.setAcpProcessStatus(status);
+                run.setAcpProcessStartedAt(process.startedAt());
+                run.setAcpProcessLastSeenAt(process.lastSeenAt());
+                run.setAcpProcessCommand(process.command());
+                run.setAcpProcessPid(pid);
+                runRepository.save(run);
+            });
+        } catch (OptimisticLockingFailureException ex) {
+            log.warn("acp_process_state_update_skipped runId={} status={} reason=optimistic_lock", runId, status);
+        }
     }
 
     private void persistStopped(UUID runId, AcpProcessStatus status) {
-        runRepository.findById(runId).ifPresent(run -> {
-            run.setAcpProcessStatus(status);
-            run.setAcpProcessLastSeenAt(Instant.now());
-            run.setAcpProcessPid(null);
-            runRepository.save(run);
-        });
+        try {
+            runRepository.findById(runId).ifPresent(run -> {
+                run.setAcpProcessStatus(status);
+                run.setAcpProcessLastSeenAt(Instant.now());
+                run.setAcpProcessPid(null);
+                runRepository.save(run);
+            });
+        } catch (OptimisticLockingFailureException ex) {
+            log.warn("acp_process_state_update_skipped runId={} status={} reason=optimistic_lock", runId, status);
+        }
     }
 
     private boolean matchesRecordedProcess(ProcessHandle handle, Instant recordedStartedAt, String recordedCommand) {

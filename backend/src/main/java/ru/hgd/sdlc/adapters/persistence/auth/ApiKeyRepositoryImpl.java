@@ -4,6 +4,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,12 +38,12 @@ public class ApiKeyRepositoryImpl implements ApiKeyRepository {
     }
 
     @Override
-    public void flush() {
-        jpa.flush();
+    public void touchLastUsed(UUID id, Instant now) {
+        jpa.touchLastUsed(id, now);
     }
 
     @Override
-    public void deleteExpiredRevokedBefore(java.time.Instant threshold) {
+    public void deleteExpiredRevokedBefore(Instant threshold) {
         jpa.deleteByExpiresAtBeforeAndRevokedAtIsNotNull(threshold);
     }
 }

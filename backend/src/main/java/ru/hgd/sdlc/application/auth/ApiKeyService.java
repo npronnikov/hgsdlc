@@ -87,8 +87,10 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         return repository.findAll();
     }
 
+    // No TX here by design: BCrypt verification takes tens of milliseconds and used to hold
+    // a rw-transaction (pool connection) for every ApiKey-authenticated request. The read
+    // gets a short repo TX; last_used_at is telemetry and is touched by a bulk update.
     @Override
-    @Transactional
     public Optional<ApiKeyEntity> authenticateApiKey(String rawToken) {
         if (rawToken == null || !rawToken.startsWith(TOKEN_PREFIX)) {
             return Optional.empty();
@@ -109,8 +111,7 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         if (!passwordEncoder.matches(rawToken, entity.getKeyHash())) {
             return Optional.empty();
         }
-        entity.markUsed(Instant.now());
-        repository.save(entity);
+        repository.touchLastUsed(entity.getId(), Instant.now());
         return Optional.of(entity);
     }
 }

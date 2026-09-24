@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.log.AgentLogParser;
 import ru.hgd.sdlc.application.execution.log.AcpAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
@@ -67,12 +66,13 @@ public class NodeLogService {
         );
     }
 
-    @Transactional(readOnly = true)
+    // No service-level TX: the two entity loads get short repo TXs of their own, while the
+    // body chunks a log file from disk — holding a pool connection for that I/O is the
+    // exact anti-pattern the transaction audit flagged (M5).
     public NodeLogResult readNodeLog(UUID runId, UUID nodeExecutionId, long offset) {
         return readNodeLog(runId, nodeExecutionId, offset, NodeLogSource.STDOUT);
     }
 
-    @Transactional(readOnly = true)
     public NodeLogResult readNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
         RunEntity run = getRunEntity(runId);
         NodeExecutionEntity execution = nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)

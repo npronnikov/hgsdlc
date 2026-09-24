@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.benchmark;
 
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
@@ -44,16 +45,24 @@ public class BenchSuiteRepositoryImpl implements BenchSuiteRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<BenchSuiteEntity> findSuiteById(UUID id) {
         return suiteRepository.findById(id);
     }
 
+    /**
+     * MANDATORY: the pessimistic lock only serializes when held until the CALLER's commit —
+     * invoked without a surrounding transaction it locks and releases immediately, which is
+     * always a bug. Every call site must open its transactionTemplate first.
+     */
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public Optional<BenchSuiteEntity> findSuiteByIdForUpdate(UUID id) {
         return suiteRepository.findWithLockingById(id);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<BenchSuiteEntity> findSuites(BenchSuiteStatus status, UUID projectId) {
         if (status != null && projectId != null) {
             return suiteRepository.findByStatusAndProjectIdOrderByCreatedAtDesc(status, projectId);
@@ -78,31 +87,37 @@ public class BenchSuiteRepositoryImpl implements BenchSuiteRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<BenchCellEntity> findCellById(UUID id) {
         return cellRepository.findById(id);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<BenchCellEntity> findCellBySuiteIdAndId(UUID suiteId, UUID id) {
         return cellRepository.findBySuiteIdAndId(suiteId, id);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<BenchCellEntity> findCellsBySuiteId(UUID suiteId) {
         return cellRepository.findBySuiteId(suiteId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<BenchCellEntity> findCellsBySuiteIdIn(Collection<UUID> suiteIds) {
         return suiteIds == null || suiteIds.isEmpty() ? List.of() : cellRepository.findBySuiteIdIn(suiteIds);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<BenchCellEntity> findCellsByStatusIn(Collection<BenchCellStatus> statuses) {
         return statuses == null || statuses.isEmpty() ? List.of() : cellRepository.findByStatusIn(statuses);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<BenchCellEntity> findCellByRunId(UUID runId) {
         return cellRepository.findFirstByRunId(runId);
     }
@@ -126,6 +141,7 @@ public class BenchSuiteRepositoryImpl implements BenchSuiteRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<SuiteTaskAttachment> findSuiteTaskAttachments(UUID suiteId, UUID taskId) {
         return attachmentRepository.findBySuiteIdAndTaskIdOrderByFileNameAsc(suiteId, taskId).stream()
                 .map(entity -> new SuiteTaskAttachment(
@@ -154,6 +170,7 @@ public class BenchSuiteRepositoryImpl implements BenchSuiteRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Set<UUID> findReferencedRunIds() {
         Set<UUID> ids = new LinkedHashSet<>(cellRepository.findRunIds());
         ids.addAll(cellRepository.findJudgeRunIds());
@@ -161,11 +178,13 @@ public class BenchSuiteRepositoryImpl implements BenchSuiteRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Set<UUID> findTaskIdsReferencedByCells() {
         return new LinkedHashSet<>(cellRepository.findTaskIds());
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<JudgeRunTokens> findJudgeRunTokens(Collection<UUID> runIds) {
         if (runIds == null || runIds.isEmpty()) {
             return List.of();

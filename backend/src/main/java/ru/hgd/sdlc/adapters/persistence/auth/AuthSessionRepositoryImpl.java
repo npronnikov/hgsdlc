@@ -25,10 +25,6 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
         repository.delete(session);
     }
     @Override
-    public void flush() {
-        repository.flush();
-    }
-    @Override
     public void deleteByExpiresAtBefore(Instant now) {
         repository.deleteByExpiresAtBefore(now);
     }

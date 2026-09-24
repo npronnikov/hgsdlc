@@ -275,8 +275,15 @@ public class BenchJudgeService {
                         fresh.setStatus(BenchCellStatus.DONE);
                     });
             if (applied) {
-                save(cell.getJudgePackHash(), suite.getJudgeFlow(), outcome.verdict());
-                judgeAttempts.remove(cell.getId());
+                try {
+                    save(cell.getJudgePackHash(), suite.getJudgeFlow(), outcome.verdict());
+                } catch (RuntimeException ex) {
+                    // Кэш — оптимизация: same key ⇒ same verdict, проигранная гонка записи
+                    // не должна валить тик и терять сброс бюджета ретраев.
+                    log.warn("bench_judge_cache_save_failed cell_id={} reason={}", cell.getId(), ex.getMessage());
+                } finally {
+                    judgeAttempts.remove(cell.getId());
+                }
             }
             return applied;
         }
@@ -640,15 +647,19 @@ public class BenchJudgeService {
         if (cacheKey == null || cacheKey.isBlank() || judgeFlow == null || judgeFlow.isBlank()) {
             return;
         }
-        cacheRepository.findByTaskHashAndJudgeFlow(cacheKey, judgeFlow).ifPresent(existing ->
-                cacheRepository.deleteByTaskHashAndJudgeFlow(cacheKey, judgeFlow));
-        cacheRepository.save(BenchJudgeCacheEntity.builder()
-                .id(UUID.randomUUID())
-                .taskHash(cacheKey)
-                .judgeFlow(judgeFlow)
-                .verdict(BenchJudgeOut.toJson(verdict))
-                .createdAt(clockPort.now())
-                .build());
+        // Одна TX на find→delete→insert: иначе конкурентный читатель между коммитами
+        // видит пустой кэш (или запись дважды реинсертится после падения delete).
+        transactionTemplate.executeWithoutResult(status -> {
+            cacheRepository.findByTaskHashAndJudgeFlow(cacheKey, judgeFlow).ifPresent(existing ->
+                    cacheRepository.deleteByTaskHashAndJudgeFlow(cacheKey, judgeFlow));
+            cacheRepository.save(BenchJudgeCacheEntity.builder()
+                    .id(UUID.randomUUID())
+                    .taskHash(cacheKey)
+                    .judgeFlow(judgeFlow)
+                    .verdict(BenchJudgeOut.toJson(verdict))
+                    .createdAt(clockPort.now())
+                    .build());
+        });
     }
 
     /** Инвалидация при ручном перезапуске судьи (rerunJudge): запись удаляется, прогон заново. */

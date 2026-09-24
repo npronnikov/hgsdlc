@@ -215,7 +215,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
                 .filter((version) -> version.getStatus() == SubagentStatus.DRAFT)
                 .toList(), parsedVersion[0]);
         long resourceVersion = existingDraft == null ? 0L : existingDraft.getResourceVersion();
-        return save(new SaveSubagentCommand(
+        return doSave(new SaveSubagentCommand(
                 command.subagentId(),
                 published.getName(),
                 published.getDescription(),
@@ -269,6 +269,12 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional
     public SubagentResult save(SaveSubagentCommand command) {
+        return doSave(command);
+    }
+
+    // No TX contract of its own: runs in the caller's transaction (the public save wrapper
+    // or requestDeprecation) — the internal call reads as a plain method, not a proxy bypass.
+    private SubagentResult doSave(SaveSubagentCommand command) {
         if (command == null) {
             throw new ValidationException("Request body is required");
         }

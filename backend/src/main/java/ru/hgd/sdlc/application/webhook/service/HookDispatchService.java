@@ -2,9 +2,9 @@ package ru.hgd.sdlc.application.webhook.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
@@ -28,6 +28,8 @@ import java.util.UUID;
 
 @Service
 public class HookDispatchService {
+    private static final Logger log = LoggerFactory.getLogger(HookDispatchService.class);
+
     private final HookManagementService hookManagementService;
     private final WebhookRepository webhookRepository;
     private final ExecutionRunRepository runs;
@@ -50,7 +52,10 @@ public class HookDispatchService {
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    // Deliberately NOT transactional: the HTTP fan-out can hold N x request-timeout, and the
+    // per-hook records are independent — one TX here only pooled a connection for the whole
+    // loop and rolled back the audit of already-delivered hooks when a later one failed.
+    // Each repository call keeps its own short TX (SimpleJpaRepository defaults).
     public void dispatch(UUID runId, WebhookEvent event) {
         if (runId == null || event == null || !hookManagementService.isOutboundEnabled()) {
             return;
@@ -69,10 +74,13 @@ public class HookDispatchService {
     }
 
     private void fireHook(RunEntity run, OutboundHookEntity hook, WebhookEvent event) {
-        String payloadJson = toJson(payload(run, event));
+        String payloadJson = "";
         Integer status = null;
         String error = null;
         try {
+            // Serialization inside the try: a payload failure must be recorded per-hook,
+            // not abort the remaining deliveries of this dispatch round.
+            payloadJson = toJson(payload(run, event));
             HttpRequest request = buildRequest(hook, payloadJson);
             status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
         } catch (IOException ex) {
@@ -83,16 +91,21 @@ public class HookDispatchService {
         } catch (RuntimeException ex) {
             error = ex.getMessage();
         }
-        webhookRepository.saveOutboundHookRecord(OutboundHookRecordEntity.builder()
-                .id(UUID.randomUUID())
-                .runId(run.getId())
-                .hookId(hook.getId())
-                .event(event)
-                .payloadJson(payloadJson)
-                .httpStatus(status)
-                .error(error)
-                .firedAt(Instant.now())
-                .build());
+        try {
+            webhookRepository.saveOutboundHookRecord(OutboundHookRecordEntity.builder()
+                    .id(UUID.randomUUID())
+                    .runId(run.getId())
+                    .hookId(hook.getId())
+                    .event(event)
+                    .payloadJson(payloadJson)
+                    .httpStatus(status)
+                    .error(error)
+                    .firedAt(Instant.now())
+                    .build());
+        } catch (RuntimeException ex) {
+            // Best-effort delivery log: a failed write must not stop the remaining hooks.
+            log.warn("outbound hook record persist failed runId={} hookId={}", run.getId(), hook.getId(), ex);
+        }
     }
 
     private HttpRequest buildRequest(OutboundHookEntity hook, String payloadJson) {

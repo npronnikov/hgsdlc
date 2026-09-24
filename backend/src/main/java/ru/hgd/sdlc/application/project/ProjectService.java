@@ -183,14 +183,11 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         if (projectId == null) {
             throw new ValidationException("project_id is required");
         }
-        Project project = findProject(projectId);
-        if (project.getStatus() != ProjectStatus.ARCHIVED) {
-            project.setStatus(ProjectStatus.ARCHIVED);
-            project.setUpdatedAt(Instant.now());
-        }
-        return toResult(repository.saveAndFlush(project));
+        return archiveProject(projectId);
     }
 
+    // Delete ≡ archive (soft delete by design); the shared body is a private method so the
+    // "delete calls archive" path does not read as a proxy-bypassing self-invocation.
     @Override
     @Transactional
     public void delete(DeleteProjectCommand command) {
@@ -198,7 +195,16 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         if (projectId == null) {
             throw new ValidationException("project_id is required");
         }
-        archive(new ArchiveProjectCommand(projectId));
+        archiveProject(projectId);
+    }
+
+    private ProjectResult archiveProject(UUID projectId) {
+        Project project = findProject(projectId);
+        if (project.getStatus() != ProjectStatus.ARCHIVED) {
+            project.setStatus(ProjectStatus.ARCHIVED);
+            project.setUpdatedAt(Instant.now());
+        }
+        return toResult(repository.saveAndFlush(project));
     }
 
     @Override

@@ -199,12 +199,16 @@ class BenchSuiteRerunTest {
 
     @Test
     void cancelCancelsRunsWithActingUser() {
-        staleSuites.put(SUITE_ID, suite(BenchSuiteStatus.RUNNING));
+        // Один инстанс в обеих мапах: внешний pre-check cancel читает безлочно (staleSuites),
+        // мутация внутри tx идёт под FOR UPDATE (lockedSuites) — как rerunInTx/advanceSuite.
+        BenchSuiteEntity running = suite(BenchSuiteStatus.RUNNING);
+        staleSuites.put(SUITE_ID, running);
+        lockedSuites.put(SUITE_ID, running);
         cells.put(CELL_ID, cell(BenchCellStatus.RUNNING));
 
         service.cancel(SUITE_ID, "alice");
 
-        Assertions.assertEquals(BenchSuiteStatus.CANCELLED, staleSuites.get(SUITE_ID).getStatus());
+        Assertions.assertEquals(BenchSuiteStatus.CANCELLED, lockedSuites.get(SUITE_ID).getStatus());
         Mockito.verify(executionCancelUseCase).cancelRun(Mockito.eq(RUN_ID), Mockito.argThat(
                 user -> user != null && "alice".equals(user.getUsername())));
     }

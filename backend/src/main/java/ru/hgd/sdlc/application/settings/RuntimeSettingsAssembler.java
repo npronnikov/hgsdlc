@@ -42,6 +42,16 @@ public class RuntimeSettingsAssembler {
 
     @Transactional(readOnly = true)
     public SettingsService.RuntimeSettings getRuntimeSettings() {
+        return readRuntimeSettingsSnapshot();
+    }
+
+    /**
+     * Snapshot read for INTERNAL callers inside this class: runs in the caller's transaction
+     * (self-invocation would bypass the proxy annotation anyway) — which is exactly what the
+     * update paths need, since they must see their own not-yet-committed upserts to build the
+     * fingerprint comparison and the returned "updated" snapshot.
+     */
+    private SettingsService.RuntimeSettings readRuntimeSettingsSnapshot() {
         Map<String, SystemSetting> all = systemSettingStore.loadAll();
 
         String rawAgent = str(all, SettingsService.CODING_AGENT_KEY, null);
@@ -195,7 +205,7 @@ public class RuntimeSettingsAssembler {
             String benchJudgeFlow,
             String actorId
     ) {
-        ModelCatalogFingerprint modelCatalogBefore = ModelCatalogFingerprint.from(getRuntimeSettings());
+        ModelCatalogFingerprint modelCatalogBefore = ModelCatalogFingerprint.from(readRuntimeSettingsSnapshot());
         String resolvedWorkspaceRoot = workspaceRoot != null
                 ? workspaceRoot
                 : systemSettingStore.getWorkspaceRoot();
@@ -330,7 +340,7 @@ public class RuntimeSettingsAssembler {
                 loginShellEnabledSetting, benchJudgeFlowSetting
         );
 
-        SettingsService.RuntimeSettings updated = getRuntimeSettings();
+        SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
         boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
         if (eventPublisher != null) {
             eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged));
@@ -428,7 +438,7 @@ public class RuntimeSettingsAssembler {
         systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY,
                 resolvedLocalGitEmail, actorId);
 
-        return getRuntimeSettings();
+        return readRuntimeSettingsSnapshot();
     }
 
     private UUID uuidOrNull(String value) {

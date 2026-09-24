@@ -260,19 +260,18 @@ public class GateAskService {
         );
     }
 
-    @Transactional
+    // No @Transactional here: these are self-invoked (proxy never sees them) and protected
+    // (annotation-based TX is public-only) — the writes run in GateChatStoreImpl's own TX.
     protected void saveUserMessage(UUID conversationId, String question) {
         gateChatStore.writeMessage(conversationId, "user", question);
     }
 
-    @Transactional
     protected void saveAgentMessage(UUID conversationId, String answer) {
         gateChatStore.writeMessage(conversationId, "agent", answer);
     }
 
     // Lazy 1:1 conversation backing the gate chat; owner is the run creator (nominal — gate-RBAC governs access),
     // fallback to the first user keeps owner_user_id NOT-NULL for system-launched runs.
-    @Transactional
     protected UUID resolveGateConversationId(UUID gateId, RunEntity run, String nodeId) {
         UUID ownerUserId = userRepository.findByUsername(run.getCreatedBy())
                 .map(User::getId)

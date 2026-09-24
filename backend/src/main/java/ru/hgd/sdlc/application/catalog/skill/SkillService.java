@@ -268,7 +268,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
                 resourceVersion,
                 user
         );
-        return save(saveSkillCommand);
+        return doSave(saveSkillCommand);
     }
 
     @Transactional(readOnly = true)
@@ -317,6 +317,12 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional
     public SkillResult save(SaveSkillCommand command) {
+        return doSave(command);
+    }
+
+    // No TX contract of its own: runs in the caller's transaction (the public save wrapper
+    // or requestDeprecation) — the internal call reads as a plain method, not a proxy bypass.
+    private SkillResult doSave(SaveSkillCommand command) {
         if (command == null) {
             throw new ValidationException("Request body is required");
         }

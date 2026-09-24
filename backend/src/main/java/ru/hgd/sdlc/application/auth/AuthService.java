@@ -101,6 +101,5 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
             return;
         }
         sessionRepository.findByToken(token).ifPresent(sessionRepository::delete);
-        sessionRepository.flush();
     }
 }

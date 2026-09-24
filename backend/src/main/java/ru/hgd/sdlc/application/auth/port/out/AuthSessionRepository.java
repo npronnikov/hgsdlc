@@ -12,7 +12,5 @@ public interface AuthSessionRepository {
 
     void delete(AuthSession session);
 
-    void flush();
-
     void deleteByExpiresAtBefore(Instant now);
 }

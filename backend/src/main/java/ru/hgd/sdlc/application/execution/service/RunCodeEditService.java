@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
@@ -39,7 +38,8 @@ public class RunCodeEditService {
         this.gitReviewCore = gitReviewCore;
     }
 
-    @Transactional
+    // DB-write-free by design: the only repository call is a status read (short repo TX),
+    // everything else is workspace FS I/O — no reason to hold a connection for it.
     public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash) {
         RunEntity run = runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));

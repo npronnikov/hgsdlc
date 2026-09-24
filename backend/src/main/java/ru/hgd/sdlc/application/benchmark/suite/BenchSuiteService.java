@@ -730,7 +730,10 @@ public class BenchSuiteService {
             throw new ConflictException("bench suite is already terminal: " + suiteId);
         }
         transactionTemplate.executeWithoutResult(status -> {
-            BenchSuiteEntity fresh = requireSuite(suiteId);
+            // FOR UPDATE, как в rerunInTx: сериализует с advanceSuite — без лока гонка
+            // даёт 500 по concurrent-модификации вместо честного 409.
+            BenchSuiteEntity fresh = suiteRepository.findSuiteByIdForUpdate(suiteId)
+                    .orElseThrow(() -> new NotFoundException("bench suite not found: " + suiteId));
             if (fresh.getStatus() == BenchSuiteStatus.CANCELLED) {
                 return;
             }

@@ -217,12 +217,18 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                 resourceVersion,
                 user
         );
-        return save(saveCommand);
+        return doSave(saveCommand);
     }
 
     @Transactional
     @Override
     public FlowVersion save(SaveFlowCommand command) {
+        return doSave(command);
+    }
+
+    // No TX contract of its own: runs in the caller's transaction (the public save wrapper
+    // or requestDeprecation) — the internal call reads as a plain method, not a proxy bypass.
+    private FlowVersion doSave(SaveFlowCommand command) {
         if (command == null) {
             throw new ValidationException("Request body is required");
         }
