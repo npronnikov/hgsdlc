@@ -30,6 +30,7 @@ const {
   writePidInfo,
 } = require('./process-manager');
 const { resolveBackendJar } = require('./backend-jar');
+const { confirmUpdate } = require('./update-prompt');
 const { installCli, uninstallCli } = require('./self-install');
 const { distributionBaseUrl } = require('./urls');
 const { runGigacodeVersion, setupGigacode } = require('./gigacode');
@@ -151,7 +152,7 @@ async function cmdRun(embeddedBaseUrl, args) {
 
   const config = readConfig();
   requireJava();
-  const resolved = await resolveBackendJar(embeddedBaseUrl, appVersion);
+  const resolved = await resolveBackendJar(embeddedBaseUrl, appVersion, { confirmUpdate });
 
   const existing = readPidInfo();
   if (existing.pid && isRunningPid(existing.pid)) {

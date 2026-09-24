@@ -452,7 +452,7 @@ async function withServer(handler, callback) {
     try {
       await resolveBackendJar(baseUrl, '9.9.9');
     } catch (error) {
-      failed = String(error.message).includes('process.exit(1)') && errorOutput.includes('checksum mismatch');
+      failed = String(error.message).includes('checksum mismatch');
     } finally {
       console.log = originalLog;
       console.error = originalError;

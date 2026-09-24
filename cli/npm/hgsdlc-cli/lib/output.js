@@ -32,6 +32,12 @@ Run options:
   --version <version>       App JAR version to run (default: latest)
   --port <port>             HTTP port for the application (default: 8080)
 
+Run behavior:
+  Checks for the latest app version; uses a verified local JAR if the server is unavailable.
+  Downloads the first version automatically. Later updates ask for Yes / No in a terminal.
+  Without a terminal, keeps the local version. Use --version <version> for CI deployments.
+  hgsdlc update updates the CLI itself, not the application JAR.
+
 Run examples:
   hgsdlc run
   hgsdlc run --version 7.8.9
@@ -45,6 +51,13 @@ Options:
   --version <version>       App JAR version to run (default: latest)
   --port <port>             HTTP port for the application (default: 8080)
   -h, --help                Show this help
+
+Behavior:
+  Checks the remote version and falls back to a verified local JAR if unavailable.
+  No usable local JAR and no reachable version: exits with an error.
+  First download is automatic; later updates require Yes / No (Enter means No).
+  Without a terminal, runs the local version without waiting for input.
+  --version <version> runs or downloads exactly that version without prompting.
 
 Examples:
   hgsdlc run

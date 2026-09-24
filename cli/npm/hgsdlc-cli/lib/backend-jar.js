@@ -6,7 +6,6 @@ const path = require('path');
 const zlib = require('zlib');
 
 const { APP_ARTIFACT_ID, artifactBaseUrl } = require('./urls');
-const { die } = require('./output');
 const { jarCacheDir } = require('./paths');
 const { requestBuffer } = require('./net');
 
@@ -237,32 +236,33 @@ function latestLocalJar() {
     }
     const candidate = path.join(dir, name);
     const version = jarManifestVersion(candidate);
-    if (version && isTrustedCachedJar(candidate, version)
-      && (!latest || compareVersions(version, latest.version) > 0)) {
-      latest = { jar: candidate, version };
-    } else {
+    if (!version || !isTrustedCachedJar(candidate, version)) {
       warnCorruptJar(candidate);
+      continue;
+    }
+    if (!latest || compareVersions(version, latest.version) > 0) {
+      latest = { jar: candidate, version };
     }
   }
   return latest;
 }
 
-async function fetchLatestRemoteVersion(embeddedBaseUrl) {
+async function fetchLatestRemoteVersion(embeddedBaseUrl, timeoutMs) {
   const metadataUrl = `${artifactBaseUrl(embeddedBaseUrl)}/maven-metadata.xml`;
   let metadata;
   try {
-    metadata = (await requestBuffer(metadataUrl, { maxBytes: CHECKSUM_MAX_BYTES })).toString('utf8');
+    metadata = (await requestBuffer(metadataUrl, { maxBytes: CHECKSUM_MAX_BYTES, timeoutMs })).toString('utf8');
   } catch (error) {
     if (String(error.message || '').includes('HTTP 404')) {
-      die(`no ${APP_ARTIFACT_ID} JAR found on distribution server`);
+      throw new Error(`no ${APP_ARTIFACT_ID} JAR found on distribution server (HTTP 404)`);
     }
     throw error;
   }
   const release = metadata.match(/<release>([^<]+)<\/release>/);
   const latest = metadata.match(/<latest>([^<]+)<\/latest>/);
-  const version = release?.[1] || latest?.[1];
-  if (!version) {
-    die('Nexus metadata does not contain release/latest version');
+  const version = (release?.[1] || latest?.[1] || '').trim();
+  if (!/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version)) {
+    throw new Error('Nexus metadata does not contain a valid release/latest version');
   }
   return version;
 }
@@ -270,7 +270,7 @@ async function fetchLatestRemoteVersion(embeddedBaseUrl) {
 async function fetchBackendJarChecksum(jarUrl) {
   const checksum = parseChecksum(await requestBuffer(`${jarUrl}.sha256`, { maxBytes: CHECKSUM_MAX_BYTES }));
   if (!checksum) {
-    die(`backend JAR checksum is missing for ${jarUrl}`);
+    throw new Error(`backend JAR checksum is missing for ${jarUrl}`);
   }
   return checksum;
 }
@@ -287,20 +287,20 @@ async function downloadBackendJar(embeddedBaseUrl, version) {
   });
   const actualChecksum = sha256(payload);
   if (actualChecksum !== expectedChecksum) {
-    die(`checksum mismatch for ${jarUrl}`);
+    throw new Error(`checksum mismatch for ${jarUrl}`);
   }
   const temp = `${target}.tmp.${process.pid}`;
   fs.writeFileSync(temp, payload);
   if (!isValidJar(temp, version)) {
     fs.rmSync(temp, { force: true });
-    die(`downloaded backend JAR from ${jarUrl} is not a valid JAR`);
+    throw new Error(`downloaded backend JAR from ${jarUrl} is not a valid JAR`);
   }
   fs.renameSync(temp, target);
   fs.writeFileSync(checksumFile(target), `${expectedChecksum}\n`, { mode: 0o600 });
   return target;
 }
 
-async function resolveBackendJar(embeddedBaseUrl, appVersion) {
+async function resolveBackendJar(embeddedBaseUrl, appVersion, options = {}) {
   let localJar = '';
   let localVersion = '';
   let remoteVersion = '';
@@ -309,8 +309,23 @@ async function resolveBackendJar(embeddedBaseUrl, appVersion) {
   if (appVersion === 'latest') {
     localJar = latestLocalJar();
     localVersion = localJar ? localJar.version : '';
-    remoteVersion = await fetchLatestRemoteVersion(embeddedBaseUrl);
-    shouldDownload = !localVersion || compareVersions(remoteVersion, localVersion) > 0;
+    try {
+      remoteVersion = await fetchLatestRemoteVersion(embeddedBaseUrl, options.metadataTimeoutMs);
+    } catch (error) {
+      if (!localJar) {
+        throw new Error(`Не удалось проверить удалённую версию: ${error.message}. `
+          + 'Пригодная локальная версия отсутствует. Проверьте подключение к серверу дистрибуции '
+          + 'и повторите hgsdlc run.');
+      }
+      console.error(`Не удалось проверить обновления: ${error.message}. `
+        + `Будет использована локальная версия ${localVersion}.`);
+    }
+    if (remoteVersion) {
+      shouldDownload = !localVersion;
+      if (localVersion && compareVersions(remoteVersion, localVersion) > 0) {
+        shouldDownload = await options.confirmUpdate?.({ localVersion, remoteVersion }) === true;
+      }
+    }
   } else {
     remoteVersion = appVersion;
     localJar = path.join(jarCacheDir(), `${APP_ARTIFACT_ID}-${appVersion}.jar`);
@@ -329,15 +344,23 @@ async function resolveBackendJar(embeddedBaseUrl, appVersion) {
   }
 
   if (shouldDownload) {
-    return {
-      jar: await downloadBackendJar(embeddedBaseUrl, remoteVersion),
-      localVersion,
-      remoteVersion,
-    };
+    try {
+      return {
+        jar: await downloadBackendJar(embeddedBaseUrl, remoteVersion),
+        localVersion,
+        remoteVersion,
+      };
+    } catch (error) {
+      const cacheMessage = localVersion
+        ? `Локальная версия ${localVersion} сохранена.`
+        : `Пригодная локальная версия ${remoteVersion} отсутствует.`;
+      throw new Error(`Не удалось скачать или проверить версию ${remoteVersion}: ${error.message}. `
+        + `${cacheMessage} Проверьте подключение и артефакт на сервере дистрибуции и повторите запуск.`);
+    }
   }
   const localJarPath = typeof localJar === 'string' ? localJar : localJar?.jar;
   if (!localJarPath) {
-    die(`no local backend JAR found in ${jarCacheDir()} and Nexus has no newer version`);
+    throw new Error(`no local backend JAR found in ${jarCacheDir()} and Nexus has no newer version`);
   }
   console.log(`Using local ${APP_ARTIFACT_ID} ${localVersion}`);
   return { jar: localJarPath, localVersion, remoteVersion };

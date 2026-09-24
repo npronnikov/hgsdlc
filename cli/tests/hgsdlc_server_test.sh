@@ -202,6 +202,164 @@ if (process.argv.includes("--version") || process.argv.includes("-v")) {
 }
 console.log("gigacode fixture");
 EOF
+# Run real processes without --test or a terminal, independently of the repo dist contents.
+python3 - "$real_gigacode_dir" "$TMP_ROOT" <<'PYTEST'
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import urlopen
+
+fixture, temp_root = map(Path, sys.argv[1:])
+
+
+def fetch(url):
+    try:
+        with urlopen(url, timeout=3) as response:
+            return response.status, response.read()
+    except HTTPError as error:
+        return error.code, error.read()
+
+
+@contextlib.contextmanager
+def running(directory, arguments, log_name):
+    with (directory / f"{log_name}.out").open("w+") as stdout, (directory / f"{log_name}.err").open("w+") as stderr:
+        process = subprocess.Popen(
+            [sys.executable, str(directory / "server.py"), "--host", "127.0.0.1", "--port", "0", *arguments],
+            cwd=temp_root, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+        )
+        try:
+            base_url = None
+            for _ in range(100):
+                stdout.seek(0)
+                lines = stdout.read().splitlines()
+                for line in lines:
+                    if line.startswith("Serving hgsdlc CLI server on "):
+                        base_url = line.split()[-1]
+                if base_url:
+                    break
+                if process.poll() is not None:
+                    break
+                time.sleep(0.05)
+            stderr.seek(0)
+            assert base_url, f"server failed to start: {stderr.read()}"
+            assert fetch(base_url + "/cli/health") == (200, b"ok")
+            yield base_url
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+
+def assert_unavailable(base_url):
+    for route in ("manifest.json", "download/universal/gigacode.tar.gz"):
+        status, body = fetch(base_url + "/cli/gigacode/" + route)
+        assert status == 404, (route, status)
+        assert b"GigaCode distribution is unavailable: cli.js not found" in body
+    assert fetch(base_url + "/cli/health") == (200, b"ok")
+
+
+def assert_archive(base_url):
+    status, body = fetch(base_url + "/cli/gigacode/manifest.json")
+    assert status == 200
+    asset = json.loads(body)["assets"]["universal"]
+    status, payload = fetch(asset["url"])
+    assert status == 200
+    assert hashlib.sha256(payload).hexdigest() == asset["sha256"]
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
+        assert "cli.js" in archive.getnames()
+
+
+for case in ("default", "missing-file", "missing-directory", "empty-directory", "relative-file"):
+    directory = temp_root / case
+    shutil.copytree(fixture, directory)
+    source = directory / "custom-gigacode"
+    args = []
+    if case == "default":
+        source = directory / "dist" / "gigacode"
+    elif case == "missing-file":
+        args = ["--cli-js", str(source / "cli.js")]
+    elif case == "relative-file":
+        args = ["--cli-js", str((source / "cli.js").relative_to(temp_root))]
+    else:
+        args = ["--cli-js", str(source)]
+        if case == "empty-directory":
+            source.mkdir()
+    with running(directory, args, "missing") as base_url:
+        warning = (directory / "missing.err").read_text()
+        assert warning.count("[WARN]") == 1, warning
+        assert f"cli.js not found: {source / 'cli.js'};" in warning, warning
+        assert "GigaCode distribution is unavailable" in warning
+        assert "restart the server" in warning
+        output = (directory / "missing.out").read_text()
+        assert "Serving gigacode" not in output
+        assert "Serving stub gigacode" not in output
+        assert_unavailable(base_url)
+        status, landing = fetch(base_url + "/")
+        assert status == 200 and b"SDLC Platform" in landing
+        status, manifest = fetch(base_url + "/cli/manifest.json")
+        assert status == 200
+        cli = json.loads(manifest)
+        status, package = fetch(cli["tarballUrl"])
+        assert status == 200 and hashlib.sha256(package).hexdigest() == cli["sha256"]
+        with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as archive:
+            assert "package/bin/hgsdlc.js" in archive.getnames()
+        repository = base_url + "/cli/repository/hgsdlc/ru/hgd/human-guided-sdlc"
+        status, metadata = fetch(repository + "/maven-metadata.xml")
+        assert status == 200 and b"<release>0.0.1-SNAPSHOT</release>" in metadata
+        jar_url = repository + "/0.0.1-SNAPSHOT/human-guided-sdlc-0.0.1-SNAPSHOT.jar"
+        status, jar = fetch(jar_url)
+        assert status == 200 and jar == (directory / "dist/backend-with-any-name.jar").read_bytes()
+        assert fetch(jar_url + ".sha256") == (200, hashlib.sha256(jar).hexdigest().encode())
+        if case == "default":
+            source.mkdir(parents=True)
+            (source / "cli.js").write_text("console.log('newly installed');")
+            assert_unavailable(base_url)
+    if case == "default":
+        with running(directory, args, "restarted") as base_url:
+            assert_archive(base_url)
+            assert "[WARN]" not in (directory / "restarted.err").read_text()
+    print(f"missing GigaCode scenario passed: {case}")
+
+# A missing file during packaging is fatal, unlike a missing entrypoint at startup.
+spec = importlib.util.spec_from_file_location("distribution_server", fixture / "server.py")
+server = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = server
+spec.loader.exec_module(server)
+cli_js = temp_root / "gigacode-source" / "cli.js"
+assert cli_js.is_file()
+for error_type in (FileNotFoundError, PermissionError):
+    stderr = io.StringIO()
+    with patch.object(sys, "argv", ["server.py", "--cli-js", str(cli_js)]), \
+         patch.object(Path, "read_bytes", side_effect=error_type("injected read failure")), \
+         patch.object(server, "DistributionServer") as http_server, \
+         contextlib.redirect_stderr(stderr):
+        try:
+            server.main()
+        except SystemExit as error:
+            assert "gigacode packaging failed" in str(error)
+            assert "injected read failure" in str(error)
+        else:
+            raise AssertionError("packaging failure must stop startup")
+        http_server.assert_not_called()
+        assert "[WARN]" not in stderr.getvalue()
+print("GigaCode packaging failure scenarios passed")
+PYTEST
+
+mkdir -p "$TMP_ROOT/gigacode-source/chunks"
+printf '%s\n' 'additional GigaCode asset' > "$TMP_ROOT/gigacode-source/chunks/runtime.js"
 gigacode_port="$(free_port)"
 gigacode_base_url="http://127.0.0.1:$gigacode_port"
 python3 "$real_gigacode_dir/server.py" \
@@ -223,7 +381,9 @@ real_gigacode_extract="$TMP_ROOT/real-gigacode-extract"
 mkdir -p "$real_gigacode_extract"
 extract_tgz_url "$gigacode_base_url/cli/gigacode/download/universal/gigacode.tar.gz" "$real_gigacode_extract"
 [[ -f "$real_gigacode_extract/cli.js" ]] || fail "expected gigacode archive to contain cli.js"
-[[ ! -e "$real_gigacode_extract/chunks" ]] || fail "gigacode archive must only contain the configured cli.js"
+assert_contains "$(cat "$real_gigacode_extract/chunks/runtime.js")" "additional GigaCode asset"
+assert_contains "$real_gigacode_manifest" "$(sha256_file "$real_gigacode_extract/archive.tar.gz")"
+assert_not_contains "$(cat "$TMP_ROOT/gigacode-server.log")" "[WARN]"
 assert_contains "$(cat "$real_gigacode_extract/cli.js")" "server must not execute cli.js"
 kill "$GIGACODE_SERVER_PID" 2>/dev/null || true
 wait "$GIGACODE_SERVER_PID" 2>/dev/null || true
@@ -318,8 +478,9 @@ assert_not_contains "$landing_html" "# Установить HGSDLC CLI"
 assert_contains "$landing_html" "настроит окружение для запуска CLI-сценариев"
 assert_not_contains "$landing_html" "подключит клиент к серверу распространения артефактов"
 assert_not_contains "$landing_html" "curl -fsSL /install.sh | bash"
-assert_contains "$landing_html" "npm install -g /cli/hgsdlc-cli-latest.tgz"
-assert_contains "$landing_html" "После установки выполните <strong>hgsdlc setup</strong>"
+assert_contains "$landing_html" "npm exec --yes --package=/cli/hgsdlc-cli-latest.tgz -- hgsdlc install"
+assert_contains "$landing_html" "После установки автоматически запустится <strong>hgsdlc doctor</strong>"
+assert_contains "$landing_html" "При необходимости установите gigacode командой <strong>hgsdlc setup</strong>"
 assert_not_contains "$landing_html" "priority-label\">Рекомендуемый способ"
 assert_not_contains "$landing_html" "Скачать install.sh"
 assert_not_contains "$landing_html" "class=\"manual-steps\""
@@ -377,7 +538,7 @@ const { JSDOM } = require('./frontend/node_modules/jsdom');
   }
 
   const quickCommand = document.getElementById('install-command')?.textContent?.trim();
-  if (quickCommand !== `npm install -g ${baseUrl}/cli/hgsdlc-cli-latest.tgz`) {
+  if (quickCommand !== `npm exec --yes --package=${baseUrl}/cli/hgsdlc-cli-latest.tgz -- hgsdlc install`) {
     throw new Error(`quick command did not use absolute install URL: ${quickCommand}`);
   }
   const copyButton = document.querySelector('[data-copy-target="install-command"]');
@@ -413,6 +574,8 @@ extract_tgz_url "$base_url/cli/gigacode/download/universal/gigacode.tar.gz" "$gi
 assert_contains "$(cat "$gigacode_extract_dir/cli.js")" "stub"
 gigacode_version="$(node "$gigacode_extract_dir/cli.js" --version)"
 assert_contains "$gigacode_version" "gigacode 0.0.1"
+assert_contains "$gigacode_manifest" "$(sha256_file "$gigacode_extract_dir/archive.tar.gz")"
+assert_not_contains "$(cat "$server_log")" "[WARN]"
 
 forwarded_manifest="$(fetch_forwarded "$base_url/cli/manifest.json" "downloads.example.test" "https")"
 assert_contains "$forwarded_manifest" "https://downloads.example.test/cli/hgsdlc-cli-latest.tgz"

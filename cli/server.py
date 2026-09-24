@@ -10,6 +10,7 @@ import io
 import json
 import mimetypes
 import re
+import sys
 import tarfile
 import zipfile
 from dataclasses import dataclass
@@ -62,8 +63,14 @@ def npm_cli_tarball(cli_dir: Path, base_url: str) -> bytes:
     return gzip_tar(entries)
 
 
-def build_gigacode_archive(source: Path) -> bytes:
-    source_dir = source.parent if source.is_file() else source
+def gigacode_source_dir(source: Path) -> Path:
+    source = source.resolve()
+    if source.is_file() or (not source.is_dir() and source.name == "cli.js"):
+        return source.parent
+    return source
+
+
+def build_gigacode_archive(source_dir: Path) -> bytes:
     cli_js = source_dir / "cli.js"
     if not cli_js.is_file():
         raise FileNotFoundError(f"gigacode cli.js not found: {cli_js}")
@@ -232,6 +239,12 @@ class DistributionHandler(BaseHTTPRequestHandler):
         if path == "/cli/hgsdlc-cli-latest.tgz":
             self.send_bytes(npm_cli_tarball(self.server.cli_dir, self.public_base_url()), "application/gzip")
             return
+        if path in (
+            "/cli/gigacode/manifest.json",
+            "/cli/gigacode/download/universal/gigacode.tar.gz",
+        ) and self.server.gigacode_archive_payload is None:
+            self.send_error(HTTPStatus.NOT_FOUND, "GigaCode distribution is unavailable: cli.js not found")
+            return
         if path == "/cli/gigacode/manifest.json":
             self.send_bytes(
                 gigacode_manifest(self.server.gigacode_archive_payload, self.public_base_url()),
@@ -331,7 +344,7 @@ class DistributionServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         handler_class: type[BaseHTTPRequestHandler],
         cli_dir: Path,
-        gigacode_archive_payload: bytes,
+        gigacode_archive_payload: bytes | None,
         verbose: bool,
     ) -> None:
         super().__init__(server_address, handler_class)
@@ -344,7 +357,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Serve hgsdlc install assets and a local Maven-compatible repository.")
     parser.add_argument("--host", default="127.0.0.1", help="Host to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8081, help="Port to bind (default: 8081)")
-    parser.add_argument("--cli-js", type=Path, help="gigacode cli.js to package (default: dist/gigacode/cli.js)")
+    parser.add_argument("--cli-js", type=Path, help="GigaCode cli.js or directory to package (default: dist/gigacode/cli.js); warns if missing")
     parser.add_argument("--test", action="store_true", help="Serve stub gigacode data without checking local gigacode installation")
     parser.add_argument("--verbose", action="store_true", help="Print HTTP access logs")
     return parser.parse_args()
@@ -357,10 +370,20 @@ def main() -> None:
         gigacode_source = None
         gigacode_archive_payload = stub_gigacode_archive()
     else:
-        gigacode_source = (args.cli_js or (cli_dir / "dist" / "gigacode")).resolve()
+        gigacode_source = gigacode_source_dir(args.cli_js or (cli_dir / "dist" / "gigacode"))
+        cli_js = gigacode_source / "cli.js"
         try:
-            gigacode_archive_payload = build_gigacode_archive(gigacode_source)
-        except FileNotFoundError as error:
+            if cli_js.is_file():
+                gigacode_archive_payload = build_gigacode_archive(gigacode_source)
+            else:
+                gigacode_archive_payload = None
+                print(
+                    f"[WARN] GigaCode cli.js not found: {cli_js}; GigaCode distribution is unavailable. "
+                    "Place the distribution in this directory and restart the server.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        except OSError as error:
             raise SystemExit(f"gigacode packaging failed: {error}") from error
 
     server = DistributionServer(
@@ -375,13 +398,14 @@ def main() -> None:
     print(f"Resolving {APP_ARTIFACT_ID} JAR from {cli_dir / 'dist'} on demand", flush=True)
     if args.test:
         print("Serving stub gigacode", flush=True)
-    else:
+    elif gigacode_archive_payload is not None:
         print(f"Serving gigacode from {gigacode_source}", flush=True)
     print(
         f"Install npm CLI with: npm exec --yes --package=http://{host}:{port}/cli/hgsdlc-cli-latest.tgz -- hgsdlc install",
         flush=True,
     )
-    print("Optional managed agent setup: hgsdlc setup", flush=True)
+    if gigacode_archive_payload is not None:
+        print("Optional managed agent setup: hgsdlc setup", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
