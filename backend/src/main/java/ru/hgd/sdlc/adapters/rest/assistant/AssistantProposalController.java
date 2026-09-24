@@ -56,7 +56,16 @@ public class AssistantProposalController {
     // SseEmitter parks no async worker thread, unlike an endless StreamingResponseBody loop.
     @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> events(Authentication authentication) {
-        User user = (User) authentication.getPrincipal();
+        User user = authentication != null && authentication.getPrincipal() instanceof User principal
+                ? principal : null;
+        if (user == null) {
+            // Обычный запрос сюда не доходит (anyRequest().authenticated()); это защита от
+            // повторной ASYNC-диспетчеризации завершения стрима с уже мёртвой сессией.
+            // 204 без тела: в закоммиченный text/event-stream ничего не пишем и конвертер
+            // для ApiError не ищем (иначе WARN «Failure in @ExceptionHandler»).
+            log.warn("assistant events: no authenticated principal, refusing to subscribe");
+            return ResponseEntity.noContent().build();
+        }
         SseEmitter emitter = new SseEmitter(0L);
         ScheduledFuture<?> heartbeat = SSE_WRITER.scheduleAtFixedRate(
                 () -> write(emitter, SseEmitter.event().comment("ping")),

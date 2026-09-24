@@ -8,20 +8,27 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
+import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyInterceptor;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -115,6 +122,20 @@ class StaticFrontendSecurityTest {
                 });
     }
 
+    // «Осиротевшая» ASYNC-диспетчеризация (без concurrent result — гонка обрыва SSE-клиента)
+    // проходит security (permitAll для ASYNC), но НЕ должна повторно вызывать контроллер:
+    // при мёртвой сессии это NPE по null-Authentication, при живой — дубль SSE-подписки.
+    @Test
+    void strayAsyncDispatchDoesNotReInvokeHandler() throws Exception {
+        mockMvc.perform(get("/api/protected")
+                        .with(req -> {
+                            req.setDispatcherType(DispatcherType.ASYNC);
+                            return req;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(request().attribute("protectedHit", nullValue()));
+    }
+
     private static User bearerUserWithoutRoles() {
         return User.builder()
                 .id(UUID.randomUUID())
@@ -128,12 +149,14 @@ class StaticFrontendSecurityTest {
 
     @SpringBootConfiguration
     @EnableAutoConfiguration
-    @Import({SecurityConfig.class, StaticFrontendController.class})
+    @Import({SecurityConfig.class, WebMvcConfig.class, IdempotencyInterceptor.class,
+            StrayAsyncDispatchInterceptor.class, StaticFrontendController.class})
     static class TestApplication {
         @RestController
         static class ProtectedApiController {
             @GetMapping("/api/protected")
-            String protectedEndpoint() {
+            String protectedEndpoint(Authentication authentication, HttpServletRequest request) {
+                request.setAttribute("protectedHit", Boolean.TRUE);
                 return "protected";
             }
 
