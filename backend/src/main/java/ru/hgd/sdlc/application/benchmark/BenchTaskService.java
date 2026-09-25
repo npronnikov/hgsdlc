@@ -102,8 +102,21 @@ public class BenchTaskService {
                 .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
     }
 
-    private static final java.util.concurrent.ConcurrentMap<UUID, Object> REINDEX_LOCKS =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    // Полосатые локи переиндексации вместо статической ConcurrentMap<UUID,Object>: старая карта росла
+    // по одному монитору на каждый проект (computeIfAbsent без удаления) и переживала удаление проекта
+    // и пересоздание контекста — неограниченная static-карта (утечка wf_68069663 #9). Один и тот же
+    // projectId всегда попадает на одну и ту же полосу → взаимное исключение по проекту сохранено;
+    // разные проекты изредка делят полосу — это лишь избыточная сериализация, память константна.
+    private static final int REINDEX_LOCK_STRIPE_COUNT = 64;
+    private static final Object[] REINDEX_LOCK_STRIPES = preallocateLockStripes();
+
+    private static Object[] preallocateLockStripes() {
+        Object[] stripes = new Object[REINDEX_LOCK_STRIPE_COUNT];
+        for (int i = 0; i < REINDEX_LOCK_STRIPE_COUNT; i++) {
+            stripes[i] = new Object();
+        }
+        return stripes;
+    }
 
     private final BenchTaskRepository taskRepository;
     private final BenchSuiteRepository suiteRepository;
@@ -180,10 +193,12 @@ public class BenchTaskService {
      * обновляются по месту; задачи, чья директория исчезла из каталога, удаляются из
      * индекса — кроме связанных с клетками экспериментов (FK benchmark_suite_cells без
      * ON DELETE; такую задачу держит в индексе loadTask-дрейф). Битые task.yaml НЕ
-     * удаляют индекс. Пер-проектный лок убирает гонку дублей (project_id, task_key).
+     * удаляют индекс. Пер-проектный лок (полоса фиксированного массива, без роста
+     * памяти) убирает гонку дублей (project_id, task_key).
      */
     public int reindex(UUID projectId, Path dir) {
-        Object lock = REINDEX_LOCKS.computeIfAbsent(projectId, key -> new Object());
+        Object lock = REINDEX_LOCK_STRIPES[
+                Math.floorMod(projectId.hashCode(), REINDEX_LOCK_STRIPE_COUNT)];
         synchronized (lock) {
             return reindexLocked(projectId, dir);
         }

@@ -301,15 +301,23 @@ public class BenchJudgeService {
             return true;
         }
         log.warn("bench_judge_gave_up cell_id={} reason={}", cellId, reason);
-        return updateCell(cellId,
+        boolean terminal = updateCell(cellId,
                 fresh -> fresh.getStatus() == BenchCellStatus.EVALUATING,
                 fresh -> {
                     fresh.setJudgeFailed(true);
                     fresh.setStatus(BenchCellStatus.DONE);
                 });
+        // wf_68069663 #2/#5 (мемори-лик): бюджет исчерпан = терминал, DONE-клетку evaluate()
+        // игнорирует — счётчик в карте singleton-бина мёртв и обязан уйти вместе с попытками.
+        // remove после updateCell: при OptimisticLockingFailure бюджет не «воскресает»
+        judgeAttempts.remove(cellId);
+        return terminal;
     }
 
     private void failCell(UUID cellId, String errorCode) {
+        // терминал FAILED мимо бюджета ретраев: зависшая mid-budget запись (провалы до
+        // config_missing/run_missing) тоже мёртва — wf_68069663 #2/#5, иначе вечно в карте
+        judgeAttempts.remove(cellId);
         updateCellQuietly(cellId,
                 fresh -> fresh.getStatus() == BenchCellStatus.EVALUATING,
                 fresh -> {

@@ -284,6 +284,20 @@ class SettingsControllerTest {
     }
 
     @Test
+    void codingAgentModelsEndpointRejectsUnknownAgentWithBadRequest() throws Exception {
+        String token = loginAsAdmin();
+
+        // wf_68069663 #4: coding_agent — пользовательский query-параметр; неизвестные агенты
+        // Reject-ятся 400 до ACP-адаптера (иначе — неограниченный рост кэша + spawn-DoS пробами).
+        mockMvc.perform(get("/api/settings/coding-agent/models")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("coding_agent", "no-such-agent"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value("error"))
+                .andExpect(jsonPath("$.error.message", org.hamcrest.Matchers.containsString("coding_agent")));
+    }
+
+    @Test
     void mcpServerCreateRequiresAdminRole() throws Exception {
         String token = loginAsTeamMember();
         String payload = objectMapper.writeValueAsString(Map.of(

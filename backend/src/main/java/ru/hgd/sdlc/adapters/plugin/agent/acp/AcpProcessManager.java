@@ -232,6 +232,22 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
     }
 
+    // wf_68069663 #3: a tracked entry whose OS process already died while its run is
+    // parked in a human gate is invisible to liveProcesses() and stop() only fires on
+    // terminal run transitions — nothing else would ever remove it, so the sweeper
+    // collects it here. Mirrors the idle-sweep removal (removeAndDestroy: destroy +
+    // persist + marker) but publishes no AcpSlotFreedEvent: a dead process held no
+    // live slot. The liveness guard runs under the same monitor as ensureRunProcess,
+    // so the check-then-remove can never race a gate-resume respawn into destroying
+    // a fresh live process.
+    synchronized void collectDeadGateWaitProcess(UUID runId) {
+        AcpRunProcess process = processes.get(runId);
+        if (process == null || process.process().isAlive()) {
+            return;
+        }
+        removeAndDestroy(runId, AcpProcessStatus.SUSPENDED, "agent process died while run waits in gate");
+    }
+
     private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
         AcpRunProcess process = processes.remove(runId);
         if (process != null) {
@@ -313,6 +329,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return processes.values().stream()
                 .filter(process -> process.process().isAlive())
                 .toList();
+    }
+
+    // Full tracked set (liveProcesses() + entries whose OS process already died):
+    // the sweeper needs it to reach dead entries of gate-wait runs, which the
+    // alive-filtered view hides (wf_68069663 #3).
+    synchronized List<AcpRunProcess> trackedProcesses() {
+        return List.copyOf(processes.values());
     }
 
     synchronized void markStatus(UUID runId, AcpProcessStatus status) {

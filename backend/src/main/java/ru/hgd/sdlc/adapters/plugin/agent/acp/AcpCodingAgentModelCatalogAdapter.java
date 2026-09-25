@@ -18,8 +18,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,6 +38,13 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private static final Duration MODEL_CACHE_TTL = Duration.ofDays(1);
     private static final Duration MODEL_CACHE_REFRESH_ON_MISS_MIN_AGE = Duration.ofHours(1);
 
+    /**
+     * Жёсткий лимит записей кэшей каталога моделей (wf_68069663 #4): заметно больше числа
+     * легитимных агентов (claude/qwen/gigacode/codex/opencode), но достаточно мал, чтобы
+     * ограничить память даже при обходе валидации контроллера.
+     */
+    private static final int MODEL_CACHE_MAX_ENTRIES = 16;
+
     private final AcpProcessLauncher launcher;
     private final AcpProcessManager processManager;
     private final Path temporaryRoot;
@@ -47,8 +54,8 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private final long refreshOnMissMinAgeNanos;
     private final LongSupplier ticker;
     private final Object cacheLock = new Object();
-    private final Map<String, CachedModels> modelNamesCache = new HashMap<>();
-    private final Map<String, Long> invalidationGenerations = new HashMap<>();
+    private final Map<String, CachedModels> modelNamesCache = boundedLruMap();
+    private final Map<String, Long> invalidationGenerations = boundedLruMap();
     private final ConcurrentHashMap<String, CompletableFuture<List<AcpModelInfo>>> inFlightProbes =
             new ConcurrentHashMap<>();
 
@@ -65,6 +72,21 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         private CachedModels withRefreshAttempt(long attemptedAtNanos) {
             return new CachedModels(models, loadedAtNanos, expiresAtNanos, attemptedAtNanos);
         }
+    }
+
+    /**
+     * Access-ordered LRU с жёстким лимитом записей (wf_68069663 #4): даже если мимо валидации
+     * контроллера в адаптер попадут произвольные ключи, кэш не растёт без ограничений.
+     * Все обращения к таким картам идут под {@code cacheLock}, поэтому переупорядочивание
+     * при get/put потокобезопасно.
+     */
+    private static <K, V> Map<K, V> boundedLruMap() {
+        return new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
+                return size() > MODEL_CACHE_MAX_ENTRIES;
+            }
+        };
     }
 
     private record RefreshPermit(long generation) {

@@ -28,7 +28,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,6 +46,14 @@ public class AssistantAcpSessionStore {
 
     private static final long HANDSHAKE_TIMEOUT_SECONDS = 240;
     private static final Duration SET_MODEL_TIMEOUT = Duration.ofSeconds(60);
+
+    // Memory bound for one conversation's dedup offsets (wf_68069663 leak #10): record() adds an
+    // entry per distinct context-block hash on EVERY turn with no expiry, so a long-lived active
+    // conversation accumulated unbounded hash->offset entries. Round power of two sized for
+    // "hundreds of distinct blocks per turn x a long conversation tail". Trade-off: evicting the
+    // oldest hash only means that if that exact block reappears later it is re-sent once (one
+    // duplicate context block) — harmless; blocks that keep reappearing are never evicted (LRU).
+    private static final int MAX_DEDUP_OFFSET_ENTRIES = 4096;
 
     private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
 
@@ -483,7 +493,22 @@ public class AssistantAcpSessionStore {
     }
 
     static final class SessionDedupState {
-        final ConcurrentHashMap<String, Long> offsets = new ConcurrentHashMap<>();
+        // LRU-capped offsets (wf_68069663 leak #10): access-ordered LinkedHashMap so record()'s
+        // put and shouldSkip()'s get keep frequently reappearing blocks pinned at the tail, and
+        // only blocks not touched for MAX_DEDUP_OFFSET_ENTRIES newer entries are evicted (O(1)
+        // via removeEldestEntry). synchronizedMap instead of CHM because access-order maintenance
+        // mutates links on get()/put(): every read/write must hold the same mutex. Turns are
+        // serialized per user, but the same conversation's state can be reached from different
+        // request/async-stream threads (and a GATE conversation by several users), so cross-thread
+        // access is real. Nothing iterates this map (only get/put/containsKey/clear), so
+        // synchronizedMap's "synchronize manually to iterate" caveat never applies.
+        final Map<String, Long> offsets = Collections.synchronizedMap(
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                        return size() > MAX_DEDUP_OFFSET_ENTRIES;
+                    }
+                });
         final AtomicLong cumulative = new AtomicLong();
 
         void clear() {

@@ -27,8 +27,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
 /** DB-only assistant use-case: persistence, owner checks, idempotency, auto-title. Does NOT touch the ACP plugin — controller orchestrates the turn. */
 @Slf4j
@@ -70,7 +68,20 @@ public class AssistantChatService {
     private final AssistantProposalService assistantProposalService;
 
     // Striped per-owner lock: serialize count-check-save so the cap survives same-owner TOCTOU (#11, single-instance).
-    private final ConcurrentMap<UUID, Object> createConversationLocks = new ConcurrentHashMap<>();
+    // Fixed preallocated stripe array instead of a per-key map — the old ConcurrentMap<UUID,Object> grew by one
+    // monitor per distinct owner with no removal path and outlived user deletion (leak wf_68069663 #8). The same
+    // owner always maps to the same stripe → mutual exclusion per owner is preserved; distinct owners occasionally
+    // share a stripe, which only over-serializes and costs no memory.
+    static final int LOCK_STRIPE_COUNT = 64;
+    private final Object[] createConversationLockStripes = preallocateLockStripes();
+
+    private static Object[] preallocateLockStripes() {
+        Object[] stripes = new Object[LOCK_STRIPE_COUNT];
+        for (int i = 0; i < LOCK_STRIPE_COUNT; i++) {
+            stripes[i] = new Object();
+        }
+        return stripes;
+    }
 
     @Transactional(readOnly = true)
     public ConversationPage listConversations(UUID ownerUserId, Integer limit, Cursor before, String contextKey) {
@@ -90,7 +101,9 @@ public class AssistantChatService {
     public AssistantConversationEntity createConversation(UUID ownerUserId, String authToken, String contextKey) {
         String key = requireValidContextKey(contextKey);
         // Serialize count-check-save per owner: cap must survive same-owner TOCTOU (#11).
-        Object lock = createConversationLocks.computeIfAbsent(ownerUserId, k -> new Object());
+        // Stripe = floorMod(hash, N): constant memory, same owner → same stripe (leak fix wf_68069663 #8).
+        Object lock = createConversationLockStripes[
+                Math.floorMod(ownerUserId.hashCode(), LOCK_STRIPE_COUNT)];
         synchronized (lock) {
             // The cap counts ASSISTANT conversations only; GATE chats must not exhaust a user's budget.
             long active = conversationRepository.countByOwnerUserIdAndConversationKind(

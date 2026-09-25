@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
@@ -35,6 +36,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -100,11 +102,19 @@ public class SettingsController {
         String agent = codingAgent != null && !codingAgent.isBlank()
                 ? codingAgent.trim()
                 : settingsQueryUseCase.getRuntimeSettings(new GetRuntimeSettingsQuery()).codingAgent();
-        List<CodingAgentModelResponse> models = agent == null || agent.isBlank()
-                ? List.of()
-                : runModelResolutionService.loadModels(agent).stream()
-                        .map(CodingAgentModelResponse::from)
-                        .toList();
+        if (agent == null || agent.isBlank()) {
+            return new CodingAgentModelsResponse(List.of());
+        }
+        // wf_68069663 #4: coding_agent — пользовательский query-параметр. Пропускаем к ACP-адаптеру
+        // только известных платформе агентов: произвольные ключи неограниченно растили кэш каталога
+        // моделей, а каждый новый ключ порождал реальный ACP-процесс (spawn-DoS).
+        String normalizedAgent = TextUtil.normalize(agent);
+        if (!CodingAgents.isSupported(normalizedAgent)) {
+            throw new ValidationException("Unsupported coding_agent: " + agent);
+        }
+        List<CodingAgentModelResponse> models = runModelResolutionService.loadModels(normalizedAgent).stream()
+                .map(CodingAgentModelResponse::from)
+                .toList();
         return new CodingAgentModelsResponse(models);
     }
 
