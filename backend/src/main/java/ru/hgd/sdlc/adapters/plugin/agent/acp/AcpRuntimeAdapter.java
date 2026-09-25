@@ -54,16 +54,18 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();
+        Duration sessionOpTimeout = aiOpTimeout();
         try {
             AcpClientSideConnection.SessionResult session = request.sessionOperation() == AcpSessionOperation.LOAD_SESSION
-                    ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId())
-                    : connection.newSession(request.runWorkspaceRoot());
+                    ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId(), sessionOpTimeout)
+                    : connection.newSession(request.runWorkspaceRoot(), sessionOpTimeout);
 
             AcpModelSelection modelSelection = selectModel(
                     connection,
                     session,
                     request.requestedModel(),
-                    hasResolvedModels(request.run())
+                    hasResolvedModels(request.run()),
+                    sessionOpTimeout
             );
             String prompt = readPrompt(request);
             try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
@@ -116,13 +118,16 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();
+        Duration sessionOpTimeout = aiOpTimeout();
         try {
-            AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
+            AcpClientSideConnection.SessionResult session =
+                    connection.loadSession(request.runWorkspaceRoot(), sessionId, sessionOpTimeout);
             AcpModelSelection modelSelection = selectModel(
                     connection,
                     session,
                     request.requestedModel(),
-                    hasResolvedModels(request.run())
+                    hasResolvedModels(request.run()),
+                    sessionOpTimeout
             );
             try (AcpFileLogTurnListener fileListener = new AcpFileLogTurnListener(
                     AcpTurnPolicy.ASK_AGENT,
@@ -177,7 +182,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         }
         AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
         AcpClientSideConnection connection = process.connection();
-        AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
+        AcpClientSideConnection.SessionResult session =
+                connection.loadSession(request.runWorkspaceRoot(), sessionId, aiOpTimeout());
         // drain-and-discard: idle-window stderr must not leak into the next node turn's agent.stderr.log
         connection.takeStderrTail();
         AcpClientSideConnection.SessionModelState models = session.models();
@@ -262,7 +268,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             AcpClientSideConnection connection,
             AcpClientSideConnection.SessionResult session,
             String requestedModel,
-            boolean strict
+            boolean strict,
+            Duration timeout
     ) {
         String requested = TextUtil.trimToNull(requestedModel);
         String current = session.models() == null ? null : TextUtil.trimToNull(session.models().currentModelId());
@@ -280,7 +287,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 .toList();
         boolean supported = availableModelIds.isEmpty() || availableModelIds.contains(requested);
         if (supported) {
-            connection.setModel(session.sessionId(), requested);
+            connection.setModel(session.sessionId(), requested, timeout);
             return new AcpModelSelection(requested, requested, "requested");
         }
         if (strict) {
@@ -298,6 +305,15 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     private boolean hasResolvedModels(RunEntity run) {
         return run != null && TextUtil.trimToNull(run.getModelResolutionJson()) != null;
+    }
+
+    /**
+     * Same deadline source as {@code prompt()}: aiTimeoutSeconds (default 900s). Session
+     * ops must fail fast with ACP_TIMEOUT against a live-but-mute agent instead of
+     * pinning the run-step thread forever (wf_68069663, finding #1).
+     */
+    private Duration aiOpTimeout() {
+        return Duration.ofSeconds(settingsService.getAiTimeoutSeconds());
     }
 
     private String readPrompt(NodeTurnRequest request) {

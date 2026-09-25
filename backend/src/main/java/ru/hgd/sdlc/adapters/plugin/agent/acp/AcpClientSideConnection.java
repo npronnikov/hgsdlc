@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -52,37 +51,33 @@ public class AcpClientSideConnection implements AutoCloseable {
         );
     }
 
-    public void initialize() {
-        initialize(null);
-    }
-
-    // timeout == null -> unbounded wait (run-path behavior).
+    // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public void initialize(Duration timeout) {
-        await(bounded(client.call("initialize", new InitializeParams(
+        await(client.call("initialize", new InitializeParams(
                 PROTOCOL_VERSION,
                 new ClientCapabilities(new FsCapability(true, true), false),
                 new ClientInfo("hgsdlc-backend", "0.1.0")
-        ), InitializeResult.class), timeout));
+        ), InitializeResult.class, timeout));
     }
 
-    public SessionResult newSession(Path cwd) {
-        return newSession(cwd, null);
-    }
-
+    // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public SessionResult newSession(Path cwd, Duration timeout) {
-        NewSessionResult result = await(bounded(client.call(
+        NewSessionResult result = await(client.call(
                 "session/new",
                 new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
-                NewSessionResult.class
-        ), timeout));
+                NewSessionResult.class,
+                timeout
+        ));
         return new SessionResult(result.sessionId(), modelsOf(result.models(), result.configOptions()));
     }
 
-    public SessionResult loadSession(Path cwd, String sessionId) {
+    // timeout == null -> unbounded wait; every run-path caller passes a deadline.
+    public SessionResult loadSession(Path cwd, String sessionId, Duration timeout) {
         LoadSessionResult result = await(client.call(
                 "session/load",
                 new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
-                LoadSessionResult.class
+                LoadSessionResult.class,
+                timeout
         ));
         return new SessionResult(sessionId, modelsOf(result.models(), result.configOptions()));
     }
@@ -109,27 +104,25 @@ public class AcpClientSideConnection implements AutoCloseable {
         );
     }
 
-    public void setModel(String sessionId, String modelId) {
-        setModel(sessionId, modelId, null);
-    }
-
-    // timeout == null -> unbounded wait (run-path behavior).
+    // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public void setModel(String sessionId, String modelId, Duration timeout) {
         // session/set_model was removed from newer bridges; the model configOption
         // is set via session/set_config_option there.
         if (modelViaConfigOption) {
-            await(bounded(client.call(
+            await(client.call(
                     "session/set_config_option",
                     new SetConfigOptionParams(sessionId, "model", modelId),
-                    SetSessionModelResult.class
-            ), timeout));
+                    SetSessionModelResult.class,
+                    timeout
+            ));
             return;
         }
-        await(bounded(client.call(
+        await(client.call(
                 "session/set_model",
                 new SetSessionModelParams(sessionId, modelId),
-                SetSessionModelResult.class
-        ), timeout));
+                SetSessionModelResult.class,
+                timeout
+        ));
     }
 
     public PromptTurnResult prompt(
@@ -147,8 +140,9 @@ public class AcpClientSideConnection implements AutoCloseable {
             PromptResult result = await(client.call(
                     "session/prompt",
                     new PromptParams(sessionId, List.of(ContentBlock.text(text))),
-                    PromptResult.class
-            ).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS));
+                    PromptResult.class,
+                    timeout
+            ));
             TokenUsage usage = parseAcpUsage(result.usage());
             if (usage.known()) {
                 scope.listener().onUsage(usage, "acp:session/prompt.usage");
@@ -204,10 +198,6 @@ public class AcpClientSideConnection implements AutoCloseable {
      */
     public boolean hasActiveTurn() {
         return activeTurn.get() != null;
-    }
-
-    private static <T> CompletableFuture<T> bounded(CompletableFuture<T> future, Duration timeout) {
-        return timeout == null ? future : future.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private <T> T await(CompletableFuture<T> future) {

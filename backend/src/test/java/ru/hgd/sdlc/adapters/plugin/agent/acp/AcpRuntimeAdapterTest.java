@@ -50,7 +50,7 @@ class AcpRuntimeAdapterTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
         Mockito.when(processManager.ensureRunProcess(run, "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
-        Mockito.when(connection.loadSession(tempDir, "session-1"))
+        Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(connection.prompt(
@@ -92,7 +92,7 @@ class AcpRuntimeAdapterTest {
         Path promptPath = tempDir.resolve("agent.prompt.md");
         Files.writeString(promptPath, "do work");
         Mockito.when(processManager.ensureRunProcess(run, "claude", List.of(), Map.of(), "", stderrLog)).thenReturn(runProcess);
-        Mockito.when(connection.newSession(tempDir))
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("s1", null));
         Mockito.when(connection.prompt(
                         Mockito.eq("s1"),
@@ -122,7 +122,7 @@ class AcpRuntimeAdapterTest {
         Path promptPath = tempDir.resolve("agent.prompt.md");
         Files.writeString(promptPath, "do work");
         Mockito.when(processManager.ensureRunProcess(run, "claude", List.of(), Map.of(), "", stderrLog)).thenReturn(runProcess);
-        Mockito.when(connection.newSession(tempDir))
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("s1", null));
         Mockito.when(connection.prompt(
                         Mockito.eq("s1"),
@@ -163,7 +163,7 @@ class AcpRuntimeAdapterTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
         Mockito.when(processManager.ensureRunProcess(run, "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
-        Mockito.when(connection.loadSession(tempDir, "session-1"))
+        Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(connection.prompt(
@@ -188,7 +188,7 @@ class AcpRuntimeAdapterTest {
 
         Assertions.assertEquals("answer", result.text());
         Mockito.verify(processManager).ensureRunProcess(run, "codex", List.of(), Map.of(), "", null);
-        Mockito.verify(connection).loadSession(tempDir, "session-1");
+        Mockito.verify(connection).loadSession(tempDir, "session-1", Duration.ofSeconds(30));
     }
 
     @Test
@@ -200,7 +200,7 @@ class AcpRuntimeAdapterTest {
         AcpRunProcess runProcess = runProcess(run, connection);
         Path stderrLog = tempDir.resolve("ask.stderr.log");
         Mockito.when(processManager.ensureRunProcess(run, "codex", List.of(), Map.of(), "", stderrLog)).thenReturn(runProcess);
-        Mockito.when(connection.loadSession(tempDir, "session-1"))
+        Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(connection.prompt(
                         Mockito.eq("session-1"),
@@ -249,7 +249,7 @@ class AcpRuntimeAdapterTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
         Mockito.when(processManager.ensureRunProcess(run, "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
-        Mockito.when(connection.loadSession(tempDir, "session-1"))
+        Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session-1",
                         new AcpClientSideConnection.SessionModelState(
@@ -303,7 +303,7 @@ class AcpRuntimeAdapterTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
         Mockito.when(processManager.ensureRunProcess(run, "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
-        Mockito.when(connection.loadSession(tempDir, "session-1"))
+        Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session-1",
                         new AcpClientSideConnection.SessionModelState(
@@ -334,7 +334,8 @@ class AcpRuntimeAdapterTest {
 
         Assertions.assertEquals("model-b", result.modelSelection().effectiveModel());
         Assertions.assertEquals("fallback_current_model", result.modelSelection().selectionReason());
-        Mockito.verify(connection, Mockito.never()).setModel(Mockito.anyString(), Mockito.anyString());
+        Mockito.verify(connection, Mockito.never())
+                .setModel(Mockito.anyString(), Mockito.anyString(), Mockito.any(Duration.class));
     }
 
     private SettingsService settingsService() {
@@ -378,12 +379,13 @@ class AcpRuntimeAdapterTest {
                 connection,
                 session,
                 "model-a",
-                true
+                true,
+                Duration.ofSeconds(30)
         );
 
         Assertions.assertNotNull(selection);
         Assertions.assertEquals("model-a", selection.effectiveModel());
-        Mockito.verify(connection).setModel("session-1", "model-a");
+        Mockito.verify(connection).setModel("session-1", "model-a", Duration.ofSeconds(30));
     }
 
     @Test
@@ -408,7 +410,7 @@ class AcpRuntimeAdapterTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
         Mockito.when(processManager.ensureRunProcess(run, "codex")).thenReturn(runProcess);
-        Mockito.when(connection.loadSession(tempDir, "session-1"))
+        Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session-1",
                         new AcpClientSideConnection.SessionModelState(

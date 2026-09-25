@@ -15,10 +15,12 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -68,15 +70,40 @@ public class AcpJsonRpcClient implements AutoCloseable {
     }
 
     public <T> CompletableFuture<T> call(String method, Object params, Class<T> resultType) {
+        return call(method, params, resultType, null);
+    }
+
+    /**
+     * timeout == null -> no deadline (bounded only by response or process death).
+     * With a deadline the orTimeout timer is armed on the SOURCE future registered
+     * in {@link #pending} — not on the derived future returned to the caller — so a
+     * timed-out call both completes exceptionally and evicts itself from the map.
+     * A late response for the evicted id is then a harmless no-op in
+     * {@link #handleResponse} (unknown ids are ignored).
+     */
+    public <T> CompletableFuture<T> call(String method, Object params, Class<T> resultType, Duration timeout) {
         long id = idSequence.getAndIncrement();
         CompletableFuture<JsonNode> future = new CompletableFuture<>();
         pending.put(id, future);
+        // eviction hook is attached AFTER registration: orTimeout may complete the
+        // future at once for a zero/negative duration, and whenComplete on an
+        // already-completed future runs immediately
+        if (timeout != null) {
+            future.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
+        future.whenComplete((result, error) -> pending.remove(id, future));
         ObjectNode envelope = objectMapper.createObjectNode();
         envelope.put("jsonrpc", "2.0");
         envelope.put("id", id);
         envelope.put("method", method);
         envelope.set("params", objectMapper.valueToTree(params == null ? Map.of() : params));
-        writeLine(envelope);
+        try {
+            writeLine(envelope);
+        } catch (RuntimeException ex) {
+            // never leave an undeliverable request registered in pending
+            future.completeExceptionally(ex);
+            throw ex;
+        }
         return future.thenApply(node -> objectMapper.convertValue(node, resultType));
     }
 

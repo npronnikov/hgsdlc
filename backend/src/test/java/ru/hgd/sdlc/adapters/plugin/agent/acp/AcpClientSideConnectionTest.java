@@ -225,7 +225,7 @@ class AcpClientSideConnectionTest {
         try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
             AcpRuntimeException ex = org.junit.jupiter.api.Assertions.assertThrows(
                     AcpRuntimeException.class,
-                    () -> connection.newSession(workspaceRoot)
+                    () -> connection.newSession(workspaceRoot, Duration.ofSeconds(2))
             );
 
             assertEquals("ACP_REQUEST_FAILED", ex.getErrorCode());
@@ -335,7 +335,7 @@ class AcpClientSideConnectionTest {
                 "{}"
         ));
         try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
-            AcpClientSideConnection.SessionResult session = connection.newSession(workspaceRoot);
+            AcpClientSideConnection.SessionResult session = connection.newSession(workspaceRoot, Duration.ofSeconds(2));
             assertEquals("s1", session.sessionId());
             assertEquals(2, session.models().availableModels().size());
             assertEquals("default", session.models().availableModels().get(0).modelId());
@@ -364,7 +364,7 @@ class AcpClientSideConnectionTest {
                 "{}"
         ));
         try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
-            AcpClientSideConnection.SessionResult session = connection.newSession(workspaceRoot);
+            AcpClientSideConnection.SessionResult session = connection.newSession(workspaceRoot, Duration.ofSeconds(2));
             assertEquals(1, session.models().availableModels().size());
             assertEquals("m1", session.models().currentModelId());
 
