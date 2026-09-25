@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.assistant;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.InOrder;
@@ -71,7 +71,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         when(processManager.liveCount()).thenReturn(0);
         return new AssistantAcpSessionStore(
-                mock(ObjectMapper.class),
+                mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
                 processManager) {
@@ -305,7 +305,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(4);
         AssistantAcpSessionStore store = new AssistantAcpSessionStore(
-                mock(ObjectMapper.class),
+                mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
                 pm) {

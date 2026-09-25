@@ -4,86 +4,122 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
-/**
- * Failed-spawn cleanup (LEAK-1): the process tree and temp workspace must not
- * survive a spawn whose ACP handshake fails or times out. Runs the REAL
- * createSession path with a real trivial OS process, only the launch command
- * is a canned fake.
- */
 class AssistantAcpSessionStoreFailedSpawnCleanupTest {
-
     @TempDir
     Path tempDir;
 
-    private static SettingsService settings(int turnTimeoutSeconds) {
+    @ParameterizedTest
+    @ValueSource(strings = {"initialize-error", "silent", "session-error", "session-silent"})
+    @Timeout(30)
+    void failedHandshakeStopsRealPeerAndDeletesWorkspace(String mode) throws Exception {
+        SettingsService settings = settings();
+        when(settings.getRuntimeAgentLaunchCommand("claude"))
+                .thenReturn(AcpShellFixture.command(tempDir, mode));
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessManager manager = mock(AcpProcessManager.class);
+        doAnswer(call -> {
+            launcher.stopProcessTree(call.getArgument(0));
+            return null;
+        }).when(manager).destroyProcessTree(any());
+        SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        try {
+            assertFailedCreation(store, skills, manager);
+            AcpShellFixture.assertStopped(tempDir);
+            if (mode.startsWith("session-")) {
+                verify(manager).destroyProcessTree(any());
+            } else {
+                verify(manager, never()).destroyProcessTree(any());
+            }
+        } finally {
+            store.shutdown();
+            AcpShellFixture.cleanup(tempDir);
+        }
+    }
+
+    @Test
+    void launchFailureDeletesWorkspaceWithoutClaimingProcessOwnership() throws Exception {
+        SettingsService settings = settings();
+        AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
+        when(launcher.start(any(), any(), any(), any(), any(), any(Duration.class)))
+                .thenThrow(new AcpRuntimeException("ACP_PROCESS_START_FAILED", "fixture launch failure"));
+        AcpProcessManager manager = mock(AcpProcessManager.class);
+        SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        try {
+            assertFailedCreation(store, skills, manager);
+            verify(manager, never()).destroyProcessTree(any());
+        } finally {
+            store.shutdown();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedNewSessionClosesConnectionAfterTreeCleanupEvenWhenCleanupThrows(boolean cleanupThrows) throws Exception {
+        SettingsService settings = settings();
+        AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
+        Process process = mock(Process.class);
+        AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
+        when(launcher.start(any(), any(), any(), any(), any(), any(Duration.class)))
+                .thenReturn(new AcpProcessLauncher.StartedAcpProcess("fixture", process, connection));
+        when(connection.newSession(any(), any()))
+                .thenThrow(new AcpRuntimeException("ACP_REQUEST_FAILED", "fixture session failure"));
+        AcpProcessManager manager = mock(AcpProcessManager.class);
+        if (cleanupThrows) {
+            doThrow(new IllegalStateException("fixture cleanup failure")).when(manager).destroyProcessTree(process);
+        }
+        SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        try {
+            assertFailedCreation(store, skills, manager);
+            var order = inOrder(manager, connection);
+            order.verify(manager).destroyProcessTree(process);
+            order.verify(connection).close();
+        } finally {
+            store.shutdown();
+        }
+    }
+
+    private void assertFailedCreation(AssistantAcpSessionStore store, SkillMaterializerPort skills,
+                                      AcpProcessManager manager) throws Exception {
+        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("failure"));
+        assertEquals("ACP_ASSISTANT_FAILED", ex.getErrorCode());
+        ArgumentCaptor<Path> skillsDir = ArgumentCaptor.forClass(Path.class);
+        verify(skills).materializeInto(skillsDir.capture());
+        if (Files.exists(tempDir.resolve("pid.txt"))) {
+            AcpShellFixture.assertStopped(tempDir);
+        }
+        assertFalse(Files.exists(skillsDir.getValue().getParent().getParent()), "workspace must be deleted");
+        assertFalse(store.hasSessionForTest("failure"));
+        verify(manager, never()).incrementAssistantLiveCount();
+        verify(manager, never()).decrementAssistantLiveCount();
+    }
+
+    private static SettingsService settings() {
         SettingsService settings = mock(SettingsService.class);
-        when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
-        when(settings.getAssistantCharsPerToken()).thenReturn(3);
         when(settings.getAssistantMaxSessions()).thenReturn(2);
-        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(turnTimeoutSeconds);
+        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(3);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         return settings;
-    }
-
-    @Test
-    @Timeout(30)
-    void failedInitializeDestroysProcessTreeAndDeletesWorkspace() {
-        // "sleep 1": a real process that never speaks ACP — initialize() fails when it terminates.
-        assertFailedSpawnCleansUp(settings(180), "sleep 1");
-    }
-
-    @Test
-    @Timeout(30)
-    void failedNewSessionDestroysProcessTreeAndDeletesWorkspace() {
-        // Answers the initialize request (id=1), then dies: initialize() succeeds, newSession() fails.
-        assertFailedSpawnCleansUp(
-                settings(180),
-                "printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}'; sleep 1");
-    }
-
-    @Test
-    @Timeout(60)
-    void muteAgentHandshakeTimesOutAndCleansUp() {
-        // Alive but silent on stdout: without a handshake bound the store monitor would block forever.
-        assertFailedSpawnCleansUp(settings(2), "sleep 30");
-    }
-
-    private void assertFailedSpawnCleansUp(SettingsService settings, String command) {
-        when(settings.getRuntimeAgentLaunchCommand("claude")).thenReturn(command);
-        SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AcpProcessManager pm = mock(AcpProcessManager.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(
-                new ObjectMapper(), skills, settings, pm);
-
-        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("leak"));
-
-        assertEquals("ACP_ASSISTANT_FAILED", ex.getErrorCode());
-        ArgumentCaptor<Process> processCaptor = ArgumentCaptor.forClass(Process.class);
-        verify(pm).destroyProcessTree(processCaptor.capture());
-        assertTrue(processCaptor.getValue().pid() > 0, "a real OS process was spawned");
-        ArgumentCaptor<Path> skillsDirCaptor = ArgumentCaptor.forClass(Path.class);
-        verify(skills).materializeInto(skillsDirCaptor.capture());
-        Path workspace = skillsDirCaptor.getValue().getParent().getParent();
-        assertFalse(Files.exists(workspace), "temp workspace is deleted after the failed spawn");
-        verify(pm, never()).incrementAssistantLiveCount();
-        assertFalse(store.hasSessionForTest("leak"), "the half-created session is never registered");
     }
 }

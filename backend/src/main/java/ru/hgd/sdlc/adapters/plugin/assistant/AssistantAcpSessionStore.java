@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.plugin.assistant;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.AllArgsConstructor;
@@ -11,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
@@ -33,6 +33,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -57,7 +58,7 @@ public class AssistantAcpSessionStore {
 
     private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
 
-    private final ObjectMapper objectMapper;
+    private final AcpProcessLauncher processLauncher;
     private final SkillMaterializerPort skillMaterializer;
     private final SettingsService settingsService;
     private final AcpProcessManager processManager;
@@ -264,29 +265,28 @@ public class AssistantAcpSessionStore {
     // Spawn seam: tests override this instead of spawning a real agent process.
     RawSession createSession(String key) throws Exception {
         Process process = null;
+        AcpClientSideConnection connection = null;
         Path workspace = null;
         try {
             String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
             String agent = codingAgent == null
                     ? "claude"
                     : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
-            String command = settingsService.getRuntimeAgentLaunchCommand(agent);
             workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
             try {
                 skillMaterializer.materializeInto(workspace.resolve("." + agent).resolve("skills"));
             } catch (RuntimeException ex) {
                 log.debug("assistant page-skill materialize failed: {}", ex.toString());
             }
-            process = new ProcessBuilder("bash", "-lc", command)
-                    .directory(workspace.toFile())
-                    .start();
-            AcpClientSideConnection connection = new AcpClientSideConnection(process, workspace, objectMapper);
             // A mute-but-alive agent (npx stuck downloading, waiting on login) must fail into the
             // cleanup path instead of blocking the store monitor forever. Capped below turnTimeout:
             // a second full turn budget would push spawn+prompt past the async request-timeout.
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
-            connection.initialize(handshakeTimeout);
+            AcpProcessLauncher.StartedAcpProcess started = processLauncher.start(
+                    agent, workspace, UUID.randomUUID(), List.of(), Map.of(), handshakeTimeout);
+            process = started.process();
+            connection = started.connection();
             AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
             return new RawSession(connection, created.sessionId(), created.models(), workspace, process);
         } catch (Exception ex) {
@@ -297,6 +297,13 @@ public class AssistantAcpSessionStore {
                     processManager.destroyProcessTree(process);
                 } catch (Exception killEx) {
                     log.debug("assistant failed-spawn process destroy failed: {}", killEx.getMessage());
+                }
+            }
+            if (connection != null) {
+                try {
+                    connection.close();
+                } catch (Exception closeEx) {
+                    log.debug("assistant failed-spawn connection close failed: {}", closeEx.getMessage());
                 }
             }
             if (workspace != null) {

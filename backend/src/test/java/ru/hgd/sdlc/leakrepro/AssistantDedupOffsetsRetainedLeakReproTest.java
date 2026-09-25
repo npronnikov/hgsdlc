@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.leakrepro;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -51,7 +51,7 @@ class AssistantDedupOffsetsRetainedLeakReproTest {
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         return new AssistantAcpSessionStore(
-                mock(ObjectMapper.class),
+                mock(AcpProcessLauncher.class),
                 mock(SkillMaterializerPort.class),
                 settings,
                 mock(AcpProcessManager.class));

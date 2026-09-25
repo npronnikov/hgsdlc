@@ -1,0 +1,76 @@
+package ru.hgd.sdlc.support;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+
+/** A local ACP peer with bounded reads; no downloads, credentials or model calls. */
+public final class AcpShellFixture {
+    private AcpShellFixture() {
+    }
+
+    public static String command(Path directory, String mode) throws IOException {
+        Files.createDirectories(directory);
+        Path script = directory.resolve("agent.sh");
+        Files.writeString(script, """
+                printf '%%s\\n' "$BASH" > %s
+                printf '%%s\\n' "$HGSDLC_ACP_RUN_ID" "$HGSDLC_ACP_WORKSPACE_ROOT" > %s
+                pid=$$
+                if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
+                    [[ -r /proc/$$/winpid ]] || exit 1
+                    read -r pid < /proc/$$/winpid
+                fi
+                printf '%%s\\n' "$pid" > %s
+                printf '%%s\\n' fixture-started >&2
+                while IFS= read -r -t 10 request; do
+                    printf '%%s\\n' "$request" >> %s
+                    if [[ "$request" == *'"method":"initialize"'* ]]; then
+                        case %s in
+                            initialize-error) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"fixture initialize failure"}}' ;;
+                            silent) : ;;
+                            *) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
+                        esac
+                    elif [[ "$request" == *'"method":"session/new"'* ]]; then
+                        case %s in
+                            session-error) printf '%%s\\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"fixture session failure"}}' ;;
+                            session-silent) : ;;
+                            *) printf '%%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-session","models":{"availableModels":[{"modelId":"fixture-model","name":"Fixture","description":"local peer"}],"currentModelId":"fixture-model"}}}' ;;
+                        esac
+                    fi
+                done
+                """.formatted(
+                quote(directory.resolve("bash.txt")), quote(directory.resolve("environment.txt")),
+                quote(directory.resolve("pid.txt")), quote(directory.resolve("requests.jsonl")),
+                quote(mode), quote(mode)));
+        return ". " + quote(script);
+    }
+
+    public static void assertStopped(Path directory) throws Exception {
+        long pid = Long.parseLong(Files.readString(directory.resolve("pid.txt")).strip());
+        var process = ProcessHandle.of(pid);
+        if (process.isPresent()) {
+            process.get().onExit().get(3, TimeUnit.SECONDS);
+        }
+    }
+
+    public static void cleanup(Path directory) throws Exception {
+        Path pidFile = directory.resolve("pid.txt");
+        if (Files.exists(pidFile)) {
+            ProcessHandle.of(Long.parseLong(Files.readString(pidFile).strip())).ifPresent(process -> {
+                if (process.isAlive()) {
+                    process.destroyForcibly();
+                }
+            });
+            assertStopped(directory);
+        }
+    }
+
+    private static String quote(Path path) {
+        return quote(path.toAbsolutePath().toString().replace('\\', '/'));
+    }
+
+    private static String quote(String value) {
+        return "'" + value.replace("'", "'\"'\"'") + "'";
+    }
+}
