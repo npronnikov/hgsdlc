@@ -95,8 +95,9 @@ public class RevisitWorkspaceService {
     public RevisitWorkspaceResult rollbackFailedExecution(RunEntity run, UUID failedExecutionId) {
         NodeExecutionEntity failedExecution = nodeExecutionRepository.findById(failedExecutionId)
                 .orElseThrow(() -> new ValidationException("Failed execution not found: " + failedExecutionId));
-        if (!"ai".equals(TextUtil.normalize(failedExecution.getNodeKind()))) {
-            throw new ValidationException("Manual retry rollback requires AI execution");
+        String nodeKind = TextUtil.normalize(failedExecution.getNodeKind());
+        if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
+            throw new ValidationException("Manual retry rollback requires AI or command execution");
         }
         return rollbackToExecution(run, failedExecution, failedExecutionId, failedExecution.getNodeId(), false);
     }
