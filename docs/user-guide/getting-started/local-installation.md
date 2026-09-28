@@ -13,7 +13,7 @@
 ## Получить код
 
 ```bash
-git clone https://github.com/npronnikov/hgsdlc.git
+git clone https://gitverse.ru/kakvsbere/hgsdlc.git
 cd hgsdlc
 ```
 
@@ -55,7 +55,7 @@ SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 
 ```bash
 cd hgsdlc/frontend
-npm install
+npm ci
 npm run dev
 ```
 

@@ -49,6 +49,7 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 
 ## Документация
 
+- [Продуктовый справочник (HTML)](docs/index.html) · [Сборка и GitVerse Pages](docs/product/product-ru/publishing.md)
 - [Полное руководство пользователя](docs/user-guide/README.md)
 - [Установка и первый запуск](docs/user-guide/getting-started/README.md)
 - [Учебные сценарии](docs/user-guide/tutorials/README.md)

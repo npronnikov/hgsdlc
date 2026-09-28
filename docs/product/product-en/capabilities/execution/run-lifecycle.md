@@ -1,0 +1,69 @@
+---
+key: capabilities/execution/run-lifecycle
+title: Managing the Run lifecycle
+group: Execution
+order: 18
+status: implemented
+last_updated: 2026-09-28
+id: RUN-002
+domain: execution
+---
+
+# Managing the Run lifecycle
+
+The Run card shows what is executing now and whether your participation is needed. From here, you can stop the process, retry a step, or recover an interrupted run. Available actions depend on the Run state and your permissions.
+
+## Who can use it
+
+- `ADMIN` and `FLOW_CONFIGURATOR` manage Runs across all teams.
+- `TEAM_MEMBER` manages Runs for projects within their team.
+- `PRODUCT_OWNER` views Runs within their team and responds to available Gates, but does not perform technical Run management operations.
+
+The availability of a specific action also depends on the run's state.
+
+## What the platform does
+
+1. Creates the Run in its initial state and starts execution.
+2. The runtime selects the next step. Before the first execution of an AI node, it saves a checkpoint that may be reused during rework.
+3. After the step, the platform checks the exit code, expected changes, and artifacts.
+4. Selects the next step according to the Flow transition.
+5. At a Gate, puts the Run into a state waiting for human input if the [Gate mode](../human-gates/gate-processing.md#gate-modes) requires it. Otherwise, it automatically follows the Gate transition.
+6. After a response to an open Gate, continues the process or returns the work for rework.
+7. After the graph completes successfully, starts publication. The final Run status also reflects its result.
+
+## Control actions
+
+| Action | When it applies | Result |
+| --- | --- | --- |
+| Resume | The Run is waiting for a permitted continuation | Execution returns to the graph. |
+| Cancel | The Run is active | No new steps start, and the Run ends as canceled. |
+| Retry | The error allows a retry | The step eligible for another attempt is retried. |
+| Recover | The Run is `CRASHED` and its working directory has not been cleaned up | Your action starts Run recovery. |
+| Publish retry | The Run is `PUBLISH_FAILED` | Only publication is retried. |
+| Force publish | The Run is `FAILED`, publication has not yet succeeded, the working directory has not been cleaned up, the error code permits the action, and the mode is not `local` | Your action publishes the work already completed; review it before pushing. |
+
+## Things to consider
+
+- An error during an automatic retry ends the Run with diagnostics instead of leaving it in `RUNNING`.
+- After a backend restart, an executing Run moves from `RUNNING` to `CRASHED`. Open its card and select Recover if the working directory has not been cleaned up.
+- Interrupted publication moves from `WAITING_PUBLISH` to `PUBLISH_FAILED`; use publication retry for it. These operations do not resume automatically.
+- An invalid transition, an exceeded loop limit, or a node contract violation results in a controlled failure.
+- Repeating a control action depends on the current Run state. After a network failure, refresh the Run card first.
+
+## Parameters and result
+
+- Parameters: Flow snapshot, launch parameters, and Gate decisions.
+- Result: final status, node attempts, artifacts, audit trail, and publication status.
+
+## Where to find it
+
+- In the application: `/run-console`, `/flow-debug`.
+
+## Further reading
+
+- [Handling Human Gates](../human-gates/gate-processing.md)
+- [Workspace, code, and artifacts](../artifacts/workspace-code-artifacts.md)
+- [Run Lifecycle](../../../../spec/execution/run_lifecycle/spec.md)
+- [Node Validation](../../../../spec/execution/node_validation/spec.md)
+- [Node Checkpoint](../../../../spec/execution/node_checkpoint/spec.md)
+- [Agent Quarantine](../../../../spec/execution/quarantine/spec.md)

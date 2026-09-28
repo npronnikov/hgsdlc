@@ -1,0 +1,65 @@
+---
+key: capabilities/execution/run-launch
+title: Launching a Flow
+group: Execution
+order: 17
+status: implemented
+last_updated: 2026-09-28
+id: RUN-001
+domain: execution
+---
+
+# Launching a Flow
+
+Choose a task, project, and Flow — HG SDLC creates a separate execution, called a Run. It stores the parameters, selected component versions, repositories, and model so you can understand the result later.
+
+## Ways to launch a Flow
+
+| Launch source | Who can use it |
+| --- | --- |
+| Run Console | `ADMIN`, `FLOW_CONFIGURATOR`, and `TEAM_MEMBER` within their team |
+| Product Pipeline | `ADMIN`, `FLOW_CONFIGURATOR`, and `PRODUCT_OWNER` within their team |
+| Schedule | The scheduler, on behalf of the user or policy that configured the schedule |
+| External API | An external system with an API key |
+| Benchmark | A platform operator |
+| Flow Debug | `ADMIN`, `FLOW_CONFIGURATOR` |
+
+## Before you begin
+
+- The project is active and contains the selected repositories.
+- The Flow version is valid for the selected type of run.
+- The AI agent and required model are available, or a valid replacement has been confirmed.
+
+## How it works
+
+1. Select a project and a published Flow, and describe the task.
+2. Set the required environment variables, AI session mode, and publication mode. Select a [Gate mode](../human-gates/gate-processing.md#gate-modes): `require_all_gates`, `require_po_gates_only`, or `skip_all_gates`. Use `require_all_gates` for human review at every Gate.
+3. Select repositories, map their names (aliases) to the Flow, and specify branches. Add outgoing webhooks if needed.
+4. Select a model. If it is unavailable, review the suggested replacement or correct the agent settings.
+5. Launch the process. HG SDLC validates permissions, dependencies, and parameters, stores them in the Run, and prepares the working directories.
+6. Go to Run Console to monitor the steps and respond to approval requests.
+
+## Things to consider
+
+- An unavailable model requires explicit confirmation of the suggested replacements or blocks launch.
+- Inconsistent project and Flow aliases are rejected.
+- If the working branch is in use, select a free branch or finish the blocking run.
+- Rerunning a completed Run opens a form with its saved parameters and warns about unavailable dependencies.
+
+## Parameters and result
+
+- Parameters: project, Flow version, task description, variables, repositories, modes, webhooks, and model.
+- Result: a Run ID, launch source, saved parameters, and initial status.
+
+## Where to find it
+
+- In the application: `/run-launch`, `/product-pipeline`, and the “Rerun” action in Run Console.
+
+## Further reading
+
+- [Run lifecycle](run-lifecycle.md)
+- [Schedules](run-schedule.md)
+- [External API](../integrations/webhooks-external-api.md)
+- [Run Lifecycle](../../../../spec/execution/run_lifecycle/spec.md)
+- [Workspace Initialization](../../../../spec/execution/workspace_initialization/spec.md)
+- Model selection and rerunning are described in the [2.1 release notes](../../../../releases/release-notes-2.1.0.md).
