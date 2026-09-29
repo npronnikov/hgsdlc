@@ -165,6 +165,7 @@ const RULES: Rule[] = [
   { re: /session_policy is required for on_rework handler on node: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valSessionPolicyRequired', { nodeId: id }) },
   { re: /human_input gate requires instruction: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valHumanInputRequiresInstruction', { nodeId: id }) },
   { re: /human_input gate requires execution_context artifact_ref entries: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valHumanInputRequiresContext', { nodeId: id }) },
+  { re: /human_input without predecessor nodes cannot be submitted at runtime: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valHumanInputNoPredecessor', { nodeId: id }) },
   { re: /execution_context is required for human_input: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valExecutionContextNotSet', { nodeId: id }) },
   { re: /human_input supports only artifact_ref execution_context: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valHumanInputOnlyArtifactRef', { nodeId: id }) },
   { re: /human_input execution_context supports only transfer_mode=by_ref: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valHumanInputOnlyByRef', { nodeId: id }) },

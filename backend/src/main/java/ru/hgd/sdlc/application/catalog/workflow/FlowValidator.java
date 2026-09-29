@@ -20,6 +20,8 @@ import java.util.*;
 public class FlowValidator {
     private static final Set<String> SESSION_POLICY_VALUES = Set.of("new_session", "resume_previous_session");
     private static final Set<String> AI_SYSTEM_HANDLERS = Set.of(TransitionName.ON_SUCCESS, TransitionName.ON_FAILURE);
+    private static final Set<String> GATE_SYSTEM_HANDLERS = Set.of(
+            TransitionName.ON_SUBMIT, TransitionName.ON_APPROVE, TransitionName.ON_REWORK);
 
     public List<String> validate(FlowModel flow) {
         List<String> errors = new ArrayList<>();
@@ -388,6 +390,7 @@ public class FlowValidator {
             Set<String> cyclicEdges,
             List<String> errors
     ) {
+        validateCustomGateHandlerTargets(node, nodesById, errors);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
             String onSubmitTarget = node.getHandlerTransition(TransitionName.ON_SUBMIT);
             String onReworkTarget = node.getHandlerTransition(TransitionName.ON_REWORK);
@@ -423,6 +426,35 @@ public class FlowValidator {
             } else {
                 assertTarget(node.getId(), TransitionName.ON_REWORK, onReworkTarget, nodesById, errors);
             }
+        }
+    }
+
+    /**
+     * Схемы гейтов толерантны к кастомным on_*-хендлерам (additionalProperties), они
+     * могут существовать в сохранённых флоу, поэтому сами хендлеры не запрещаем — но
+     * computeReachable считает их рёбрами графа, значит цель каждого такого перехода
+     * обязана существовать (как validateExecutor делает для хендлеров ai/command).
+     */
+    private void validateCustomGateHandlerTargets(
+            NodeModel node,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
+        for (Map.Entry<String, HandlerConfig> entry : node.getHandlers().entrySet()) {
+            String handlerName = entry.getKey();
+            if (GATE_SYSTEM_HANDLERS.contains(handlerName)) {
+                continue;
+            }
+            // Только on_*-хендлеры — маршруты. Схемы гейтов толерантны к прочим
+            // объектным ключам (additionalProperties:true) — это расширительные
+            // поля (метаданные, будущие поля сервера), а не переходы: валидировать
+            // их цель нельзя, иначе такой флоу станет невозможно сохранить.
+            if (!handlerName.startsWith("on_")) {
+                continue;
+            }
+            HandlerConfig handler = entry.getValue();
+            String transition = handler == null ? null : handler.getTransition();
+            assertTarget(node.getId(), handlerName, transition, nodesById, errors);
         }
     }
 
@@ -772,6 +804,7 @@ public class FlowValidator {
             }
             List<NodeModel> predecessors = findImmediatePredecessors(node, nodesById);
             if (predecessors.isEmpty()) {
+                validateHumanInputWithoutPredecessors(node, errors);
                 continue;
             }
             Set<String> predecessorIds = predecessors.stream()
@@ -797,6 +830,17 @@ public class FlowValidator {
                         + node.getId() + " <- [" + predecessorIdsText + "]");
             }
         }
+    }
+
+    /**
+     * human_input без предшественников (например, стартовая нода) нельзя завершить
+     * в рантайме ни в какой конфигурации артефактов: submit гейта требует хотя бы
+     * один modifiable-артефакт (GateSubmissionValidator), а HumanInputArtifactResolver
+     * без предшественников всегда даёт пустой набор. Значит, такая нода — ошибка
+     * валидации независимо от execution_context/produced_artifacts.
+     */
+    private void validateHumanInputWithoutPredecessors(NodeModel node, List<String> errors) {
+        errors.add("human_input without predecessor nodes cannot be submitted at runtime: " + node.getId());
     }
 
     private void validateHumanInputProducedArtifacts(

@@ -385,6 +385,23 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
           nextData.customHandlers = data.customHandlers.map((handler) =>
             handler?.transition === selectedNodeId ? { ...handler, transition: trimmed } : handler);
         }
+        // artifact_ref'ы и expected_mutations ссылаются на ноду по node_id: после
+        // rename ссылка должна вести на новый id, иначе sync human_input сочтёт
+        // источник не-предшественником и молча удалит запись из execution_context.
+        if (Array.isArray(data.executionContext) && data.executionContext.length > 0) {
+          nextData.executionContext = data.executionContext.map((entry) => (
+            (entry as { node_id?: string })?.node_id === selectedNodeId
+              ? { ...entry, node_id: trimmed }
+              : entry
+          ));
+        }
+        if (Array.isArray(data.expectedMutations) && data.expectedMutations.length > 0) {
+          nextData.expectedMutations = data.expectedMutations.map((mutation) => (
+            (mutation as { node_id?: string })?.node_id === selectedNodeId
+              ? { ...mutation, node_id: trimmed }
+              : mutation
+          ));
+        }
         return { ...node, data: nextData };
       }),
     );
@@ -453,6 +470,19 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
             nextData.customHandlers = data.customHandlers.map((handler) =>
               handler?.transition === nodeId ? { ...handler, transition: '' } : handler);
           }
+          // Ссылки node_id на удалённую ноду убираем сразу: битый artifact_ref ни
+          // фронтенд-, ни серверный валидатор не ловит, а sync human_input молча
+          // превратил бы его в потерю modifiable-записи.
+          if (Array.isArray(data.executionContext) && data.executionContext.length > 0) {
+            nextData.executionContext = data.executionContext.filter(
+              (entry) => (entry as { node_id?: string })?.node_id !== nodeId,
+            );
+          }
+          if (Array.isArray(data.expectedMutations) && data.expectedMutations.length > 0) {
+            nextData.expectedMutations = data.expectedMutations.filter(
+              (mutation) => (mutation as { node_id?: string })?.node_id !== nodeId,
+            );
+          }
           return { ...node, data: nextData };
         }),
     );
@@ -470,6 +500,19 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   const getRouteOptions = (node: FlowGraphNode | null | undefined): SelectOption[] => {
     const data = (node?.data ?? {}) as FlowNodeData;
     const kind = (data.nodeKind || data.type || '') as string;
+    // Custom on_* route options: only names already declared on the node — the
+    // connection UX reconnects existing server-side routes, it never invents new ones.
+    const customRouteOptions = (data.customHandlers || [])
+      .map((handler) => String(handler?.name || '').trim())
+      .filter((name) => name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name))
+      .map((name) => ({ value: name, label: name }));
+    const dedupeOptions = (options: SelectOption[]): SelectOption[] => {
+      const deduped = new Map<string, SelectOption>();
+      options.forEach((option) => {
+        deduped.set(option.value, option);
+      });
+      return [...deduped.values()];
+    };
     if (kind === 'ai') {
       const routingType = data.routingType || DEFAULT_AI_ROUTING_TYPE;
       if (routingType === 'dynamic') {
@@ -480,32 +523,27 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
         if (data.onRework !== undefined) {
           dynamicOptions.push({ value: 'on_rework', label: 'on_rework' });
         }
-        const customOptions = (data.customHandlers || [])
-          .map((handler) => String(handler?.name || '').trim())
-          .filter((name) => name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name))
-          .map((name) => ({ value: name, label: name }));
-        const deduped = new Map<string, SelectOption>();
-        [...dynamicOptions, ...customOptions].forEach((option) => {
-          deduped.set(option.value, option);
-        });
-        return [...deduped.values()];
+        return dedupeOptions([...dynamicOptions, ...customRouteOptions]);
       }
       return [{ value: 'on_success', label: 'on_success' }];
     }
     if (kind === 'command') {
-      return [{ value: 'on_success', label: 'on_success' }];
+      // on_rework is a legal command route (server dispatches it like any other
+      // step-summary route); offer it for reconnect only when it is already wired.
+      const commandOptions: SelectOption[] = [{ value: 'on_success', label: 'on_success' }];
+      if (data.onRework?.transition) {
+        commandOptions.push({ value: 'on_rework', label: 'on_rework' });
+      }
+      return dedupeOptions([...commandOptions, ...customRouteOptions]);
     }
-    if (kind === 'human_input') {
-      return [
-        { value: 'on_submit', label: 'on_submit' },
-        { value: 'on_rework', label: 'on_rework' },
-      ];
-    }
-    if (kind === 'human_approval') {
-      return [
-        { value: 'on_approve', label: 'on_approve' },
-        { value: 'on_rework', label: 'on_rework' },
-      ];
+    if (kind === 'human_input' || kind === 'human_approval') {
+      const gateOptions: SelectOption[] = kind === 'human_input'
+        ? [{ value: 'on_submit', label: 'on_submit' }]
+        : [{ value: 'on_approve', label: 'on_approve' }];
+      gateOptions.push({ value: 'on_rework', label: 'on_rework' });
+      // Server-legal custom handlers may exist on gates; expose them so a removed
+      // custom edge can be reconnected to the same target.
+      return dedupeOptions([...gateOptions, ...customRouteOptions]);
     }
     if (kind === 'terminal') {
       return [];

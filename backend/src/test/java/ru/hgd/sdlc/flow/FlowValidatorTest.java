@@ -932,6 +932,354 @@ class FlowValidatorTest {
     }
 
     @Test
+    void humanInputWithoutPredecessorsCannotBeSubmitted() {
+        NodeModel producer = NodeModel.builder()
+                .id("producer")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Generate questions")
+                .handlers(aiHandlers("end"))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
+                ))
+                .build();
+        NodeModel input = NodeModel.builder()
+                .id("input")
+                .type("human_input")
+                .instruction("Review and edit")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .type("artifact_ref")
+                                .scope("run")
+                                .path("questions.md")
+                                .required(true)
+                                .modifiable(true)
+                                .nodeId("producer")
+                                .build()
+                ))
+                .producedArtifacts(List.of())
+                .handlers(humanInputHandlers("producer", "producer"))
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("input")
+                .failureNodeId("end")
+                .nodes(List.of(input, producer, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(
+                errors.stream().anyMatch((err) -> err.contains("human_input without predecessor nodes cannot be submitted at runtime: input")),
+                "Expected no-predecessor runtime error but got: " + errors);
+
+    }
+
+    @Test
+    void humanInputWithoutPredecessorsEmptyArtifactContractIsStillRejected() {
+        NodeModel producer = NodeModel.builder()
+                .id("producer")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Generate questions")
+                .handlers(aiHandlers("end"))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
+                ))
+                .build();
+        NodeModel input = NodeModel.builder()
+                .id("input")
+                .type("human_input")
+                .instruction("Review and edit")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .type("artifact_ref")
+                                .scope("run")
+                                .path("questions.md")
+                                .required(true)
+                                .modifiable(false)
+                                .nodeId("producer")
+                                .build()
+                ))
+                .producedArtifacts(List.of())
+                .handlers(humanInputHandlers("producer", "producer"))
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("input")
+                .failureNodeId("end")
+                .nodes(List.of(input, producer, end))
+                .build();
+
+        // validate() — общий прогон при сохранении; validateForPublish() — только
+        // дополнительные publish-only проверки (on_rework-цели) и эту ошибку не повторяет.
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(
+                errors.stream().anyMatch((err) -> err.contains("human_input without predecessor nodes cannot be submitted at runtime: input")),
+                "Expected no-predecessor runtime error even for empty artifact contract but got: " + errors);
+    }
+
+    @Test
+    void humanInputWithoutPredecessorsRejectsProducedArtifacts() {
+        NodeModel producer = NodeModel.builder()
+                .id("producer")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Generate questions")
+                .handlers(aiHandlers("end"))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
+                ))
+                .build();
+        NodeModel input = NodeModel.builder()
+                .id("input")
+                .type("human_input")
+                .instruction("Review and edit")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .type("artifact_ref")
+                                .scope("run")
+                                .path("questions.md")
+                                .required(true)
+                                .modifiable(false)
+                                .nodeId("producer")
+                                .build()
+                ))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("questions.md").scope("run").required(true).build()
+                ))
+                .handlers(humanInputHandlers("producer", "producer"))
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("input")
+                .failureNodeId("end")
+                .nodes(List.of(input, producer, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(
+                errors.stream().anyMatch((err) -> err.contains("human_input without predecessor nodes cannot be submitted at runtime: input")),
+                "Expected no-predecessor runtime error but got: " + errors);
+
+    }
+
+    @Test
+    void humanApprovalCustomHandlerTransitionTargetIsValidated() {
+        NodeModel executor = NodeModel.builder()
+                .id("executor")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .handlers(Map.of("on_success", hc("approval")))
+                .build();
+        Map<String, HandlerConfig> approvalHandlers = new LinkedHashMap<>();
+        approvalHandlers.put("on_approve", hc("end"));
+        approvalHandlers.put("on_rework", hc("executor"));
+        approvalHandlers.put("on_escalate", hc("ghost"));
+        NodeModel approval = NodeModel.builder()
+                .id("approval")
+                .type("human_approval")
+                .executionContext(List.of())
+                .handlers(approvalHandlers)
+                .producedArtifacts(List.of())
+                .expectedMutations(List.of())
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("executor")
+                .failureNodeId("end")
+                .nodes(List.of(executor, approval, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(
+                errors.stream().anyMatch((err) ->
+                        err.contains("Transition target not found for on_escalate on node: approval -> ghost")),
+                "Expected custom handler transition target error but got: " + errors);
+    }
+
+    @Test
+    void gateNonHandlerObjectKeysDoNotBlockValidation() {
+        // Схемы гейтов толерантны (additionalProperties:true): объектные ключи без
+        // префикса on_ — расширительные поля (метаданные/будущие поля сервера),
+        // а не переходы. Валидация целей должна их игнорировать, иначе флоу
+        // с таким полем станет невозможно сохранить.
+        NodeModel executor = NodeModel.builder()
+                .id("executor")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .handlers(Map.of("on_success", hc("approval")))
+                .build();
+        Map<String, HandlerConfig> approvalHandlers = new LinkedHashMap<>();
+        approvalHandlers.put("on_approve", hc("end"));
+        approvalHandlers.put("on_rework", hc("executor"));
+        approvalHandlers.put("sla_policy", hc(null));
+        approvalHandlers.put("notification", hc("some-channel-that-is-not-a-node"));
+        NodeModel approval = NodeModel.builder()
+                .id("approval")
+                .type("human_approval")
+                .executionContext(List.of())
+                .handlers(approvalHandlers)
+                .producedArtifacts(List.of())
+                .expectedMutations(List.of())
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("executor")
+                .failureNodeId("end")
+                .nodes(List.of(executor, approval, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().noneMatch((err) -> err.contains("sla_policy")
+                        || err.contains("notification")),
+                "Non-handler object keys must not produce transition errors but got: " + errors);
+    }
+
+    @Test
+    void humanApprovalCustomHandlerTransitionToExistingNodePasses() {
+        NodeModel executor = NodeModel.builder()
+                .id("executor")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .handlers(Map.of("on_success", hc("approval")))
+                .build();
+        Map<String, HandlerConfig> approvalHandlers = new LinkedHashMap<>();
+        approvalHandlers.put("on_approve", hc("end"));
+        approvalHandlers.put("on_rework", hc("executor"));
+        approvalHandlers.put("on_escalate", hc("end"));
+        NodeModel approval = NodeModel.builder()
+                .id("approval")
+                .type("human_approval")
+                .executionContext(List.of())
+                .handlers(approvalHandlers)
+                .producedArtifacts(List.of())
+                .expectedMutations(List.of())
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("executor")
+                .failureNodeId("end")
+                .nodes(List.of(executor, approval, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+        Assertions.assertTrue(validator.validateForPublish(flow).isEmpty(),
+                "Expected no publish errors but got: " + validator.validateForPublish(flow));
+    }
+
+    @Test
+    void humanInputCustomHandlerTransitionTargetIsValidated() {
+        NodeModel producer = NodeModel.builder()
+                .id("producer")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .handlers(Map.of("on_success", hc("input")))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
+                ))
+                .build();
+        Map<String, HandlerConfig> inputHandlers = new LinkedHashMap<>();
+        inputHandlers.put("on_submit", hc("end"));
+        inputHandlers.put("on_rework", hc("producer"));
+        inputHandlers.put("on_skip", hc("ghost"));
+        NodeModel input = NodeModel.builder()
+                .id("input")
+                .type("human_input")
+                .instruction("Fill the form")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .type("artifact_ref")
+                                .scope("run")
+                                .path("questions.md")
+                                .required(true)
+                                .modifiable(true)
+                                .nodeId("producer")
+                                .build()
+                ))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("questions.md").scope("run").required(true).build()
+                ))
+                .handlers(inputHandlers)
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("producer")
+                .failureNodeId("end")
+                .nodes(List.of(producer, input, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(
+                errors.stream().anyMatch((err) ->
+                        err.contains("Transition target not found for on_skip on node: input -> ghost")),
+                "Expected custom handler transition target error but got: " + errors);
+    }
+
+    @Test
     void cyclicEdgeWithoutMaxLoopCountFailsValidation() {
         NodeModel writer = NodeModel.builder()
                 .id("writer")

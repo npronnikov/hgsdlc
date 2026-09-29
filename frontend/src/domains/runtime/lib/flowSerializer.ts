@@ -527,6 +527,10 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
     description: String(node.description ?? ''),
     nodeKind: kind as FlowNodeData['nodeKind'],
     type: kind as FlowNodeData['type'],
+    // Сырой узел для passthrough при save (см. комментарий в types.ts).
+    rawNode: (node && typeof node === 'object' && !Array.isArray(node))
+      ? (node as Record<string, unknown>)
+      : undefined,
     executionContext,
     instruction: String(node.instruction ?? ''),
     model: (node.model as string | null | undefined) ?? '',

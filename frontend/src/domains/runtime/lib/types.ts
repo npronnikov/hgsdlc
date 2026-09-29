@@ -135,6 +135,13 @@ export interface FlowNodeData {
   runStatus?: NodeRunStatus;
   errorCode?: string;
   validationErrorCount?: number;
+  /**
+   * Сырой YAML-узел (как распарсен), для passthrough при save: buildFlowYaml
+   * эмитит редактируемые поля из data, а ключи, которыми UI не управляет
+   * (command_spec, поля гейтов, будущие поля сервера), переносит отсюда без потерь.
+   * У нод, созданных в редакторе, отсутствует.
+   */
+  rawNode?: Record<string, unknown>;
   edgeDirection?: EdgeDirection;
   workflowRank?: number;
   handleRouteTypes?: FlowHandleRouteTypes;

@@ -48,8 +48,20 @@ function executionContextIdentityKey(nodeId: unknown, scope: unknown, path: unkn
 function collectNodeTargets(data: DataLike = {}): unknown[] {
   const record = (data ?? {}) as Record<string, unknown>;
   const onRework = record.onRework as { transition?: unknown } | undefined;
-  return [record.onSuccess, record.onFailure, record.onSubmit, record.onApprove, onRework?.transition]
-    .filter(Boolean);
+  // Кастомные on_*-маршруты ИИ-ноды — тоже рёбра графа (см. extractSemanticEdges):
+  // predecessor-поиск обязан их видеть, иначе sync молча стирает execution_context
+  // у human_input, в которую зашли своим маршрутом, а не on_success.
+  const customHandlers = Array.isArray(record.customHandlers)
+    ? (record.customHandlers as Array<{ transition?: unknown }>)
+    : [];
+  return [
+    record.onSuccess,
+    record.onFailure,
+    record.onSubmit,
+    record.onApprove,
+    onRework?.transition,
+    ...customHandlers.map((handler) => handler?.transition),
+  ].filter(Boolean);
 }
 
 export function buildPredecessorMap(nodes: NodesLike): Map<string, NodeLike[]> {
@@ -61,7 +73,12 @@ export function buildPredecessorMap(nodes: NodesLike): Map<string, NodeLike[]> {
       if (!predecessorMap.has(key)) {
         predecessorMap.set(key, []);
       }
-      predecessorMap.get(key)!.push(node as NodeLike);
+      // Одна нода может вести в цель несколькими хендлерами (on_success + on_clarify):
+      // предыдущий шаг — она сама, один раз (паритет с бэкендным findImmediatePredecessors).
+      const sources = predecessorMap.get(key)!;
+      if (!sources.includes(node as NodeLike)) {
+        sources.push(node as NodeLike);
+      }
     });
   });
   return predecessorMap;

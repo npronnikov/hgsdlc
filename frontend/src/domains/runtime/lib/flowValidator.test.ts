@@ -286,3 +286,86 @@ describe('flowValidator structured issues', () => {
     });
   });
 });
+
+// Регрессии adversarial-ревью: валидатор обязан зеркалить серверные правила для
+// кастомных хендлеров, иначе редактор узнаёт о проблеме только ошибкой 400.
+describe('flowValidator custom handler contracts', () => {
+  function aiStaticNode(customHandlers: FlowNodeData['customHandlers']): FlowGraphNode {
+    const data: FlowNodeData = {
+      type: 'ai',
+      routingType: 'static',
+      onSuccess: 'end',
+      instruction: 'Do work',
+      customHandlers,
+      executionContext: [],
+      producedArtifacts: [],
+      expectedMutations: [],
+    };
+    return { id: 'ai', data } as FlowGraphNode;
+  }
+
+  it('flagает кастомные хендлеры у ai-static (сервер требует ровно один on_success)', () => {
+    const errors = validateFlow(
+      [aiStaticNode([{ name: 'on_review', transition: 'end', maxLoopCount: null, sessionPolicy: '' }]), terminalNode()],
+      baseMeta({}),
+      [],
+      [],
+    );
+
+    expect(errors.some((err) => err.includes('must contain exactly one handler on_success'))).toBe(true);
+  });
+
+  it('не flagает кастомные хендлеры у ai-dynamic', () => {
+    const errors = validateFlow(
+      [aiStaticNode([{ name: 'on_review', transition: 'end', maxLoopCount: null, sessionPolicy: '' }]), terminalNode()].map(
+        (node) => (node.id === 'ai'
+          ? { ...node, data: { ...node.data, routingType: 'dynamic' as const } }
+          : node),
+      ),
+      baseMeta({}),
+      [],
+      [],
+    );
+
+    expect(errors.some((err) => err.includes('exactly one handler'))).toBe(false);
+  });
+
+  it('требует transition у кастомного хендлера (иначе он молча исчезнет из YAML)', () => {
+    const errors = validateFlow(
+      [aiStaticNode([{ name: 'on_route_1', transition: '', maxLoopCount: null, sessionPolicy: '' }]), terminalNode()],
+      baseMeta({}),
+      [],
+      [],
+    );
+
+    expect(errors.some((err) => err.includes('Handler transition is required for on_route_1'))).toBe(true);
+  });
+
+  it('запрещает дубликаты имён кастомных хендлеров', () => {
+    const errors = validateFlow(
+      [aiStaticNode([
+        { name: 'on_clarify', transition: 'end', maxLoopCount: null, sessionPolicy: '' },
+        { name: 'on_clarify', transition: 'end', maxLoopCount: null, sessionPolicy: '' },
+      ]), terminalNode()],
+      baseMeta({}),
+      [],
+      [],
+    );
+
+    expect(errors.some((err) => err.includes('duplicate handler name on_clarify'))).toBe(true);
+  });
+
+  it('допускает retry_policy на command (серверная схема его объявляет)', () => {
+    const data: FlowNodeData = {
+      type: 'command',
+      onSuccess: 'end',
+      retryPolicy: { attempts: 3, onErrors: ['transient'] },
+      executionContext: [],
+      producedArtifacts: [],
+      expectedMutations: [],
+    };
+    const errors = validateFlow([{ id: 'cmd', data } as FlowGraphNode, terminalNode()], baseMeta({}), [], []);
+
+    expect(errors.some((err) => err.includes('retry_policy'))).toBe(false);
+  });
+});

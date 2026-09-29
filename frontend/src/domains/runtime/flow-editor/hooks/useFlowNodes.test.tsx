@@ -678,3 +678,202 @@ describe('useFlowNodes ELK controller', () => {
     expect(testState.layout).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useFlowNodes getRouteOptions', () => {
+  function commandRoutingNodes(customHandlers: FlowGraphNode['data']['customHandlers']): FlowGraphNode[] {
+    return [
+      {
+        id: 'cmd-1', type: 'flowNode', position: { x: 0, y: 0 },
+        data: {
+          id: 'cmd-1', nodeKind: 'command', edgeDirection: 'TB', onSuccess: 'end-1',
+          customHandlers,
+        },
+      },
+      {
+        id: 'end-1', type: 'flowNode', position: { x: 0, y: 164 },
+        data: { id: 'end-1', nodeKind: 'terminal', edgeDirection: 'TB' },
+      },
+    ];
+  }
+
+  it('offers command custom handlers alongside on_success so a removed custom edge can be reconnected', () => {
+    const { result } = renderHook(() => useLayoutHarness(false));
+    act(() => result.current.setNodes(() => commandRoutingNodes([
+      { name: 'on_clarify', transition: 'end-1', maxLoopCount: null, sessionPolicy: '' },
+      { name: 'on_submit', transition: 'end-1', maxLoopCount: null, sessionPolicy: '' },
+    ])));
+
+    const commandNode = result.current.nodes.find((node) => node.id === 'cmd-1');
+    expect(result.current.getRouteOptions(commandNode)).toEqual([
+      { value: 'on_success', label: 'on_success' },
+      { value: 'on_clarify', label: 'on_clarify' },
+    ]);
+  });
+
+  it('keeps only on_success for a command node without custom handlers', () => {
+    const { result } = renderHook(() => useLayoutHarness(false));
+    act(() => result.current.setNodes(() => commandRoutingNodes([])));
+
+    const commandNode = result.current.nodes.find((node) => node.id === 'cmd-1');
+    expect(result.current.getRouteOptions(commandNode)).toEqual([
+      { value: 'on_success', label: 'on_success' },
+    ]);
+  });
+
+  it('offers command on_rework for reconnect only when it is already wired', () => {
+    const { result } = renderHook(() => useLayoutHarness(false));
+    act(() => result.current.setNodes(() => commandRoutingNodes([]).map((node) => (
+      node.id === 'cmd-1'
+        ? {
+          ...node,
+          data: {
+            ...node.data,
+            onRework: { transition: 'end-1', maxLoopCount: 2, keepChanges: true, sessionPolicy: 'resume_previous_session' },
+          },
+        }
+        : node
+    ))));
+
+    const commandNode = result.current.nodes.find((node) => node.id === 'cmd-1');
+    expect(result.current.getRouteOptions(commandNode)).toEqual([
+      { value: 'on_success', label: 'on_success' },
+      { value: 'on_rework', label: 'on_rework' },
+    ]);
+  });
+
+  it('offers existing custom handlers of a gate so a removed custom edge can be reconnected', () => {
+    const { result } = renderHook(() => useLayoutHarness(false));
+    act(() => result.current.setNodes(() => [
+      {
+        id: 'approval-1', type: 'flowNode', position: { x: 0, y: 0 },
+        data: {
+          id: 'approval-1', nodeKind: 'human_approval', edgeDirection: 'TB', onApprove: 'end-1',
+          customHandlers: [{ name: 'on_clarify', transition: 'end-1', maxLoopCount: null, sessionPolicy: '' }],
+        },
+      },
+      {
+        id: 'end-1', type: 'flowNode', position: { x: 0, y: 164 },
+        data: { id: 'end-1', nodeKind: 'terminal', edgeDirection: 'TB' },
+      },
+    ]));
+
+    const gateNode = result.current.nodes.find((node) => node.id === 'approval-1');
+    expect(result.current.getRouteOptions(gateNode)).toEqual([
+      { value: 'on_approve', label: 'on_approve' },
+      { value: 'on_rework', label: 'on_rework' },
+      { value: 'on_clarify', label: 'on_clarify' },
+    ]);
+  });
+});
+
+// Регрессия: rename ноды должен переписывать node_id в execution_context /
+// expected_mutations. До фикса ссылка оставалась на старый id, sync human_input
+// больше не видел источник в предшественниках и молча удалял artifact_ref.
+describe('renameSelectedNodeId — ссылки node_id', () => {
+  it('переписывает node_id в execution_context и expected_mutations', async () => {
+    const { result } = renderHook(() => useLayoutHarness(false));
+    const nodes: FlowGraphNode[] = [
+      {
+        id: 'writer', type: 'flowNode', position: { x: 0, y: 0 },
+        data: {
+          id: 'writer', nodeKind: 'ai', onSuccess: 'gate',
+          producedArtifacts: [{ scope: 'run', path: 'out/report.md', required: true }],
+        },
+      },
+      {
+        id: 'gate', type: 'flowNode', position: { x: 0, y: 164 },
+        data: {
+          id: 'gate', nodeKind: 'human_input', onSubmit: 'audit',
+          executionContext: [{
+            type: 'artifact_ref', required: true, scope: 'run', path: 'out/report.md',
+            node_id: 'writer', modifiable: true, transfer_mode: 'by_ref',
+          }],
+          producedArtifacts: [{ scope: 'run', path: 'out/report.md', required: true }],
+        },
+      },
+      {
+        id: 'audit', type: 'flowNode', position: { x: 0, y: 328 },
+        data: {
+          id: 'audit', nodeKind: 'command', onSuccess: 'done',
+          expectedMutations: [{ scope: 'project', path: 'src/**', node_id: 'writer', required: true }],
+        },
+      },
+      {
+        id: 'done', type: 'flowNode', position: { x: 0, y: 492 },
+        data: { id: 'done', nodeKind: 'terminal' },
+      },
+    ];
+
+    act(() => result.current.setNodes(() => nodes));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    act(() => result.current.setSelectedNodeId('writer'));
+    act(() => result.current.renameSelectedNodeId('writer-v2'));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const gate = result.current.nodes.find((node) => node.id === 'gate');
+    const audit = result.current.nodes.find((node) => node.id === 'audit');
+    const ctxEntry = (gate?.data?.executionContext ?? []).find((entry) => entry.path === 'out/report.md');
+
+    expect(result.current.nodes.some((node) => node.id === 'writer-v2')).toBe(true);
+    expect(ctxEntry?.node_id).toBe('writer-v2');
+    // sync не стёр запись после rename: источник по-прежнему предшественник
+    expect(ctxEntry?.modifiable).toBe(true);
+    expect(audit?.data?.expectedMutations?.[0]?.node_id).toBe('writer-v2');
+  });
+});
+
+// Регрессия: удаление ноды должно убирать ссылки node_id из execution_context /
+// expected_mutations остальных нод — битые ссылки не ловит ни один валидатор.
+describe('removeNodeById — ссылки node_id', () => {
+  it('убирает execution_context/expected_mutations записи со ссылкой на удалённую ноду', async () => {
+    const { result } = renderHook(() => useLayoutHarness(false));
+    const nodes: FlowGraphNode[] = [
+      {
+        id: 'writer', type: 'flowNode', position: { x: 0, y: 0 },
+        data: {
+          id: 'writer', nodeKind: 'ai', onSuccess: 'gate',
+          producedArtifacts: [{ scope: 'run', path: 'out/report.md', required: true }],
+        },
+      },
+      {
+        id: 'gate', type: 'flowNode', position: { x: 0, y: 164 },
+        data: {
+          id: 'gate', nodeKind: 'human_input', onSubmit: 'reader',
+          executionContext: [{
+            type: 'artifact_ref', required: true, scope: 'run', path: 'out/report.md',
+            node_id: 'writer', modifiable: true, transfer_mode: 'by_ref',
+          }],
+          producedArtifacts: [{ scope: 'run', path: 'out/report.md', required: true }],
+        },
+      },
+      {
+        id: 'reader', type: 'flowNode', position: { x: 0, y: 328 },
+        data: {
+          id: 'reader', nodeKind: 'command', onSuccess: 'done',
+          executionContext: [{
+            type: 'artifact_ref', required: true, scope: 'run', path: 'out/report.md',
+            node_id: 'writer', transfer_mode: 'by_ref',
+          }],
+          expectedMutations: [{ scope: 'project', path: 'src/**', node_id: 'writer', required: true }],
+        },
+      },
+      {
+        id: 'done', type: 'flowNode', position: { x: 0, y: 492 },
+        data: { id: 'done', nodeKind: 'terminal' },
+      },
+    ];
+
+    act(() => result.current.setNodes(() => nodes));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    act(() => result.current.removeNodeById('writer'));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const gate = result.current.nodes.find((node) => node.id === 'gate');
+    const reader = result.current.nodes.find((node) => node.id === 'reader');
+
+    expect(result.current.nodes.some((node) => node.id === 'writer')).toBe(false);
+    expect(gate?.data?.executionContext).toEqual([]);
+    expect(reader?.data?.executionContext).toEqual([]);
+    expect(reader?.data?.expectedMutations).toEqual([]);
+  });
+});

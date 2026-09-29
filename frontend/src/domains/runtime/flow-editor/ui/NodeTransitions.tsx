@@ -1,7 +1,9 @@
 /**
  * NodeTransitions — state-less секция NodeEditPanel: routing type + on_success /
- * on_rework (для ai dynamic), on_submit (human_input), on_approve/on_rework
- * (human_approval), AI custom dynamic handlers.
+ * on_rework (ai dynamic и command), on_submit (human_input), on_approve/on_rework
+ * (human_approval), custom on_* handlers (ai dynamic routing и command-ноды —
+ * runtime команд диспетчеризует переходы по route из step-summary; у гейтов —
+ * только отображение/правка существующих серверных конфигов без создания новых).
  *
  * Все данные/хендлеры из `editor`. Никаких hooks.
  * Из NodeEditPanel.jsx (lines 688-974).
@@ -20,6 +22,16 @@ const SESSION_POLICY_OPTIONS = [
   { value: 'new_session', label: 'new_session' },
   { value: 'resume_previous_session', label: 'resume_previous_session' },
 ];
+const KEEP_CHANGES_OPTIONS = [
+  { value: true, label: 'true' },
+  { value: false, label: 'false' },
+];
+type ReworkData = {
+  transition?: string;
+  maxLoopCount?: number | null;
+  keepChanges?: boolean | null;
+  sessionPolicy?: string;
+};
 const AI_CUSTOM_HANDLER_RESERVED_NAMES = new Set([
   'on_success',
   'on_failure',
@@ -49,9 +61,22 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
   const aiRoutingType = selectedNodeKind === 'ai'
     ? (((data.routingType as string) || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
     : DEFAULT_AI_ROUTING_TYPE;
-  const dynamicAiHandlers = selectedNodeKind === 'ai' && aiRoutingType === 'dynamic'
-    ? ((data.customHandlers as Array<Record<string, unknown>>) || [])
-    : [];
+  const isGateKind = selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval';
+  const nodeCustomHandlers = (data.customHandlers as Array<Record<string, unknown>>) || [];
+  // Custom on_* handlers are editable for ai-dynamic routing and for command nodes
+  // (the runtime dispatches command transitions by route name from step-summary).
+  // Gate custom handlers are server-side YAML config the gate runtime does not
+  // dispatch (only on_submit/on_approve/on_rework): show them solely so a removed
+  // custom edge stays recoverable — creating new dead configs is not offered.
+  const showCustomHandlers = selectedNodeKind === 'command'
+    || (selectedNodeKind === 'ai' && aiRoutingType === 'dynamic')
+    || (isGateKind && nodeCustomHandlers.length > 0);
+  const canAddCustomHandler = !isGateKind;
+  const customHandlers = showCustomHandlers ? nodeCustomHandlers : [];
+  const onRework = ((data.onRework as ReworkData | undefined) || DEFAULT_REWORK);
+  const updateRework = (updates: ReworkData): void => {
+    updateSelectedNode({ onRework: { ...onRework, ...updates } } as never);
+  };
 
   const normalizeCustomHandlerName = (value: string): string => {
     const raw = String(value || '').trim().toLowerCase();
@@ -60,7 +85,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
     }
     return raw.startsWith('on_') ? raw : `on_${raw}`;
   };
-  const upsertAiCustomHandler = (index: number, updates: Record<string, unknown>): void => {
+  const upsertCustomHandler = (index: number, updates: Record<string, unknown>): void => {
     const currentHandlers = Array.isArray(data.customHandlers)
       ? (data.customHandlers as Array<Record<string, unknown>>)
       : [];
@@ -70,7 +95,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
     const nextHandlers = currentHandlers.map((handler, idx) => (idx === index ? { ...handler, ...updates } : handler));
     updateSelectedNode({ customHandlers: nextHandlers as never });
   };
-  const addAiCustomHandler = (): void => {
+  const addCustomHandler = (): void => {
     const currentHandlers = Array.isArray(data.customHandlers)
       ? (data.customHandlers as Array<Record<string, unknown>>)
       : [];
@@ -148,6 +173,59 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
               </div>
             </div>
           )}
+          {selectedNodeKind === 'command' && (
+            <div className="transition-block">
+              <Text className="muted mono">on_rework</Text>
+              <div className="field-control">
+                <Select
+                  value={onRework.transition || undefined}
+                  disabled={isReadOnly}
+                  allowClear
+                  options={nodeIdOptions}
+                  placeholder={t('flowEditor.phSelectNode')}
+                  title={t('flowEditor.tipOnReworkDynamic')}
+                  onChange={(value: string) => updateRework({ transition: value || '' })}
+                />
+              </div>
+              <div className="field-control" style={{ marginTop: 8 }}>
+                <InputNumber
+                  min={1}
+                  precision={0}
+                  value={onRework.maxLoopCount ?? null}
+                  disabled={isReadOnly}
+                  style={{ width: '100%' }}
+                  placeholder={t('flowEditor.phMaxLoopCount')}
+                  onChange={(value) => {
+                    const normalized = Number.isInteger(value as number) && (value as number) > 0 ? (value as number) : null;
+                    updateRework({ maxLoopCount: normalized });
+                  }}
+                />
+              </div>
+              {/* Валидатор требует явных keep_changes/session_policy у command/ai on_rework. */}
+              <div className="field-control" style={{ marginTop: 8 }}>
+                <Select
+                  value={onRework.keepChanges ?? undefined}
+                  disabled={isReadOnly}
+                  allowClear
+                  options={KEEP_CHANGES_OPTIONS}
+                  placeholder={t('flowEditor.phKeepChanges')}
+                  onChange={(value: boolean | undefined) => {
+                    updateRework({ keepChanges: typeof value === 'boolean' ? value : null });
+                  }}
+                />
+              </div>
+              <div className="field-control" style={{ marginTop: 8 }}>
+                <Select
+                  value={onRework.sessionPolicy || undefined}
+                  disabled={isReadOnly}
+                  allowClear
+                  options={SESSION_POLICY_OPTIONS}
+                  placeholder={t('flowEditor.phSessionPolicy')}
+                  onChange={(value: string) => updateRework({ sessionPolicy: value || '' })}
+                />
+              </div>
+            </div>
+          )}
           {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
             <>
               <div className="transition-block">
@@ -211,14 +289,20 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
           )}
         </>
       )}
-      {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
+      {showCustomHandlers && (
         <div className="transition-block">
-          <Text className="muted">{t('flowEditor.labelDynamicHandlers')}</Text>
+          <Text className="muted">
+            {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic'
+              ? t('flowEditor.labelDynamicHandlers')
+              : t('flowEditor.labelCustomHandlers')}
+          </Text>
           <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-            {t('flowEditor.hintCustomHandlers')}
+            {isGateKind
+              ? t('flowEditor.hintGateCustomHandlers')
+              : t('flowEditor.hintCustomHandlers')}
           </Text>
           <div className="context-list">
-            {dynamicAiHandlers.map((handler, index) => {
+            {customHandlers.map((handler, index) => {
               const normalizedName = normalizeCustomHandlerName(String(handler?.name ?? ''));
               const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
               return (
@@ -242,10 +326,10 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                       placeholder="on_rework"
                       title={t('flowEditor.tipHandlerName')}
                       status={isReserved ? 'error' : ''}
-                      onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
+                      onChange={(event) => upsertCustomHandler(index, { name: event.target.value })}
                       onBlur={(event) => {
                         const value = normalizeCustomHandlerName(event.target.value);
-                        upsertAiCustomHandler(index, { name: value });
+                        upsertCustomHandler(index, { name: value });
                       }}
                     />
                     {isReserved && (
@@ -257,7 +341,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                       allowClear
                       options={nodeIdOptions}
                       placeholder={t('flowEditor.phSelectTransitionTarget')}
-                      onChange={(value: string) => upsertAiCustomHandler(index, { transition: value || '' })}
+                      onChange={(value: string) => upsertCustomHandler(index, { transition: value || '' })}
                     />
                     <InputNumber
                       min={1}
@@ -269,7 +353,7 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                       placeholder={t('flowEditor.phMaxLoopCount')}
                       onChange={(value) => {
                         const normalized = Number.isInteger(value as number) && (value as number) > 0 ? (value as number) : null;
-                        upsertAiCustomHandler(index, { maxLoopCount: normalized });
+                        upsertCustomHandler(index, { maxLoopCount: normalized });
                       }}
                     />
                     {isAiTargetNode(handler?.transition) && (
@@ -279,21 +363,23 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
                         allowClear
                         options={SESSION_POLICY_OPTIONS}
                         placeholder={t('flowEditor.phSessionPolicy')}
-                        onChange={(value: string) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
+                        onChange={(value: string) => upsertCustomHandler(index, { sessionPolicy: value || '' })}
                       />
                     )}
                   </div>
                 </div>
               );
             })}
-            <Button
-              type="default"
-              icon={<PlusOutlined />}
-              disabled={isReadOnly}
-              onClick={addAiCustomHandler}
-            >
-              {t('flowEditor.btnAddHandler')}
-            </Button>
+            {canAddCustomHandler && (
+              <Button
+                type="default"
+                icon={<PlusOutlined />}
+                disabled={isReadOnly}
+                onClick={addCustomHandler}
+              >
+                {t('flowEditor.btnAddHandler')}
+              </Button>
+            )}
           </div>
         </div>
       )}

@@ -427,6 +427,7 @@ export function validateFlowIssues(
 
     const transitions: Array<[string, string]> = [];
     const customHandlers = Array.isArray(data.customHandlers) ? data.customHandlers : [];
+    const seenHandlerNames = new Set<string>();
     if (data.onSuccess) transitions.push(['on_success', data.onSuccess]);
     if (data.onFailure) transitions.push(['on_failure', data.onFailure]);
     if (data.onSubmit) transitions.push(['on_submit', data.onSubmit]);
@@ -443,6 +444,16 @@ export function validateFlowIssues(
       }
       if (AI_DYNAMIC_RESERVED_HANDLERS.has(name)) {
         errors.push(t('flowEditor.valHandlerNameReserved', { nodeId: node.id, name }));
+      }
+      if (seenHandlerNames.has(name)) {
+        // Дубликат имени → YAML с повторным ключом: сервер взял бы последний молча,
+        // наш парсер упал бы на ре-импорте собственного драфта.
+        errors.push(t('flowEditor.valHandlerNameDuplicate', { nodeId: node.id, name }));
+      }
+      seenHandlerNames.add(name);
+      if (!transition) {
+        // Иначе хендлер молча исчезнет из сохранённого YAML, оставаясь в панели.
+        errors.push(t('flowEditor.valHandlerTransitionRequired', { nodeId: node.id, handler: name }));
       }
       if (transition) {
         transitions.push([name, transition]);
@@ -507,6 +518,15 @@ export function validateFlowIssues(
           if (!data.onSuccess) {
             errors.push(t('flowEditor.valAiStaticRequiresOnSuccess', { nodeId: node.id }));
           }
+          // Сервер требует «ровно один on_success» у static-ai: подсвечиваем
+          // кастомные хендлеры до отправки, а не ошибкой 400 от бэкенда.
+          const hasCustomHandler = customHandlers.some((handler) => {
+            const name = String(handler?.name ?? '').trim();
+            return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+          });
+          if (hasCustomHandler) {
+            errors.push(t('flowEditor.valAiStaticSingleHandler', { nodeId: node.id }));
+          }
         } else if (routingType === 'dynamic') {
           const hasCustomDynamicHandler = customHandlers.some((handler) => {
             const name = String(handler?.name ?? '').trim();
@@ -520,7 +540,9 @@ export function validateFlowIssues(
       }
     }
     if (data.retryPolicy !== undefined && data.retryPolicy !== null) {
-      if (kind !== 'ai') {
+      // command тоже декларирует retry_policy в серверной схеме — ругаемся только
+      // на прочие kind'ы (гейты/terminal).
+      if (kind !== 'ai' && kind !== 'command') {
         errors.push(t('flowEditor.valRetryPolicyAiOnly', { nodeId: node.id }));
       } else if (typeof data.retryPolicy !== 'object' || Array.isArray(data.retryPolicy)) {
         errors.push(t('flowEditor.valRetryPolicyMustBeObject', { nodeId: node.id }));
