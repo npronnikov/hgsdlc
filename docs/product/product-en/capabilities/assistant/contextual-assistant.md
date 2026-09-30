@@ -30,7 +30,7 @@ The assistant is available to all signed-in users within their data access scope
 
 - Regular assistant conversations are grouped by the screen's `contextKey`.
 - Users can switch between conversations for the current screen and all their conversations.
-- Gate conversations appear in the same interface as a separate group; a closed Gate is read-only.
+- Human Gate conversations appear in the same interface as a separate group; a closed Human Gate is read-only.
 
 ## Things to consider
 
@@ -50,6 +50,6 @@ The assistant is available to all signed-in users within their data access scope
 
 ## Further reading
 
-- [Editing Flows](../flow-design/flow-authoring.md)
+- [Editing a Flow](../flow-design/flow-authoring.md)
 - [Handling Human Gates](../human-gates/gate-processing.md)
 - [Assistant description in version 2.1](../../../../releases/release-notes-2.1.0.md)

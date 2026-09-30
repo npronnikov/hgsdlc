@@ -31,13 +31,13 @@ The agent receives the rules as instructions. If a condition must be checked, ad
 1. Open the project settings and select a rules template for your agent, or write the rules yourself.
 2. Specify build and check commands, details of the project structure, and requirements for changes.
 3. Save the rules and configure commit and Pull Request templates.
-4. Create a new Run to check the settings. It receives a snapshot of them; runs that already exist retain their previous values.
+4. Create a new Run to check the settings. It receives a snapshot of them; Runs that already exist retain their previous values.
 
 ## Things to consider
 
 - An unsupported agent type for a rules template is rejected.
 - Empty rules are allowed if the Flow and project policy do not require them.
-- Settings are captured when a Run is created. After changing the rules, check them in a new run.
+- Settings are captured when a Run is created. After changing the rules, check them in a new Run.
 
 ## Parameters and result
 

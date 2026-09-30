@@ -21,13 +21,13 @@ Start with Run Console to understand what is happening with a task. It brings to
 
 ## How it works
 
-1. Open the Run list and use filters to find the run you need.
+1. Open the Run list and use filters to find the Run you need.
 2. Open its details: you can see the status, launch source, project, Flow, selected model, and publication status.
 3. Use the graph and timeline to find current and completed steps.
 4. Open a step's details, its stdout/stderr output, and token usage if the agent reports it.
 5. Review artifacts and code changes.
 6. Check the sequence of audit events.
-7. Open an active Gate or choose an available Run management action.
+7. Open an open Human Gate or choose an available Run management action.
 
 ## Diagnostic views
 

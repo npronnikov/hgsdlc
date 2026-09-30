@@ -11,7 +11,7 @@ domain: access
 
 # Authentication and sessions
 
-Sign in with your account to work with projects and runs. Your assigned roles determine the actions available to you, and your team determines access to projects.
+Sign in with your account to work with projects and Runs. Your assigned roles determine the actions available to you, and your team determines access to projects.
 
 ## Who can use it
 

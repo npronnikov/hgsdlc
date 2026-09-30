@@ -118,8 +118,22 @@ Markdown, and YAML use two spaces.
 
 ## GitVerse Workflow
 
+We follow [GitHub Flow](https://docs.github.com/en/get-started/using-github/github-flow)
+for contributions: one logical change, one short-lived branch, a pull request,
+checks and review, then merge and branch cleanup. We use this workflow on
+GitVerse for code, tests, and documentation alike.
+
+In this project, `master` is the only main branch and the target for contributions.
+The team keeps `release/*` for its internal release process;
+contributors do not need to create release branches or promote changes between
+them. Merging a contribution into `master` does not publish a release.
+
+![GitHub Flow: branch from master, commit and push, open a pull request, pass checks and review, squash merge into master, then delete the feature branch.](docs/images/contributing/github-flow-branches.en.png)
+
+*One change moves from a short-lived branch back into `master` after review.*
+
 All changes are submitted through a GitVerse pull request. Direct pushes to
-`development`, `release/*`, and `master` are not allowed.
+`master` and `release/*` are not allowed.
 
 1. Fork the [canonical repository](https://gitverse.ru/kakvsbere/hgsdlc) on
    GitVerse.
@@ -132,10 +146,10 @@ All changes are submitted through a GitVerse pull request. Direct pushes to
    git fetch upstream
    ```
 
-3. Create a short-lived branch from the latest `development`:
+3. Create a short-lived branch from the latest `master`:
 
    ```bash
-   git switch -c feature/short-description upstream/development
+   git switch -c feature/short-description upstream/master
    ```
 
 4. Commit, test, and push the branch to your fork:
@@ -145,8 +159,22 @@ All changes are submitted through a GitVerse pull request. Direct pushes to
    ```
 
 5. Open a GitVerse pull request from your fork into the canonical
-   repository's `development` branch. Check the target manually: ordinary
-   contributions must not target `master` or `release/*`.
+   repository's `master` branch. Check the target manually: ordinary
+   contributions must target `master`, not `release/*`.
+6. Address review comments in the same branch and push additional commits to
+   update the request. Resolve conflicts and rerun the relevant checks after
+   changes. You can open the request early for feedback and mark it as not yet
+   ready for merge.
+7. Once the required checks pass and a human maintainer approves, a maintainer
+   merges the request, normally using squash merge. The author must not approve
+   or merge their own request.
+8. Delete the short-lived branch after merge. Fetch `upstream` again and start
+   the next change from the updated `upstream/master`.
+
+![Pull request review: checks and review lead to approval and merge; feedback or failed checks loop through branch updates and rechecks; delete the branch after merge.](docs/images/contributing/github-flow-review.en.png)
+
+*Feedback and failed checks return the change to the same branch for another
+review cycle. Merge requires passing checks and maintainer approval.*
 
 Use these branch prefixes:
 
@@ -157,7 +185,7 @@ Use these branch prefixes:
 - `test/` — tests only;
 - `chore/` — tooling, dependencies, or repository maintenance.
 
-The detailed release and hotfix process is maintained separately in
+The team's internal release and hotfix process is maintained separately in
 [`docs/maintainers/release-process.md`](docs/maintainers/release-process.md).
 
 ## Commits and Pull Request Titles

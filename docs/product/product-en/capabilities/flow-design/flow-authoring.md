@@ -4,7 +4,7 @@ title: Visual and YAML Flow editing
 group: Flow design
 order: 15
 status: implemented
-last_updated: 2026-09-25
+last_updated: 2026-09-29
 id: FLW-001
 domain: flow-design
 ---
@@ -33,8 +33,10 @@ Build a development process from steps: ask an agent to change code, add a valid
 - Node IDs must be unique within a Flow.
 - Transitions must reference existing steps.
 - Loops are limited by `max_loop_count`.
-- Flows for multiple repositories use short names (aliases). Map them to project repositories when launching a run.
+- Flows for multiple repositories use short names (aliases). Map them to project repositories when launching a Run.
 - Skill, Subagent, and MCP references must resolve to valid versions or configurations.
+
+To stop when required outputs are missing, enable `fail_on_missing_declared_output` and `fail_on_missing_expected_mutation` in the Flow settings. Both switches are off in the initial form for a new Flow; setting `required: true` on an artifact or change does not replace these settings. `expected_mutations` describes expected changes and does not prohibit edits to other files; see [validation details](../artifacts/workspace-code-artifacts.md).
 
 ## Things to consider
 

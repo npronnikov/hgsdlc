@@ -17,14 +17,14 @@ last_updated: 2026-09-28
 | --- | --- |
 | [`access`](access/authentication.md) | Вход, пользователи, команды и роли. |
 | [`projects`](projects/project-configuration.md) | Проекты, репозитории и проектные настройки. |
-| [`catalog`](catalog/catalog-items.md) | Flow, Skill, Subagent, версии и жизненный цикл. |
-| [`flow-design`](flow-design/flow-authoring.md) | Создание, проверка и отладка Flow. |
+| [`catalog`](catalog/catalog-items.md) | Сценарии, навыки, субагенты, версии и жизненный цикл. |
+| [`flow-design`](flow-design/flow-authoring.md) | Создание, проверка и отладка сценария. |
 | [`execution`](execution/run-launch.md) | Запуск, выполнение, восстановление и расписания. |
-| [`human-gates`](human-gates/gate-processing.md) | Решения человека, rework и takeover. |
-| [`artifacts`](artifacts/workspace-code-artifacts.md) | Workspace, код, diff и артефакты. |
-| [`publication`](publication/catalog-publication.md) | Публикация каталога и результата Run. |
+| [`human-gates`](human-gates/gate-processing.md) | Решения человека, доработка и перехват управления. |
+| [`artifacts`](artifacts/workspace-code-artifacts.md) | Рабочее пространство, код, изменения и артефакты. |
+| [`publication`](publication/catalog-publication.md) | Публикация каталога и результата запуска. |
 | [`integrations`](integrations/platform-connections.md) | External API, webhooks, SCM, MCP и ИИ-агенты. |
-| [`observability`](observability/overview-dashboard.md) | Run Console, аудит, состояние runtime, аналитика команд и автономности. |
+| [`observability`](observability/overview-dashboard.md) | Консоль запуска, аудит, состояние среды выполнения, аналитика команд и автономности. |
 | [`benchmarks`](benchmarks/benchmarking.md) | Экспериментальное сравнение вариантов на наборах задач, judge и экспорт. |
 | [`assistant`](assistant/contextual-assistant.md) | Контекстный AI-ассистент. |
 | [`operations`](operations/cli.md) | Установка, запуск и обновление приложения через CLI. |

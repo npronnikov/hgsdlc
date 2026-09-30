@@ -27,7 +27,7 @@ Monitor server load and free disk space to spot resource shortages in time. This
 
 ## Retained data
 
-Cleanup deletes Run working files. Run records, audit data, and `.hgsdlc` service data are retained; deleted code and artifacts from the workspace are no longer available.
+Cleanup deletes Run working files. Run records, audit data, and `.hgsdlc` service data are retained; deleted code and artifacts from the Workspace are no longer available.
 
 ## Things to consider
 

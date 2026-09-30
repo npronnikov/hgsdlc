@@ -1,6 +1,6 @@
 ---
 key: capabilities/flow-design/flow-validation-debug
-title: Flow validation and debug runs
+title: Flow validation and debug Runs
 group: Flow design
 order: 16
 status: implemented
@@ -9,9 +9,9 @@ id: FLW-002
 domain: flow-design
 ---
 
-# Flow validation and debug runs
+# Flow validation and debug Runs
 
-Test a draft Flow on a test project before publishing it. You can see how steps execute, where errors occur, and what changes in the code. Keep in mind that a debug run can also push changes to Git.
+Test a draft Flow on a test project before publishing it. You can see how steps execute, where errors occur, and what changes in the code. Keep in mind that a debug Run can also push changes to Git.
 
 ## Who can use it
 
@@ -28,7 +28,7 @@ Test a draft Flow on a test project before publishing it. You can see how steps 
 1. Open the draft in the editor, select a test project, and specify the task and required variables.
 2. Click “Debug run”. The platform validates the YAML, graph, dependencies, and contracts.
 3. If validation succeeds, a Run is created with `debug_mode` and the source `flow_debugger`. The server selects branch publication mode and assigns a debug working branch.
-4. Monitor the graph, log, and code changes; respond to Gates as execution progresses.
+4. Monitor the graph, log, and code changes; respond to Human Gates as execution progresses.
 5. If an error occurs, read the diagnostics. Step retries and Run recovery are available only in an appropriate state.
 6. After testing, return to the editor and publish the Flow version separately.
 

@@ -4,7 +4,7 @@ title: HG SDLC capability map
 group: About
 order: 1
 status: active
-last_updated: 2026-09-28
+last_updated: 2026-09-29
 ---
 
 # HG SDLC capability map
@@ -79,6 +79,8 @@ Development rules are not a separate entity in the global catalog: in the curren
 | RUN-001 | Launching a Flow | Implemented | [Description](capabilities/execution/run-launch.md) |
 | RUN-002 | Managing the Run lifecycle | Implemented | [Description](capabilities/execution/run-lifecycle.md) |
 | RUN-003 | Scheduled runs | Implemented | [Description](capabilities/execution/run-schedule.md) |
+
+Flow execution is implemented; the simplified **product owner interface has experimental status**. See [launch options](capabilities/execution/run-launch.md).
 
 ### 6. Human-in-the-loop
 

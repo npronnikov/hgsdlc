@@ -4,7 +4,7 @@ title: First workflow
 group: Getting started
 order: 4
 status: active
-last_updated: 2026-09-28
+last_updated: 2026-09-29
 ---
 
 # First workflow: from a task to a Git branch
@@ -45,7 +45,7 @@ Rules are passed to the agent as instructions. Use Flow commands and contracts f
 
 ## 4. Launch the Flow
 
-In the technical launch form, select the project and a published smoke Flow. This scenario is available to a platform operator or team member with suitable permissions; `PRODUCT_OWNER` uses Product Pipeline.
+In the technical launch form, select the project and a published smoke Flow. This tutorial is intended for a platform operator or team member with technical launch permissions. `PRODUCT_OWNER` uses the [separate procedure for the product owner interface](../capabilities/execution/run-launch.md#launching-through-the-product-owner-interface): that form does not offer `require_all_gates` and skips Gates without `PRODUCT_OWNER` in `allowed_roles`.
 
 Map Flow aliases to project repositories. Select a source branch and a new working branch, for example `hgsdlc/hello-01`; use another available name when repeating the exercise. Select a model from the list, **Branch** publication mode, and the `require_all_gates` approval mode so that the workflow waits for a response at every Gate.
 

@@ -8,23 +8,24 @@ with [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
 
 ## Branch Model
 
-The repository uses three kinds of long-lived branches:
+The project follows GitHub Flow with one main branch:
 
-- `development` — active development and the target of ordinary pull requests;
-- `release/release-<major>.<minor>.<patch>` — stabilization of a specific
-  release;
-- `master` — stable state published for external consumers.
+- `master` — active development and the target of ordinary pull requests;
+- `release/release-<major>.<minor>.<patch>` — internal branches the team uses
+  to stabilize and maintain specific releases.
+
+Contributors create short-lived branches from `master` and submit pull requests
+back to `master`. Release branches belong to the internal maintainer process.
 
 Other long-lived branches are not used. Experiments belong in short-lived
 branches and are either merged through a pull request or deleted.
 
-Direct pushes and force pushes to `development`, `release/*`, and `master` are
+Direct pushes and force pushes to `master` and `release/*` are
 prohibited. Every change reaches these branches through a reviewed pull request.
 
 ## Branch Protection
 
-Configure GitVerse protection rules separately for `development`, `release/*`,
-and `master`:
+Configure GitVerse protection rules separately for `master` and `release/*`:
 
 - prohibit direct and force pushes;
 - require at least one human approval;
@@ -39,23 +40,23 @@ Where ownership boundaries are established, maintainers may add
 ## Active Development
 
 All ordinary feature, fix, refactoring, documentation, test, and maintenance
-branches start from the latest `development` and return to `development` through
+branches start from the latest `master` and return to `master` through
 a pull request.
 
 Large or controversial changes require an agreed GitVerse task and, when
 appropriate, a specification and design under `docs/spec/` before
 implementation.
 
-`master` is not a base or target for ordinary development. `release/*` accepts
-only stabilization work for that release.
+`master` remains suitable for release as changes are merged. `release/*` accepts
+only stabilization and maintenance work for that release.
 
 ## Cutting a Release
 
 When the release scope is fixed, create a release branch from the latest tested
-`development`:
+`master`:
 
 ```bash
-git switch development
+git switch master
 git pull --ff-only
 git switch -c release/release-<major>.<minor>.<patch>
 git push -u origin release/release-<major>.<minor>.<patch>
@@ -63,7 +64,7 @@ git push -u origin release/release-<major>.<minor>.<patch>
 
 After the cut:
 
-- new feature development continues in `development`;
+- new feature development continues in `master`;
 - the release branch accepts only defect fixes, documentation, configuration,
   migration corrections, and release packaging;
 - new features require explicit maintainer agreement and should normally wait
@@ -78,28 +79,29 @@ git switch -c fix/short-description origin/release/release-<version>
 ```
 
 Open a pull request back to that release branch. After it is reviewed and
-merged, propagate the release branch back to `development` through another
+merged, propagate the release branch back to `master` through another
 pull request. Do not allow a fix to exist only in the release line.
 
-Prefer merging the complete release branch into `development`. Cherry-pick an
+Prefer merging the complete release branch into `master`. Cherry-pick an
 individual fix only when the complete merge would introduce changes that must
 not enter active development, and document the exception in the request.
 
-## Publishing to `master`
+## Publishing a Release
 
 When stabilization is complete:
 
 1. verify the release checklist and required tests;
 2. update release notes and upgrade documentation when applicable;
-3. open a pull request from the release branch to `master`;
-4. run coding-agent review and human review;
-5. merge only after all required checks and approvals succeed;
-6. tag the resulting commit as `v<major>.<minor>.<patch>`;
+3. confirm that release fixes have reached `master` through reviewed pull requests;
+4. run coding-agent review and human review for the release;
+5. publish only after all required checks and approvals succeed;
+6. tag the verified release-branch commit as `v<major>.<minor>.<patch>`;
 7. publish the corresponding GitVerse release and artifacts when applicable;
-8. confirm that all release fixes are present in `development`.
+8. confirm that all release fixes are present in `master`.
 
-`master` must contain only reviewed, published states. It must never move ahead
-of the corresponding release branch through an ordinary feature request.
+A release identifies the tested commit on its release branch. `master` can
+continue receiving reviewed changes for later releases; merging into `master`
+does not itself publish a release.
 
 ## Hotfixes
 
@@ -108,8 +110,8 @@ For a blocking defect in a published release:
 1. identify the release branch corresponding to the published line;
 2. create a short-lived `fix/*` branch from it;
 3. open a reviewed pull request back to the release branch;
-4. propagate the fix to `development` through a pull request;
-5. publish the corrected release branch to `master` through a pull request;
+4. propagate the fix to `master` through a pull request;
+5. verify and publish the corrected release from its release branch;
 6. create the new patch tag and update the release notes.
 
 For a blocking defect found before publication, follow the same stabilization
@@ -144,6 +146,6 @@ Before publication, confirm that:
 - configuration examples and upgrade instructions are current;
 - no development credentials or secrets are included;
 - release notes describe features, fixes, breaking changes, and known issues;
-- the release branch has been synchronized back to `development`;
-- the `master` pull request is approved;
+- the release branch has been synchronized back to `master`;
+- pull requests carrying release fixes into `master` are approved and merged;
 - the published commit is tagged with the intended semantic version.

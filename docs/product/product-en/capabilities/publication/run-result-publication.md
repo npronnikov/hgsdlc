@@ -11,7 +11,7 @@ domain: publication
 
 # Publishing Run results
 
-After the Flow graph completes successfully, HG SDLC starts pushing changes to Git. Whether human review is required depends on the Gates and Gate mode. You can get a separate working branch, a direct commit to the selected branch, or a Pull Request. If only publication fails, you can retry it without executing the Flow again.
+After the Flow graph completes successfully, HG SDLC starts pushing changes to Git. Whether human review is required depends on the Human Gates and approval mode. You can get a separate working branch, a direct commit to the selected branch, or a Pull Request. If only publication fails, you can retry it without executing the Flow again.
 
 ## Who can use it
 
@@ -22,7 +22,7 @@ After the Flow graph completes successfully, HG SDLC starts pushing changes to G
 
 ## Before you begin
 
-- For regular publication, the Run has completed the necessary steps and approvals required by its run mode. The separate Force publish action described below is an exception.
+- For regular publication, the Run has completed the necessary steps and approvals required by its Run mode. The separate Force publish action described below is an exception.
 - A mode that pushes changes to Git is selected.
 - The project has a configured SCM connection and available credentials.
 
@@ -39,19 +39,19 @@ Pushing changes to Git does not mean merging them or releasing the product. Furt
 
 ## Things to consider
 
-- New runs support `branch`, `direct_push`, and `pr` (where supported by the SCM); debug uses `branch`.
-- `local` is supported for compatibility with older Runs: changes remain in the workspace and no push occurs.
+- New Runs support `branch`, `direct_push`, and `pr` (where supported by the SCM); debug uses `branch`.
+- `local` is supported for compatibility with older Runs: changes remain in the Workspace and no push occurs.
 - Conflicts with a working branch already in use are checked before the agent starts; later, changes on the Git server may cause a push to be rejected.
 - If a push is rejected as non-fast-forward, use the error message to check the divergence from the remote branch.
 - Publication across multiple repositories can have different statuses per repository; partial results are explicitly displayed.
 - `publish retry` retries publication for `PUBLISH_FAILED` without restarting Flow steps.
 - Force publish lets you push work already completed in a `FAILED` Run if publication has not yet succeeded, the working directory has not been cleaned up, the error code permits the action, and the mode is not `local`. The button is available based on a server-side check. Review the changes before clicking it: the Run itself ended with an error.
-- Once the workspace has been cleaned up, these files cannot be published; rerun the process.
+- Once the Workspace has been cleaned up, these files cannot be published; rerun the process.
 
 ## Parameters and result
 
 - Parameters: working directory changes, publication mode, branching strategy, SCM, and templates.
-- Result: a published branch, direct push, or Pull Request for each repository; for an older local Run, files in the workspace.
+- Result: a published branch, direct push, or Pull Request for each repository; for an older local Run, files in the Workspace.
 
 ## Where to find it
 

@@ -4,7 +4,7 @@ title: Roles and permissions
 group: About
 order: 2
 status: active
-last_updated: 2026-09-25
+last_updated: 2026-09-29
 ---
 
 # Roles and permissions
@@ -25,11 +25,11 @@ Platform operator and configurator. Creates and publishes catalog items and mana
 
 ### `PRODUCT_OWNER`
 
-Works with projects belonging to their team; analytics has the exception described below. Can create team projects, view the catalog, and launch the “idea → development” product workflow. Cannot edit the catalog, project rules, or publication templates, manage Runs through the technical console, or manage schedules.
+Works with projects belonging to their team. Can create team projects, view the catalog, and launch the “idea → development” product workflow through the experimental product owner interface. Cannot edit the catalog, project rules, or publication templates, manage Runs through the technical console, or manage schedules.
 
 ### `TEAM_MEMBER`
 
-Works with projects belonging to their team; analytics has the exception described below. Can view and modify accessible projects and work with Runs and Human Gates within their team. Cannot launch the product workflow and does not have platform operator permissions.
+Works with projects belonging to their team. Can view and modify accessible projects and work with Runs and Human Gates within their team. Cannot launch the product workflow and does not have platform operator permissions.
 
 ### `TECH_APPROVER`
 
@@ -44,7 +44,7 @@ Retained for compatibility. Choose current roles for new users; permission to re
 | Create a project | Yes | Yes | Within their team | Within their team |
 | View projects and Runs | All | All | Their team | Their team |
 | Edit project rules | Yes | Yes | No | Within their team |
-| Launch from Product Pipeline | Yes | Yes | Within their team | No |
+| Launch from the product owner interface (experimental) | Yes | Yes | Within their team | No |
 | Launch and manage through Run Console | Yes | Yes | No | Within their team |
 | Respond to Human Gates | Yes | Yes | Within their team | Within their team |
 | Manage schedules | Yes | Yes | No | Within their team |

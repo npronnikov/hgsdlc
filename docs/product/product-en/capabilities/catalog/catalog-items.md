@@ -4,20 +4,20 @@ title: Flow, Skill, and Subagent catalog
 group: Catalog
 order: 13
 status: implemented
-last_updated: 2026-09-28
+last_updated: 2026-09-29
 id: CAT-001
 domain: catalog
 ---
 
 # Flow, Skill, and Subagent catalog
 
-The catalog stores Flow processes, Skill instructions, and descriptions of specialized Subagents. Prepare them once and reuse them across projects.
+The catalog stores Flows, Skill instructions, and descriptions of specialized Subagents. Prepare them once and reuse them across projects.
 
 ## Catalog contents
 
 | Entity | Purpose |
 | --- | --- |
-| Flow | Defines the development process graph: steps, transitions, requests for input, approvals, and result requirements — required artifacts and permitted file changes (result contracts). |
+| Flow | Defines the development process graph: steps, transitions, requests for input, approvals, and result requirements — required artifacts and expected file changes (result contracts). |
 | Skill | Contains instructions and supporting files for an agent. |
 | Subagent | Describes a specialized helper agent for an AI node. |
 
@@ -43,13 +43,13 @@ The catalog scope determines ownership and the publication channel. It does not 
 3. If you have editing permissions, create a draft of a new entity or version.
 4. Add the content: a graph or YAML for a Flow, instructions and files for a Skill, or a role description for a Subagent.
 5. Check the Flow's dependencies on Skills, Subagents, and MCP servers.
-6. Publish the verified version to use it in production runs.
+6. Publish the verified version to use it in production Runs.
 
 ## Things to consider
 
 - Validation rejects references to missing or unavailable versions.
 - A draft cannot be used as a regular published dependency, except in the designated debug scenario.
-- Deprecated versions remain in the history but are not recommended for new runs.
+- Deprecated versions remain in the history but are not recommended for new Runs.
 
 ## Parameters and result
 

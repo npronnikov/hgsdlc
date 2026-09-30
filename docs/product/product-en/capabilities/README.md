@@ -20,10 +20,10 @@ Describe one task the reader can solve with HG SDLC. Start with its benefit and 
 | [`catalog`](catalog/catalog-items.md) | Flows, Skills, Subagents, versions, and lifecycle. |
 | [`flow-design`](flow-design/flow-authoring.md) | Creating, validating, and debugging Flows. |
 | [`execution`](execution/run-launch.md) | Launch, execution, recovery, and schedules. |
-| [`human-gates`](human-gates/gate-processing.md) | Human decisions, rework, and takeover. |
-| [`artifacts`](artifacts/workspace-code-artifacts.md) | Workspace, code, diffs, and artifacts. |
+| [`human-gates`](human-gates/gate-processing.md) | Human decisions, rework, and Human Takeover. |
+| [`artifacts`](artifacts/workspace-code-artifacts.md) | Workspace, code, changes, and artifacts. |
 | [`publication`](publication/catalog-publication.md) | Publishing the catalog and Run results. |
-| [`integrations`](integrations/platform-connections.md) | External API, webhooks, SCM, MCP, and coding agents. |
+| [`integrations`](integrations/platform-connections.md) | External API, webhooks, SCM, MCP, and AI agents. |
 | [`observability`](observability/overview-dashboard.md) | Run Console, audit, runtime status, team and autonomy analytics. |
 | [`benchmarks`](benchmarks/benchmarking.md) | Experimental comparison of variants on task sets, judges, and export. |
 | [`assistant`](assistant/contextual-assistant.md) | Contextual AI assistant. |
@@ -96,7 +96,7 @@ HG SDLC application, not the documentation website.
 Links to the next step, related capabilities, and technical materials.
 ```
 
-Only add sections that are useful for the particular capability. A parameter table is useful if it helps the reader prepare a run; it does not need to duplicate steps already described.
+Only add sections that are useful for the particular capability. A parameter table is useful if it helps the reader prepare a Run; it does not need to duplicate steps already described.
 
 ## Numbering
 

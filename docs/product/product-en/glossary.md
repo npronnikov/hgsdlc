@@ -4,7 +4,7 @@ title: HG SDLC glossary
 group: About
 order: 3
 status: active
-last_updated: 2026-09-28
+last_updated: 2026-09-29
 ---
 
 # HG SDLC glossary
@@ -15,17 +15,17 @@ For your first run, three concepts are enough: a **Flow** describes the workflow
 
 | Term | Meaning |
 | --- | --- |
-| **Flow** | A workflow description: steps, transitions between them, expected results, and approval points. Each Flow has versions. |
+| **Flow** | A versioned workflow graph with allowed loops: steps, transitions, expected results, checks, and approval points. |
 | **Run** | One execution of a Flow for a project. It saves parameters, component versions, and information about execution and results. |
-| **Result contract** | Requirements for a step's result: required artifacts and permitted file changes. Checks are performed in the cases supported by the node type. |
+| **Result contract** | Requirements for a step's result: required artifacts and expected file changes. Checks are performed in the cases supported by the node type. |
 | **Node — step** | One step of a Flow: agent work, command execution, approval, or another supported type. The UI may call it a node. |
 | **Gate / Human Gate** | A Flow step for obtaining a human decision or information. The run waits for a response if the selected approval mode requires it. |
 | **Human Input** | A Gate for obtaining missing information. |
 | **Human Approval** | A Gate for reviewing a result: it can be accepted or sent back for rework. |
-| **Rework** | Repeating part of the workflow in response to human feedback. Settings determine whether previous changes are preserved or rolled back. |
+| **Rework** | A return from a Human Gate or AI Node to an allowed step with corrective instructions. Routes are defined in the Flow; settings determine whether workspace changes are preserved or rolled back. |
 | **Human takeover** | The ability to fix working files yourself at a Gate, then return control to the workflow. |
 | **Coding agent** | An external agent that reads instructions and works with code through the configured runtime. |
-| **Product Pipeline** | A form for launching a prepared workflow from a task description, without setup through the technical console. |
+| **Product owner interface** | An experimental product owner interface for launching a prepared workflow from a task description and reviewing progress, results, and human decisions. |
 | **Platform operator** | A user with the `ADMIN` or `FLOW_CONFIGURATOR` role. These roles manage workflows and the catalog; their administrative permissions differ. |
 
 ## Projects, catalog, and files
@@ -69,6 +69,6 @@ For your first run, three concepts are enough: a **Flow** describes the workflow
 
 ## How terms are used
 
-The names Flow, Run, Skill, Subagent, and Gate are kept as they appear in the product. In instructions, “step” means a Flow node, “working directory” means workspace, and “rework” means revising work. Exact field names, commands, and statuses are formatted as `code`.
+The Russian version uses Russian names for Flows, Runs, Skills, Subagents, and Human Gates. In instructions, “step” means a Flow node, “working directory” means Workspace, and “rework” means returning work for revision. Exact field names, commands, and statuses are formatted as `code`.
 
 Publishing the catalog, publishing a Run result, and publishing this handbook to GitVerse Pages are three different actions. The relevant sections always specify what is being published.

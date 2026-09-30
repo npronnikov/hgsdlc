@@ -11,7 +11,7 @@ domain: publication
 
 # Catalog approval and publication
 
-Once a Flow, Skill, or Subagent has been verified, publish its version to make it available for production runs. The process depends on the catalog scope: a team version and a shared organization version follow different paths.
+Once a Flow, Skill, or Subagent has been verified, publish its version to make it available for production Runs. The process depends on the catalog scope: a team version and a shared organization version follow different paths.
 
 ## Who can use it
 

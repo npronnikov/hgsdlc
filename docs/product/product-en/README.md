@@ -4,38 +4,42 @@ title: About
 group: About
 order: 0
 status: active
-last_updated: 2026-09-28
+last_updated: 2026-09-29
 ---
 
-# HG SDLC — from a task to changes in your project
+# HG SDLC - from a task to changes in your project
 
-**Human Guided SDLC (HG SDLC)** helps teams carry out development tasks with AI coding agents. You describe the task and start a prepared workflow. The agent works with project files, the platform runs the configured steps and checks, and at designated points you can review the result, answer a question, or request changes.
+**HG SDLC (Human Guided SDLC)** is an orchestrator that organizes an AI agent's work on a task as a controlled process under human supervision. You describe the task and start a prepared scenario, and the agent works with project files using the available context. The system manages the sequence of steps and transitions between them: it runs the agent, commands, and checks, requests the necessary information from a person, and pauses the process at points where a decision or approval of the result is required.
 
-Human Guided SDLC stands for a software development lifecycle guided by people. Your team decides which stages a task goes through and where human involvement is needed. The stages and required approvals depend on the workflow and run settings.
+Human Guided SDLC reflects how the platform works: a person does not have to manually oversee every step but retains control wherever requirements need clarification, a decision needs to be made, or a result needs review. The selected scenario and the run’s approval mode determine which stages a task goes through, which checks run, and where human involvement is needed.
 
-## What the platform is for
+## What HG SDLC is for
 
-Working on a task involves giving the person or agent doing the work enough context, agreeing on the result, checking changes, and saving them to the project. HG SDLC connects these activities into a workflow your team can prepare once and use for subsequent tasks.
+Working on a task requires more than passing it to an agent: context must be retained between stages, necessary checks performed, and participant decisions recorded. Without a connected workflow, a person has to manually collect the results of the previous step and pass them to the agent again at the next stage.
 
-For example, a team can configure a workflow for fixing bugs, adding tests, updating documentation, or making a small feature change. For each workflow, the team chooses agent instructions, validation commands, and approval points. The scenarios available to you depend on what has been prepared in your installation's catalog, the collection of available workflows and their components.
+HG SDLC lets you capture this way of working in a reusable scenario. For example, you can prepare a workflow for fixing bugs, adding tests, updating documentation, reviewing code, or developing new functionality.
 
-Each run brings together the task description, execution progress, file changes, check results, and participant decisions. This helps you understand what is done, where a question arose, and what needs reviewing before you accept the result.
+In the scenario, the team defines which actions the agent performs, which commands and automated checks run, where human participation is required, and where the task should return if the result needs rework.
+
+For each run, HG SDLC records execution history: completed steps, attempts, created artifacts, and human decisions. This makes it possible to understand what has been done, which step the task is at, why the workflow stopped, and what prompted rework.
 
 ## Who HG SDLC helps and how
 
-- **People requesting work:** describe the expected behavior, start an available scenario, and check whether the result meets the intended goal. For example, a product owner can use a prepared product workflow. Involve a developer to assess code quality and technical risks.
-- **Developers:** delegate code changes to an agent, inspect the changes and test results, provide specific feedback, or edit files manually when that action is available.
-- **People configuring the team's workflows:** prepare reusable processes, project rules, agents, and connections so participants can start tasks with agreed settings.
+- **People requesting work:** describe the expected result, start a scenario, and participate at designated decision points. For example, a product owner can use a prepared product scenario without delving into the workflow's technical configuration.
+- **Developers:** delegate some coding work to an agent, inspect changes and check results, then accept the result or return it for rework with specific feedback. If a problem is easier to solve manually, temporarily take control through Human Takeover, make changes, and return the task to the controlled workflow.
+- **People configuring the team's workflows:** create and version scenarios, configure agent instructions, connect skills and subagents, and add automated checks and approval points. Reusable scenarios and components can be stored in the catalog and synchronized with a Git repository.
 
-The actions you see depend on your [role and project access](roles.md). Different people can handle platform setup and day-to-day task execution.
+The actions available in the interface depend on your [role and project access](roles.md). Different team members can configure workflows and carry out day-to-day task work.
+
+HG SDLC does not replace a well-defined task, context, or checks, and does not itself make the AI agent stronger. Its purpose is to connect stages of work into a controlled process, retain its state and history, and show people where their decisions or intervention are needed.
 
 ## How a task moves through the platform
 
-1. **Describe the task.** Choose an available project and scenario, and describe what needs to change.
+1. **Describe the task.** Choose a project and scenario, and describe what needs to change.
 2. **Start the workflow.** This workflow is called a **Flow**: predefined steps for agent work, checks, and human participation. A specific execution of a Flow is called a **Run**. It has its own parameters, status, and history.
 3. **Follow progress.** The platform prepares a **Workspace**, a working copy of files for that run, and gives the agent the task and project settings. The agent performs its steps, while commands included in the Flow check the result. The run view shows the current step, logs, changes, and generated documents or other files, called **artifacts**.
 4. **Respond when your input is needed.** A point for requesting information or approval is called a **Human Gate**. It lets you clarify requirements or review a prepared result. At an approval step, you accept the work or describe what needs changing. Manual editing depends on the Gate's state and your permissions.
-5. **Check the outcome.** After the workflow completes successfully, the platform sends changes to Git, the system that stores project files and their version history. The publication method is selected when starting the run. Check both the work itself and its publication status.
+5. **Check the outcome.** After the workflow completes successfully, the platform sends changes to Git. The publication method is selected when starting the run.
 
 Flows have versions: your team can change a workflow for future tasks, while each Run retains information about the components and parameters it used. This history helps explain execution, although identical settings do not guarantee identical AI responses on a repeat run.
 
@@ -43,25 +47,25 @@ Flows have versions: your team can change a workflow for future tasks, while eac
 
 A small task with a clear result is a useful first exercise. In the [tutorial](journeys/first-project.md), the agent is asked to create a file named `hello-hgsdlc.md` describing the project and check that the file exists.
 
-You start a prepared Flow in a test repository, a store of project files set aside for learning. This example uses a mode that requires a human response at every Gate. The agent creates the file, a configured command checks its presence, and you read the text at the approval step. Checking that a file exists confirms only its presence; you assess its contents.
+This example uses a mode that requires a human response at every Gate. The agent creates the file, a configured command checks its presence, and you read the text at the approval step. Checking that a file exists confirms only its presence; you assess its contents.
 
-If the text is incomplete, your feedback could be: “Add who this project is for and explain the user's first step.” Review the new version after rework. Once the workflow completes successfully and the changes are pushed, the file appears in a separate working branch, a version of the project for this task. This tutorial does not create a pull request automatically.
-
-For your own task, choose a suitable Flow and checks beforehand: the tutorial verifies the connection and approval process, rather than the quality of an arbitrary software change.
+If the text is incomplete, your feedback could be: “Add who this project is for and explain the user's first step.” Review the new version after rework. After the workflow completes successfully, the changes are pushed to a working branch in Git.
 
 ## Where you control the result
 
-The run view (**Run Console**) shows which step is executing, what the agent or validation command reported, and which files changed. If the workflow is waiting for a person, open the current Gate and respond. If a step failed, inspect its message; available recovery actions depend on the error, the run state, and your role.
+The **Run Console** shows which step is executing, what the agent or validation command reported, and which files changed. If the workflow is waiting for a person, open the current Gate and respond. If a step failed, inspect its message; available recovery actions depend on the error, the run state, and your role.
 
-A Human Gate requires a response only when the selected [approval mode](capabilities/human-gates/gate-processing.md#gate-modes) requires one. Some modes skip selected Gates or all Gates. To review every Gate, choose `require_all_gates`; the Flow must also contain the approval points you need.
+A Human Gate requires a response only when the selected [approval mode](capabilities/human-gates/gate-processing.md#gate-modes) requires one. Some modes skip selected Gates or all Gates. To review every Gate, choose `Require all gates`; the Flow must also contain the approval points you need.
+
+Decide whether to remove control points after validating the workflow on real tasks and assessing its benefits and potential risks. The assessment may show that those controls need to remain. Define who makes each decision, the criteria, which action waits for approval, and where to escalate a disagreement.
 
 Accepting a step's result does not grant prior permission for every agent command. Validation commands detect the problems they are designed to check, while team members assess the result and the quality of the changes. [Manual editing](capabilities/human-gates/human-takeover.md) lets you change files at a Gate that supports it; those changes also need checking.
 
 ## What you get at the end
 
-- **Project changes:** code, documentation, or other files requested by the task and permitted by the Flow.
-- **Execution records:** step states and attempts, logs, results of configured checks, and approval decisions. Working files remain available for viewing until the Workspace is cleaned up.
-- **A Git publication result:** a separate working branch, changes pushed to a selected branch, or a **Pull Request**, a request to review and merge changes. The outcome depends on the publication mode, connection permissions, and Git hosting support.
+- **Project changes:** code, documentation, or other files for the task. Review the complete diff before acceptance: the expected changes declared in a Flow do not restrict which files the agent can modify.
+- **Execution records:** step states and attempts, logs, results of configured checks, and approval decisions.
+- **A Git publication result:** a separate working branch, changes pushed to a selected branch, or a **Pull Request**. The outcome depends on the publication mode, connection permissions, and Git hosting support.
 
 Sending changes to Git does not itself merge them into the main project version or deploy the application. Your team's rules govern those actions. If the work completed but the push failed, the publication status helps distinguish that situation from a workflow failure; see [publishing results](journeys/publish-result.md).
 
@@ -70,8 +74,6 @@ Sending changes to Git does not itself merge them into the main project version 
 If your team already has HG SDLC, obtain its address, an account, and project access from your administrator. Ask which scenario to use for your first task. You do not need to install a server yourself when your team has already prepared the environment.
 
 To run AI tasks, the installation needs a connected agent with model access, a project repository, and a compatible workflow catalog. An administrator or another authorized team member prepares these settings.
-
-An **AI coding agent** is a program that reads and edits files and uses a model to carry out a task. HG SDLC organizes its work through a Flow. Project rules describe team requirements; **Skills** contain reusable instructions, **Subagents** configure specialized assistants, and **MCP** connects additional tools and data sources. Their selection depends on project, catalog, and workflow settings. For your first run, you only need to know which prepared scenario to choose.
 
 ## If you are installing HG SDLC yourself
 
@@ -135,13 +137,23 @@ Build and test commands are listed in the [project README](../../../README.md#р
 
 ## Capabilities and boundaries
 
+In AI‑Disrupt PDLC terms, the platform primarily helps configure intent and implementation loops through a Flow. The validation spine and governance mesh are partially implemented; checking business outcomes after deployment (outcome check) remains a development direction. See [implementation boundaries and plans](limitations.md#relationship-to-ai-disrupt-pdlc).
+
 AI can make mistakes, and a successful command confirms only what that command checked. Before accepting a result, verify that it meets the task requirements; use your team’s tests and code review practices for code changes.
 
 A Run’s working copy is separate from other runs, but it does not by itself restrict the agent process’s operating system permissions. An administrator remains responsible for the execution environment. Code and task text may be sent to the selected agent and model provider, so consider this when choosing the data you work with. See [limitations and data handling](limitations.md) for details.
 
+## Lessons from practice and knowledge to retain
+
+The first months of use, described in the August 25, 2026 article “Practical implementation of AI‑Disrupt PDLC concepts,” showed the value of a unified history: scenario versions, results, reasons for rework, and human decisions remain visible. At that stage there was insufficient comparable data to assess speed or quality improvements; no specific percentage gain is attributed to the platform.
+
+Compare tasks performed in HG SDLC with your usual approach using the whole team's time, result quality, and the cost of mistakes. An orchestrator does not itself make the agent stronger or replace a good specification, context, and checks.
+
+The team's lasting asset is knowledge of the product and system, constraints, architectural decisions, and actual results. Instructions, skills, and the division of work into steps will change as models evolve. Recorded knowledge should accumulate independently of the chosen tool; validated scenarios help apply it, and execution history helps refine it.
+
 ## Documentation version
 
-- Handbook revision date: **September 28, 2026**.
+- Handbook revision date: **September 29, 2026**.
 - Target product version: **2.2.0**.
 - Baseline for capability descriptions: tag **`v2.2.0`**, commit **`ee2b155d`**.
 - Release branch: **`release/2.2.0`**.
@@ -150,7 +162,8 @@ Feature availability depends on your role, settings, and installed agents. For a
 
 ## Project and feedback
 
-- [Project README](../../../README.md) — the source for this page's platform description, installation methods, and agent table.
+- The workflow concept, boundaries, and development directions follow the August 25, 2026 article “Practical implementation of AI‑Disrupt PDLC concepts.”
+- [Project README](../../../README.md) — installation methods and the supported agent table.
 - [Source code on GitVerse](https://gitverse.ru/kakvsbere/hgsdlc).
 - [Project issues](https://gitverse.ru/kakvsbere/hgsdlc/tasktracker) — include the version, reproduction steps, and a log with secrets removed.
 - [Apache 2.0 license](../../../LICENSE).

@@ -22,7 +22,7 @@ Edit a new version as a draft, verify it, and then publish it. Existing Runs ret
 1. Create a draft of a new entity or version.
 2. Make and verify your changes. Existing Runs are unaffected.
 3. Submit the version for publication: an operator can publish a `team` version directly; an `organization` version requires approval.
-4. After successful publication, select the new version when launching a run. Synchronization with the Git catalog depends on the configuration.
+4. After successful publication, select the new version when launching a Run. Synchronization with the Git catalog depends on the configuration.
 5. If a version is no longer suitable for new tasks, mark it as `deprecated`. Its history is preserved.
 
 ## Things to consider

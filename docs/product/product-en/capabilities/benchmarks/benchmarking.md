@@ -1,7 +1,7 @@
 ---
 key: capabilities/benchmarks/benchmarking
-title: Comparative testing (Benchmark)
-group: Evaluation
+title: Comparative testing
+group: Quality evaluation
 order: 30
 status: experimental
 last_updated: 2026-09-25
@@ -9,7 +9,7 @@ id: BEN-001
 domain: benchmarks
 ---
 
-# Comparative testing (Benchmark)
+# Comparative testing
 
 Want to understand which model or Flow version handles your tasks better? Run them on the same set of examples and compare the results. Each variant is evaluated separately; you can export the data or use it for another evaluation.
 

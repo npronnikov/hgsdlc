@@ -11,15 +11,15 @@ domain: execution
 
 # Managing the Run lifecycle
 
-The Run card shows what is executing now and whether your participation is needed. From here, you can stop the process, retry a step, or recover an interrupted run. Available actions depend on the Run state and your permissions.
+The Run card shows what is executing now and whether your participation is needed. From here, you can stop the process, retry a step, or recover an interrupted Run. Available actions depend on the Run state and your permissions.
 
 ## Who can use it
 
 - `ADMIN` and `FLOW_CONFIGURATOR` manage Runs across all teams.
 - `TEAM_MEMBER` manages Runs for projects within their team.
-- `PRODUCT_OWNER` views Runs within their team and responds to available Gates, but does not perform technical Run management operations.
+- `PRODUCT_OWNER` views Runs within their team and responds to available Human Gates, but does not perform technical Run management operations.
 
-The availability of a specific action also depends on the run's state.
+The availability of a specific action also depends on the Run's state.
 
 ## What the platform does
 
@@ -27,8 +27,8 @@ The availability of a specific action also depends on the run's state.
 2. The runtime selects the next step. Before the first execution of an AI node, it saves a checkpoint that may be reused during rework.
 3. After the step, the platform checks the exit code, expected changes, and artifacts.
 4. Selects the next step according to the Flow transition.
-5. At a Gate, puts the Run into a state waiting for human input if the [Gate mode](../human-gates/gate-processing.md#gate-modes) requires it. Otherwise, it automatically follows the Gate transition.
-6. After a response to an open Gate, continues the process or returns the work for rework.
+5. At a Human Gate, puts the Run into a state waiting for human input if the [Gate mode](../human-gates/gate-processing.md#gate-modes) requires it. Otherwise, it automatically follows the Human Gate transition.
+6. After a response to an open Human Gate, continues the process or returns the work for rework.
 7. After the graph completes successfully, starts publication. The final Run status also reflects its result.
 
 ## Control actions
@@ -52,7 +52,7 @@ The availability of a specific action also depends on the run's state.
 
 ## Parameters and result
 
-- Parameters: Flow snapshot, launch parameters, and Gate decisions.
+- Parameters: Flow snapshot, launch parameters, and Human Gate decisions.
 - Result: final status, node attempts, artifacts, audit trail, and publication status.
 
 ## Where to find it

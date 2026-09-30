@@ -4,46 +4,58 @@ title: Launching a Flow
 group: Execution
 order: 17
 status: implemented
-last_updated: 2026-09-28
+last_updated: 2026-09-29
 id: RUN-001
 domain: execution
 ---
 
 # Launching a Flow
 
-Choose a task, project, and Flow — HG SDLC creates a separate execution, called a Run. It stores the parameters, selected component versions, repositories, and model so you can understand the result later.
+Choose a task, project, and Flow — HG SDLC creates a separate Run. It stores the parameters, selected component versions, repositories, and model so you can understand the result later.
 
 ## Ways to launch a Flow
 
 | Launch source | Who can use it |
 | --- | --- |
 | Run Console | `ADMIN`, `FLOW_CONFIGURATOR`, and `TEAM_MEMBER` within their team |
-| Product Pipeline | `ADMIN`, `FLOW_CONFIGURATOR`, and `PRODUCT_OWNER` within their team |
+| Product owner interface (experimental) | `ADMIN`, `FLOW_CONFIGURATOR`, and `PRODUCT_OWNER` within their team |
 | Schedule | The scheduler, on behalf of the user or policy that configured the schedule |
 | External API | An external system with an API key |
 | Benchmark | A platform operator |
 | Flow Debug | `ADMIN`, `FLOW_CONFIGURATOR` |
 
+The product owner interface is experimental and simplified. It focuses on the task, progress, results, and human decisions; technical graph configuration remains in the Flow editor.
+
 ## Before you begin
 
 - The project is active and contains the selected repositories.
-- The Flow version is valid for the selected type of run.
+- The Flow version is valid for the selected type of Run.
 - The AI agent and required model are available, or a valid replacement has been confirmed.
 
 ## How it works
 
+The following steps apply to the technical launch form for `ADMIN`, `FLOW_CONFIGURATOR`, and `TEAM_MEMBER` with project access. Use the separate procedure below for the product owner interface.
+
 1. Select a project and a published Flow, and describe the task.
-2. Set the required environment variables, AI session mode, and publication mode. Select a [Gate mode](../human-gates/gate-processing.md#gate-modes): `require_all_gates`, `require_po_gates_only`, or `skip_all_gates`. Use `require_all_gates` for human review at every Gate.
+2. Set the required environment variables, AI session mode, and publication mode. Select a [Gate mode](../human-gates/gate-processing.md#gate-modes): `require_all_gates`, `require_po_gates_only`, or `skip_all_gates`. Use `require_all_gates` for human review at every Human Gate.
 3. Select repositories, map their names (aliases) to the Flow, and specify branches. Add outgoing webhooks if needed.
 4. Select a model. If it is unavailable, review the suggested replacement or correct the agent settings.
 5. Launch the process. HG SDLC validates permissions, dependencies, and parameters, stores them in the Run, and prepares the working directories.
 6. Go to Run Console to monitor the steps and respond to approval requests.
 
+## Launching through the product owner interface
+
+1. Select your team’s project and a prepared Flow, and describe the task.
+2. Before launching, confirm that Human Gates requiring a product owner’s response include `PRODUCT_OWNER` in `allowed_roles`.
+3. Start the workflow and follow its results and requests for human participation.
+
+The product owner interface fixes `gate_mode=require_po_gates_only` and `publish_mode=branch`: this form does not offer review at every Human Gate or PR publication. Human Gates without `PRODUCT_OWNER` in `allowed_roles`, including Human Gates without a role list, pass automatically. A Human Gate in the graph does not guarantee a pause. If every Human Gate needs a response, an authorized user must use the technical launch form with `require_all_gates`.
+
 ## Things to consider
 
 - An unavailable model requires explicit confirmation of the suggested replacements or blocks launch.
 - Inconsistent project and Flow aliases are rejected.
-- If the working branch is in use, select a free branch or finish the blocking run.
+- If the working branch is in use, select a free branch or finish the blocking Run.
 - Rerunning a completed Run opens a form with its saved parameters and warns about unavailable dependencies.
 
 ## Parameters and result
