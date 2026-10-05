@@ -179,6 +179,33 @@ public class PublishPipelineTxService {
         return run;
     }
 
+    /**
+     * PR-группа (1 или N репозиториев) открыта, publish успешен: мёрдж выполняют люди в
+     * SCM-хосте, ран ждёт в AWAITING_MERGE; шедулер {@code RunPrStateService} завершит его
+     * (COMPLETED), когда все PR группы будут смёрджены.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markPublishAwaitingMerge(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() == RunStatus.CANCELLED) {
+            return run;
+        }
+        run.setStatus(RunStatus.AWAITING_MERGE);
+        run.setPublishStatus(RunPublishStatus.SUCCEEDED);
+        run.setPublishErrorStep(null);
+        run.setErrorCode(null);
+        run.setErrorMessage(null);
+        run.setFinishedAt(null);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(runId, null, null, "publish_awaiting_pr_merge", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf(
+                        "publish_mode", "pr",
+                        "merge_hint", "merge all PRs of the group in the SCM host; the run completes automatically once every PR is merged"
+                ));
+        return run;
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishFailed(UUID runId, String step, String errorCode, String errorMessage) {
         RunEntity run = getRun(runId);
@@ -212,9 +239,23 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCompleted(UUID runId) {
+        return markPublishCompleted(runId, null, null);
+    }
+
+    /**
+     * Завершение publish-пайплайна с событием-причиной (например {@code publish_pr_group_merged}):
+     * причина пишется в той же транзакции ДО {@code run_completed} — аудит сохраняет порядок
+     * «сначала причина, потом завершение», и событие не теряется при сбое между коммитами.
+     * CANCELLED-гард закрывает и событие, и завершение (конкурентный cancel из awaiting_merge).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markPublishCompleted(UUID runId, String causeEventType, Object causePayload) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.CANCELLED) {
             return run;
+        }
+        if (causeEventType != null) {
+            appendAuditInternal(runId, null, null, causeEventType, ActorType.SYSTEM, "runtime", causePayload);
         }
         run.setStatus(RunStatus.COMPLETED);
         run.setPublishStatus(RunPublishStatus.SUCCEEDED);

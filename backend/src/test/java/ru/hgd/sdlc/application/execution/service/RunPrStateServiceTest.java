@@ -1,0 +1,243 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+class RunPrStateServiceTest {
+
+    @Test
+    void fetchPrStatesReturnsLiveStatePerRepository() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity merged = repository(runId, "api", 7);
+        RunRepositoryEntity open = repository(runId, "web", 9);
+        Fixture fx = fixture(runId, List.of(merged, open));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(true, true, "sha-merged"));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null));
+
+        List<RunPrStateView> states = fx.service.fetchPrStates(runId);
+
+        Assertions.assertEquals(2, states.size());
+        RunPrStateView mergedView = states.get(0);
+        Assertions.assertEquals("api", mergedView.alias());
+        Assertions.assertEquals(Boolean.TRUE, mergedView.merged());
+        Assertions.assertEquals(Boolean.TRUE, mergedView.closed());
+        Assertions.assertEquals("sha-merged", mergedView.mergeCommitSha());
+        Assertions.assertFalse(mergedView.unavailable());
+        RunPrStateView openView = states.get(1);
+        Assertions.assertEquals("web", openView.alias());
+        Assertions.assertEquals(Boolean.FALSE, openView.merged());
+        Assertions.assertEquals(Boolean.FALSE, openView.closed());
+        Assertions.assertFalse(openView.unavailable());
+    }
+
+    @Test
+    void fetchPrStatesMarksUnavailableWhenScmCallFails() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity repository = repository(runId, "api", 7);
+        Fixture fx = fixture(runId, List.of(repository));
+        Mockito.when(fx.scmPrService.fetchPrState(ArgumentMatchers.any(), ArgumentMatchers.anyString(),
+                        ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenThrow(new IOException("gitverse down"));
+
+        List<RunPrStateView> states = fx.service.fetchPrStates(runId);
+
+        Assertions.assertEquals(1, states.size());
+        Assertions.assertTrue(states.get(0).unavailable());
+        Assertions.assertNull(states.get(0).merged());
+        Assertions.assertNull(states.get(0).closed());
+        Assertions.assertEquals("https://gitverse.com/owner/api/pulls/7", states.get(0).prUrl());
+    }
+
+    @Test
+    void fetchPrStatesAllUnavailableWhenProjectHasNoScmProvider() {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity repository = repository(runId, "api", 7);
+        Fixture fx = fixture(runId, List.of(repository), false);
+
+        List<RunPrStateView> states = fx.service.fetchPrStates(runId);
+
+        Assertions.assertEquals(1, states.size());
+        Assertions.assertTrue(states.get(0).unavailable());
+        Mockito.verifyNoInteractions(fx.scmPrService);
+    }
+
+    @Test
+    void finalizeIfAllPrsMergedCompletesRun() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity first = repository(runId, "api", 7);
+        RunRepositoryEntity second = repository(runId, "web", 9);
+        Fixture fx = fixture(runId, List.of(first, second));
+        Mockito.when(fx.scmPrService.fetchPrState(ArgumentMatchers.any(), ArgumentMatchers.anyString(),
+                        ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenReturn(new PrState(true, true, "sha"));
+
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+
+        // причина и завершение — одним вызовом: appendPublishAuditEvent отдельно не зовётся
+        Mockito.verify(fx.publishPipelineTxService).markPublishCompleted(
+                ArgumentMatchers.eq(runId),
+                ArgumentMatchers.eq("publish_pr_group_merged"),
+                ArgumentMatchers.eq(Map.of("repositories", 2)));
+        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
+                .appendPublishAuditEvent(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+    }
+
+    @Test
+    void finalizeDoesNotCompleteWhenAnyPrIsClosedWithoutMerge() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity first = repository(runId, "api", 7);
+        RunRepositoryEntity second = repository(runId, "web", 9);
+        Fixture fx = fixture(runId, List.of(first, second));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(true, true, "sha"));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, true, null));
+
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+
+        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
+                .markPublishCompleted(ArgumentMatchers.any(UUID.class));
+        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
+                .markPublishCompleted(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+    }
+
+    @Test
+    void finalizeDoesNotCompleteWhenStateUnavailable() {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity repository = repository(runId, "api", 7);
+        Fixture fx = fixture(runId, List.of(repository), false);
+
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+
+        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
+                .markPublishCompleted(ArgumentMatchers.any(UUID.class));
+        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
+                .markPublishCompleted(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+    }
+
+    private record Fixture(
+            RunEntity run,
+            RunPrStateService service,
+            ScmPrService scmPrService,
+            PublishPipelineTxService publishPipelineTxService
+    ) {
+    }
+
+    /** Сетка моков: проект со SCM-провайдером gitverse (или без него, если withProvider=false). */
+    private Fixture fixture(UUID runId, List<RunRepositoryEntity> repositories) {
+        return fixture(runId, repositories, true);
+    }
+
+    private Fixture fixture(UUID runId, List<RunRepositoryEntity> repositories, boolean withProvider) {
+        UUID projectId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(projectId)
+                .targetBranch("main")
+                .flowCanonicalName("flow@1.0")
+                .flowSnapshotJson("{\"nodes\":[]}")
+                .publishMode(RunPublishMode.PR)
+                .workBranch("codex/test")
+                .status(RunStatus.AWAITING_MERGE)
+                .currentNodeId("terminal_node")
+                .featureRequest("feature")
+                .createdBy("tester")
+                .createdAt(Instant.now())
+                .publishStatus(RunPublishStatus.SUCCEEDED)
+                .build();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        ScmProviderConfigService scmProviderConfigService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+
+        Project project = Project.builder()
+                .id(projectId)
+                .name("project")
+                .teamId(UUID.randomUUID())
+                .status(ProjectStatus.ACTIVE)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .scmProviderId(withProvider ? UUID.randomUUID() : null)
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId))
+                .thenReturn(repositories);
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        if (withProvider) {
+            Mockito.when(scmProviderConfigService.getRequired(project.getScmProviderId()))
+                    .thenReturn(ScmProviderConfig.builder()
+                            .id(project.getScmProviderId())
+                            .name("gitverse")
+                            .scmProvider("gitverse")
+                            .apiBaseUrl("https://gitverse.com")
+                            .username("user")
+                            .apiToken("token")
+                            .build());
+            Mockito.when(scmProviderRegistry.normalizeScmProvider("gitverse")).thenReturn("gitverse");
+            Mockito.when(scmProviderRegistry.normalizeScmApiBaseUrl("gitverse", "https://gitverse.com"))
+                    .thenReturn("https://api");
+        }
+        for (RunRepositoryEntity repository : repositories) {
+            Mockito.when(scmPrService.parsePrUrl(repository.getPrUrl()))
+                    .thenReturn(new PrCoordinates("owner", repository.getAlias(), repository.getPrNumber()));
+        }
+
+        RunPrStateService service = new RunPrStateService(
+                runRepository,
+                runRepositoryRepository,
+                projectRepository,
+                scmProviderConfigService,
+                scmProviderRegistry,
+                scmPrService,
+                publishPipelineTxService
+        );
+        return new Fixture(run, service, scmPrService, publishPipelineTxService);
+    }
+
+    private RunRepositoryEntity repository(UUID runId, String alias, int prNumber) {
+        return RunRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .alias(alias)
+                .repoUrl("https://gitverse.com/owner/" + alias + ".git")
+                .prUrl("https://gitverse.com/owner/" + alias + "/pulls/" + prNumber)
+                .prNumber(prNumber)
+                .publishStatus(RunPublishStatus.SUCCEEDED)
+                .createdAt(Instant.now())
+                .build();
+    }
+}

@@ -10,6 +10,7 @@ public enum RunStatus {
     HUMAN_TAKEOVER,
     WAITING_PUBLISH,
     PUBLISH_FAILED,
+    AWAITING_MERGE,
     CRASHED,
     COMPLETED,
     FAILED,
@@ -22,7 +23,10 @@ public enum RunStatus {
             WAITING_GATE,
             HUMAN_TAKEOVER,
             WAITING_PUBLISH,
-            PUBLISH_FAILED
+            PUBLISH_FAILED,
+            // PR-группа открыта, ждёт ручного мёрджа в SCM-хосте: work-ветки ещё «живые»,
+            // поэтому ран активен и блокирует параллельные запуски/оверлап расписаний
+            AWAITING_MERGE
     );
     private static final List<RunStatus> TERMINAL_STATUSES = List.of(
             COMPLETED,

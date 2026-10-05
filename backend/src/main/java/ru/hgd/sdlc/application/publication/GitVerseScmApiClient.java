@@ -19,6 +19,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -30,7 +31,11 @@ public class GitVerseScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "gitea";
     private static final String DISPLAY_NAME = "GitVerse";
-    private static final String ACCEPT_HEADER = "application/json";
+    /**
+     * Обязательный Accept публичного API GitVerse (https://gitverse.ru/docs/developers/public-api):
+     * со стандартным application/json API отвечает 415 UNSUPPORTED_MEDIA_TYPE на любой запрос.
+     */
+    private static final String ACCEPT_HEADER = "application/vnd.gitverse.object+json;version=1";
 
     private final Pattern uiPrPath;
     private final Pattern apiPrPath;
@@ -176,6 +181,12 @@ public class GitVerseScmApiClient implements ScmApiClient {
         return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha);
     }
 
+    /**
+     * Поиск открытого PR по паре base/head через list-эндпоинт: path-вариант
+     * /pulls/{base}/{head} ненадёжен для work-веток вида run/&lt;runId&gt; (закодированный
+     * слэш в path-сегменте ломает Gitea-роутинг), поэтому пары веток матчатся локально
+     * по списку ?state=open.
+     */
     private Optional<PrResult> findExistingPullRequest(
             RepoCoordinates repo,
             String targetBranch,
@@ -186,31 +197,58 @@ public class GitVerseScmApiClient implements ScmApiClient {
     ) {
         try {
             String resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(
-                            resolvedApiBaseUrl
-                                    + "/repos/"
-                                    + repo.owner()
-                                    + "/"
-                                    + repo.repo()
-                                    + "/pulls/"
-                                    + urlEncode(targetBranch)
-                                    + "/"
-                                    + urlEncode(workBranch)
-                    ))
-                    .timeout(requestTimeout)
-                    .header("Accept", ACCEPT_HEADER)
-                    .header("Authorization", "Bearer " + token)
-                    .GET()
-                    .build();
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                return Optional.empty();
+            // Gitea-пейджинг: без limit список режется DEFAULT_PAGING_NUM (часто 10),
+            // а awaiting_merge-раны копят открытые run/*-PR — без полного скана
+            // find-or-create деградирует в create-then-fail на 409/422
+            final int pageSize = 50;
+            final int maxPages = 20;
+            for (int page = 1; page <= maxPages; page++) {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(
+                                resolvedApiBaseUrl
+                                        + "/repos/"
+                                        + repo.owner()
+                                        + "/"
+                                        + repo.repo()
+                                        + "/pulls?state=open&limit=" + pageSize + "&page=" + page
+                        ))
+                        .timeout(requestTimeout)
+                        .header("Accept", ACCEPT_HEADER)
+                        .header("Authorization", "Bearer " + token)
+                        .GET()
+                        .build();
+                HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    return Optional.empty();
+                }
+                List<?> pulls = JSON.readValue(response.body(), List.class);
+                for (Object entry : pulls) {
+                    if (!(entry instanceof Map<?, ?> pull)) {
+                        continue;
+                    }
+                    if (targetBranch.equals(branchRef(pull, "base")) && workBranch.equals(branchRef(pull, "head"))) {
+                        Object number = pull.get("number");
+                        return Optional.of(new PrResult(
+                                stringValue(pull.get("html_url")),
+                                number instanceof Number parsed ? parsed.intValue() : null
+                        ));
+                    }
+                }
+                if (pulls.size() < pageSize) {
+                    return Optional.empty();
+                }
             }
-            return Optional.of(parsePrResult(response.body()));
+            return Optional.empty();
         } catch (Exception ex) {
             return Optional.empty();
         }
+    }
+
+    private static String branchRef(Map<?, ?> pull, String key) {
+        if (pull.get(key) instanceof Map<?, ?> node) {
+            return stringValue(node.get("ref"));
+        }
+        return null;
     }
 
     private String resolveApiBaseUrl(String apiBaseUrl) {

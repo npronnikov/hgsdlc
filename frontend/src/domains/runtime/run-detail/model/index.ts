@@ -7,6 +7,7 @@ export type {
   NodeModelLike,
   NodeExecutionLike,
   RunRepositoryLike,
+  RunPrStateLike,
   RunLike,
   ExecutionContextRow,
   LoadedSkill,

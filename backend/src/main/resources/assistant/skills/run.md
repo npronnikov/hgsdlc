@@ -25,6 +25,7 @@ description: "Запуск рана (параметры, вложения) и ж
 
 ### Чего в контексте НЕТ (не жди, не выдумывай)
 - `publishErrorStep` и run-level `publishStatus` — полей нет; шаг публикации выводи из errorCode + AUDIT `publish_failed {step}` (разбор — run-publish-codes), per-repo publishStatus/prUrl есть в RUN_REPOSITORIES.
+- Живого состояния PR-группы (`merged/closed` по каждому PR) в page_data НЕТ — его отдаёт `GET /api/runs/{runId}/pr-states` (RunPrStateService, тот же SCM-порт, что у publish); в UI это вкладка «Публикация»: бейдж merged/closed в pr-кубике каждой репо-строки, поллинг только пока ран в `awaiting_merge`. `unavailable=true` в pr-states — SCM-вызов не удался (токен/провайдер/сеть), это НЕ ошибка рана.
 - `queuedReason` — нет; сигнал — статус QUEUED + audit `run_queued {reason=acp_capacity}`.
 - Списка ретраябельных кодов — в контексте его НЕТ (в UI есть); гейт Retry = настройка `runtime-retryable-node-error-codes` + AI-нода + checkpoint. Теги `[retry]/[flow]/[settings]/[block]` в run-node-error-codes — ориентир «чем лечить», не гарантия ретраябельности.
 - Сырых файлов воркспейса (`agent.stderr`, command.*.log; для ai-нод в NODE_LOG бывает распарсенный хвост agent.stdout — см. выше), полных стектрейсов, содержимого артефактов, полей формы human_input-гейтов.
@@ -37,7 +38,7 @@ description: "Запуск рана (параметры, вложения) и ж
 |---|---|
 | Необычный статус, завис, queued, «что нажать» | `run-status-triage` (там же каноническая симптом-карта частых жалоб) |
 | Нода/run FAILED с errorCode: «что значит код X, можно ли ретраить» | `run-node-error-codes` |
-| publish_failed / WAITING_PUBLISH, шаги и коды публикации | `run-publish-codes` |
+| publish_failed / WAITING_PUBLISH / awaiting_merge, шаги и коды публикации, состояние PR-группы | `run-publish-codes` |
 | Действие вернуло 4xx; «зелёный» ран ведёт себя странно; takeover | `run-actions-and-symptoms` |
 | Жалобы про логи/токены/отображение (пустой или дублирующийся NODE_LOG, 0 токенов, node-log 500) | `run-actions-and-symptoms` (§2.6–2.7) |
 
@@ -46,7 +47,7 @@ description: "Запуск рана (параметры, вложения) и ж
 - Запуск жёстко блокируется любым из: нет репо у проекта, нет `canonical_name` у флоу, пустая задача. Наличие репо в контексте не видно — не утверждай «репо есть/нет», называй причину из ошибки запуска.
 - Вложения к запуску (опционально): до 10 файлов, ≤5 МБ каждый и ≤10 МБ суммарно; форматы `md, txt, json, xml, xsd, yaml, yml, docx, doc, xlsx, xls`. Office-файлы агент получает не сырыми: docx/doc → markdown-экстракт, xls/xlsx → по одному csv на лист (≤100 листов на книгу), всё лежит в `.hgsdlc/user_ctx/`. Ошибки форм-валидации зеркалят серверные (400): лимиты, формат, дубликаты имён.
 - При repeat-run вложения не переносятся автоматически — файлы нельзя подставить в форму за пользователя; в форме есть подсказка с прежними именами, просите приложить исходные файлы заново.
-- Все параметры запуска (проект/ветки, флоу, промпт, env, publish/gate-режимы, work_branch, вложения) — редактируемые поля формы; Launch активна, только когда выбраны проект и флоу и промпт непуст. После запуска страница ведёт на `/run-console?runId=<id>`.
+- Все параметры запуска (проект/ветки, флоу, промпт, env, publish/gate-режимы, work_branch, вложения) — редактируемые поля формы; Launch активна, только когда выбраны проект и флоу и промпт непуст. После запуска страница ведёт на `/run-console?runId=<id>`. Ограничение: при publish_mode=pr с несколькими репозиториями work_branch задать нельзя — ветка детерминирована (`run/<runId>`), это защита find-or-create PR при retry.
 
 ## Гейты на консоли рана
 - Гейт рендерится в панели: `human_input` — форма ввода, `human_approval` — апрув или доработка.
@@ -54,13 +55,14 @@ description: "Запуск рана (параметры, вложения) и ж
 
 ## RUN_CONSOLE
 - Без runId — список прогонов (поиск, фильтры по проекту/статусу); детальный вид открывается по клику.
-- Панели детального вида: Run (статус, проект/флоу, ветка, тайминги, промпт задачи, token usage), Graph, Timeline, Info (в т.ч. Attached files — отображаемые имена вложений), при выборе ноды — её лог и панель гейта. Artifacts — по нодам.
+- Панели детального вида: Run (статус, проект/флоу, ветка, тайминги, промпт задачи, token usage), Graph, Timeline, Info (в т.ч. Attached files — отображаемые имена вложений), Публикация (publish-пайплайн и PR-группа по репо-строкам: live-бейджи merged/closed, пока ран в `awaiting_merge`), при выборе ноды — её лог и панель гейта. Artifacts — по нодам.
 - Триаж: Timeline + AUDIT-блок → проблемная нода → её errorCode/NODE_LOG. Если сигналов мало — в UI вкладка Audit даёт фильтры (нода/тип/актор) и подгрузку старых событий; направляй туда, а не проси пересылать тексты.
 
 ## Статусы рана и восстановление
 - Статусы рана в точности (полный enum `RunStatus`):
-  `created | running | queued | waiting_gate | human_takeover | waiting_publish | publish_failed | crashed | completed | failed | cancelled`.
-  Не выдумывайте другие. Статусов «paused» нет; `queued`, `cancelled`, `waiting_publish`, `human_takeover` — реальны (разбор каждого — в `run-status-triage`). Активные (доступен Stop): `created`…`publish_failed`; терминальные: `crashed|completed|failed|cancelled`.
+  `created | running | queued | waiting_gate | human_takeover | waiting_publish | publish_failed | awaiting_merge | crashed | completed | failed | cancelled`.
+  Не выдумывайте другие. Статусов «paused» нет; `queued`, `cancelled`, `waiting_publish`, `human_takeover`, `awaiting_merge` — реальны (разбор каждого — в `run-status-triage`). Активные (доступен Stop): `created`…`publish_failed`, `awaiting_merge`; терминальные: `crashed|completed|failed|cancelled`. Раны publishMode=PR после открытия всех PR переходят в `awaiting_merge` (publish SUCCEEDED, audit `publish_awaiting_pr_merge`) и ждут ручного мёрджа в SCM-хосте; когда все PR группы смёрджены — серверный шедулер сам переводит ран в `completed` (audit `publish_pr_group_merged`) (разбор — в `run-publish-codes`).
+- `awaiting_merge` — активное ожидание мёрджа, не recovery-путь: ран блокирует параллельные запуски по flow и оверлап расписаний, поллинг рана во фронте продолжается, рестарт backend его не трогает (не входит в restart recovery — publish уже SUCCEEDED). Мёрдж выполняют люди в SCM-хосте; шедулер RunPrStateService опрашивает PR каждые ~30с (свойство `runtime.pr-state-poll-interval-ms`). PR, закрытый без мёрджа, ран НЕ финализирует — ран ждёт решения человека (виден live-статус closed, доступен Cancel); при новом publish-проходе такой PR пересоздаётся, а не переиспользуется (audit `publish_stale_pr_recreated`).
 - Три пути восстановления не путайте: `failed` (нода упала) → повторить ноду; `crashed` (процесс умер) → восстановить ран; `publish_failed` → Retry publish (карта шаг→код→фикс — run-publish-codes). Прежде чем советовать, уточните, какой путь нужен пользователю.
 - Retry ноды доступен не при любом `failed`: нужен ретраябельный errorCode + AI-нода + checkpoint (гарды 409/400 — run-actions-and-symptoms).
 

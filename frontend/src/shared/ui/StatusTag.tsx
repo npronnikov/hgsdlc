@@ -24,6 +24,7 @@ const toneMap: Record<string, Tone> = {
   human_takeover: 'warn',
   awaiting_input: 'warn',
   awaiting_decision: 'warn',
+  awaiting_merge: 'warn',
   takeover_in_progress: 'warn',
   rework_requested: 'warn',
   pending: 'warn',

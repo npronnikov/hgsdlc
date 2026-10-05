@@ -147,3 +147,6 @@ _bmad/*
 .cursor/skills/bmad-*
 .superpowers/*
 acp/*
+
+# Local contest package (not for repo)
+/конкурс/

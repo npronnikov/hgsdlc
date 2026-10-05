@@ -52,6 +52,8 @@ export const OUTBOUND_EVENT_OPTIONS = [
   'PUBLISH_STARTED',
   'PUBLISH_COMPLETED',
   'PUBLISH_FAILED',
+  // PR-группа открыта, ран ждёт ручного мёрджа в SCM-хосте (RunStatus.AWAITING_MERGE)
+  'AWAITING_MERGE',
 ] as const;
 
 export const HTTP_METHOD_OPTIONS = ['POST', 'GET', 'PUT'] as const;

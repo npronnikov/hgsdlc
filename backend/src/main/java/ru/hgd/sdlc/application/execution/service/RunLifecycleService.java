@@ -208,6 +208,14 @@ public class RunLifecycleService {
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
         String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), normalizedBranch, debugMode);
+        // Мультирепо PR-группа опирается на детерминированные ветки run/<runId>: кастомный
+        // work_branch на двух ранах дал бы общую head-ветку, и createOrFind «усыновил» бы
+        // чужой PR при retry
+        if (publishMode == RunPublishMode.PR
+                && selectedRepositories.size() > 1
+                && TextUtil.trimToNull(command.workBranch()) != null) {
+            throw new ValidationException("work_branch cannot be customized for multi-repository PR runs");
+        }
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
         RunPublishStatus initialPushStatus = switch (publishMode) {
             case PR, BRANCH, DIRECT_PUSH -> RunPublishStatus.PENDING;

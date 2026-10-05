@@ -9,6 +9,7 @@ export {
   retryPublish,
   forcePublish,
   recoverRun,
+  fetchPrStates,
   fetchNodeArtifacts,
   fetchArtifactContent,
   fetchAuditEvents,

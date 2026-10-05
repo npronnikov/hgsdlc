@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -23,6 +24,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -60,6 +62,107 @@ class PublishPipelineTxServiceTest {
 
         Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPublishStatus());
         Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
+    }
+
+    @Test
+    void markPublishAwaitingMergeKeepsRunActiveWithSucceededPublish() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.WAITING_PUBLISH);
+        run.setPublishStatus(RunPublishStatus.RUNNING);
+        run.setErrorCode("PUBLISH_INTERRUPTED");
+        run.setErrorMessage("interrupted");
+        run.setFinishedAt(Instant.now());
+
+        PublishPipelineTxService service = newService(run, null);
+        RunEntity updated = service.markPublishAwaitingMerge(run.getId());
+
+        Assertions.assertEquals(RunStatus.AWAITING_MERGE, updated.getStatus());
+        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPublishStatus());
+        Assertions.assertTrue(updated.getStatus().isActive());
+        Assertions.assertFalse(updated.getStatus().isTerminal());
+        Assertions.assertNull(updated.getPublishErrorStep());
+        Assertions.assertNull(updated.getErrorCode());
+        Assertions.assertNull(updated.getErrorMessage());
+        Assertions.assertNull(updated.getFinishedAt());
+    }
+
+    @Test
+    void markPublishAwaitingMergeKeepsCancelledRunUntouched() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.CANCELLED);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                Mockito.mock(ExecutionAuditEventRepository.class),
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        RunEntity updated = service.markPublishAwaitingMerge(run.getId());
+
+        Assertions.assertEquals(RunStatus.CANCELLED, updated.getStatus());
+        Mockito.verify(runRepository, Mockito.never()).save(ArgumentMatchers.any(RunEntity.class));
+    }
+
+    @Test
+    void markPublishCompletedWithCauseWritesCauseBeforeCompletion() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.AWAITING_MERGE);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                auditEventRepository,
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        RunEntity updated = service.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", 2));
+
+        Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
+        ArgumentCaptor<AuditEventEntity> auditCaptor = ArgumentCaptor.forClass(AuditEventEntity.class);
+        Mockito.verify(auditEventRepository, Mockito.times(2)).save(auditCaptor.capture());
+        Assertions.assertEquals("publish_pr_group_merged", auditCaptor.getAllValues().get(0).getEventType());
+        Assertions.assertEquals(AuditEvent.RUN_COMPLETED, auditCaptor.getAllValues().get(1).getEventType());
+    }
+
+    @Test
+    void markPublishCompletedWithCauseStaysSilentForCancelledRun() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.CANCELLED);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                auditEventRepository,
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        RunEntity updated = service.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", 2));
+
+        Assertions.assertEquals(RunStatus.CANCELLED, updated.getStatus());
+        Mockito.verify(auditEventRepository, Mockito.never()).save(ArgumentMatchers.any(AuditEventEntity.class));
     }
 
     @Test

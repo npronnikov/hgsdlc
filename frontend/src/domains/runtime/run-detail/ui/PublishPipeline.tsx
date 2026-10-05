@@ -1,9 +1,14 @@
 /**
  * PublishPipeline — state-less секция publish-tab (run-level панель, не выбран узел).
- * Хедер + 4 мета-карточки + 3 stage-карточки (publish/push/pr) + diagnostics.
+ * Хедер + 2 мета-карточки + репо-строки PR-группы: по строке на репозиторий рана,
+ * в начале строки чип репозитория, далее 2 кубика-стадий (commit/pr); в pr-кубике —
+ * живой статус PR (prStates, поллинг GET /runs/<id>/pr-states в NodeDetailPanel,
+ * активен только в статусе awaiting_merge).
  *
  * Источник: frontend/src/components/run/NodeDetailPanel.jsx → run-level publish tab
- * (строки 929-1047).
+ * (строки 929-1047); репо-строки — концепция «Репо-строки» (docs/tasks/multirepo-pr-concept.md).
+ * Мёрдж платформа не выполняет: PR-ы открывает агент, слияние делает человек в GitVerse;
+ * ран в awaiting_merge завершится сам (серверный шедулер), когда все PR смёрджены.
  */
 
 import { type ReactNode } from 'react';
@@ -11,9 +16,7 @@ import { Button, Card, Col, Collapse, Descriptions, Row, Space, Typography } fro
 import {
   BranchesOutlined,
   CheckCircleOutlined,
-  CloudUploadOutlined,
   CloseCircleOutlined,
-  LinkOutlined,
   LoadingOutlined,
   MinusCircleOutlined,
   SyncOutlined,
@@ -21,7 +24,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
-import { DIRECT_PUSH_ERROR_HINTS, shortSha, type RunLike, type RunRepositoryLike } from '../model';
+import { DIRECT_PUSH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
 
 const { Text, Title } = Typography;
 
@@ -30,41 +33,83 @@ const { Text, Title } = Typography;
 // там publish уже идёт/упал, заголовок другой). Не канон, локальная семантика tab'а.
 const PRE_PUBLISH_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover'] as const;
 
-interface PublishStage {
+type CubeTone = 'is-success' | 'is-failed' | 'is-active' | 'is-muted' | 'is-default';
+
+interface RepoCube {
   key: string;
   label: string;
-  status: string | null | undefined;
-  hint: ReactNode;
+  tone: CubeTone;
+  icon: ReactNode;
+  value: ReactNode;
+  href?: string | null;
+  /** Живой статус PR (бейдж под значением #N) — только в pr-кубике при awaiting_merge. */
+  stateLabel?: string | null;
+  stateTone?: string;
 }
 
 export interface PublishPipelineProps {
   run: RunLike | null;
-  primaryRunRepository: RunRepositoryLike | null;
+  repositories: RunRepositoryLike[];
   publishPhaseVisible: boolean;
-  publishCommitSha: string | null;
-  publishPrUrl: string | null;
-  publishPrNumber: number | null;
+  /** Живое состояние PR-группы (поллинг в NodeDetailPanel при awaiting_merge). */
+  prStates: RunPrStateLike[];
   retryPublishLoading: boolean;
   onRetryPublish: () => void;
 }
 
-function publishStageClass(status: string | null | undefined): string {
+function stageTone(status: string | null | undefined): CubeTone {
   if (status === 'succeeded') return 'is-success';
   if (status === 'failed') return 'is-failed';
-  if (status === 'running' || status === 'pending') return 'is-active';
-  if (status === 'skipped') return 'is-muted';
+  if (status === 'running') return 'is-active';
+  // pending ≠ in-progress: не начатая стадия не «крутится» (спиннер рисуется только
+  // для is-active) — нейтральный muted со статичной иконкой, как у неприменимой стадии.
+  if (status === 'pending' || status === 'skipped') return 'is-muted';
   return 'is-default';
 }
 
-function publishStageIcon(stageKey: string, status: string | null | undefined): JSX.Element {
-  if (status === 'running') return <LoadingOutlined />;
-  if (status === 'pending') return <SyncOutlined />;
-  if (status === 'succeeded') return <CheckCircleOutlined />;
-  if (status === 'failed') return <CloseCircleOutlined />;
-  if (status === 'skipped') return <MinusCircleOutlined />;
-  if (stageKey === 'push') return <CloudUploadOutlined />;
+/**
+ * Шаг сбоя публикации конкретного репозитория: стадии идут commit → push → create_pr,
+ * упавшая — первая со статусом failed (у репо мультирепо-рана точки сбоя различаются
+ * по попыткам, run-level publish_error_step — только последняя из них).
+ */
+function repoPublishErrorStep(repository: RunRepositoryLike): string | null {
+  if (repository.publish_status === 'failed') return 'commit';
+  if (repository.push_status === 'failed') return 'push';
+  if (repository.pr_status === 'failed') return 'create_pr';
+  return null;
+}
+
+function toneIcon(tone: CubeTone, stageKey: string): ReactNode {
+  if (tone === 'is-active') return <LoadingOutlined />;
+  if (tone === 'is-success') return <CheckCircleOutlined />;
+  if (tone === 'is-failed') return <CloseCircleOutlined />;
+  if (tone === 'is-muted') return <MinusCircleOutlined />;
   if (stageKey === 'pr') return <BranchesOutlined />;
   return <SyncOutlined />;
+}
+
+/**
+ * Живой статус PR репо-строки из pr-states: бейдж под #N в pr-кубике.
+ * Нет строки состояния (поллинг не активен/ещё не пришёл) → без бейджа;
+ * merged приоритетнее closed (мёрдж закрывает PR).
+ */
+function prStateBadge(
+  state: RunPrStateLike | undefined,
+  t: TFunction,
+): { label: string; tone: string } | null {
+  if (!state) {
+    return null;
+  }
+  if (state.unavailable) {
+    return { label: t('runInfo.prStateUnavailable'), tone: 'is-unavailable' };
+  }
+  if (state.merged) {
+    return { label: t('runInfo.prMerged'), tone: 'is-merged' };
+  }
+  if (state.closed) {
+    return { label: t('runInfo.prClosed'), tone: 'is-closed' };
+  }
+  return { label: t('runInfo.prOpen'), tone: 'is-open' };
 }
 
 function publishHeadline(run: RunLike | null, t: TFunction): string {
@@ -76,6 +121,9 @@ function publishHeadline(run: RunLike | null, t: TFunction): string {
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {
     return t('runInfo.publishSkipped');
+  }
+  if (run.status === 'awaiting_merge') {
+    return t('runInfo.publishAwaitingMerge');
   }
   if (run.publish_status === 'failed') {
     return t('runInfo.publishFailed');
@@ -128,41 +176,56 @@ function publishSubtitle(run: RunLike | null, t: TFunction): string {
 
 export function PublishPipeline({
   run,
-  primaryRunRepository,
+  repositories,
   publishPhaseVisible,
-  publishCommitSha,
-  publishPrUrl,
-  publishPrNumber,
+  prStates,
   retryPublishLoading,
   onRetryPublish,
 }: PublishPipelineProps): JSX.Element {
   const { t } = useTranslation();
+  const isPrMode = run?.publish_mode === 'pr';
+  const prStateByAlias = new Map(prStates.map((state) => [String(state.alias || ''), state]));
+
   const directPushErrorHint = run?.publish_mode === 'direct_push'
     ? DIRECT_PUSH_ERROR_HINTS[run?.error_code ?? ''] || null
     : null;
 
-  const publishStages: PublishStage[] = [
-    {
-      key: 'publish',
-      label: t('runInfo.stagePublish'),
-      status: publishPhaseVisible ? run?.publish_status : null,
-      hint: run?.publish_mode === 'pr' ? t('runInfo.hintPublishPr') : t('runInfo.hintPublishBranch'),
-    },
-    {
-      key: 'push',
-      label: t('runInfo.stagePush'),
-      status: publishPhaseVisible ? primaryRunRepository?.push_status : null,
-      hint: run?.publish_mode === 'direct_push'
-        ? t('runInfo.hintPushDirect')
-        : t('runInfo.hintPushBranch'),
-    },
-    {
-      key: 'pr',
-      label: t('runInfo.stagePr'),
-      status: publishPhaseVisible ? primaryRunRepository?.pr_status : null,
-      hint: t('runInfo.hintPr'),
-    },
-  ];
+  const repoCubes = (repository: RunRepositoryLike): RepoCube[] => {
+    // До входа в publish-фазу (publishPhaseVisible=false) пер-репо статусы PENDING
+    // не должны «крутиться» кубиками: статус для тона считаем null (нейтральный
+    // тон, статичная иконка) — тот же гейт, что был у stage-карточек в v2.
+    const phaseStatus = (status: string | null | undefined): string | null =>
+      publishPhaseVisible ? status ?? null : null;
+    // Стадия PR, не применимая к publish-режиму рана, не «крутится» (pending ≠ in-progress,
+    // если стадия никогда не выполнится): не-PR — без pull request. Пуш work-ветки не
+    // показываем: в PR-режите он имплицитен в открытом PR, ошибки пуша видны в шаге ошибки.
+    const commitTone: CubeTone = stageTone(phaseStatus(repository.publish_status));
+    const prTone: CubeTone = isPrMode
+      ? stageTone(phaseStatus(repository.pr_status))
+      : 'is-muted';
+    // Живой статус PR: бейдж в pr-кубике, только пока ран в awaiting_merge
+    // (в прочих статусах prStates пуст и prStateBadge возвращает null).
+    const prBadge = prStateBadge(prStateByAlias.get(String(repository.alias || '')), t);
+    return [
+      {
+        key: 'commit',
+        label: t('runInfo.stageCommit'),
+        tone: commitTone,
+        icon: toneIcon(commitTone, 'commit'),
+        value: shortSha(repository.publish_commit_sha) || '—',
+      },
+      {
+        key: 'pr',
+        label: t('runInfo.stagePr'),
+        tone: prTone,
+        icon: toneIcon(prTone, 'pr'),
+        value: repository.pr_number ? `#${repository.pr_number}` : '—',
+        href: repository.pr_url || null,
+        stateLabel: prBadge?.label ?? null,
+        stateTone: prBadge?.tone,
+      },
+    ];
+  };
 
   return (
     <div className="publish-tab-layout">
@@ -184,63 +247,61 @@ export function PublishPipeline({
           </Space>
         </div>
         <Row gutter={[10, 10]} className="publish-meta-grid">
-          <Col xs={24} md={12} xl={6}>
+          <Col xs={24} md={12}>
             <div className="publish-meta-card">
               <Text className="publish-meta-label">{t('runInfo.workBranch')}</Text>
               <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
             </div>
           </Col>
-          <Col xs={24} md={12} xl={6}>
+          <Col xs={24} md={12}>
             <div className="publish-meta-card">
               <Text className="publish-meta-label">{t('runInfo.prStrategy')}</Text>
               <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
             </div>
           </Col>
-          <Col xs={24} md={12} xl={6}>
-            <div className="publish-meta-card">
-              <Text className="publish-meta-label">{t('runInfo.finalCommit')}</Text>
-              <div className="publish-meta-value mono">{shortSha(publishCommitSha)}</div>
-            </div>
-          </Col>
-          <Col xs={24} md={12} xl={6}>
-            <div className="publish-meta-card">
-              <Text className="publish-meta-label">PR</Text>
-              <div className="publish-meta-value">
-                {publishPrNumber ? `#${publishPrNumber}` : '—'}
-              </div>
-            </div>
-          </Col>
         </Row>
       </Card>
 
-      <Row gutter={[10, 10]}>
-        {publishStages.map((stage) => (
-          <Col xs={24} lg={8} key={stage.key}>
-            <div className={`publish-stage-card ${publishStageClass(stage.status)}`}>
-              <div className="publish-stage-head">
-                <span className="publish-stage-icon">{publishStageIcon(stage.key, stage.status)}</span>
-                <div>
-                  <div className="publish-stage-label">{stage.label}</div>
-                  <Text className="publish-stage-hint">{stage.hint}</Text>
-                </div>
+      <div className="publish-repo-rows">
+        {repositories.map((repository) => (
+          <div className="publish-repo-row" key={String(repository.alias || '')}>
+            <div className="publish-repo-chip">
+              <div className="publish-repo-chip-alias" title={repository.repo_url || repository.alias}>
+                {repository.alias || '—'}
               </div>
-              <div className="publish-stage-footer">
-                {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">{t('runInfo.notStarted')}</Text>}
+              <div className="publish-repo-chip-branch" title={repository.target_branch || undefined}>
+                {repository.target_branch || '—'}
               </div>
             </div>
-          </Col>
+            {repoCubes(repository).map((cube) => {
+              const head = (
+                <div className="publish-cube-head">
+                  <span className="publish-cube-icon">{cube.icon}</span>
+                  <span className="publish-cube-label">{cube.label}</span>
+                </div>
+              );
+              const body = (
+                <>
+                  {head}
+                  <div className="publish-cube-value">{cube.value}</div>
+                  {cube.stateLabel ? (
+                    <div className={`publish-cube-pr-state ${cube.stateTone || ''}`}>{cube.stateLabel}</div>
+                  ) : null}
+                </>
+              );
+              return cube.href ? (
+                <a className={`publish-cube ${cube.tone}`} href={cube.href} target="_blank" rel="noreferrer" key={cube.key}>
+                  {body}
+                </a>
+              ) : (
+                <div className={`publish-cube ${cube.tone}`} key={cube.key}>
+                  {body}
+                </div>
+              );
+            })}
+          </div>
         ))}
-      </Row>
-
-      {publishPrUrl && (
-        <Card size="small" className="publish-link-card">
-          <Space size={8} wrap>
-            <LinkOutlined />
-            <Text strong>{t('runInfo.pullRequestLabel')}</Text>
-            <a href={publishPrUrl} target="_blank" rel="noreferrer" className="publish-pr-link">{publishPrUrl}</a>
-          </Space>
-        </Card>
-      )}
+      </div>
 
       {(run?.publish_error_step || run?.error_message) && (
         <Card size="small" className="publish-error-card">
@@ -264,20 +325,42 @@ export function PublishPipeline({
             key: 'technical',
             label: t('runInfo.technicalDetails'),
             children: (
-              <Descriptions bordered size="small" column={1}>
-                <Descriptions.Item label={t('runInfo.workBranch')}>{run?.work_branch || '—'}</Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.repository')}>{primaryRunRepository?.alias || '—'}</Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.publishMode')}>{run?.publish_mode || '—'}</Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.prCommitStrategy')}>{run?.pr_commit_strategy || '—'}</Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.publishErrorStep')}>{run?.publish_error_step || '—'}</Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.finalCommitSha')}>{publishCommitSha || '—'}</Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.prUrl')}>
-                  {publishPrUrl ? (
-                    <a href={publishPrUrl} target="_blank" rel="noreferrer">{publishPrUrl}</a>
-                  ) : '—'}
-                </Descriptions.Item>
-                <Descriptions.Item label={t('runInfo.prNumber')}>{publishPrNumber ?? '—'}</Descriptions.Item>
-              </Descriptions>
+              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                <Descriptions bordered size="small" column={1}>
+                  <Descriptions.Item label={t('runInfo.workBranch')}>{run?.work_branch || '—'}</Descriptions.Item>
+                  <Descriptions.Item label={t('runInfo.publishMode')}>{run?.publish_mode || '—'}</Descriptions.Item>
+                  <Descriptions.Item label={t('runInfo.prCommitStrategy')}>{run?.pr_commit_strategy || '—'}</Descriptions.Item>
+                  <Descriptions.Item label={t('runInfo.publishErrorStep')}>{run?.publish_error_step || '—'}</Descriptions.Item>
+                </Descriptions>
+                {/* Параметры публикации per-repo: у репозиториев мультирепо-рана они различаются
+                    (своя ветка/SHA/PR), поэтому каждое репо — отдельный блок */}
+                {repositories.map((repository) => (
+                  <Descriptions
+                    bordered
+                    size="small"
+                    column={1}
+                    key={String(repository.alias || '')}
+                    title={repository.alias || '—'}
+                  >
+                    <Descriptions.Item label={t('runInfo.repository')}>
+                      {repository.repo_url || repository.alias || '—'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label={t('runInfo.targetBranch')}>{repository.target_branch || '—'}</Descriptions.Item>
+                    <Descriptions.Item label={t('runInfo.finalCommitSha')}>{repository.publish_commit_sha || '—'}</Descriptions.Item>
+                    <Descriptions.Item label={t('runInfo.prUrl')}>
+                      {repository.pr_url ? (
+                        <a href={repository.pr_url} target="_blank" rel="noreferrer">{repository.pr_url}</a>
+                      ) : '—'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label={t('runInfo.prNumber')}>{repository.pr_number ?? '—'}</Descriptions.Item>
+                    {repoPublishErrorStep(repository) && (
+                      <Descriptions.Item label={t('runInfo.publishErrorStep')}>
+                        {repoPublishErrorStep(repository)}
+                      </Descriptions.Item>
+                    )}
+                  </Descriptions>
+                ))}
+              </Space>
             ),
           },
         ]}

@@ -25,7 +25,9 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.*;
@@ -268,9 +270,22 @@ public class RunPublishService {
 
             if (run.getPublishMode() == RunPublishMode.PR) {
                 run = getRun(runId);
-                PrResult pr = createOrFindPullRequest(run, repositories.getFirst());
-                markRepositoryPushSucceeded(run.getId(), List.of(repositories.getFirst()), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
-                publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
+                List<RunRepositoryWorkspace> prRepositories = repositoriesForRun(run);
+                PrResult primaryPr = null;
+                for (RunRepositoryWorkspace repository : prRepositories) {
+                    PrResult pr = createOrFindPullRequest(run, repository);
+                    markRepositoryPushSucceeded(run.getId(), List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
+                    if (primaryPr == null) {
+                        primaryPr = pr;
+                    }
+                }
+                publishPipelineTxService.markPublishPrSucceeded(runId, primaryPr.url(), primaryPr.number());
+                // PR-группа (1 или N репозиториев) открыта: мёрдж выполняют люди в SCM-хосте —
+                // ран ждёт в AWAITING_MERGE, RunPrStateService завершит его (COMPLETED),
+                // когда все PR группы будут смёрджены
+                publishPipelineTxService.markPublishAwaitingMerge(runId);
+                stopProcessQuietly(runId, "run published");
+                return;
             }
 
             markPublishCompletedAndStop(runId);
@@ -285,7 +300,20 @@ public class RunPublishService {
 
     private void markPublishCompletedAndStop(UUID runId) {
         publishPipelineTxService.markPublishCompleted(runId);
-        acpProcessLifecyclePort.stop(runId, "run completed");
+        stopProcessQuietly(runId, "run completed");
+    }
+
+    /**
+     * Стоп ACP-процесса после уже зафиксированного финального publish-статуса (отдельная
+     * закоммиченная транзакция): сбой остановки не должен откатывать ран в PUBLISH_FAILED —
+     * публикация реально успешна, процесс дотех пор прибьёт recovery/retention.
+     */
+    private void stopProcessQuietly(UUID runId, String reason) {
+        try {
+            acpProcessLifecyclePort.stop(runId, reason);
+        } catch (RuntimeException ex) {
+            log.warn("ACP process stop failed after publish finalized run_id={} error={}", runId, ex.getMessage());
+        }
     }
 
     private void ensureOnWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
@@ -306,9 +334,6 @@ public class RunPublishService {
 
     private Map<String, String> createFinalCommits(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         boolean squash = run.getPublishMode() == RunPublishMode.PR;
-        if (squash && repositories.size() > 1) {
-            throw new PublishException("commit", "MULTIREPO_PR_UNSUPPORTED", "PR publishing is not supported for multi-repository runs");
-        }
         if (squash && run.getPrCommitStrategy() != null && run.getPrCommitStrategy() != PrCommitStrategy.SQUASH) {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
@@ -358,11 +383,13 @@ public class RunPublishService {
                 "commit"
         );
         if (squash) {
+            // база squash — per-repo target-ветка: у репозиториев мультирепо-рана они могут
+            // различаться (repositoryBranchOverrides), run-level ветка только дефолт
             runGitOrThrow(
                     run,
                     root,
                     "final_soft_reset",
-                    List.of("git", "-C", root.toString(), "reset", "--soft", run.getTargetBranch()),
+                    List.of("git", "-C", root.toString(), "reset", "--soft", repository.targetBranch()),
                     "commit"
             );
         }
@@ -411,7 +438,9 @@ public class RunPublishService {
     private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         try {
             for (RunRepositoryWorkspace repository : repositories) {
+                markRepositoryPushAttempt(run.getId(), repository);
                 runBranchSyncService.pushWorkBranch(run, repository, "origin");
+                markRepositoryPushProgress(run.getId(), repository);
             }
         } catch (RunBranchSyncService.BranchSyncException ex) {
             throw mapWorkBranchPushError(ex);
@@ -459,9 +488,58 @@ public class RunPublishService {
         }
     }
 
+    /**
+     * Прогресс push-стадии по репозиторию сразу после его успешного пуша: эвристика
+     * {@link #markRepositoryPublishFailed} «упавшее — первое, у которого push не SUCCEEDED»
+     * работает только если достигнутый прогресс фиксируется инкрементально (как в commit-стадии).
+     */
+    private void markRepositoryPushProgress(UUID runId, RunRepositoryWorkspace repository) {
+        Optional<RunRepositoryEntity> existing = Optional
+                .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
+                .flatMap((value) -> value);
+        runRepositoryRepository.updatePublishState(
+                runId,
+                repository.alias(),
+                RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED,
+                existing.map(RunRepositoryEntity::getPrStatus).orElse(RunPublishStatus.PENDING),
+                existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null),
+                existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
+                existing.map(RunRepositoryEntity::getPrNumber).orElse(null)
+        );
+    }
+
+    /**
+     * Маркер «push выполняется» перед пушем репозитория: push-стадия перезапускается целиком,
+     * и без attempt-маркера SUCCEEDED прошлой попытки маскирует новое место сбоя от эвристики
+     * {@link #markRepositoryPublishFailed} (упавшее — первое, у кого статус шага не SUCCEEDED).
+     */
+    private void markRepositoryPushAttempt(UUID runId, RunRepositoryWorkspace repository) {
+        Optional<RunRepositoryEntity> existing = Optional
+                .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
+                .flatMap((value) -> value);
+        runRepositoryRepository.updatePublishState(
+                runId,
+                repository.alias(),
+                existing.map(RunRepositoryEntity::getPublishStatus).orElse(RunPublishStatus.PENDING),
+                RunPublishStatus.RUNNING,
+                existing.map(RunRepositoryEntity::getPrStatus).orElse(RunPublishStatus.PENDING),
+                existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null),
+                existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
+                existing.map(RunRepositoryEntity::getPrNumber).orElse(null)
+        );
+    }
+
+    /**
+     * Гранулярная фиксация сбоя по репозиториям: стадии гоняются по репо по порядку, поэтому
+     * упавшее — первое, у которого статус шага сбоя не SUCCEEDED; оно получает FAILED по своему
+     * шагу (и SKIPPED по более поздним), всё правее — SKIPPED по недостигнутым стадиям,
+     * всё левее сохраняет достигнутый прогресс для идемпотентного retry.
+     */
     private void markRepositoryPublishFailed(UUID runId, String step) {
         RunEntity run = getRun(runId);
         List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        boolean failureReached = false;
         for (RunRepositoryWorkspace repository : repositories) {
             Optional<RunRepositoryEntity> existing = Optional
                     .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
@@ -475,12 +553,35 @@ public class RunPublishService {
             RunPublishStatus prStatus = existing
                     .map(RunRepositoryEntity::getPrStatus)
                     .orElse(RunPublishStatus.PENDING);
-            if ("commit".equals(step)) {
-                publishStatus = RunPublishStatus.FAILED;
+            if (failureReached) {
+                if ("commit".equals(step)) {
+                    publishStatus = RunPublishStatus.SKIPPED;
+                    pushStatus = RunPublishStatus.SKIPPED;
+                    prStatus = RunPublishStatus.SKIPPED;
+                } else if ("push".equals(step)) {
+                    pushStatus = RunPublishStatus.SKIPPED;
+                    prStatus = RunPublishStatus.SKIPPED;
+                } else if ("create_pr".equals(step)) {
+                    prStatus = RunPublishStatus.SKIPPED;
+                }
+            } else if ("commit".equals(step)) {
+                if (publishStatus != RunPublishStatus.SUCCEEDED) {
+                    publishStatus = RunPublishStatus.FAILED;
+                    pushStatus = RunPublishStatus.SKIPPED;
+                    prStatus = RunPublishStatus.SKIPPED;
+                    failureReached = true;
+                }
             } else if ("push".equals(step)) {
-                pushStatus = RunPublishStatus.FAILED;
+                if (pushStatus != RunPublishStatus.SUCCEEDED) {
+                    pushStatus = RunPublishStatus.FAILED;
+                    prStatus = RunPublishStatus.SKIPPED;
+                    failureReached = true;
+                }
             } else if ("create_pr".equals(step)) {
-                prStatus = RunPublishStatus.FAILED;
+                if (prStatus != RunPublishStatus.SUCCEEDED) {
+                    prStatus = RunPublishStatus.FAILED;
+                    failureReached = true;
+                }
             }
             runRepositoryRepository.updatePublishState(
                     runId,
@@ -519,6 +620,7 @@ public class RunPublishService {
                 Map.of("target_branch", run.getTargetBranch())
         );
         for (RunRepositoryWorkspace repository : repositories) {
+            markRepositoryPushAttempt(run.getId(), repository);
             runGitOrThrowWithMapper(
                     run,
                     repository.root(),
@@ -527,6 +629,7 @@ public class RunPublishService {
                     "push",
                     this::mapDirectPushError
             );
+            markRepositoryPushProgress(run.getId(), repository);
         }
         publishPipelineTxService.appendPublishAuditEvent(
                 run.getId(),
@@ -573,7 +676,7 @@ public class RunPublishService {
                 .map(RunRepositoryEntity::getPrUrl)
                 .map(TextUtil::trimToNull)
                 .orElse(null);
-        if (existingPrUrl != null) {
+        if (existingPrUrl != null && !isExistingPrRejected(run, existingPrUrl)) {
             return new PrResult(existingPrUrl, existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null));
         }
 
@@ -610,6 +713,44 @@ public class RunPublishService {
             );
         } catch (ValidationException ex) {
             throw new PublishException("create_pr", "PR_CREATION_FAILED", ex.getMessage());
+        }
+    }
+
+    /**
+     * Устарел ли сохранённый PR: в v3 мёрдж/закрытие делают люди в SCM-хосте, в том числе
+     * пока ран ещё ретраится, поэтому перед re-use pr_url проверяем состояние — PR, закрытый
+     * без мёрджа, требует открытия свежего PR при retry. Недоступность проверки (нет токена/
+     * конфига провайдера, SCM молчит) означает «не устарел»: без проверки retry остаётся
+     * рабочим, как раньше.
+     */
+    private boolean isExistingPrRejected(RunEntity run, String prUrl) {
+        try {
+            PrCoordinates coordinates = scmPrService.parsePrUrl(prUrl);
+            ScmProviderConfig providerConfig = resolveRunScmProvider(run);
+            String token = TextUtil.trimToNull(providerConfig.getApiToken());
+            if (token == null) {
+                return false;
+            }
+            String provider = scmProviderRegistry.normalizeScmProvider(providerConfig.getScmProvider());
+            String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(provider, providerConfig.getApiBaseUrl());
+            if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
+                return false;
+            }
+            PrState state = scmPrService.fetchPrState(coordinates, token, provider, apiBaseUrl, providerConfig.getUsername());
+            boolean rejected = state != null && state.closed() && !state.merged();
+            if (rejected) {
+                publishPipelineTxService.appendPublishAuditEvent(
+                        run.getId(),
+                        "publish_stale_pr_recreated",
+                        Map.of("stale_pr_url", prUrl)
+                );
+            }
+            return rejected;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception ex) {
+            return false;
         }
     }
 

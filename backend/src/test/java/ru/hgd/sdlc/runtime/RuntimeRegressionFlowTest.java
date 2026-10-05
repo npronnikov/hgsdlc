@@ -692,7 +692,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void retryPublishCompletesRunAfterTransientFailure() throws Exception {
+    void retryPublishMovesRunToAwaitingMergeAfterTransientFailure() throws Exception {
         var flow = createPublishedFlow("terminal-pr-retry-flow", terminalOnlyFlowYaml("terminal-pr-retry-flow"), "complete");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish retry");
@@ -715,9 +715,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
 
-        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
-        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.AWAITING_MERGE);
+        Assertions.assertEquals(RunStatus.AWAITING_MERGE, completed.getStatus());
         Assertions.assertEquals(RunPublishStatus.SUCCEEDED, completed.getPublishStatus());
+        Assertions.assertTrue(completed.getStatus().isActive());
         Assertions.assertEquals(
                 RunPublishStatus.SUCCEEDED.name(),
                 runRepositoryValue(runId, "main", "pr_status")
@@ -761,10 +762,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
 
-        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
-        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
-        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, completed.getPublishStatus());
-        Assertions.assertNotNull(completed.getFinishedAt());
+        // PR-группа «открыта» (инжектированный pr_url): ран уходит в awaiting_merge,
+        // завершит его шедулер RunPrStateService после реального мёрджа в SCM
+        RunEntity awaiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.AWAITING_MERGE);
+        Assertions.assertEquals(RunStatus.AWAITING_MERGE, awaiting.getStatus());
+        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, awaiting.getPublishStatus());
+        Assertions.assertNull(awaiting.getFinishedAt());
 
         MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
                         .header("Authorization", "Bearer " + token))

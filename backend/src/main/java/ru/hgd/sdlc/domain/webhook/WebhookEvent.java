@@ -16,7 +16,8 @@ public enum WebhookEvent {
     WAITING_PUBLISH,
     PUBLISH_STARTED,
     PUBLISH_COMPLETED,
-    PUBLISH_FAILED;
+    PUBLISH_FAILED,
+    AWAITING_MERGE;
 
     public static Optional<WebhookEvent> fromAuditEvent(String eventType) {
         if (eventType == null || eventType.isBlank()) {
@@ -32,6 +33,8 @@ public enum WebhookEvent {
             case AuditEvent.GATE_APPROVED, AuditEvent.GATE_INPUT_SUBMITTED,
                     AuditEvent.GATE_REWORK_REQUESTED -> Optional.of(GATE_DECIDED);
             case "run_waiting_publish" -> Optional.of(WAITING_PUBLISH);
+            // PR-группа открыта, ран ждёт ручного мёрджа в SCM-хосте
+            case "publish_awaiting_pr_merge" -> Optional.of(AWAITING_MERGE);
             case "publish_started" -> Optional.of(PUBLISH_STARTED);
             case "publish_failed" -> Optional.of(PUBLISH_FAILED);
             default -> {

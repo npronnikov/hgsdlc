@@ -115,6 +115,10 @@ export async function loadSkillContent(parsed: ParsedSkillRef): Promise<LoadedSk
 // Делегировано в lib/runTransports (общие POST-мутации с run-console/api).
 export { retryPublish, forcePublish, recoverRun } from '@domains/runtime/lib';
 
+// ───────── GET: PR-group live state ─────────
+// Живое состояние PR-группы (merged/closed из SCM) — поллинг статуса awaiting_merge.
+export { fetchPrStates } from '@domains/runtime/lib';
+
 // ───────── GET: node artifacts list + content ─────────
 
 export function fetchNodeArtifacts(runId: string): Promise<NodeArtifact[]> {

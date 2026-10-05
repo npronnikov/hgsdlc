@@ -1,0 +1,150 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Живое состояние PR-группы рана: мёрдж выполняют люди в SCM-хосте (GitVerse), платформа
+ * только наблюдает. Шедулер опрашивает AWAITING_MERGE-раны и завершает ран (COMPLETED),
+ * как только все PR группы смёрджены; тот же fetch кормит GET /runs/{runId}/pr-states.
+ */
+@Service
+@RequiredArgsConstructor
+public class RunPrStateService {
+    private static final Logger log = LoggerFactory.getLogger(RunPrStateService.class);
+
+    private final ExecutionRunRepository runRepository;
+    private final RunRepositoryRepository runRepositoryRepository;
+    private final ProjectRepository projectRepository;
+    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderRegistry scmProviderRegistry;
+    private final ScmPrService scmPrService;
+    private final PublishPipelineTxService publishPipelineTxService;
+
+    @Scheduled(
+            fixedDelayString = "${runtime.pr-state-poll-interval-ms:30000}",
+            initialDelayString = "${runtime.pr-state-poll-initial-delay-ms:20000}"
+    )
+    public void pollAwaitingMergeRuns() {
+        List<RunEntity> awaiting = runRepository.findByStatusInOrderByCreatedAtAsc(List.of(RunStatus.AWAITING_MERGE));
+        for (RunEntity run : awaiting) {
+            try {
+                finalizeIfAllPrsMerged(run);
+            } catch (Exception ex) {
+                log.warn("run_pr_state_poll_failed run_id={} error={}", run.getId(), ex.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Барьер «все PR группы смёрджены» → ран завершается. Закрытый без мёрджа PR не
+     * финализирует ран (ждём решения человека, статус виден в pr-states/UI), недоступное
+     * состояние просто пропускает тик. Событие-причина и завершение идут одной
+     * транзакцией (markPublishCompleted с cause) — при конкурентном cancel не пишется
+     * ни того, ни другого.
+     */
+    void finalizeIfAllPrsMerged(RunEntity run) {
+        List<RunPrStateView> states = fetchPrStates(run.getId());
+        if (states.isEmpty() || states.stream().anyMatch(RunPrStateView::unavailable)) {
+            return;
+        }
+        if (states.stream().allMatch((state) -> Boolean.TRUE.equals(state.merged()))) {
+            publishPipelineTxService.markPublishCompleted(
+                    run.getId(),
+                    "publish_pr_group_merged",
+                    Map.of("repositories", states.size())
+            );
+        }
+    }
+
+    /** Живое состояние PR по репо-строкам рана; сбой fetch по репозиторию → unavailable=true. */
+    public List<RunPrStateView> fetchPrStates(UUID runId) {
+        RunEntity run = runRepository.findById(runId).orElse(null);
+        if (run == null) {
+            return List.of();
+        }
+        List<RunRepositoryEntity> repositories = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
+        if (repositories.isEmpty()) {
+            return List.of();
+        }
+        ScmProviderConfig providerConfig = resolveScmProvider(run);
+        String token = providerConfig == null ? null : TextUtil.trimToNull(providerConfig.getApiToken());
+        String provider = providerConfig == null ? null : scmProviderRegistry.normalizeScmProvider(providerConfig.getScmProvider());
+        String apiBaseUrl = providerConfig == null ? null
+                : scmProviderRegistry.normalizeScmApiBaseUrl(provider, providerConfig.getApiBaseUrl());
+        String gitUsername = providerConfig == null ? null : providerConfig.getUsername();
+        List<RunPrStateView> states = new ArrayList<>(repositories.size());
+        for (RunRepositoryEntity repository : repositories) {
+            if (TextUtil.trimToNull(repository.getPrUrl()) == null || token == null
+                    || apiBaseUrl == null || apiBaseUrl.isBlank()) {
+                states.add(unavailable(repository));
+                continue;
+            }
+            try {
+                PrCoordinates coordinates = scmPrService.parsePrUrl(repository.getPrUrl());
+                PrState state = coordinates == null
+                        ? null
+                        : scmPrService.fetchPrState(coordinates, token, provider, apiBaseUrl, gitUsername);
+                if (state == null) {
+                    states.add(unavailable(repository));
+                } else {
+                    states.add(new RunPrStateView(
+                            repository.getAlias(),
+                            repository.getPrUrl(),
+                            repository.getPrNumber(),
+                            state.merged(),
+                            state.closed(),
+                            state.mergeCommitSha(),
+                            false
+                    ));
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                states.add(unavailable(repository));
+            } catch (Exception ex) {
+                states.add(unavailable(repository));
+            }
+        }
+        return states;
+    }
+
+    private RunPrStateView unavailable(RunRepositoryEntity repository) {
+        return new RunPrStateView(repository.getAlias(), repository.getPrUrl(), repository.getPrNumber(), null, null, null, true);
+    }
+
+    /** Резолв SCM-провайдера проекта рана; null/сбой → все статусы unavailable (ран не трогаем). */
+    private ScmProviderConfig resolveScmProvider(RunEntity run) {
+        try {
+            return projectRepository.findById(run.getProjectId())
+                    .filter((project) -> project.getScmProviderId() != null)
+                    .map((project) -> scmProviderConfigService.getRequired(project.getScmProviderId()))
+                    .orElse(null);
+        } catch (Exception ex) {
+            log.debug("run_pr_state_provider_unresolved run_id={} error={}", run.getId(), ex.getMessage());
+            return null;
+        }
+    }
+}

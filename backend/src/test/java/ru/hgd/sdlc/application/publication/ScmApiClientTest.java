@@ -111,7 +111,8 @@ class ScmApiClientTest {
             RequestCapture capture = capture(exchange);
             requests.add(capture);
             Assertions.assertEquals("POST", exchange.getRequestMethod());
-            Assertions.assertEquals("application/json", firstHeader(exchange, "Accept"));
+            // GitVerse public API требует vendored Accept (иначе 415) — см. ACCEPT_HEADER в клиенте
+            Assertions.assertEquals("application/vnd.gitverse.object+json;version=1", firstHeader(exchange, "Accept"));
             Assertions.assertEquals("application/json", firstHeader(exchange, "Content-Type"));
             Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             Assertions.assertTrue(capture.body().contains("\"title\":\"Publish Catalog\""));

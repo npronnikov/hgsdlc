@@ -42,6 +42,15 @@ public class CreateRunValidator {
         if (command.env() != null && command.env().size() > 100) {
             throw new ValidationException("env supports up to 100 keys");
         }
+        // Мультирепо PR-группа опирается на детерминированные work-ветки run/<runId>: кастомный
+        // work_branch на нескольких репо дал бы общую head-ветку и сломал find-or-create PR при
+        // retry. Покрывает и прямой запуск, и расписания (валидация командой едина).
+        if (resolvePublishMode(command.publishMode()) == RunPublishMode.PR
+                && command.repositoryAliases() != null
+                && command.repositoryAliases().size() > 1
+                && TextUtil.trimToNull(command.workBranch()) != null) {
+            throw new ValidationException("work_branch cannot be customized for multi-repository PR runs");
+        }
     }
 
     public boolean resolveSkipGates(User user) {

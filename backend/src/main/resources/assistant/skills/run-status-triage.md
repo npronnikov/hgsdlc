@@ -21,8 +21,9 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 | CRASHED | умер после рестарта backend | Recover → Resume |
 | CANCELLED | отменён пользователем (финал) | необратим — новый run |
 | PUBLISH_FAILED | шаг публикации упал | Retry publish (разбор по шагу/коду — `run-publish-codes`) |
+| AWAITING_MERGE | PR-группа открыта (publish SUCCEEDED), ждёт ручного мёрджа в SCM-хосте | не зависание: смёрджить все PR (шедулер завершит ран `completed` сам) ИЛИ Cancel; live-статусы — вкладка «Публикация» (`GET /runs/{runId}/pr-states`) |
 | FAILED | терминал по неудаче | Retry (если код ретраябельный) или новый run |
-| COMPLETED | успех (может быть misleading) | проверить publish для non-git воркспейсов |
+| COMPLETED | успех (может быть misleading; для publishMode=PR — все PR группы смёрджены) | проверить publish для non-git воркспейсов |
 
 ### audit eventType → смысл (ключевые)
 | eventType | Смысл |
@@ -33,6 +34,9 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 | node_auto_retry_scheduled | авто-retry (НЕ ошибка) |
 | node_auto_retry_exhausted | лимит retry исчерпан → за ним run_failed |
 | publish_started | publish-поток стартовал |
+| publish_awaiting_pr_merge | PR-группа открыта (publishMode=PR): publish SUCCEEDED, ран → AWAITING_MERGE, ждёт ручного мёрджа в SCM-хосте |
+| publish_pr_group_merged | все PR группы смёрджены — шедулер завершил ран (COMPLETED) |
+| publish_stale_pr_recreated | PR, закрытый без мёрджа, пересоздан при новом publish-проходе (вместо re-use pr_url) |
 | publish_commit_skipped {reason=workspace_not_git_repository} | коммит пропущен (local, non-git) |
 | node_execution_cancelled {reason=capacity_requeue} | нода отменена для requeue |
 | node_execution_cancelled {reason="Run cancelled by user"} | пользовательский cancel |
@@ -101,6 +105,16 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 - **publish-stuck-waiting-no-started**: только `run_waiting_publish`, `publish_started` НЕТ, publishStatus=PENDING. `dispatchPublish` сдал задачу в taskExecutor, но она не стартовала (пул насыщен). Фикс: Retry publish; при множестве застрявших — рестарт (WAITING_PUBLISH → PUBLISH_INTERRUPTED), затем Retry.
 - **publish-stuck-running-after-crash**: `publish_started` есть, терминального publish-события НЕТ, publishStatus=RUNNING. Publish-поток умер (JVM kill/OOM), не дойдя до терминатора. Фикс: рестарт → PUBLISH_INTERRUPTED → Retry publish; ИЛИ Retry из UI (per-run `publishLock` сериализует даже зависший поток).
 
+## AWAITING_MERGE — ждёт ручного мёрджа PR-группы
+Сигнал: `RUN.status=AWAITING_MERGE` (publishMode=PR), publishStatus=SUCCEEDED, audit `publish_awaiting_pr_merge`; у всех репо-строк prUrl/prNumber заполнены (commit+push+PR succeeded).
+Почему: PR-группа (1 или N репозиториев) открыта — мёрдж выполняют люди в SCM-хосте (GitVerse и др.), платформа только наблюдает: шедулер RunPrStateService каждые ~30с (`runtime.pr-state-poll-interval-ms`) опрашивает состояние PR через тот же SCM-порт, что и publish. Когда смёрджены ВСЕ PR группы → ран автоматически `completed` (audit `publish_pr_group_merged`).
+Это АКТИВНЫЙ статус: блокирует параллельные раны по flow и оверлап расписаний, поллинг рана во фронте продолжается, рестарт backend его НЕ трогает (не входит в `restartRecoveryStatuses` — publish уже SUCCEEDED, прерывать нечего).
+Живое состояние PR: `GET /api/runs/{runId}/pr-states` → [{alias, pr_url, pr_number, merged, closed, merge_commit_sha, unavailable}]; в UI — вкладка «Публикация», бейдж merged/closed в pr-кубике каждой репо-строки (поллинг только пока ран в awaiting_merge). `unavailable=true` — SCM-вызов не удался (токен/провайдер/сеть): это НЕ ошибка рана, тик опроса просто пропускается.
+Действие: ждать мёрджа (все PR → завершится сам) ИЛИ Cancel рана. Retry publish неприменим — publish уже SUCCEEDED (409).
+
+### closed-without-merge (ждёт решения человека)
+PR `closed` без `merged` → ран НЕ финализируется, сколько бы ни ждать: барьер «все merged» не выполнится, ошибки при этом нет. Ждёт человека: смёрджить остальные/открыть новый PR в SCM-хосте, либо Cancel рана (live-статус closed виден в pr-states/UI). При новом publish-проходе закрытый без мёрджа PR пересоздаётся, а не переиспользуется (`isExistingPrRejected`, audit `publish_stale_pr_recreated`).
+
 ## HUMAN_TAKEOVER
 Ручной takeover процесса рана человеком. Разбор действий и симптомов — см. `run-actions-and-symptoms.md`. Здесь только: run в HUMAN_TAKEOVER после `startTakeover`; завершается `completeTakeover`. `validation_error` «Gate takeover payload is incomplete» / «Takeover metadata is missing for repository <alias>» → payload утерян, штатно не откатить (оператор: Cancel или восстановить payload).
 
@@ -144,15 +158,15 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 ## Симптом-карта (частые жалобы) — канонический держатель
 
 Дубликата в `run-actions-and-symptoms` больше нет: жалобы ниже разбираются здесь; action-специфичные (takeover-409, «зелёный ран», 0 токенов) остаются там.
-- **«Зависло / не двигается»** — сначала проверь `run.status`. QUEUED(acp_capacity) → ждать слот. RUNNING + errorCode=null + нет тика → одна из 7 silent-hang (рестарт → CRASHED → Recover+Resume). Но: RUNNING на ai-ноде + пустой NODE_LOG → возможно, одна NDJSON-строка длиннее 256KB без '\n' — НЕ зависание (`run-actions-and-symptoms` §2.7); RUNNING + нода FAILED + currentNodeId не двинулся → auto-retry escape, лечится Resume (`run-node-error-codes`); RUNNING + acpProcessStatus=ACTIVE + лог не растёт → надвигается ACP_TIMEOUT (ждать/таймаут). WAITING_GATE с открытым гейтом → норма. WAITING_PUBLISH без `publish_started` → publish-stuck. command RUNNING + `command_invocation_started` без `finished` → долгая команда или git-lock сериализация (ждать / Cancel).
+- **«Зависло / не двигается»** — сначала проверь `run.status`. QUEUED(acp_capacity) → ждать слот. RUNNING + errorCode=null + нет тика → одна из 7 silent-hang (рестарт → CRASHED → Recover+Resume). Но: RUNNING на ai-ноде + пустой NODE_LOG → возможно, одна NDJSON-строка длиннее 256KB без '\n' — НЕ зависание (`run-actions-and-symptoms` §2.7); RUNNING + нода FAILED + currentNodeId не двинулся → auto-retry escape, лечится Resume (`run-node-error-codes`); RUNNING + acpProcessStatus=ACTIVE + лог не растёт → надвигается ACP_TIMEOUT (ждать/таймаут). WAITING_GATE с открытым гейтом → норма. WAITING_PUBLISH без `publish_started` → publish-stuck. AWAITING_MERGE → не зависание: ждёт ручного мёрджа всех PR группы (раздел AWAITING_MERGE). command RUNNING + `command_invocation_started` без `finished` → долгая команда или git-lock сериализация (ждать / Cancel).
 - **«Гейт недоступен / ждёт роль»** — `gate.assigneeRole`: действовать может только она или оператор. «Waiting for <role>» = текущий пользователь не может. Stuck-closed-gate (APPROVED + currentNodeId не сдвинут) → flow fix оператором.
-- **«Публикация не идёт»** — WAITING_PUBLISH. Нет `publish_started` → taskExecutor насыщен → Retry publish / рестарт. `publish_started` без терминала → поток умер → рестарт→PUBLISH_INTERRUPTED→Retry. Разбор кодов и шагов — `run-publish-codes`.
+- **«Публикация не идёт»** — WAITING_PUBLISH. Нет `publish_started` → taskExecutor насыщен → Retry publish / рестарт. `publish_started` без терминала → поток умер → рестарт→PUBLISH_INTERRUPTED→Retry. AWAITING_MERGE → publish уже прошёл (SUCCEEDED), «не идёт» = ждёт мёрджа всех PR в SCM-хосте; live-статусы — вкладка «Публикация» / `GET /runs/{runId}/pr-states` (`unavailable=true` = сбой SCM-опроса, не ошибка рана). Разбор кодов и шагов — `run-publish-codes`.
 - **«Спиннер стоит»** — поллинг идёт каждые ~2с, поэтому вид может отставать; спиннер ставится на паузу, пока открыт human-гейт или после терминала. Сначала проверь status, потом делай вывод о зависании.
-- **«Ран упал — что нажать»** — CRASHED → Recover (+Resume). FAILED → Retry (если код в ретраябельном наборе) или новый run. PUBLISH_FAILED → Retry publish. CANCELLED → необратим, новый run. CREATED застрял без тика → unrecoverable-CREATED (пересоздать).
+- **«Ран упал — что нажать»** — CRASHED → Recover (+Resume). FAILED → Retry (если код в ретраябельном наборе) или новый run. PUBLISH_FAILED → Retry publish. AWAITING_MERGE → не падение: ждёт мёрджа всех PR (снять можно Cancel). CANCELLED → необратим, новый run. CREATED застрял без тика → unrecoverable-CREATED (пересоздать).
 
 ## Подводные камни
-- `run.md` — единственный держатель полного списка статусов (коротким списком); здесь — глубокий разбор каждого. На странице RUN_LAUNCH/RUN_CONSOLE статус QUEUED/CANCELLED/WAITING_PUBLISH/HUMAN_TAKEOVER реален — разбирай по этой справке.
+- `run.md` — единственный держатель полного списка статусов (коротким списком); здесь — глубокий разбор каждого. На странице RUN_LAUNCH/RUN_CONSOLE статус QUEUED/CANCELLED/WAITING_PUBLISH/HUMAN_TAKEOVER/AWAITING_MERGE реален — разбирай по этой справке.
 - В стиках без errorCode (QUEUED, RUNNING-stuck, CANCELLED) причина часто НЕ в `run.errorCode`, а в audit reason (`run_queued`, publish-события) и `acpProcessStatus` — ищи сигнал там, не требуй errorCode (поля `queuedReason` в page_data нет).
 - Recover переводит CRASHED→RUNNING, но НЕ запускает tick — всегда дополняй Resume. `resumeRun` бесполезен для QUEUED (только scheduler).
-- CREATED исключён из `restartRecoveryStatuses` — застрявший в CREATED run рестарт НЕ вылечит; только пересоздание/ручное удаление.
+- CREATED исключён из `restartRecoveryStatuses` — застрявший в CREATED run рестарт НЕ вылечит; только пересоздание/ручное удаление. AWAITING_MERGE тоже вне recovery-набора — рестарт backend его не трогает (publish уже SUCCEEDED): это не CRASHED и не publish_failed, Recover/Retry publish неприменимы, ран завершит шедулер после мёрджа всех PR.
 - acpProcessStatus SUSPENDED/STOPPED — не сбой, а lifecycle sweep/MCP-change/orphan-cleanup; run при этом может быть здоров. Трактуй как «сессия потеряна», а не как «ран упал».

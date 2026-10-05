@@ -48,11 +48,26 @@ export interface NodeExecutionLike {
 
 export interface RunRepositoryLike {
   alias?: string;
+  repo_url?: string | null;
+  target_branch?: string | null;
+  work_branch?: string | null;
+  publish_status?: string | null;
   publish_commit_sha?: string | null;
-  pr_url?: string | null;
-  pr_number?: number | null;
   push_status?: string | null;
   pr_status?: string | null;
+  pr_url?: string | null;
+  pr_number?: number | null;
+}
+
+/** Строка GET /runs/<id>/pr-states — живое состояние PR репозитория рана из SCM. */
+export interface RunPrStateLike {
+  alias?: string;
+  pr_url?: string | null;
+  pr_number?: number | null;
+  merged?: boolean | null;
+  closed?: boolean | null;
+  merge_commit_sha?: string | null;
+  unavailable?: boolean;
 }
 
 export interface RunLike {

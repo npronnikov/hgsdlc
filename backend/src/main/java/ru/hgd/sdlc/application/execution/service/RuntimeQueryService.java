@@ -60,6 +60,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final RunLaunchParamsService runLaunchParamsService;
     private final GateChatStore gateChatStore;
     private final RunPublishService runPublishService;
+    private final RunPrStateService runPrStateService;
 
     @Override
     @Transactional(readOnly = true)
@@ -121,6 +122,13 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     public List<RunRepositoryEntity> findRunRepositories(UUID runId) {
         getRunEntity(runId);
         return runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
+    }
+
+    @Override
+    public List<RunPrStateView> findRunPrStates(UUID runId) {
+        getRunEntity(runId);
+        // без @Transactional(readOnly): под капотом SCM-HTTP-вызовы, read-tx на их время не нужен
+        return runPrStateService.fetchPrStates(runId);
     }
 
     @Transactional(readOnly = true)

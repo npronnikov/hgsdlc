@@ -11,6 +11,9 @@ export const ACTIVE_RUN_STATUSES = [
   'human_takeover',
   'waiting_publish',
   'publish_failed',
+  // awaiting_merge: все PR открыты, ран ждёт мёрджа человеком в GitVerse —
+  // поллинг продолжается, серверный шедулер финализирует ран в completed.
+  'awaiting_merge',
 ] as const;
 
 export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
@@ -31,6 +34,7 @@ export const ALL_RUN_STATUSES = [
   'human_takeover',
   'waiting_publish',
   'publish_failed',
+  'awaiting_merge',
   'crashed',
   'completed',
   'failed',

@@ -11,6 +11,7 @@
  * с RunLaunch — это намеренно в v1, оставляем как есть).
  */
 
+import { useEffect } from 'react';
 import { Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { UseScheduleResult } from '../hooks';
@@ -60,6 +61,18 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
 
   const overlapLabelMap = overlapLabels(t);
   const gateModeLabelMap = gateModeLabels(t);
+
+  // Серверное правило CreateRunValidator (валидация командой едина для прямых
+  // запусков и расписаний): publish_mode=pr + 2+ репозиториев + кастомный
+  // work_branch → 400. Блокируем поле и очищаем значение — не даём сохранить
+  // заведомо невалидную конфигурацию.
+  const workBranchBlocked = publishModeValue === 'pr' && selectedScheduleRepositories.length > 1;
+
+  useEffect(() => {
+    if (workBranchBlocked) {
+      form.setFieldValue('work_branch', undefined);
+    }
+  }, [workBranchBlocked, form]);
 
   return (
     <Modal
@@ -263,8 +276,15 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             <Input />
           </Form.Item>
 
-          <Form.Item name="work_branch" label={t('schedule.fieldWorkBranch')}>
-            <Input placeholder={t('schedule.placeholderWorkBranch')} />
+          <Form.Item
+            name="work_branch"
+            label={t('schedule.fieldWorkBranch')}
+            extra={workBranchBlocked ? t('schedule.workBranchBlockedMultiPr') : undefined}
+          >
+            <Input
+              placeholder={t('schedule.placeholderWorkBranch')}
+              disabled={workBranchBlocked}
+            />
           </Form.Item>
 
           {publishModeValue === 'pr' && (

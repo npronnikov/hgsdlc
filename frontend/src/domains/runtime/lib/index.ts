@@ -3,7 +3,7 @@
  * между страницами runtime (run-console, run-detail, schedule, run-launch, inbox,
  * flow-editor, flow-debug, flow-graph).
  * Машиная граница: эти функции НЕ делают apiRequest (единственное
- * исключение — runTransports: POST-транспорты run-эндпоинтов, общие для фич
+ * исключение — runTransports: транспорты run-эндпоинтов, общие для фич
  * домена) и не зависят от @domains/runtime/* (кроме себя).
  *
  * Источники:
@@ -37,7 +37,7 @@ export {
   formatNodeExecutionDuration,
 } from './runConsoleFormat';
 
-export { postRun, retryPublish, forcePublish, recoverRun } from './runTransports';
+export { postRun, retryPublish, forcePublish, recoverRun, fetchPrStates } from './runTransports';
 
 export { encodeBase64 } from './base64';
 

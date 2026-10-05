@@ -32,6 +32,7 @@ import {
   useThemeMode,
 } from '@shared/index';
 import { useNodeDetail } from '../hooks/useNodeDetail';
+import { usePrStates } from '../hooks/usePrStates';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
   READONLY_MONACO_VIEWER_OPTIONS,
@@ -78,7 +79,9 @@ function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undef
 }
 
 function isPublishPhaseVisible(run: NodeDetailPanelProps['run']): boolean {
-  return ['waiting_publish', 'publish_failed', 'completed'].includes(run?.status ?? '');
+  // awaiting_merge — publish-фаза живёт до мёрджа PR-группы человеком в GitVerse:
+  // кубики и живой статус PR должны показываться ровно в этом статусе.
+  return ['waiting_publish', 'publish_failed', 'completed', 'awaiting_merge'].includes(run?.status ?? '');
 }
 
 async function copyTextToClipboard(text: string): Promise<void> {
@@ -145,6 +148,13 @@ function NodeDetailPanelImpl({
     onRunUpdated,
   });
 
+  // Живой статус PR в репо-строках publish-таба: поллинг только пока ран ждёт
+  // мёрджа (awaiting_merge); после флипа в completed шедулером состояние гасится.
+  const { prStates } = usePrStates({
+    runId,
+    enabled: run?.status === 'awaiting_merge',
+  });
+
   const { inboundHooks, outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
     enabled: activeTabKey === 'hooks',
     poll: isRunActive(run?.status ?? ''),
@@ -153,10 +163,6 @@ function NodeDetailPanelImpl({
   const fullUserRequest = String(run?.feature_request || '');
   const hasUserRequest = fullUserRequest.trim().length > 0;
   const runRepositories = Array.isArray(run?.repositories) ? run.repositories : [];
-  const primaryRunRepository = runRepositories[0] || null;
-  const publishCommitSha = primaryRunRepository?.publish_commit_sha || null;
-  const publishPrUrl = primaryRunRepository?.pr_url || null;
-  const publishPrNumber = primaryRunRepository?.pr_number || null;
   const takeoverPayload = run?.current_gate?.payload && typeof run.current_gate.payload === 'object' && !Array.isArray(run.current_gate.payload)
     ? run.current_gate.payload
     : {};
@@ -212,11 +218,9 @@ function NodeDetailPanelImpl({
         children: (
           <PublishPipeline
             run={run}
-            primaryRunRepository={primaryRunRepository}
+            repositories={runRepositories}
             publishPhaseVisible={publishPhaseVisible}
-            publishCommitSha={publishCommitSha}
-            publishPrUrl={publishPrUrl}
-            publishPrNumber={publishPrNumber}
+            prStates={prStates}
             retryPublishLoading={retryPublishLoading}
             onRetryPublish={retryPublish}
           />

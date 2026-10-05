@@ -27,6 +27,7 @@ import {
   FileTextOutlined,
   PaperClipOutlined,
 } from '@ant-design/icons';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { displayUserName } from '@domains/runtime/lib';
 import type { UseRunLaunchResult } from '../hooks';
@@ -274,6 +275,21 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
     prModeEnabled,
   } = vm;
   const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
+  // Серверное правило CreateRunValidator: publish_mode=pr + 2+ репозиториев +
+  // кастомный work_branch → 400 (PR-группа опирается на детерминированные ветки
+  // run/<runId>). Блокируем поле и очищаем значение — не даём отправить заведомо
+  // невалидную конфигурацию; выбранное приходит из RepoSection через form-поле
+  // repository_aliases (vm.selectedRepositoryAliasesValue).
+  const selectedRepositoryAliases = Array.isArray(vm.selectedRepositoryAliasesValue)
+    ? vm.selectedRepositoryAliasesValue
+    : [];
+  const workBranchBlocked = publishModeValue === 'pr' && selectedRepositoryAliases.length > 1;
+
+  useEffect(() => {
+    if (workBranchBlocked) {
+      vm.form.setFieldValue('work_branch', undefined);
+    }
+  }, [workBranchBlocked, vm.form]);
 
   return (
     <>
@@ -377,8 +393,15 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
       </Row>
       <Row gutter={12} className="run-launch-control-row run-launch-secondary-fields-row">
         <Col xs={24} md={12}>
-          <Form.Item label={t('runLaunch.fieldWorkBranch')} name="work_branch">
-            <Input placeholder={t('runLaunch.placeholderWorkBranch')} />
+          <Form.Item
+            label={t('runLaunch.fieldWorkBranch')}
+            name="work_branch"
+            extra={workBranchBlocked ? t('runLaunch.workBranchBlockedMultiPr') : undefined}
+          >
+            <Input
+              placeholder={t('runLaunch.placeholderWorkBranch')}
+              disabled={workBranchBlocked}
+            />
           </Form.Item>
         </Col>
       </Row>

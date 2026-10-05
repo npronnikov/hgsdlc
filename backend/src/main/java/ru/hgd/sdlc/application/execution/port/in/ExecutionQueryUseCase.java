@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
@@ -15,6 +16,8 @@ import java.util.UUID;
 
 public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
     List<RunRepositoryEntity> findRunRepositories(UUID runId);
+
+    List<RunPrStateView> findRunPrStates(UUID runId);
 
     List<String> retryableNodeErrorCodes();
 

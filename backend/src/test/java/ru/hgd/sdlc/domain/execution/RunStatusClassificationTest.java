@@ -35,7 +35,8 @@ class RunStatusClassificationTest {
                 RunStatus.WAITING_GATE,
                 RunStatus.HUMAN_TAKEOVER,
                 RunStatus.WAITING_PUBLISH,
-                RunStatus.PUBLISH_FAILED
+                RunStatus.PUBLISH_FAILED,
+                RunStatus.AWAITING_MERGE
         ), active);
         Assertions.assertEquals(List.of(
                 RunStatus.COMPLETED,

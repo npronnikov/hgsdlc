@@ -1,9 +1,10 @@
 /**
- * POST-транспорты run-эндпоинтов, общие для фич домена runtime:
+ * Транспорты run-эндпоинтов, общие для фич домена runtime:
  *   - retryPublish/recoverRun — run-console/api + run-detail/api (дубль возник
  *     из параллельного порта v1 RunDetailView.jsx + NodeDetailPanel.jsx);
  *   - postRun — единственный дом POST /runs (run-launch/api + flow-debug/api),
- *     Idempotency-Key обязателен.
+ *     Idempotency-Key обязателен;
+ *   - fetchPrStates — GET живого состояния PR-группы (run-detail, статус awaiting_merge).
  */
 import { apiRequest, withIdempotencyKey } from '@shared/index';
 
@@ -29,4 +30,11 @@ export function forcePublish(runId: string): Promise<unknown> {
 /** Восстановление после crashed. */
 export function recoverRun(runId: string): Promise<unknown> {
   return apiRequest<unknown>(`/runs/${runId}/recover`, { method: 'POST' });
+}
+
+/** Живое состояние PR-группы рана (merged/closed/merge SHA из SCM).
+ *  signal — опциональная отмена (планировщик @shared/useRunPolling гасит висящий
+ *  запрос при смене runId/размонтировании). */
+export function fetchPrStates(runId: string, signal?: AbortSignal): Promise<unknown[]> {
+  return apiRequest<unknown[]>(`/runs/${runId}/pr-states`, signal ? { signal } : undefined);
 }

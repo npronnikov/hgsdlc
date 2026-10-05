@@ -312,6 +312,37 @@ public class RuntimeController {
         return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
     }
 
+    /** Живое состояние PR-группы рана (merged/closed из SCM) для вкладки «Публикация». */
+    @GetMapping("/runs/{runId}/pr-states")
+    public List<PrStateResponse> listPrStates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
+        return executionQueryUseCase.findRunPrStates(runId).stream()
+                .map(PrStateResponse::from)
+                .toList();
+    }
+
+    public record PrStateResponse(
+            @JsonProperty("alias") String alias,
+            @JsonProperty("pr_url") String prUrl,
+            @JsonProperty("pr_number") Integer prNumber,
+            @JsonProperty("merged") Boolean merged,
+            @JsonProperty("closed") Boolean closed,
+            @JsonProperty("merge_commit_sha") String mergeCommitSha,
+            @JsonProperty("unavailable") boolean unavailable
+    ) {
+        static PrStateResponse from(RunPrStateView view) {
+            return new PrStateResponse(
+                    view.alias(),
+                    view.prUrl(),
+                    view.prNumber(),
+                    view.merged(),
+                    view.closed(),
+                    view.mergeCommitSha(),
+                    view.unavailable()
+            );
+        }
+    }
+
     @GetMapping("/runs/{runId}/nodes")
     public List<NodeExecutionResponse> listNodes(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
