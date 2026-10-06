@@ -1734,7 +1734,7 @@
     "publishedWithPr": "Published via pull requests",
     "publishedToBranch": "Published to branch",
     "publishedDirect": "Published directly to target branch",
-    "publishedLocally": "Published locally",
+    "publishedLocally": "Completed without publication",
     "publishingInProgress": "Publishing in progress",
     "awaitingPublish": "Awaiting publish execution",
     "publishModeNotSet": "Publish mode is not set for this run.",
@@ -1742,7 +1742,7 @@
     "runEndedBeforePublish": "Run ended before publish phase, so publish pipeline was skipped.",
     "subtitleBranch": "Runtime prepares final commit and pushes work branch without creating pull request.",
     "subtitleDirectPush": "Runtime prepares final commit and pushes HEAD directly to target branch without PR.",
-    "subtitleLocal": "Legacy mode: runtime prepares a final local commit without push and without PR.",
+    "subtitleLocal": "Results remain in the Run Workspace: a final local commit without push or PR/MR creation.",
     "subtitlePr": "Runtime prepares final commit, pushes work branch and opens pull request.",
     "delivery": "Delivery",
     "retryPublish": "Retry publish",
@@ -2343,6 +2343,7 @@
     "notHumanForm": "Content is not a valid human-form JSON."
   },
   "publishMode": {
+    "noPublication": "No publication",
     "disabledTooltip": "Unavailable in the current mode",
     "gitSettingsRequired": "API base URL and API token must be configured in Git Settings"
   },

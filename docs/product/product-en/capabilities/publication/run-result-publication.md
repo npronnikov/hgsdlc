@@ -4,14 +4,14 @@ title: Publishing Run results
 group: Publication
 order: 24
 status: implemented
-last_updated: 2026-09-28
+last_updated: 2026-10-06
 id: PUB-002
 domain: publication
 ---
 
 # Publishing Run results
 
-After the Flow graph completes successfully, HG SDLC starts pushing changes to Git. Whether human review is required depends on the Human Gates and approval mode. You can get a separate working branch, a direct commit to the selected branch, or a Pull Request. If only publication fails, you can retry it without executing the Flow again.
+After the Flow graph completes successfully, HG SDLC creates a final commit and publishes according to the selected mode. Whether human review is required depends on the Human Gates and approval mode. You can get a separate working branch, a direct commit to the selected branch, a Pull Request, or keep the result locally with No publication. If only publication fails, you can retry it without executing the Flow again.
 
 ## Who can use it
 
@@ -23,14 +23,14 @@ After the Flow graph completes successfully, HG SDLC starts pushing changes to G
 ## Before you begin
 
 - For regular publication, the Run has completed the necessary steps and approvals required by its Run mode. The separate Force publish action described below is an exception.
-- A mode that pushes changes to Git is selected.
+- An appropriate publication mode is selected.
 - The project has a configured SCM connection and available credentials.
 
 ## What the platform does
 
 1. The runtime checks the final changes in each Run repository.
 2. Creates a commit using the publication template.
-3. Pushes according to the mode: publishes the working branch or pushes changes directly to the selected branch.
+3. Pushes according to the mode: publishes the working branch or pushes changes directly to the selected branch. No publication skips push.
 4. In PR mode, creates a Pull Request targeting the destination branch.
 5. Saves the result URL and publication status for each repository.
 6. Completes the Run with the publication outcome and sends the related events.
@@ -39,8 +39,9 @@ Pushing changes to Git does not mean merging them or releasing the product. Furt
 
 ## Things to consider
 
-- New Runs support `branch`, `direct_push`, and `pr` (where supported by the SCM); debug uses `branch`.
-- `local` is supported for compatibility with older Runs: changes remain in the Workspace and no push occurs.
+- New normal Runs support `branch`, `direct_push`, `pr` (where supported by the SCM), and No publication (`local`); debug uses `branch`.
+- No publication creates a final local commit in each Git repository of the Run without push or PR/MR creation. Workspace preparation continues to use the project's SCM connection under the existing rules.
+- Local results remain in the Run Workspace until it is cleaned up under the current rules.
 - Conflicts with a working branch already in use are checked before the agent starts; later, changes on the Git server may cause a push to be rejected.
 - If a push is rejected as non-fast-forward, use the error message to check the divergence from the remote branch.
 - Publication across multiple repositories can have different statuses per repository; partial results are explicitly displayed.
@@ -51,7 +52,7 @@ Pushing changes to Git does not mean merging them or releasing the product. Furt
 ## Parameters and result
 
 - Parameters: working directory changes, publication mode, branching strategy, SCM, and templates.
-- Result: a published branch, direct push, or Pull Request for each repository; for an older local Run, files in the Workspace.
+- Result: a published branch, direct push, or Pull Request for each repository; for `local`, final local commits and files in the Workspace.
 
 ## Where to find it
 

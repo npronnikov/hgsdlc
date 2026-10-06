@@ -61,6 +61,9 @@ export function formatStatusLabel(value: string | null | undefined): string {
   if (!value) {
     return i18n.t('common.unknown');
   }
+  if (value === 'local') {
+    return i18n.t('publishMode.noPublication');
+  }
   return String(value)
     .replace(/_/g, ' ')
     .replace(/\s+/g, ' ')

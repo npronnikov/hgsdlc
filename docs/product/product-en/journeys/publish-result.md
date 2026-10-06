@@ -4,7 +4,7 @@ title: "Journey: publishing a result"
 group: User journeys
 order: 6
 status: active
-last_updated: 2026-09-28
+last_updated: 2026-10-06
 ---
 
 # Journey: publishing a result
@@ -22,13 +22,14 @@ For normal publication, the necessary steps and approvals required by the run mo
 | Branch (`branch`) | A separate working branch containing the changes. |
 | Direct push (`direct_push`) | Changes directly in the selected branch. |
 | Pull Request (`pr`) | A working branch and a request to merge it into the target branch, if the SCM supports PR creation. |
+| No publication (`local`) | A final local commit in the Run Workspace without push or PR/MR creation. |
 
-For your first attempt, Branch mode and a test repository are convenient. Flow Debug also uses `branch`. The `local` mode is retained for older Runs and is not offered for new normal runs.
+For your first attempt, Branch mode and a test repository are convenient. Flow Debug also uses `branch`. Choose No publication when the Flow results do not need to be sent to a remote repository. Workspace preparation still uses the project's SCM connection; local results remain available until Workspace cleanup under the current rules.
 
 ## Check publication
 
 1. Open Run Console and check the publication status of each repository.
-2. If successful, go to your Git hosting service: check the branch, commits, and, for PR mode, the created Pull Request.
+2. If successful, go to your Git hosting service: check the branch, commits, and, for PR mode, the created Pull Request. For No publication, check the Completed without publication outcome and the local commit SHA in Run Console.
 3. If outgoing webhooks are configured, check the notification delivery history for the external system.
 4. If publication failed, read the error. Common causes include access permissions, an unavailable SCM, branch conflicts, or a push restriction on the Git server.
 5. Fix the cause and retry publication for a Run in `PUBLISH_FAILED`. You do not need to execute the Flow steps again.

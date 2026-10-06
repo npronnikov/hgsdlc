@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.project.Project;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -25,11 +26,15 @@ public class PublishModeAvailabilityService {
             return List.of(option(RunPublishMode.BRANCH, true));
         }
         Project project = projectId == null ? null : projectRepository.findById(projectId).orElse(null);
-        return List.of(
+        List<SettingsService.PublishModeOption> options = new ArrayList<>(List.of(
                 option(RunPublishMode.BRANCH, true),
                 option(RunPublishMode.DIRECT_PUSH, true),
                 option(RunPublishMode.PR, scmProviderUsageService.isPrPublishingAvailable(project))
-        );
+        ));
+        if ("run_launch".equals(context)) {
+            options.add(option(RunPublishMode.LOCAL, true));
+        }
+        return List.copyOf(options);
     }
 
     private SettingsService.PublishModeOption option(RunPublishMode mode, boolean enabled) {

@@ -2,6 +2,9 @@ package ru.hgd.sdlc.application.settings;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.project.Project;
@@ -26,7 +29,7 @@ class PublishModeAvailabilityServiceTest {
 
         List<SettingsService.PublishModeOption> options = service.list("run_launch", projectId);
 
-        Assertions.assertEquals(List.of("branch", "direct_push", "pr"),
+        Assertions.assertEquals(List.of("branch", "direct_push", "pr", "local"),
                 options.stream().map(SettingsService.PublishModeOption::code).toList());
         Assertions.assertTrue(options.stream().anyMatch(option -> "pr".equals(option.code()) && option.enabled()));
     }
@@ -41,6 +44,24 @@ class PublishModeAvailabilityServiceTest {
         List<SettingsService.PublishModeOption> options = service.list("run_launch", null);
 
         Assertions.assertTrue(options.stream().anyMatch(option -> "pr".equals(option.code()) && !option.enabled()));
+        Assertions.assertTrue(options.stream().anyMatch(option -> "local".equals(option.code()) && option.enabled()
+                && "No publication".equals(option.label())));
+        Assertions.assertEquals("branch", options.getFirst().code());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"schedule", "unknown"})
+    void otherContextsKeepExistingModes(String context) {
+        PublishModeAvailabilityService service = new PublishModeAvailabilityService(
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ScmProviderUsageService.class)
+        );
+
+        List<SettingsService.PublishModeOption> options = service.list(context, null);
+
+        Assertions.assertEquals(List.of("branch", "direct_push", "pr"),
+                options.stream().map(SettingsService.PublishModeOption::code).toList());
     }
 
     @Test

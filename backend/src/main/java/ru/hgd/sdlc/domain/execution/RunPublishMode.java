@@ -7,8 +7,7 @@ public enum RunPublishMode {
     BRANCH("branch", "Branch"),
     DIRECT_PUSH("direct_push", "Direct push"),
     PR("pr", "PR"),
-    // Legacy value for older runs created before mode rename.
-    LOCAL("local", "Local");
+    LOCAL("local", "No publication");
 
     private final String apiValue;
     private final String label;

@@ -472,7 +472,7 @@ class SettingsControllerTest {
     }
 
     @Test
-    void publishModesEndpointHidesLocalInRunLaunchContext() throws Exception {
+    void publishModesEndpointOffersLocalInRunLaunchContext() throws Exception {
         String token = loginAsTestUser();
 
         mockMvc.perform(get("/api/settings/publish-modes")
@@ -481,14 +481,17 @@ class SettingsControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.options[*].code")
-                        .value(org.hamcrest.Matchers.hasItems("branch", "direct_push", "pr")))
+                        .value(org.hamcrest.Matchers.contains("branch", "direct_push", "pr", "local")))
                 .andExpect(jsonPath("$.data.options[?(@.code=='branch')].label")
                         .value(org.hamcrest.Matchers.hasItem("Branch")))
                 .andExpect(jsonPath("$.data.options[?(@.code=='direct_push')].label")
                         .value(org.hamcrest.Matchers.hasItem("Direct push")))
                 .andExpect(jsonPath("$.data.options[?(@.code=='pr')].label")
                         .value(org.hamcrest.Matchers.hasItem("PR")))
-                .andExpect(jsonPath("$.data.options[?(@.code=='local')]").doesNotExist());
+                .andExpect(jsonPath("$.data.options[?(@.code=='local')].label")
+                        .value(org.hamcrest.Matchers.hasItem("No publication")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='local')].enabled")
+                        .value(org.hamcrest.Matchers.hasItem(true)));
     }
 
     @Test

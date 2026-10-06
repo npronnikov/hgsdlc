@@ -32,7 +32,7 @@ class RuntimeSettingsAssemblerTest {
                 () -> Assertions.assertEquals("pr", ru.hgd.sdlc.domain.execution.RunPublishMode.PR.apiValue()),
                 () -> Assertions.assertEquals("PR", ru.hgd.sdlc.domain.execution.RunPublishMode.PR.label()),
                 () -> Assertions.assertEquals("local", ru.hgd.sdlc.domain.execution.RunPublishMode.LOCAL.apiValue()),
-                () -> Assertions.assertEquals("Local", ru.hgd.sdlc.domain.execution.RunPublishMode.LOCAL.label())
+                () -> Assertions.assertEquals("No publication", ru.hgd.sdlc.domain.execution.RunPublishMode.LOCAL.label())
         );
     }
 

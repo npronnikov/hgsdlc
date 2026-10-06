@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { usePublishModes } from './usePublishModes';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@shared/i18n';
+import { getFirstEnabledPublishMode, toPublishModeSelectOptions, usePublishModes } from './usePublishModes';
 
 function stubPublishModesFetch() {
   const urls: string[] = [];
@@ -21,6 +22,31 @@ function stubPublishModesFetch() {
 }
 
 describe('usePublishModes', () => {
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['ru', 'Без публикации'],
+    ['en', 'No publication'],
+  ])('localizes the local choice in %s while preserving its API value and branch default', async (language, label) => {
+    await i18n.changeLanguage(language);
+    const options = [
+      { value: 'branch', label: 'Branch', enabled: true },
+      { value: 'direct_push', label: 'Direct push', enabled: true },
+      { value: 'pr', label: 'PR', enabled: false },
+      { value: 'local', label: 'Local', enabled: true },
+    ];
+    const choices = toPublishModeSelectOptions(options);
+    render(<div>{choices.map(choice => <span key={choice.value} data-value={choice.value}>{choice.label}</span>)}</div>);
+
+    expect(screen.getByText(label)).toHaveAttribute('data-value', 'local');
+    expect(choices[3]?.disabled).toBe(false);
+    expect(getFirstEnabledPublishMode(options)).toBe('branch');
+    expect(screen.getByText('Branch')).toBeInTheDocument();
+  });
+
   it('appends project_id to /settings/publish-modes when provided', async () => {
     const urls = stubPublishModesFetch();
     const { result } = renderHook(() => usePublishModes('run_launch', 'p-1'));

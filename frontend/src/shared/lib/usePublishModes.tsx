@@ -39,14 +39,15 @@ function normalizePublishModeOptions(options: unknown): PublishModeOption[] {
 
 function PublishModeOptionLabel({ value, label, enabled }: PublishModeOption): ReactNode {
   const { t } = useTranslation();
+  const displayLabel = value === 'local' ? t('publishMode.noPublication') : label;
   if (enabled) {
-    return label;
+    return displayLabel;
   }
   const tooltip = value === 'pr' ? t('publishMode.gitSettingsRequired') : t('publishMode.disabledTooltip');
   return createElement(
     'span',
     { className: 'publish-mode-option-label publish-mode-option-label--disabled' },
-    createElement('span', { className: 'publish-mode-option-label__text' }, label),
+    createElement('span', { className: 'publish-mode-option-label__text' }, displayLabel),
     createElement(
       Tooltip,
       {

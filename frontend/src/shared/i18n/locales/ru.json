@@ -1736,7 +1736,7 @@
     "publishedWithPr": "Опубликовано через pull requests",
     "publishedToBranch": "Опубликовано в ветку",
     "publishedDirect": "Опубликовано напрямую в целевую ветку",
-    "publishedLocally": "Опубликовано локально",
+    "publishedLocally": "Завершено без публикации",
     "publishingInProgress": "Идёт публикация",
     "awaitingPublish": "Ожидание выполнения публикации",
     "publishModeNotSet": "Для этого запуска не задан режим публикации.",
@@ -1744,7 +1744,7 @@
     "runEndedBeforePublish": "Запуск завершился до фазы публикации, поэтому конвейер публикации был пропущен.",
     "subtitleBranch": "Рантайм готовит финальный коммит и отправляет рабочую ветку без создания pull request.",
     "subtitleDirectPush": "Рантайм готовит финальный коммит и отправляет HEAD напрямую в целевую ветку без PR.",
-    "subtitleLocal": "Устаревший режим: рантайм готовит финальный локальный коммит без отправки и без PR.",
+    "subtitleLocal": "Результаты остаются в рабочем окружении Run: финальный локальный коммит без отправки и создания PR/MR.",
     "subtitlePr": "Рантайм готовит финальный коммит, отправляет рабочую ветку и открывает pull request.",
     "delivery": "Доставка",
     "retryPublish": "Повторить публикацию",
@@ -2345,6 +2345,7 @@
     "notHumanForm": "Содержимое — некорректный JSON human-form."
   },
   "publishMode": {
+    "noPublication": "Без публикации",
     "disabledTooltip": "Недоступно в текущем режиме",
     "gitSettingsRequired": "Необходимо в Git Settings настроить API base URL и API token"
   },

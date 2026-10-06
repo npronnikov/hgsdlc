@@ -58,6 +58,18 @@ describe('createRun user_files payload', () => {
     expect(capturedBody).not.toHaveProperty('outbound_hooks');
   });
 
+  it('preserves local publication mode in the launch request', async () => {
+    await createRun({
+      values: { project_id: 'project-1', feature_request: 'Analyze sources', publish_mode: 'local' },
+      selectedFlowCanonical: 'flow@1.0',
+      launchFlow: null,
+      project: null,
+      aliasMapping: {},
+    });
+
+    expect(capturedBody?.publish_mode).toBe('local');
+  });
+
   it('sends name and non-empty base64 content per file', async () => {
     const values = {
       project_id: 'project-1',

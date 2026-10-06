@@ -3,6 +3,8 @@ package ru.hgd.sdlc.runtime.application;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -451,10 +453,11 @@ class RunPublishServiceTest {
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
     }
 
-    @Test
-    void branchPublishCreatesMarkerCommitForEveryCleanRepository() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = RunPublishMode.class, names = {"BRANCH", "LOCAL"})
+    void publishCreatesMarkerCommitForEveryCleanRepository(RunPublishMode mode) throws Exception {
         UUID runId = UUID.randomUUID();
-        RunEntity run = baseRun(runId, RunPublishMode.BRANCH);
+        RunEntity run = baseRun(runId, mode);
         UUID projectId = run.getProjectId();
         Path runRoot = runWorkspaceRootFor(run);
         Path backRoot = runRoot.resolve("back");
@@ -545,6 +548,13 @@ class RunPublishServiceTest {
                         .count()
         );
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
+        if (mode == RunPublishMode.LOCAL) {
+            Assertions.assertTrue(captor.getAllValues().stream()
+                    .noneMatch(request -> request.command().contains("push")));
+            Mockito.verify(runBranchSyncService, Mockito.never())
+                    .pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
+            Mockito.verifyNoInteractions(scmPrService);
+        }
     }
 
     @Test
@@ -680,6 +690,10 @@ class RunPublishServiceTest {
         String commitMessage = Files.readString(Path.of(commitCommand.get(fileOptionIndex + 1)));
         org.junit.jupiter.api.Assertions.assertTrue(commitMessage.contains("HG-42: flow@1.0"));
         Mockito.verify(publishPipelineTxService).markPublishCommitSucceeded(runId, "abc123");
+        Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
+        Assertions.assertTrue(captor.getAllValues().stream()
+                .noneMatch(request -> request.command().contains("push")));
+        Mockito.verifyNoInteractions(scmPrService);
     }
 
     @Test

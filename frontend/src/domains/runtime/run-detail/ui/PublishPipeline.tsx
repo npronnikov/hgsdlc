@@ -328,7 +328,9 @@ export function PublishPipeline({
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
                 <Descriptions bordered size="small" column={1}>
                   <Descriptions.Item label={t('runInfo.workBranch')}>{run?.work_branch || '—'}</Descriptions.Item>
-                  <Descriptions.Item label={t('runInfo.publishMode')}>{run?.publish_mode || '—'}</Descriptions.Item>
+                  <Descriptions.Item label={t('runInfo.publishMode')}>
+                    {run?.publish_mode === 'local' ? t('publishMode.noPublication') : run?.publish_mode || '—'}
+                  </Descriptions.Item>
                   <Descriptions.Item label={t('runInfo.prCommitStrategy')}>{run?.pr_commit_strategy || '—'}</Descriptions.Item>
                   <Descriptions.Item label={t('runInfo.publishErrorStep')}>{run?.publish_error_step || '—'}</Descriptions.Item>
                 </Descriptions>
