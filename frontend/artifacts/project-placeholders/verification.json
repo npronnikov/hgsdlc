@@ -1,0 +1,104 @@
+[
+  {
+    "locale": "ru",
+    "check": "empty initial and added rows, localized placeholders",
+    "dimensions": {
+      "width": 118,
+      "placeholderWidth": 81,
+      "padding": 18
+    }
+  },
+  {
+    "locale": "ru",
+    "check": "cancel/reopen, editing preserves data, edit to create clears data",
+    "result": "pass"
+  },
+  {
+    "locale": "ru",
+    "check": "alias generation, manual alias priority, required alias, empty/custom branch payload",
+    "requests": [
+      {
+        "name": "Verified project",
+        "description": "",
+        "repo_url": "git@example.com:org/frontend.git",
+        "default_branch": "main",
+        "team_id": "team-1",
+        "scm_provider_id": "scm-1",
+        "repositories": [
+          {
+            "alias": "service",
+            "repo_url": "git@example.com:org/frontend.git",
+            "default_branch": "main"
+          }
+        ]
+      },
+      {
+        "name": "Custom branch project",
+        "description": "",
+        "repo_url": "git@example.com:org/backend.git",
+        "default_branch": "develop",
+        "team_id": "team-1",
+        "scm_provider_id": "scm-1",
+        "repositories": [
+          {
+            "alias": "backend",
+            "repo_url": "git@example.com:org/backend.git",
+            "default_branch": "develop"
+          }
+        ]
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "locale": "en",
+    "check": "empty initial and added rows, localized placeholders",
+    "dimensions": {
+      "width": 118,
+      "placeholderWidth": 72,
+      "padding": 18
+    }
+  },
+  {
+    "locale": "en",
+    "check": "cancel/reopen, editing preserves data, edit to create clears data",
+    "result": "pass"
+  },
+  {
+    "locale": "en",
+    "check": "alias generation, manual alias priority, required alias, empty/custom branch payload",
+    "requests": [
+      {
+        "name": "Verified project",
+        "description": "",
+        "repo_url": "git@example.com:org/frontend.git",
+        "default_branch": "main",
+        "team_id": "team-1",
+        "scm_provider_id": "scm-1",
+        "repositories": [
+          {
+            "alias": "service",
+            "repo_url": "git@example.com:org/frontend.git",
+            "default_branch": "main"
+          }
+        ]
+      },
+      {
+        "name": "Custom branch project",
+        "description": "",
+        "repo_url": "git@example.com:org/backend.git",
+        "default_branch": "develop",
+        "team_id": "team-1",
+        "scm_provider_id": "scm-1",
+        "repositories": [
+          {
+            "alias": "backend",
+            "repo_url": "git@example.com:org/backend.git",
+            "default_branch": "develop"
+          }
+        ]
+      }
+    ],
+    "result": "pass"
+  }
+]

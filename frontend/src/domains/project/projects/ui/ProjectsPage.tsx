@@ -151,7 +151,7 @@ export function ProjectsPage(): JSX.Element {
     }
     form.resetFields();
     form.setFieldsValue({
-      repositories: repositoriesForForm({ repo_url: '', default_branch: 'main' }),
+      repositories: [{ alias: '', repo_url: '', default_branch: '' }],
       scm_provider_id: enabledScmProviders.length === 1 ? enabledScmProviders[0]?.id : undefined,
     });
     if (!canAssignTeam && lockedTeamId) {
@@ -479,7 +479,7 @@ export function ProjectsPage(): JSX.Element {
                         >
                           <Input
                             aria-label={index === 0 ? t('projects.defaultBranchAria') : t('projects.defaultBranchAriaN', { index: index + 1 })}
-                            placeholder="main"
+                            placeholder={t('projects.branchPlaceholder')}
                           />
                         </Form.Item>
                         <Button
@@ -495,7 +495,7 @@ export function ProjectsPage(): JSX.Element {
                   <Button
                     type="dashed"
                     icon={<PlusOutlined />}
-                    onClick={() => add({ alias: '', repo_url: '', default_branch: 'main' })}
+                    onClick={() => add({ alias: '', repo_url: '', default_branch: '' })}
                   >
                     {t('projects.repository')}
                   </Button>
