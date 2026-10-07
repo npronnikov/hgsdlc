@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import React, {
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavigateFunction, useNavigate } from 'react-router-dom';
 import {
@@ -127,6 +129,14 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
   const [detailTabKey, setDetailTabKey] = useState('run-info');
   const [centerTab, setCenterTab] = useState('graph');
+  // Keep-alive для табов code/gate: после первого открытия панель остаётся смонтированной
+  // и скрывается CSS — иначе смена таба размонтирует HumanGatePanel/RunCodeEditor и теряет
+  // созданные rework-запросы, комментарии и буфер правок (тот же приём, что у DraftsTab
+  // во flow-debug). Тяжёлый graph остаётся условным — пользовательского стейта он не держит.
+  const [openedCenterTabs, setOpenedCenterTabs] = useState<string[]>(['graph']);
+  useLayoutEffect(() => {
+    setOpenedCenterTabs((prev) => (prev.includes(centerTab) ? prev : [...prev, centerTab]));
+  }, [centerTab]);
   const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
     readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, RUN_CONSOLE_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
@@ -168,6 +178,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     setInfoScope('flow');
     setDetailTabKey('run-info');
     setCenterTab('graph');
+    setOpenedCenterTabs(['graph']);
   }, [runId]);
 
   useEffect(() => {
@@ -644,8 +655,15 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         </div>
                       )
                     )}
-                    {centerTab === 'code' && (
-                      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                    {openedCenterTabs.includes('code') && (
+                      <div
+                        style={{
+                          height: '100%',
+                          display: centerTab === 'code' ? 'flex' : 'none',
+                          flexDirection: 'column',
+                          overflow: 'hidden',
+                        }}
+                      >
                         <RunCodeEditor
                           runId={runId}
                           runStatus={run.status}
@@ -656,8 +674,16 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                     {centerTab === 'gate' && run.current_gate && isRunCleared && (
                       <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
                     )}
-                    {centerTab === 'gate' && run.current_gate && !isRunCleared && (
-                      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                    {openedCenterTabs.includes('gate') && run.current_gate && !isRunCleared && (
+                      <div
+                        key={run.current_gate.gate_id}
+                        style={{
+                          height: '100%',
+                          display: centerTab === 'gate' ? 'flex' : 'none',
+                          flexDirection: 'column',
+                          overflow: 'hidden',
+                        }}
+                      >
                         <HumanGatePanel
                           runId={runId}
                           gateId={run.current_gate.gate_id}

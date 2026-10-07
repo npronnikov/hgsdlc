@@ -304,6 +304,75 @@ describe('useGate', () => {
     expect(onResolved).toHaveBeenCalled();
   });
 
+  it('устаревший ответ refresh после смены рана молчит: без тоста и onResolved, loading снимает новый запрос', async () => {
+    let resolveStale!: (value: unknown) => void;
+    const gate2 = { ...APPROVAL_GATE, gate_id: 'gate-2' };
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      // Первый /runs/run-1 зависает — его ответ придёт уже после смены рана.
+      if (path === '/runs/run-1') {
+        return new Promise((resolve) => { resolveStale = resolve; });
+      }
+      if (path === '/runs/run-2') {
+        return { run_id: 'run-2', status: 'waiting_gate', current_gate: gate2 };
+      }
+      if (path === '/gates/gate-1/changes' || path === '/gates/gate-2/changes') {
+        return { git_changes: [], git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 } };
+      }
+      return {};
+    });
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
+    const onResolved = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ runId, gateId }) => useGate({ runId, gateId, onResolved }),
+      { initialProps: { runId: 'run-1', gateId: 'gate-1' } },
+    );
+
+    // Панель переехала на другой ран, не размонтируясь (keep-alive табов); зависший
+    // ответ run-1 вернулся с уже «чужими» данными.
+    rerender({ runId: 'run-2', gateId: 'gate-2' });
+    await act(async () => { resolveStale({ run_id: 'run-1', status: 'waiting_gate', current_gate: null }); });
+
+    // Живой запрос run-2 закоммитил свои данные; устаревший не тостил и не уводил пользователя.
+    await waitFor(() => expect(result.current.gate?.gate_id).toBe('gate-2'));
+    expect(result.current.loading).toBe(false);
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(onResolved).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('исчезновение gateId при зависшем refresh снимает loading и не даёт ответу закоммититься', async () => {
+    let resolveStale!: (value: unknown) => void;
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return new Promise((resolve) => { resolveStale = resolve; });
+      }
+      if (path === '/gates/gate-1/changes') {
+        return { git_changes: [], git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 } };
+      }
+      return {};
+    });
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
+    const onResolved = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ runId, gateId }) => useGate({ runId, gateId, onResolved }),
+      { initialProps: { runId: 'run-1', gateId: 'gate-1' as string | null } },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(true));
+
+    // gateId пропал (early return refresh'а до запроса): loading должен уйти сразу.
+    rerender({ runId: 'run-1', gateId: null });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    // Поздний ответ зависшего запроса не коммитится и не тостит.
+    await act(async () => {
+      resolveStale({ run_id: 'run-1', status: 'waiting_gate', current_gate: { ...APPROVAL_GATE } });
+    });
+    expect(result.current.gate).toBeNull();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(onResolved).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
   it('requestRework мержит инструкцию, keep_changes и session_policy', async () => {
     mockApi();
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));

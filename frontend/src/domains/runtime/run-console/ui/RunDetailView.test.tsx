@@ -10,6 +10,9 @@ import { apiRequest } from '@shared/api/request';
 import { NOTIFIED_GATES_STORAGE_KEY } from '@domains/runtime/lib/notifiedGates';
 
 const graphRequests = vi.hoisted(() => [] as Array<LiveGraphProps['focusRequest']>);
+// Keep-alive-проба: фактические монтирования панелей code/gate (регресс на потерю
+// rework-стейта при размонтировании HumanGatePanel сменой таба).
+const keepAliveProbe = vi.hoisted(() => ({ humanGatePanelMounts: 0, runCodeEditorMounts: 0 }));
 
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
@@ -37,23 +40,43 @@ vi.mock('@shared/index', async () => {
   };
 });
 
-vi.mock('@domains/runtime/run-detail', () => ({
-  RunCodeEditor: () => <div>Run code editor</div>,
-  HumanGatePanel: ({
-    onTakeoverStarted,
-  }: {
-    onTakeoverStarted?: (result: { mode: 'local' | 'ide' }) => void;
-  }) => (
-    <div>
-      <div>Human gate panel</div>
-      <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'local' })}>
-        Start local takeover
-      </button>
-      <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'ide' })}>
-        Start IDE takeover
-      </button>
-    </div>
-  ),
+vi.mock('@domains/runtime/run-detail', async () => {
+  const { useEffect, useState } = await import('react');
+  return {
+    RunCodeEditor: () => {
+      useEffect(() => {
+        keepAliveProbe.runCodeEditorMounts += 1;
+      }, []);
+      return <div>Run code editor</div>;
+    },
+    HumanGatePanel: ({
+      onTakeoverStarted,
+    }: {
+      onTakeoverStarted?: (result: { mode: 'local' | 'ide' }) => void;
+    }) => {
+      useEffect(() => {
+        keepAliveProbe.humanGatePanelMounts += 1;
+      }, []);
+      // Локальный стейт как у useGateBuffer: keep-alive обязан сохранять его
+      // между табами, а не только избегать ремоунта.
+      const [draft, setDraft] = useState('');
+      return (
+        <div>
+          <div>Human gate panel</div>
+          <input
+            aria-label="gate rework draft"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'local' })}>
+            Start local takeover
+          </button>
+          <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'ide' })}>
+            Start IDE takeover
+          </button>
+        </div>
+      );
+    },
   NodeDetailPanel: ({ nodeModel, nodeExecution, activeTabKey }: {
     nodeModel: { id?: string } | null;
     nodeExecution?: { node_execution_id?: string };
@@ -64,7 +87,8 @@ vi.mock('@domains/runtime/run-detail', () => ({
     </div>
   ),
   NodeExecDuration: () => <span>0s</span>,
-}));
+  };
+});
 
 vi.mock('@domains/runtime/flow-graph', () => ({
   LiveGraph: ({ initialDirection, focusRequest, onNodeClick }: LiveGraphProps) => {
@@ -265,6 +289,8 @@ async function openRunActions(): Promise<void> {
 describe('RunDetailView takeover navigation', () => {
   beforeEach(() => {
     vi.mocked(apiRequest).mockReset();
+    keepAliveProbe.humanGatePanelMounts = 0;
+    keepAliveProbe.runCodeEditorMounts = 0;
   });
 
   afterEach(() => {
@@ -289,6 +315,25 @@ describe('RunDetailView takeover navigation', () => {
 
     expect(screen.getByText('Human gate panel')).toBeInTheDocument();
     expect(screen.queryByText('Run code editor')).not.toBeInTheDocument();
+  });
+
+  it('keeps the gate panel and its state when switching between gate and code tabs', async () => {
+    mockGateRunApi();
+    renderView();
+
+    await screen.findByText('Human gate panel');
+    fireEvent.change(screen.getByLabelText('gate rework draft'), {
+      target: { value: 'rework draft' },
+    });
+    fireEvent.click(screen.getByTestId('run-center-tab-code'));
+    expect(await screen.findByText('Run code editor')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('run-center-tab-gate'));
+
+    expect(screen.getByText('Human gate panel')).toBeInTheDocument();
+    expect(screen.getByLabelText('gate rework draft')).toHaveValue('rework draft');
+    // Панели не размонтировались при смене таба — иначе гейт потерял бы rework-запросы.
+    expect(keepAliveProbe.humanGatePanelMounts).toBe(1);
+    expect(keepAliveProbe.runCodeEditorMounts).toBe(1);
   });
 });
 

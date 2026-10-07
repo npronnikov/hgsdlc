@@ -12,7 +12,7 @@
  * `CodeChangesWorkbench` оттуда же.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CodeChangesWorkbench, createRunCodeDataSource } from '@domains/runtime/code';
 import { TESTIDS } from '@shared/index';
 import type { RunCodeEditorProps } from '../model';
@@ -28,15 +28,41 @@ export function RunCodeEditor({
     () => createRunCodeDataSource(String(runId ?? '')),
     [runId],
   );
+  const rootRef = useRef<HTMLDivElement>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
+  // Keep-alive табов: панель может жить скрытой (display:none). Поллинг и первичный
+  // refresh гоняем только когда панель реально видима — иначе невидимая вкладка
+  // кода опрашивала бы workspace до конца рана.
+  const [paneVisible, setPaneVisible] = useState(true);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      setPaneVisible(entries.some((entry) => entry.isIntersecting));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     const update = () => setVisible(document.visibilityState !== 'hidden');
     document.addEventListener('visibilitychange', update);
     update();
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
-  const pollingEnabled = runStatus === 'running' && visible;
+  const pollingEnabled = runStatus === 'running' && visible && paneVisible;
+
+  // Возврат к панели после паузы поллинга (ран продолжал работать): догоняем
+  // пропущенные изменения сразу, не дожидаясь первого тика интервала.
+  const wasPollingRef = useRef(pollingEnabled);
+  useEffect(() => {
+    if (pollingEnabled && !wasPollingRef.current) {
+      setRefreshKey((key) => key + 1);
+    }
+    wasPollingRef.current = pollingEnabled;
+  }, [pollingEnabled]);
 
   useEffect(() => {
     if (!pollingEnabled) {
@@ -51,7 +77,7 @@ export function RunCodeEditor({
     : 'readonly';
 
   return (
-    <div style={{ height: '100%', minHeight: 0 }} data-testid={TESTIDS.run.codeEditor}>
+    <div ref={rootRef} style={{ height: '100%', minHeight: 0 }} data-testid={TESTIDS.run.codeEditor}>
       <CodeChangesWorkbench
         dataSource={dataSource}
         refreshKey={refreshKey}

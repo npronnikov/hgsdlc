@@ -50,8 +50,46 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     expect(lastWorkbenchProps?.refreshKey).toBe(before);
     act(() => { visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
-    act(() => { vi.advanceTimersByTime(10_000); });
+    // На возобновлении поллинга сразу догоняем пропущенные изменения — без ожидания тика.
     expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 1);
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 2);
+  });
+
+  it('pauses polling while the pane is hidden (keep-alive) and catches up on re-show', () => {
+    let observerCallback: IntersectionObserverCallback = () => {};
+    class FakeObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        observerCallback = cb;
+      }
+
+      observe(): void {}
+
+      unobserve(): void {}
+
+      disconnect(): void {}
+    }
+    vi.stubGlobal('IntersectionObserver', FakeObserver as unknown as typeof IntersectionObserver);
+    try {
+      render(<RunCodeEditor runId="r1" runStatus="running" />);
+      act(() => { vi.advanceTimersByTime(10_000); });
+      const before = lastWorkbenchProps?.refreshKey;
+
+      // Панель ушла под display:none (keep-alive таба) — поллинг останавливается.
+      act(() => { observerCallback([{ isIntersecting: false } as IntersectionObserverEntry], [] as unknown as IntersectionObserver); });
+      expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
+      act(() => { vi.advanceTimersByTime(30_000); });
+      expect(lastWorkbenchProps?.refreshKey).toBe(before);
+
+      // Панель показали снова — сразу догоняем изменения, дальше тикаем по интервалу.
+      act(() => { observerCallback([{ isIntersecting: true } as IntersectionObserverEntry], [] as unknown as IntersectionObserver); });
+      expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
+      expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 1);
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('обновляет workbench ровно раз в 10 секунд во время running', () => {

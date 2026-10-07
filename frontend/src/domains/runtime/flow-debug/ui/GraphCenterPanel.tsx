@@ -10,7 +10,7 @@
  * DOM/className 1:1 с v1.
  */
 
-import { type RefObject, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type RefObject, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HumanGatePanel } from '@domains/runtime/run-detail';
 import { CenterCardShell } from '@domains/runtime/lib';
@@ -62,6 +62,14 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
 
   const { t } = useTranslation();
 
+  // Keep-alive для табов code/gate (как у DraftsTab ниже): панель после первого открытия
+  // остаётся смонтированной и скрывается CSS — размонтирование HumanGatePanel теряло бы
+  // созданные rework-запросы и комментарии, ConsoleTab — несохранённые правки takeover.
+  const [openedTabs, setOpenedTabs] = useState<CenterTab[]>(['graph', 'edit']);
+  useLayoutEffect(() => {
+    setOpenedTabs((prev) => (prev.includes(centerTab) ? prev : [...prev, centerTab]));
+  }, [centerTab]);
+
   return (
     <CenterCardShell
       panelRef={graphPanelRef}
@@ -91,12 +99,17 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
               />
             )}
 
-            {centerTab === 'code' && (
-              <ConsoleTab selectedRunId={selectedRunId} run={run} />
+            {openedTabs.includes('code') && (
+              <div style={{ height: '100%', display: centerTab === 'code' ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>
+                <ConsoleTab selectedRunId={selectedRunId} run={run} />
+              </div>
             )}
 
-            {centerTab === 'gate' && run?.current_gate && (
-              <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            {openedTabs.includes('gate') && run?.current_gate && (
+              <div
+                key={run.current_gate.gate_id}
+                style={{ height: '100%', display: centerTab === 'gate' ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}
+              >
                 <HumanGatePanel
                   runId={selectedRunId}
                   gateId={run.current_gate.gate_id}

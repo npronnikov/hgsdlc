@@ -6,7 +6,7 @@
  * buffer и takeover-comment живут в useGateBuffer; мутации и chat — в useGateActions.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isPlatformOperator, message, useAuth, type AuthUser } from '@shared/index';
 import { matchesAnyEditablePath, normalizeFocusFilePath } from '@domains/runtime/code';
@@ -186,13 +186,47 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
   const viewedCount = viewedFiles.size;
   const totalFiles = viewedTotal;
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // Зеркала пропсов и эпоха запросов refresh(): see guard в refresh ниже.
+  const refreshEpochRef = useRef(0);
+  const runIdRef = useRef(runId);
+  const gateIdRef = useRef(gateId);
+  runIdRef.current = runId;
+  gateIdRef.current = gateId;
+
   const refresh = useCallback(async () => {
     if (!runId || !gateId) {
+      // Пропсы стали невалидными (gateId/runId исчез): инвалидируем in-flight запрос и
+      // сами снимаем loading — нового запроса не будет, а stale-ответ свой finally пропустит.
+      refreshEpochRef.current += 1;
+      setLoading(false);
       return;
     }
+    // Guard от устаревшего ответа: панель может пережить смену рана (keep-alive табов,
+    // транзитный коммит до сброса run у хоста) или размонтироваться, пока запрос в полёте.
+    // Ответ чужого запроса не показывает тост «гейт не активен» и не дёргает onResolved —
+    // оба действия легальны только для актуального запроса актуальной панели.
+    const requestEpoch = ++refreshEpochRef.current;
+    const requestRunId = runId;
+    const requestGateId = gateId;
+    const isStaleResponse = (): boolean => (
+      !mountedRef.current
+      || requestEpoch !== refreshEpochRef.current
+      || runIdRef.current !== requestRunId
+      || gateIdRef.current !== requestGateId
+    );
     setLoading(true);
     try {
       const runData = await loadRun(runId);
+      if (isStaleResponse()) {
+        return;
+      }
       const currentGate = (runData as { current_gate?: Gate }).current_gate;
       if (!currentGate || currentGate.gate_id !== gateId) {
         message.warning(t('gate.gateNoLongerActive'));
@@ -222,6 +256,9 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
         return;
       }
       const changesData = await loadGateChanges(gateId);
+      if (isStaleResponse()) {
+        return;
+      }
       setChanges(changesData.git_changes || []);
       setRunScopeChanges(changesData.run_scope_changes || []);
       setSummary(changesData.git_summary || { ...EMPTY_SUMMARY });
@@ -235,9 +272,16 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
       // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
-      message.errorFrom(err, t('gate.loadGateFailed'));
+      // Ошибка устаревшего запроса — не новость для пользователя: панель уже
+      // переехала на другой ран/гейт или размонтирована.
+      if (!isStaleResponse()) {
+        message.errorFrom(err, t('gate.loadGateFailed'));
+      }
     } finally {
-      setLoading(false);
+      // Флаг loading принадлежит последнему запросу: устаревший его не трогает.
+      if (!isStaleResponse()) {
+        setLoading(false);
+      }
     }
   }, [authLoading, gateId, onResolved, runId, t, user]);
 
