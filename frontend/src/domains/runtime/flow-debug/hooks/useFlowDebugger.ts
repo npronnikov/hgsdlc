@@ -34,9 +34,14 @@ import {
 } from '../api/flowDebugApi';
 import { cancelRun, recoverRun, retryRun } from '@domains/runtime/run-console';
 import { fetchProjects } from '@domains/runtime/run-launch';
-import type { PipelineProject } from '@domains/project/pipeline';
+import { repositoryAliases, type PipelineProject } from '@domains/project/pipeline';
 import {
+  buildRepositoryMappingState,
   collectRequiredEnvVarsFromNodes,
+  extractFlowRepositoryAliases,
+  mergeRepositoryAliasMappingForSelection,
+  type RepositoryAliasMapping,
+  type RepositoryMappingState,
 } from '@domains/runtime/lib';
 import { DEFAULT_VERSION } from '@domains/catalog/lib';
 import { useRunPolling } from '@domains/runtime/run-detail';
@@ -49,6 +54,57 @@ export interface FlowDebuggerRoute {
   preferredRunId: string | null;
   baseFlowId: string | undefined;
   flowIdIsCanonical: boolean;
+}
+
+/** Жёсткая причина блокировки дебаг-запуска (ключ i18n): не чинится в модалке Run Draft. */
+export type FlowDebugLaunchBlockReason =
+  | 'flowDebug.hintNoProjectRepositories'
+  | 'flowDebug.hintMultirepoDraftNeedsMultirepoProject'
+  | 'flowDebug.hintFlowAliasesExceedRepositories';
+
+/** Причина жёсткого блока: ключ i18n + интерполяция ({{needed}} в hintFlowAliasesExceedRepositories). */
+export interface FlowDebugLaunchBlock {
+  key: FlowDebugLaunchBlockReason;
+  values?: { needed?: number };
+}
+
+/**
+ * Жёсткие блоки дебаг-запуска — ТОЛЬКО по проектным данным и метаданным драфта
+ * (выбранные репо — мутабельное состояние модалки, его чинит мягкое тиро).
+ * Чистая функция: и рендер, и openRunDraftDialog считают блок по одним правилам —
+ * openRunDraftDialog пере-детектит мету драфта и не должен расходиться с рендером.
+ */
+function computeLaunchBlock(args: {
+  hasProject: boolean;
+  projectRepositoryAliases: string[];
+  draftIsMultirepository: boolean;
+  draftFlowAliases: string[];
+}): FlowDebugLaunchBlock | null {
+  const { hasProject, projectRepositoryAliases, draftIsMultirepository, draftFlowAliases } = args;
+  const projectIsMultirepo = projectRepositoryAliases.length > 1;
+  const projectHasNoRepositories = hasProject && projectRepositoryAliases.length === 0;
+  const draftRequiresMultirepoProject = draftIsMultirepository && hasProject && !projectIsMultirepo;
+  const draftHasTooManyAliases = draftIsMultirepository && hasProject && !draftRequiresMultirepoProject
+    && draftFlowAliases.length > projectRepositoryAliases.length;
+  if (projectHasNoRepositories) return { key: 'flowDebug.hintNoProjectRepositories' };
+  if (draftRequiresMultirepoProject) return { key: 'flowDebug.hintMultirepoDraftNeedsMultirepoProject' };
+  if (draftHasTooManyAliases) {
+    return { key: 'flowDebug.hintFlowAliasesExceedRepositories', values: { needed: draftFlowAliases.length } };
+  }
+  return null;
+}
+
+/** VM репо-секции модалки Run Draft (null — проект одноколоночный, секция не рендерится). */
+export interface RunDraftRepoSelection {
+  projectRepositoryAliases: string[];
+  selectedRepositoryAliases: string[];
+  onSelectedRepositoryAliasesChange: (aliases: string[]) => void;
+  draftIsMultirepository: boolean;
+  draftFlowAliases: string[];
+  effectiveMapping: Record<string, string>;
+  missingFlowAliases: string[];
+  duplicateTargets: string[];
+  contextOnlyAliases: string[];
 }
 
 export interface UseFlowDebuggerArgs {
@@ -95,6 +151,10 @@ export interface UseFlowDebuggerResult {
   runFailedNonRetryable: boolean;
   hasPublicationRequest: boolean;
   launchBlocked: boolean;
+  launchBlockReason: FlowDebugLaunchBlock | null;
+  // Мягкая готовность репо-выбора (чинится в модалке Run Draft).
+  runDraftReposReady: boolean;
+  runDraftRepoSelection: RunDraftRepoSelection | null;
   publishLabel: string;
   releaseLabel: string;
   // Run draft modal.
@@ -154,6 +214,12 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [runDraftRequiredEnvVars, setRunDraftRequiredEnvVars] = useState<string[]>([]);
   const [draftIsMultirepository, setDraftIsMultirepository] = useState(false);
+  // Репо-выбор для мультирепо-проектов: алиасы драфта, выбранные репо и override'ы
+  // маппинга (effective считает buildRepositoryMappingState). flow_repository_alias
+  // НЕ вводится юзером — это скрытый автодефолт «первый выбранный» (паритет с run-launch).
+  const [draftFlowAliases, setDraftFlowAliases] = useState<string[]>([]);
+  const [selectedRepositoryAliases, setSelectedRepositoryAliases] = useState<string[]>([]);
+  const [repositoryAliasMapping, setRepositoryAliasMapping] = useState<RepositoryAliasMapping>({});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState<string | null>(null);
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
@@ -195,20 +261,31 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         || (routeRef.current.flowIdIsCanonical
           ? routeRef.current.flowParam
           : ((flowData as Record<string, unknown>)?.canonical_name as string | undefined) || null);
-      const runsData = resolvedCanonicalName
-        ? await loadDebugRuns(resolvedCanonicalName)
-        : [];
 
-      let nextDraftIsMultirepository = false;
-      if (draftVersion?.version) {
-        try {
-          const draftFlow = await fetchFlowVersion(baseFlowId, draftVersion.version);
-          const parsed = parseYaml(draftFlow?.flow_yaml || '') as { multirepository?: boolean } | null;
-          nextDraftIsMultirepository = Boolean(parsed?.multirepository);
-        } catch {
-          // ignore
-        }
-      }
+      // Раны и метаданные драфта независимы — грузим параллельно (одна волна вместо двух).
+      // Сбой меты драфта не валид страницу, но и не должен маскировать мультирепо-драфт:
+      // openRunDraftDialog пере-детектит мультирепо прямо перед гейтами запуска.
+      const [runsData, draftMeta] = await Promise.all([
+        resolvedCanonicalName ? loadDebugRuns(resolvedCanonicalName) : Promise.resolve([]),
+        (async () => {
+          if (!draftVersion?.version) {
+            return { isMultirepository: false, flowAliases: [] as string[] };
+          }
+          try {
+            const draftFlow = await fetchFlowVersion(baseFlowId, draftVersion.version);
+            const parsed = parseYaml(draftFlow?.flow_yaml || '') as { multirepository?: boolean } | null;
+            const isMultirepository = Boolean(parsed?.multirepository);
+            return {
+              isMultirepository,
+              // Алиасы драфта (alias: префиксы в scope:project путях нод) — те же, что
+              // читает бэкенд MultirepoFlowPathService.extractProjectPathAliases.
+              flowAliases: isMultirepository ? extractFlowRepositoryAliases(parsed) : [],
+            };
+          } catch {
+            return { isMultirepository: false, flowAliases: [] as string[] };
+          }
+        })(),
+      ]);
 
       if (epoch !== loadEpochRef.current) return;
 
@@ -218,7 +295,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       setRawVersions(nextVersions);
       setDebugRuns(runsData || []);
       setProjects(activeProjects);
-      setDraftIsMultirepository(nextDraftIsMultirepository);
+      setDraftIsMultirepository(draftMeta.isMultirepository);
+      setDraftFlowAliases(draftMeta.flowAliases);
       setDebugCanonicalName(resolvedCanonicalName ?? null);
       setSelectedProjectId((prev) => {
         if (!prev) return null;
@@ -320,14 +398,106 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     runFailedNonRetryable,
   } = useFlowDebuggerVersioning({ rawVersions, run });
 
-  const selectedProjectRepositoryAliases = useMemo(() => {
-    const project = projects.find((item) => item.id === selectedProjectId);
-    return (project?.repositories || [])
-      .map((repository) => String(repository.alias || '').trim())
-      .filter(Boolean);
-  }, [projects, selectedProjectId]);
-  // D5: debug-запуск определён только для проекта с одним репозиторием и не-multirepo драфта
-  const launchBlocked = selectedProjectRepositoryAliases.length !== 1 || draftIsMultirepository;
+  // Зеркало версии драфта для пост-await проверок: пока openRunDraftDialog ждёт свой
+  // фетч, save → loadFlowData может закоммитить новую версию — мету протухшего YAML
+  // нельзя перезаписывать поверх свежей (мисклассификация multirepo → запуск на 400).
+  const draftVersionRef = useRef(draftVersion?.version);
+  draftVersionRef.current = draftVersion?.version;
+
+  // ───────── репозитории проекта и маппинг алиасов драфта (зеркалит useRunLaunchForm) ─────────
+  const selectedProject = useMemo(
+    () => projects.find((item) => item.id === selectedProjectId) || null,
+    [projects, selectedProjectId],
+  );
+  const projectRepositoryAliasList = useMemo(
+    () => repositoryAliases(selectedProject),
+    [selectedProject],
+  );
+  const projectIsMultirepo = projectRepositoryAliasList.length > 1;
+
+  const repositoryMappingState = useMemo<RepositoryMappingState | null>(() => (
+    draftIsMultirepository
+      ? buildRepositoryMappingState({
+        flowAliases: draftFlowAliases,
+        selectedAliases: selectedRepositoryAliases,
+        mapping: repositoryAliasMapping,
+      })
+      : null
+  ), [draftIsMultirepository, draftFlowAliases, selectedRepositoryAliases, repositoryAliasMapping]);
+
+  // Single-repo драфт: flow_repository_alias не вводится — автодефолт «первый выбранный»
+  // (паритет со скрытым полем flow_repository_alias на странице запуска).
+  const flowRepositoryAlias = selectedRepositoryAliases[0] ?? null;
+
+  // Жёсткие блоки (не чинятся в модалке Run Draft) — гейтят кнопку в header и openRunDraftDialog.
+  // Считаются ТОЛЬКО по проектным данным и драфту: выбранные репо — мутабельное состояние
+  // модалки, пустой выбор/сужение чинятся в ней самой (мягкое тиро ниже).
+  const launchBlockReason = computeLaunchBlock({
+    hasProject: !!selectedProject,
+    projectRepositoryAliases: projectRepositoryAliasList,
+    draftIsMultirepository,
+    draftFlowAliases,
+  });
+  const launchBlocked = launchBlockReason !== null;
+
+  // Мягкие блоки (чинятся в модалке Run Draft) — гейтят OK модалки и сам запуск:
+  // пустой выбор и незавершённое/дублирующее маппинг multirepo-драфта (включая сужение
+  // ниже числа алиасов драфта — buildRepositoryMappingState даёт missingFlowAliases).
+  const runDraftReposReady = selectedRepositoryAliases.length > 0 && (
+    draftIsMultirepository
+      ? (repositoryMappingState?.launchable ?? false)
+      : true
+  );
+
+  // Сброс выбора репозиториев при РЕАЛЬНОЙ смене проекта или состава его репо
+  // (сигнатура «projectId:aliases», а не identity массива projects): перегрузки
+  // loadFlowData после save/publish/apply драфта пользовательское сужение не трогают.
+  const projectAliasSignature = selectedProjectId
+    ? `${selectedProjectId}:${projectRepositoryAliasList.join(',')}`
+    : '';
+  useEffect(() => {
+    if (!projectAliasSignature) {
+      setSelectedRepositoryAliases([]);
+      return;
+    }
+    const aliases = projectRepositoryAliasList;
+    setSelectedRepositoryAliases((prev) => (
+      prev.length === aliases.length && prev.every((alias) => aliases.includes(alias)) ? prev : aliases
+    ));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectAliasSignature]);
+
+  // Дефолты маппинга при смене алиасов драфта или выбора репо. Маппинг не вводится
+  // юзером (паритет со страницей запуска): merge всегда даёт identity-приоритет +
+  // первый свободный таргет без дублей.
+  useEffect(() => {
+    setRepositoryAliasMapping((current) => mergeRepositoryAliasMappingForSelection({
+      flowAliases: draftFlowAliases,
+      selectedAliases: selectedRepositoryAliases,
+      mapping: current,
+    }));
+  }, [draftFlowAliases, selectedRepositoryAliases]);
+
+  const handleRepositoryAliasesChange = useCallback((aliases: string[]) => {
+    setSelectedRepositoryAliases(aliases);
+  }, []);
+
+  /** VM репо-секции модалки Run Draft (null — проект одноколоночный, секция не рендерится). */
+  const runDraftRepoSelection = useMemo<RunDraftRepoSelection | null>(() => {
+    if (!projectIsMultirepo) return null;
+    return {
+      projectRepositoryAliases: projectRepositoryAliasList,
+      selectedRepositoryAliases,
+      onSelectedRepositoryAliasesChange: handleRepositoryAliasesChange,
+      draftIsMultirepository,
+      draftFlowAliases,
+      effectiveMapping: repositoryMappingState?.effectiveMapping ?? {},
+      missingFlowAliases: repositoryMappingState?.missingFlowAliases ?? [],
+      duplicateTargets: repositoryMappingState?.duplicateTargets ?? [],
+      contextOnlyAliases: repositoryMappingState?.contextOnlyAliases ?? [],
+    };
+  }, [draftFlowAliases, draftIsMultirepository, handleRepositoryAliasesChange, projectIsMultirepo,
+    projectRepositoryAliasList, repositoryMappingState, selectedRepositoryAliases]);
 
   const projectNameById = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name ?? ''])),
@@ -352,6 +522,10 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       message.error(t('flowDebug.toastDraftCanonicalUnavailable'));
       return false;
     }
+    if (!runDraftReposReady) {
+      message.error(t('flowDebug.toastFixRepoSelection'));
+      return false;
+    }
     setStarting(true);
     try {
       const selectedProject = projects.find((project) => project.id === selectedProjectId);
@@ -364,7 +538,15 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         flowCanonicalName: debugCanonicalName,
         featureRequest,
         envValues,
-        repositoryAliases: selectedProjectRepositoryAliases,
+        repositoryAliases: selectedRepositoryAliases,
+        // effectiveMapping уже полный (ключи = flow aliases, таргеты уникальны) —
+        // ровно то, что ждёт бэкенд validateAliasMapping; шлём только для multirepo-драфта
+        // (launchable гарантирован ранним return на !runDraftReposReady).
+        repositoryAliasMapping: draftIsMultirepository
+          ? repositoryMappingState?.effectiveMapping
+          : undefined,
+        // run-launch parity: скрытый автодефолт «первый выбранный» (single-repo драфт).
+        flowRepositoryAlias: draftIsMultirepository ? undefined : (flowRepositoryAlias ?? undefined),
       });
       const newRunId = created.run_id;
       const runsData = await loadDebugRuns(debugCanonicalName);
@@ -379,10 +561,12 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     } finally {
       setStarting(false);
     }
-  }, [debugCanonicalName, flow, projects, selectRun, selectedProjectId, selectedProjectRepositoryAliases, setCenterTab, t]);
+  }, [debugCanonicalName, draftIsMultirepository, flow, flowRepositoryAlias,
+    projects, repositoryMappingState, runDraftReposReady, selectRun, selectedProjectId,
+    selectedRepositoryAliases, setCenterTab, t]);
 
   const openRunDraftDialog = useCallback(async () => {
-    if (!flow || !selectedProjectId) {
+    if (!flow) {
       message.error(t('flowDebug.toastSelectProjectBeforeRun'));
       return;
     }
@@ -390,26 +574,48 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       message.error(t('flowDebug.toastDraftCanonicalUnavailable'));
       return;
     }
-    if (launchBlocked) {
-      message.warning(t('flowDebug.hintRunDraftBlocked'));
-      return;
+    // Пере-детект метаданных драфта: сбой загрузки в loadFlowData не должен
+    // маскировать мультирепо-драфт под single-repo (модалка без маппинга → запуск
+    // на гарантированный 400 бэкенда). Один фетч даёт и env-ключи, и мультирепо.
+    // Проект выбирается В МОДАЛКЕ (паритет со страницей запуска) — жёстые блоки
+    // не гейтят открытие, а показываются алертом внутри и гейтят OK.
+    let envKeys: string[] = [];
+    let nextIsMultirepository = draftIsMultirepository;
+    let nextDraftFlowAliases = draftFlowAliases;
+    if (baseFlowId && draftVersion?.version) {
+      const requestedVersion = draftVersion.version;
+      try {
+        const draftFlow = await fetchFlowVersion(baseFlowId, requestedVersion);
+        // Рейс с save → loadFlowData: драфт сменил версию, пока шёл фетч, — YAML протух,
+        // коммит его меты перетёр бы свежую (модалка без маппинга → 400 на запуске).
+        if (requestedVersion !== draftVersionRef.current) {
+          message.warning(t('flowDebug.toastDraftUpdatedDuringOpen'));
+          return;
+        }
+        const parsed = parseYaml(draftFlow?.flow_yaml || '') as
+          | { nodes?: unknown; multirepository?: boolean }
+          | null;
+        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+        envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
+        nextIsMultirepository = Boolean(parsed?.multirepository);
+        nextDraftFlowAliases = nextIsMultirepository ? extractFlowRepositoryAliases(parsed) : [];
+      } catch (err) {
+        message.errorFrom(err, t('flowDebug.toastFailedLoadDraftDetails'));
+        return;
+      }
     }
+    // Коммитим свежие метаданные ДО открытия: и рендер-гейты, и модалка видят одну правду.
+    if (nextIsMultirepository !== draftIsMultirepository) setDraftIsMultirepository(nextIsMultirepository);
+    if (nextDraftFlowAliases !== draftFlowAliases) setDraftFlowAliases(nextDraftFlowAliases);
     if (isDraftDirty) {
       setCenterTab('edit');
       message.warning(t('flowDebug.toastSaveDraftBeforeRun'));
       return;
     }
-    let envKeys: string[] = [];
-    if (baseFlowId && draftVersion?.version) {
-      try {
-        const draftFlow = await fetchFlowVersion(baseFlowId, draftVersion.version);
-        const parsed = parseYaml(draftFlow?.flow_yaml || '') as { nodes?: unknown };
-        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-        envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
-      } catch (err) {
-        message.errorFrom(err, t('flowDebug.toastFailedLoadDraftDetails'));
-        return;
-      }
+    // Самолечение пустого выбора (мягкий блок после отмены модалки): открыли модалку —
+    // multi-select встречает дефолт «все репо проекта», а не пустоту с ошибкой.
+    if (selectedRepositoryAliases.length === 0 && projectRepositoryAliasList.length > 0) {
+      handleRepositoryAliasesChange(projectRepositoryAliasList);
     }
     setRunDraftRequiredEnvVars(envKeys);
     runDraftForm.setFieldsValue({
@@ -417,7 +623,9 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       env: {},
     });
     setRunDraftModalOpen(true);
-  }, [baseFlowId, debugCanonicalName, draftVersion?.version, flow, isDraftDirty, launchBlocked, runDraftForm, selectedProjectId, setCenterTab, t]);
+  }, [baseFlowId, debugCanonicalName, draftFlowAliases, draftIsMultirepository, draftVersion?.version,
+    flow, handleRepositoryAliasesChange, isDraftDirty, projectRepositoryAliasList, runDraftForm,
+    selectedRepositoryAliases.length, setCenterTab, t]);
 
   const confirmRunDraft = useCallback(async () => {
     try {
@@ -609,6 +817,9 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     runFailedNonRetryable,
     hasPublicationRequest,
     launchBlocked,
+    launchBlockReason,
+    runDraftReposReady,
+    runDraftRepoSelection,
     publishLabel,
     releaseLabel,
     runDraftModalOpen,

@@ -169,6 +169,7 @@ export {
   extractFlowRepositoryAliases,
   buildRepositoryAliasMapping,
   buildRepositoryMappingState,
+  mergeRepositoryAliasMappingForSelection,
   type RepositoryMappingState,
 } from './flowRepositoryAliases';
 

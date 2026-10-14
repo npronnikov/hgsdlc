@@ -4,6 +4,7 @@ import {
   buildRepositoryAliasMapping,
   buildRepositoryMappingState,
   extractFlowRepositoryAliases,
+  mergeRepositoryAliasMappingForSelection,
 } from './flowRepositoryAliases';
 import {
   buildRepositoryLaunchPayload,
@@ -250,5 +251,59 @@ nodes: []
       repository_aliases: ['back', 'front'],
       flow_repository_alias: 'front',
     });
+  });
+});
+
+describe('mergeRepositoryAliasMappingForSelection', () => {
+  it('prunes overrides outside the draft flow aliases and outside the selection', () => {
+    expect(mergeRepositoryAliasMappingForSelection({
+      flowAliases: ['x', 'y'],
+      selectedAliases: ['a', 'b'],
+      mapping: { x: 'a', z: 'b', y: 'gone' },
+    })).toEqual({ x: 'a', y: 'b' });
+  });
+
+  it('refills a vacated flow alias without colliding with a surviving override', () => {
+    // y→'a' вытеснил x; merge обязан посадить x на свободный 'b', не дублируя 'a'
+    expect(mergeRepositoryAliasMappingForSelection({
+      flowAliases: ['x', 'y'],
+      selectedAliases: ['a', 'b'],
+      mapping: { y: 'a' },
+    })).toEqual({ x: 'b', y: 'a' });
+  });
+
+  it('prefers the identity match when filling defaults', () => {
+    expect(mergeRepositoryAliasMappingForSelection({
+      flowAliases: ['x'],
+      selectedAliases: ['x', 'a'],
+      mapping: {},
+    })).toEqual({ x: 'x' });
+  });
+
+  it('keeps user-cleared rows empty instead of silently refilling them', () => {
+    // run-launch маппинг-строки имеют allowClear: очищенная строка не должна
+    // самозаполняться дефолтом за спиной пользователя
+    expect(mergeRepositoryAliasMappingForSelection({
+      flowAliases: ['x', 'y'],
+      selectedAliases: ['a', 'b'],
+      mapping: { x: '', y: 'a' },
+    })).toEqual({ x: '', y: 'a' });
+  });
+
+  it('fills only what fits when the selection is narrower than the flow aliases', () => {
+    expect(mergeRepositoryAliasMappingForSelection({
+      flowAliases: ['x', 'y'],
+      selectedAliases: ['a'],
+      mapping: {},
+    })).toEqual({ x: 'a' });
+  });
+
+  it('returns the same reference on a no-op merge (React bailout by Object.is)', () => {
+    const mapping = { x: 'a' };
+    expect(mergeRepositoryAliasMappingForSelection({
+      flowAliases: ['x'],
+      selectedAliases: ['a', 'b'],
+      mapping,
+    })).toBe(mapping);
   });
 });

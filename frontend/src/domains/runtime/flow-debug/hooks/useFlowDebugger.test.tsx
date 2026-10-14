@@ -71,6 +71,7 @@ const EXPECTED_KEYS = [
   'run', 'nodeExecutions', 'isActive', 'refresh', 'loading', 'loadError', 'starting',
   'stopping', 'recovering', 'publishing', 'applyingVersion', 'runIsActive', 'runCompleted',
   'runFailed', 'runFailedNonRetryable', 'hasPublicationRequest', 'launchBlocked',
+  'launchBlockReason', 'runDraftReposReady', 'runDraftRepoSelection',
   'publishLabel', 'releaseLabel', 'runDraftModalOpen',
   'setRunDraftModalOpen', 'runDraftRequiredEnvVars', 'runDraftForm',
   'selectedNodeId', 'setSelectedNodeId', 'selectedNodeExecutionId', 'setSelectedNodeExecutionId',
@@ -94,6 +95,30 @@ function makeArgs(): UseFlowDebuggerArgs {
     isDraftDirty: false,
     setIsDraftDirty: vi.fn(),
   };
+}
+
+/** Мультирепо-драфт: каждому алиасу — своя нода с project-путём «alias:docs/a.md». */
+function multirepoDraftYaml(aliases: string[]): string {
+  return [
+    'multirepository: true',
+    'nodes:',
+    ...aliases.flatMap((alias, index) => [
+      `  - id: n${index + 1}`,
+      '    execution_context:',
+      '      - scope: project',
+      `        path: "${alias}:docs/a.md"`,
+    ]),
+  ].join('\n');
+}
+
+/** Активный проект с заданными репозиториями (по умолчанию двухрепо «Multi»). */
+function makeProjects(aliases: string[] = ['a', 'b']): unknown[] {
+  return [{
+    id: 'p1',
+    name: 'Multi',
+    status: 'active',
+    repositories: aliases.map((alias) => ({ alias })),
+  }];
 }
 
 describe('useFlowDebugger — characterization', () => {
@@ -173,29 +198,128 @@ describe('useFlowDebugger — characterization', () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it('launchBlocked follows selected project repo count + draft multirepository', async () => {
+  it('launchBlocked: жёсткие блоки только по проектным данным, мультирепо-проект больше не блокирует', async () => {
     vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
       { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'main' }] },
+      {
+        id: 'p2', name: 'Multi', status: 'active',
+        repositories: [{ alias: 'a' }, { alias: 'b' }],
+      },
     ] as never);
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    // без выбранного проекта репозиториев 0 → блок
-    expect(result.current.launchBlocked).toBe(true);
+    // без выбранного проекта жёсткого репо-блока нет (кнопку гейтит !selectedProjectId)
+    expect(result.current.launchBlocked).toBe(false);
+    expect(result.current.launchBlockReason).toBeNull();
     act(() => { result.current.setSelectedProjectId('p1'); });
     expect(result.current.launchBlocked).toBe(false);
 
-    // multirepository-драфт блокирует даже при одном репо
-    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: 'multirepository: true\n' } as never);
+    // multirepository-драфт в одноколоночном проекте → жёсткий блок
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x']),
+    } as never);
     await act(async () => { await result.current.loadFlowData(); });
     expect(result.current.launchBlocked).toBe(true);
+    expect(result.current.launchBlockReason?.key).toBe('flowDebug.hintMultirepoDraftNeedsMultirepoProject');
 
-    // два репо в проекте → блок
-    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: 'multirepository: false\n' } as never);
-    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
-      { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'main' }, { alias: 'extra' }] },
-    ] as never);
+    // мультирепо-проект + multirepo-драфт с покрывающими алиасами → запуск открыт
+    act(() => { result.current.setSelectedProjectId('p2'); });
+    await act(async () => { });
+    expect(result.current.launchBlocked).toBe(false);
+    expect(result.current.runDraftReposReady).toBe(true);
+
+    // алиасов драфта больше, чем репо у ПРОЕКТА → жёсткий блок с числом в values
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x', 'y', 'z']),
+    } as never);
     await act(async () => { await result.current.loadFlowData(); });
     expect(result.current.launchBlocked).toBe(true);
+    expect(result.current.launchBlockReason).toEqual({
+      key: 'flowDebug.hintFlowAliasesExceedRepositories',
+      values: { needed: 3 },
+    });
+
+    // single-repo драфт в мультирепо-проекте → не блокируется (главное изменение против D5)
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: 'multirepository: false\n' } as never);
+    await act(async () => { await result.current.loadFlowData(); });
+    expect(result.current.launchBlocked).toBe(false);
+    expect(result.current.runDraftReposReady).toBe(true);
+  });
+
+  it('пустой выбор репо — мягкий блок: кнопка жива, модалка открывается и самолечится дефолтом', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.launchBlocked).toBe(false);
+    // пользователь снёс все репо в модалке и отменил — застрявшего жёсткого блока нет
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange([]); });
+    expect(result.current.launchBlocked).toBe(false);
+    expect(result.current.runDraftReposReady).toBe(false);
+    expect(result.current.launchBlockReason).toBeNull();
+    // повторное открытие модалки лечит пустой выбор дефолтом «все репо проекта»
+    await act(async () => { await result.current.openRunDraftDialog(); });
+    expect(result.current.runDraftModalOpen).toBe(true);
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.selectedRepositoryAliases).toEqual(['a', 'b']);
+    expect(result.current.runDraftReposReady).toBe(true);
+  });
+
+  it('сужение ниже числа алиасов драфта — мягкий блок маппинга, а не жёсткий блок кнопки', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x', 'y']),
+    } as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.launchBlocked).toBe(false);
+    // сузили до одного репо — алиасу y не хватает таргета: мягкий блок, кнопка жива
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['a']); });
+    await act(async () => { });
+    expect(result.current.launchBlocked).toBe(false);
+    expect(result.current.runDraftReposReady).toBe(false);
+    expect(result.current.runDraftRepoSelection?.missingFlowAliases).toEqual(['y']);
+  });
+
+  it('deselect/reselect репо: автодефолт маппинга сходится без дублей таргетов', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x', 'y']),
+    } as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.effectiveMapping).toEqual({ x: 'a', y: 'b' });
+    // сузили до одного репо — алиасу y не хватает таргета
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['a']); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.effectiveMapping).toEqual({ x: 'a' });
+    expect(result.current.runDraftRepoSelection?.missingFlowAliases).toEqual(['y']);
+    // вернули оба — автодефолт заполняет пропуск, дублей таргетов нет
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['a', 'b']); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.effectiveMapping).toEqual({ x: 'a', y: 'b' });
+    expect(result.current.runDraftRepoSelection?.duplicateTargets).toEqual([]);
+    expect(result.current.runDraftReposReady).toBe(true);
+  });
+
+  it('перегрузка loadFlowData (save драфта) не сбрасывает пользовательское сужение выбора', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['b']); });
+    // save драфта → loadFlowData → СВЕЖИЙ identity массива projects (как реальный фетч);
+    // состав репо не менялся — пользовательское сужение обязано выжить
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValueOnce(makeProjects() as never);
+    await act(async () => { await result.current.loadFlowData(); });
+    expect(result.current.runDraftRepoSelection?.selectedRepositoryAliases).toEqual(['b']);
+    expect(result.current.runDraftReposReady).toBe(true);
   });
 
   it('runFailedNonRetryable mirrors failed status with non-retryable error_code', async () => {
@@ -214,17 +338,111 @@ describe('useFlowDebugger — characterization', () => {
     expect(result.current.runFailedNonRetryable).toBe(true);
   });
 
-  it('openRunDraftDialog warns and stays closed while launchBlocked', async () => {
+  it('жёсткий блок (multirepo draft, single-repo project): модалка открывается — проект можно сменить внутри', async () => {
     vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
-      { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'a' }, { alias: 'b' }] },
+      { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'main' }] },
     ] as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x']),
+    } as never);
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => { result.current.setSelectedProjectId('p1'); });
     expect(result.current.launchBlocked).toBe(true);
     await act(async () => { await result.current.openRunDraftDialog(); });
-    expect(message.warning).toHaveBeenCalled();
+    // блок виден алертом в модалке и гейтит OK, но не закрывает модалку
+    expect(result.current.runDraftModalOpen).toBe(true);
+    expect(result.current.launchBlocked).toBe(true);
+  });
+
+  it('сбой загрузки меты драфта не маскирует мультирепо: open пере-детектит, блок виден в открытой модалке', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
+      { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'main' }] },
+    ] as never);
+    // loadFlowData: сбой фетча драфта → draftIsMultirepository молча false (мисклассификация)
+    vi.mocked(flowApi.fetchFlowVersion).mockRejectedValueOnce(new Error('boom') as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    // кнопка выглядела живой: жёсткие гейты считались по протухшей мете
+    expect(result.current.launchBlocked).toBe(false);
+    // open: драфт реально мультирепо → блок по свежим данным виден в модалке
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x']),
+    } as never);
+    await act(async () => { await result.current.openRunDraftDialog(); });
+    expect(result.current.runDraftModalOpen).toBe(true);
+    // и мета закоммичена: рендер-гейты теперь тоже видят мультирепо-драфт
+    expect(result.current.launchBlocked).toBe(true);
+    expect(result.current.launchBlockReason?.key).toBe('flowDebug.hintMultirepoDraftNeedsMultirepoProject');
+  });
+
+  it('сбой загрузки меты драфта: после пере-детекта модалка даёт строки маппинга, а не single-repo UI', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockRejectedValueOnce(new Error('boom') as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.draftIsMultirepository).toBe(false);
+    // open: драфт реально мультирепо → модалка открывается с маппингом, не с flow_repository_alias
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x', 'y']),
+    } as never);
+    await act(async () => { await result.current.openRunDraftDialog(); });
+    expect(result.current.runDraftModalOpen).toBe(true);
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.draftIsMultirepository).toBe(true);
+    expect(result.current.runDraftRepoSelection?.draftFlowAliases).toEqual(['x', 'y']);
+    expect(result.current.runDraftReposReady).toBe(true);
+  });
+
+  it('рейс save → loadFlowData: open не перетирает свежую мету драфта протухшей', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: 'multirepository: false\n' } as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.draftIsMultirepository).toBe(false);
+
+    // save драфта: версии стали 1.2 (multirepo), волна loadFlowData висит на projects
+    vi.mocked(flowApi.fetchVersions).mockResolvedValue([
+      { version: '1.0', status: 'published', canonical_name: 'my-flow@1.0' },
+      { version: '1.2', status: 'DRAFT', canonical_name: 'my-flow@1.2', publication_status: 'none' },
+    ] as never);
+    let releaseProjects!: (projects: unknown) => void;
+    vi.mocked(runLaunchApi.fetchProjects).mockReturnValue(new Promise((resolve) => {
+      releaseProjects = resolve;
+    }) as never);
+    // фетч open-клика зависает — отпустим его ПОСЛЕ коммита свежей волны loadFlowData
+    let releaseOpenFetch!: (flow: unknown) => void;
+    vi.mocked(flowApi.fetchFlowVersion).mockImplementationOnce(() => new Promise((resolve) => {
+      releaseOpenFetch = resolve;
+    }) as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x', 'y']),
+    } as never);
+    // Оба промиса стартуют синхронно без act: недо-await'нутый act держал бы
+    // act-очередь React и блокировал последующие waitFor/act.
+    const reload = result.current.loadFlowData();
+    const opening = result.current.openRunDraftDialog();
+
+    // loadFlowData докручивается и коммитит v1.2: multirepo-драфт с алиасами x, y
+    releaseProjects(makeProjects());
+    await act(async () => { await reload; });
+    expect(result.current.runDraftRepoSelection?.draftIsMultirepository).toBe(true);
+    expect(result.current.runDraftRepoSelection?.draftFlowAliases).toEqual(['x', 'y']);
+
+    // open-фетч (запрошен по протухшему closure v1.1, single-repo YAML) отпущен
+    releaseOpenFetch({ flow_yaml: 'multirepository: false\n' } as never);
+    await act(async () => { await opening; });
+
+    // протухшая мета НЕ перетёрла свежую: модалка не открылась, юзер предупреждён
     expect(result.current.runDraftModalOpen).toBe(false);
+    expect(message.warning).toHaveBeenCalledWith('The draft was updated while opening — click Run Draft again');
+    expect(result.current.runDraftRepoSelection?.draftIsMultirepository).toBe(true);
+    expect(result.current.runDraftRepoSelection?.draftFlowAliases).toEqual(['x', 'y']);
   });
 
   it('confirmRunDraft starts a debug run with the selected project and single alias', async () => {
@@ -244,7 +462,113 @@ describe('useFlowDebugger — characterization', () => {
     const startArgs = vi.mocked(debugApi.startDebugRun).mock.calls[0]![0] as unknown as Record<string, unknown>;
     expect(startArgs).not.toHaveProperty('publishMode');
     expect(startArgs).not.toHaveProperty('workBranch');
+    // single-repo драфт: без маппинга; flow_repository_alias — скрытый автодефолт (первый выбранный)
+    expect(startArgs.repositoryAliasMapping).toBeUndefined();
+    expect(startArgs.flowRepositoryAlias).toBe('main');
     expect(result.current.selectedRunId).toBe('run-2');
+  });
+
+  it('confirmRunDraft sends default alias mapping for a multirepo draft in a multirepo project', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: multirepoDraftYaml(['x', 'y']),
+    } as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection).not.toBeNull();
+    expect(result.current.runDraftReposReady).toBe(true);
+    await act(async () => { await result.current.confirmRunDraft(); });
+    expect(debugApi.startDebugRun).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'p1',
+      repositoryAliases: ['a', 'b'],
+      // дефолтное назначение: flow alias → первый свободный репозиторий
+      repositoryAliasMapping: { x: 'a', y: 'b' },
+      flowRepositoryAlias: undefined,
+    }));
+  });
+
+  it('confirmRunDraft sends flow_repository_alias (hidden default = first selected) for a single-repo draft', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    await act(async () => { await result.current.confirmRunDraft(); });
+    expect(debugApi.startDebugRun).toHaveBeenCalledWith(expect.objectContaining({
+      repositoryAliases: ['a', 'b'],
+      repositoryAliasMapping: undefined,
+      flowRepositoryAlias: 'a',
+    }));
+  });
+
+  it('soft block: пустой выбор репозиториев держит запуск с ошибкой и не стартует ран', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.launchBlocked).toBe(false);
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange([]); });
+    expect(result.current.runDraftReposReady).toBe(false);
+    await act(async () => { await result.current.confirmRunDraft(); });
+    expect(message.error).toHaveBeenCalledWith('Fix the repository selection before starting');
+    expect(debugApi.startDebugRun).not.toHaveBeenCalled();
+  });
+
+  it('project switch resets the repository selection', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
+      { id: 'p1', name: 'Multi', status: 'active', repositories: [{ alias: 'a' }, { alias: 'b' }] },
+      { id: 'p2', name: 'Other', status: 'active', repositories: [{ alias: 'c' }] },
+    ] as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    // сузили выбор до одного репозитория
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['b']); });
+    expect(result.current.runDraftRepoSelection?.selectedRepositoryAliases).toEqual(['b']);
+    act(() => { result.current.setSelectedProjectId('p2'); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection).toBeNull(); // p2 одноколоночный — секции нет
+    expect(result.current.launchBlocked).toBe(false);
+    expect(result.current.runDraftReposReady).toBe(true);
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.selectedRepositoryAliases).toEqual(['a', 'b']);
+  });
+
+  it('single-repo драфт, сужение до 1 репо: payload берёт выбранный репозиторий', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['b']); });
+    await act(async () => { });
+    expect(result.current.runDraftReposReady).toBe(true);
+    await act(async () => { await result.current.confirmRunDraft(); });
+    expect(debugApi.startDebugRun).toHaveBeenCalledWith(expect.objectContaining({
+      repositoryAliases: ['b'],
+      repositoryAliasMapping: undefined,
+      flowRepositoryAlias: 'b',
+    }));
+  });
+
+  it('смена состава репо проекта (тот же id) сбрасывает выбор на полный набор', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects() as never);
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+    await act(async () => { });
+    act(() => { result.current.runDraftRepoSelection!.onSelectedRepositoryAliasesChange(['b']); });
+    // проекту добавили репозиторий 'c': сигнатура сменилась → выбор сброшен дефолтом
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue(makeProjects(['a', 'b', 'c']) as never);
+    await act(async () => { await result.current.loadFlowData(); });
+    await act(async () => { });
+    expect(result.current.runDraftRepoSelection?.selectedRepositoryAliases).toEqual(['a', 'b', 'c']);
+    expect(result.current.runDraftReposReady).toBe(true);
   });
 
   it('filters archived projects out of the selector', async () => {

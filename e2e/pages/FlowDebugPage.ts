@@ -14,17 +14,17 @@ export class FlowDebugPage {
     return this;
   }
 
-  /** Спиннер загрузки ушёл — header со Select проекта отрисован. */
+  /** Спиннер загрузки ушёл — header с кнопкой Run Draft отрисован. */
   async waitForLoaded(timeout = 30000): Promise<this> {
-    await this.page.getByTestId(TESTIDS.flowDebug.projectSelect).waitFor({ state: 'visible', timeout });
+    await this.page.getByTestId(TESTIDS.flowDebug.runDraftOpen).waitFor({ state: 'visible', timeout });
     return this;
   }
 
+  /** Проект выбирается в модалке Run Draft (паритет со страницей запуска). */
   async chooseProject(projectName: string): Promise<this> {
-    await this.waitForLoaded();
     await chooseAntSelectOption(
       this.page,
-      this.page.getByTestId(TESTIDS.flowDebug.projectSelect),
+      this.page.getByRole('dialog').getByTestId(TESTIDS.flowDebug.projectSelect),
       projectName,
     );
     return this;

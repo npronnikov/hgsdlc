@@ -5,6 +5,8 @@
 
 import { parse as parseYaml } from 'yaml';
 
+import type { RepositoryAliasMapping } from './launchTypes';
+
 const PROJECT_SCOPE = 'project';
 const PATH_FIELDS = ['execution_context', 'expected_mutations', 'produced_artifacts'];
 
@@ -36,7 +38,9 @@ function collectAlias(path: unknown, aliases: Set<string>): void {
   if (colon <= 0 || colon >= normalized.length - 1) {
     return;
   }
-  aliases.add(normalized.slice(0, colon));
+  // trim: путь «x :docs/a.md» даёт алиас 'x' — иначе строка маппинга в модалке
+  // рендерится с ключом 'x ', который не совпадает с обрезанным ключом effectiveMapping.
+  aliases.add(normalized.slice(0, colon).trim());
 }
 
 export function extractFlowRepositoryAliases(flow: FlowLike): string[] {
@@ -181,4 +185,56 @@ export function buildRepositoryMappingState({
       && invalidTargets.length === 0
       && duplicateTargets.length === 0,
   };
+}
+
+/**
+ * Прун устаревших override'ов (flow-alias вне драфта, таргет вне выбора) + заполнение
+ * пропусков дефолтами без коллизий с выжившими override'ами: таргет занят → следующий
+ * свободный репозиторий (identity-совпадение приоритетно). Иначе merge после
+ * deselect/reselect репо собирает mapping с дублем таргета.
+ *
+ * Идемпотентен; при семантически неизменном результате возвращает исходный объект
+ * (ту же ссылку) — setState-апдейтеры получают React-bailout по Object.is.
+ */
+export function mergeRepositoryAliasMappingForSelection(args: {
+  flowAliases: string[];
+  selectedAliases: string[];
+  mapping: RepositoryAliasMapping;
+}): RepositoryAliasMapping {
+  const { flowAliases, selectedAliases, mapping } = args;
+  const normalizedSelected = uniqueAliases(selectedAliases);
+  const selectedAliasSet = new Set(normalizedSelected);
+  const flowAliasSet = new Set(uniqueAliases(flowAliases));
+
+  const next: Record<string, string> = {};
+  for (const [rawFlowAlias, rawProjectAlias] of Object.entries(mapping || {})) {
+    const flowAlias = String(rawFlowAlias || '').trim();
+    const projectAlias = String(rawProjectAlias ?? '').trim();
+    if (flowAlias && flowAliasSet.has(flowAlias) && (!projectAlias || selectedAliasSet.has(projectAlias))) {
+      next[flowAlias] = projectAlias;
+    }
+  }
+
+  const usedTargets = new Set(Object.values(next));
+  for (const flowAlias of flowAliasSet) {
+    if (Object.prototype.hasOwnProperty.call(next, flowAlias)) continue;
+    const candidate = normalizedSelected.find((alias) => alias === flowAlias && !usedTargets.has(alias))
+      ?? normalizedSelected.find((alias) => !usedTargets.has(alias));
+    if (candidate) {
+      next[flowAlias] = candidate;
+      usedTargets.add(candidate);
+    }
+  }
+
+  // No-op merge → исходная ссылка (bailout), иначе свежий объект.
+  const previousEntries = Object.entries(mapping || {});
+  if (previousEntries.length === Object.keys(next).length
+    && previousEntries.every(([flowAlias, projectAlias]) => (
+      Object.prototype.hasOwnProperty.call(next, flowAlias)
+      && next[flowAlias] === String(projectAlias ?? '').trim()
+    ))
+  ) {
+    return mapping;
+  }
+  return next;
 }

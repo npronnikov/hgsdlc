@@ -59,39 +59,9 @@ export function buildDefaultRepositoryAliasMapping(
   return buildRepositoryAliasMapping({ flowAliases, selectedAliases }) || {};
 }
 
-export function mergeRepositoryAliasMappingForSelection(args: {
-  flowAliases: string[];
-  selectedAliases: string[];
-  mapping: RepositoryAliasMapping;
-}): RepositoryAliasMapping {
-  const { flowAliases, selectedAliases, mapping } = args;
-  const selectedAliasSet = new Set(
-    selectedAliases.map((alias) => String(alias || '').trim()).filter(Boolean),
-  );
-  const flowAliasSet = new Set(
-    flowAliases.map((alias) => String(alias || '').trim()).filter(Boolean),
-  );
-  const next = Object.fromEntries(
-    Object.entries(mapping || {})
-      .map(([flowAlias, projectAlias]) => [
-        String(flowAlias || '').trim(),
-        String(projectAlias ?? '').trim(),
-      ])
-      .filter(
-        ([flowAlias, projectAlias]) =>
-          flowAlias &&
-          flowAliasSet.has(flowAlias) &&
-          (!projectAlias || selectedAliasSet.has(projectAlias)),
-      ),
-  );
-  for (const [flowAlias, projectAlias] of Object.entries(
-    buildDefaultRepositoryAliasMapping(flowAliases, selectedAliases),
-  )) {
-    if (!Object.prototype.hasOwnProperty.call(next, flowAlias)) {
-      next[flowAlias] = projectAlias;
-    }
-  }
-  return next;
-}
+// Реализация живёт в @domains/runtime/lib (рядом с buildRepositoryAliasMapping):
+// коллизоноустойчивый merge нужен нескольким доменам (run-launch, flow-debug), а не
+// только этой фиче. Ре-экспорт оставлен для внутренних импортов.
+export { mergeRepositoryAliasMappingForSelection } from '@domains/runtime/lib';
 
 export { repositoryAliases as defaultRepositoryAliasesForFlow } from '@domains/project/pipeline';

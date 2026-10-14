@@ -32,17 +32,32 @@ export interface StartDebugRunArgs {
   featureRequest: string;
   envValues?: Record<string, string>;
   repositoryAliases?: string[];
+  /** Маппинг flow alias → project alias; только для multirepo-драфта (effectiveMapping). */
+  repositoryAliasMapping?: Record<string, string>;
+  /** Репозиторий флоу; нужен только single-repo драфту при >1 выбранном репо. */
+  flowRepositoryAlias?: string | null;
 }
 
 /**
  * Создать debug-run (POST /runs + Idempotency-Key). debug_mode=true принудительно
  * даёт publish_mode=branch; work_branch клиент не отправляет — сервер именует
  * ветку debug/<runId> и force-push'ит её при перезапусках.
+ *
+ * Репозитории: мультирепо-проект требует явных repository_aliases
+ * (RunRepositorySelectionService); mapping шлём полным (ключи = flow aliases,
+ * без дублей таргетов — иначе бэкенд validateAliasMapping отвергнет);
+ * flow_repository_alias нужен single-repo флоу при мультивыборе, multirepo
+ * флоу его игнорирует.
  */
 export async function startDebugRun(args: StartDebugRunArgs): Promise<{ run_id: string }> {
   const repositoryAliases = (args.repositoryAliases || [])
     .map((alias) => alias.trim())
     .filter(Boolean);
+  const repositoryAliasMapping = args.repositoryAliasMapping
+    && Object.keys(args.repositoryAliasMapping).length > 0
+    ? args.repositoryAliasMapping
+    : undefined;
+  const flowRepositoryAlias = String(args.flowRepositoryAlias ?? '').trim() || undefined;
   return postRun({
     project_id: args.projectId,
     flow_canonical_name: args.flowCanonicalName,
@@ -51,8 +66,9 @@ export async function startDebugRun(args: StartDebugRunArgs): Promise<{ run_id: 
     publish_mode: 'branch',
     gate_mode: 'require_all_gates',
     debug_mode: true,
-    // ровно один alias (D5): при ≠1 репо запуск блокируется в useFlowDebugger
-    repository_aliases: repositoryAliases.length === 1 ? repositoryAliases : undefined,
+    repository_aliases: repositoryAliases.length > 0 ? repositoryAliases : undefined,
+    repository_alias_mapping: repositoryAliasMapping,
+    flow_repository_alias: flowRepositoryAlias,
     env: buildEnvObject(args.envValues || {}),
   });
 }

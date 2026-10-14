@@ -70,6 +70,11 @@ export const TESTIDS = {
     runDraftOpen: 'flow-debug-run-draft-open',
     runDraftConfirm: 'flow-debug-run-draft-confirm',
     runDraftFeatureRequest: 'flow-debug-run-draft-feature-request',
+    runDraftRepoCard: 'flow-debug-run-draft-repo-card',
+    runDraftRepoSelect: 'flow-debug-run-draft-repo-select', // корень AntD Select для lib/antd.js
+    runDraftMappingSummary: 'flow-debug-run-draft-mapping-summary',
+    runDraftMappingError: 'flow-debug-run-draft-mapping-error',
+    runDraftLaunchBlock: 'flow-debug-run-draft-launch-block',
     runsPanel: 'flow-debug-runs-panel',
     runsRow: 'flow-debug-runs-row', // generic-repeatable; filter по хвосту run_id
   },

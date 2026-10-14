@@ -40,10 +40,10 @@ test('flow-debug-launch: дебаг-ран запускается со стра�
       existingRunIds = new Set(await debugRunIds(request, canonical, world.adminToken));
     });
 
-    await test.step('Когда: configurator открывает страницу отладки, выбирает проект и запускает Run Draft', async () => {
+    await test.step('Когда: configurator открывает страницу отладки, в модалке выбирает проект и запускает Run Draft', async () => {
       await debugPage.open(canonical);
-      await debugPage.chooseProject(projectName);
       await debugPage.clickRunDraft();
+      await debugPage.chooseProject(projectName);
       await debugPage.fillFeatureRequest('flow-debug-launch e2e: запуск дебаг-рана smoke-flow');
       await debugPage.confirmRunDraft();
     });

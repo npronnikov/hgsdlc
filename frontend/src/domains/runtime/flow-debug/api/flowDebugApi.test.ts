@@ -1,7 +1,8 @@
 /**
  * Пин тела POST /runs для startDebugRun: debug-инварианты (publish_mode=branch,
  * debug_mode=true, work_branch отсутствует — ветку debug/<runId> именует сервер)
- * и repository_aliases (0.5/D5) только при ровно одном репозитории проекта.
+ * и мультирепо-поля: repository_aliases при ≥1, repository_alias_mapping /
+ * flow_repository_alias — только когда заданы.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -49,17 +50,39 @@ describe('startDebugRun — repository_aliases', () => {
     expect(lastBody()).toMatchObject({ debug_mode: true, repository_aliases: ['main'] });
   });
 
+  it('sends multiple aliases for multi-repository projects', async () => {
+    await startDebugRun({ ...baseArgs, repositoryAliases: ['main', 'extra'] });
+    expect(lastBody()).toMatchObject({ repository_aliases: ['main', 'extra'] });
+  });
+
   it('pins debug launch invariants: publish_mode=branch, debug_mode, no work_branch', async () => {
     await startDebugRun(baseArgs);
     expect(lastBody()).toMatchObject({ publish_mode: 'branch', debug_mode: true });
     expect(lastBody()).not.toHaveProperty('work_branch');
   });
 
-  it('omits repository_aliases for zero or multiple repositories', async () => {
+  it('omits repository_aliases when none given', async () => {
     await startDebugRun(baseArgs);
     expect(lastBody()).not.toHaveProperty('repository_aliases');
-    await startDebugRun({ ...baseArgs, repositoryAliases: ['main', 'extra'] });
-    expect(lastBody()).not.toHaveProperty('repository_aliases');
+  });
+
+  it('sends repository_alias_mapping and flow_repository_alias when provided', async () => {
+    await startDebugRun({
+      ...baseArgs,
+      repositoryAliases: ['a', 'b'],
+      repositoryAliasMapping: { x: 'a', y: 'b' },
+      flowRepositoryAlias: 'a',
+    });
+    expect(lastBody()).toMatchObject({
+      repository_alias_mapping: { x: 'a', y: 'b' },
+      flow_repository_alias: 'a',
+    });
+  });
+
+  it('omits repository_alias_mapping and flow_repository_alias when absent/empty', async () => {
+    await startDebugRun({ ...baseArgs, repositoryAliases: ['main'], repositoryAliasMapping: {} });
+    expect(lastBody()).not.toHaveProperty('repository_alias_mapping');
+    expect(lastBody()).not.toHaveProperty('flow_repository_alias');
   });
 });
 

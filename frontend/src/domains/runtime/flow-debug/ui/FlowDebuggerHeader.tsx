@@ -1,7 +1,8 @@
 /**
- * FlowDebuggerHeader — header-actions (Select проекта + кнопки Stop/Run/Publish/
- * Retry/Recover + Views dropdown + post-publish end-state) для страницы
- * FlowDebugger. (HeaderActionsPortal + всё, что внутри).
+ * FlowDebuggerHeader — header-actions (кнопки Stop/Run/Publish/Retry/Recover +
+ * Views dropdown + post-publish end-state) для страницы FlowDebugger.
+ * (HeaderActionsPortal + всё, что внутри). Проект выбирается в модале Run Draft
+ * (паритет со страницей запуска).
  *
  * Условная видимость кнопок определяется flags (runIsActive/runCompleted/runFailed/
  * run.status === 'crashed'), которые композитор вычисляет из useFlowDebugger.
@@ -9,7 +10,7 @@
  * DOM/className унаследован от v1.
  */
 
-import { Alert, Button, Dropdown, Select, Space, Tooltip } from 'antd';
+import { Alert, Button, Dropdown, Space, Tooltip } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import {
   DownOutlined,
@@ -21,12 +22,11 @@ import { TESTIDS } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 import { buildPanelsDropdownMenu } from '@domains/runtime/lib';
 
+import type { FlowDebugLaunchBlock } from '../hooks/useFlowDebugger';
 import { DEBUG_VIEW_PANELS } from '../lib/flowDebuggerFormat';
 
 export interface FlowDebuggerHeaderProps {
-  projects: Array<{ id: string; name?: string }>;
   selectedProjectId: string | null;
-  setSelectedProjectId: (id: string | null) => void;
   selectedRunId: string | null;
   debugCanonicalName: string | null;
   hasDraft: boolean;
@@ -44,6 +44,8 @@ export interface FlowDebuggerHeaderProps {
   publishing: boolean;
   hasPublicationRequest: boolean;
   launchBlocked: boolean;
+  /** Жёсткая причина блока (ключ i18n + интерполяция) — в tooltip кнопки Run Draft. */
+  launchBlockReason: FlowDebugLaunchBlock | null;
   publishLabel: string;
   releaseLabel: string;
   visiblePanels: string[];
@@ -59,11 +61,11 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
   const { t } = useTranslation();
   const navigate = useNavigate();
   const {
-    projects, selectedProjectId, setSelectedProjectId,
+    selectedProjectId,
     selectedRunId, debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
     runIsActive, runCompleted, runFailed, runFailedNonRetryable, runCrashed,
     starting, stopping, recovering, publishing, hasPublicationRequest, launchBlocked,
-    publishLabel, releaseLabel, visiblePanels,
+    launchBlockReason, publishLabel, releaseLabel, visiblePanels,
     onOpenRunDraft, onStopRun, onPublishDraft, onRetryRun, onRecoverRun,
     onTogglePanel,
   } = props;
@@ -80,17 +82,6 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
     <HeaderActionsPortal>
       <div className="page-header page-header-controls">
         <Space>
-          <Select
-            data-testid={TESTIDS.flowDebug.projectSelect}
-            style={{ width: 180 }}
-            placeholder={t('flowDebug.phSelectProject')}
-            value={selectedProjectId || undefined}
-            options={projects.map((project) => ({
-              value: project.id,
-              label: project.name,
-            }))}
-            onChange={setSelectedProjectId}
-          />
           {runIsActive ? (
             <Button
               danger
@@ -103,7 +94,9 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
             </Button>
           ) : (
             hasDraft && (
-              <Tooltip title={selectedProjectId && launchBlocked ? t('flowDebug.hintRunDraftBlocked') : undefined}>
+              <Tooltip title={selectedProjectId && launchBlocked && launchBlockReason
+                ? t(launchBlockReason.key, launchBlockReason.values)
+                : undefined}>
                 <span>
                   <Button
                     type="primary"
@@ -111,7 +104,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
                     data-testid={TESTIDS.flowDebug.runDraftOpen}
                     onClick={onOpenRunDraft}
                     loading={starting}
-                    disabled={starting || !selectedProjectId || !debugCanonicalName || launchBlocked}
+                    disabled={starting || !debugCanonicalName}
                   >
                     {t('flowDebug.btnRunDraft')}
                   </Button>

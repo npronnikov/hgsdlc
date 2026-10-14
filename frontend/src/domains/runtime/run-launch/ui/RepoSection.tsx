@@ -46,6 +46,8 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
           rules={[{ required: true, message: t('runLaunch.validationSelectProject') }]}
         >
           <Select
+            showSearch
+            optionFilterProp="label"
             options={vm.projectOptions}
             value={selectedProjectId || undefined}
             onChange={vm.handleProjectChange}

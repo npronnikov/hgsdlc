@@ -115,6 +115,7 @@ export function FlowDebuggerPage(): JSX.Element {
     run, nodeExecutions, isActive, refresh,
     loading, loadError, starting, stopping, recovering, publishing, applyingVersion,
     runIsActive, runCompleted, runFailed, runFailedNonRetryable, hasPublicationRequest, launchBlocked,
+    launchBlockReason, runDraftReposReady, runDraftRepoSelection,
     publishLabel, releaseLabel,
     runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
     runDraftForm,
@@ -246,9 +247,7 @@ export function FlowDebuggerPage(): JSX.Element {
       </HeaderBreadcrumbChipsPortal>
 
       <FlowDebuggerHeader
-        projects={projects}
         selectedProjectId={selectedProjectId}
-        setSelectedProjectId={setSelectedProjectId}
         selectedRunId={selectedRunId}
         debugCanonicalName={debugCanonicalName}
         hasDraft={hasDraft}
@@ -265,6 +264,7 @@ export function FlowDebuggerPage(): JSX.Element {
         publishing={publishing}
         hasPublicationRequest={hasPublicationRequest}
         launchBlocked={launchBlocked}
+        launchBlockReason={launchBlockReason}
         publishLabel={publishLabel}
         releaseLabel={releaseLabel}
         visiblePanels={visiblePanels}
@@ -386,6 +386,12 @@ export function FlowDebuggerPage(): JSX.Element {
         starting={starting}
         runDraftForm={runDraftForm}
         runDraftRequiredEnvVars={runDraftRequiredEnvVars}
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectedProjectIdChange={setSelectedProjectId}
+        launchBlock={launchBlockReason}
+        reposReady={runDraftReposReady}
+        repoSelection={runDraftRepoSelection}
         onOk={() => { void confirmRunDraft(); }}
         onCancel={() => setRunDraftModalOpen(false)}
       />
