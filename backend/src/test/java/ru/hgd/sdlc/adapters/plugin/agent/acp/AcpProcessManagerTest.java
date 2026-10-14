@@ -449,6 +449,20 @@ class AcpProcessManagerTest {
             Assertions.assertTrue(orphan.waitFor(2, TimeUnit.SECONDS));
             Assertions.assertFalse(ProcessHandle.of(orphan.pid()).map(ProcessHandle::isAlive).orElse(false));
             for (Long descendantPid : descendantPids) {
+                // SIGKILL асинхронен: descendant может умереть на мгновение позже
+                // родителя. cleanupOrphan возвращается сразу после destroyForcibly,
+                // поэтому ждём выхода с таймаутом — иначе мгновенная isAlive-проверка
+                // флакает на нагруженном CI.
+                ProcessHandle.of(descendantPid).ifPresent(handle -> {
+                    try {
+                        handle.onExit().get(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (java.util.concurrent.ExecutionException
+                            | java.util.concurrent.TimeoutException e) {
+                        // провал ожидания уронит ассерт ниже с честной диагностикой
+                    }
+                });
                 Assertions.assertFalse(ProcessHandle.of(descendantPid).map(ProcessHandle::isAlive).orElse(false));
             }
             Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
