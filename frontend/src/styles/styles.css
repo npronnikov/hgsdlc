@@ -5936,14 +5936,6 @@ textarea.ant-input.instruction-textarea {
   gap: 8px;
 }
 
-.project-rules-editor-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-
 .rule-version-pill {
   display: inline-flex;
   align-items: center;
@@ -6142,19 +6134,6 @@ textarea.ant-input.instruction-textarea {
 
 .assistant-message-markdown a {
   overflow-wrap: anywhere;
-}
-
-.rule-template-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-muted);
-  background: var(--surface-2);
-  font-size: 12px;
-  line-height: 1;
 }
 
 .project-rules-side-panel .ant-card-body {

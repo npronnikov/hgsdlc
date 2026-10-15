@@ -6,7 +6,6 @@
  *   - SkillFile / SubagentDefinition — пакет файлов skill'а;
  *   - CatalogVersionEntry (editor) — элемент списка версий со всеми полями source;
  *   - SkillDraft / SubagentDraft — payload мутации /save (POST) c publish/release/version strategy;
- *   - SkillTemplate — ответ /skill-templates/<agent>.
  */
 
 /** Lifecycle publications статусы (LOCKED_PUBLICATION_STATUSES source). */
@@ -130,12 +129,6 @@ export interface SubagentSnapshot {
   forkedFrom: string;
   publishedPrUrl: string;
   definitionContent: string;
-}
-
-/** Ответ /skill-templates/<agent> (frontmatterSummary + template text). */
-export interface SkillTemplate {
-  frontmatterSummary: string[];
-  template: string;
 }
 
 /** Опция для <Select mode="tags">. */

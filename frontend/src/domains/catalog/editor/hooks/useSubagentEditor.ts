@@ -3,9 +3,9 @@
  *
  * Сохраняет исходный контракт SubagentEditorApi (consumers не править). Добавляет над generic
  * core'ом resource-specific state/actions:
- *   - definitionContent (формат и шаблон из справочника backend);
+ *   - definitionContent (пользовательское содержимое);
  *   - publishedPrUrl (ссылка на PR для organization scope);
- *   - applyAgentTemplate (смена coding_agent с reset на дефолт-шаблон);
+ *   - setCodingAgent (смена coding_agent с сохранением содержимого);
  *   - saving флаг (subagent показывает loading-состояние);
  *   - editorLanguage ('toml' | 'markdown') и versionSelectOptions (с publication_status).
  *
@@ -83,7 +83,7 @@ export interface SubagentEditorApi extends SubagentEditorState {
   setName: (v: string) => void;
   setDescription: (v: string) => void;
   setSubagentId: (v: string) => void;
-  applyAgentTemplate: (v: string) => void;
+  setCodingAgent: (v: string) => void;
   setTeamCode: (v: string) => void;
   setScope: (v: string) => void;
   setPlatformCode: (v: string) => void;
@@ -129,9 +129,6 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
   const { subagentIdParam, isCreateRoute } = args;
   const { t } = useTranslation();
   const { agents } = useCodingAgents();
-  const defaultDefinition = useCallback((agent: string): string =>
-    agents.find((item) => item.id === agent)?.subagent_template || '', [agents]);
-
   // resource-specific state
   const [definitionContent, setDefinitionContent] = useState<string>('');
   const [defaultCodingAgent, setDefaultCodingAgent] = useState<string>('');
@@ -173,11 +170,11 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
       publicationStatus: data.publicationStatus,
     }),
     onApplySnapshot: (data) => {
-      setDefinitionContent(data.definitionContent || defaultDefinition(data.codingAgent || defaultCodingAgent));
+      setDefinitionContent(data.definitionContent);
       setPublishedPrUrl(data.publishedPrUrl);
     },
     resetResourceState: () => {
-      setDefinitionContent(defaultCodingAgent ? defaultDefinition(defaultCodingAgent) : '');
+      setDefinitionContent('');
       setPublishedPrUrl('');
     },
     validateBeforeSave: () => {
@@ -286,16 +283,6 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
   m.latestPublishedVersion = core.latestPublishedVersion;
   m.selectedResourceId = core.selectedResourceId;
 
-  // === applyAgentTemplate (смена coding_agent + reset на дефолт-шаблон) =====
-  const applyAgentTemplate = useCallback((nextAgent: string): void => {
-    const currentAgent = mirrorRef.current.codingAgent;
-    core.setCodingAgent(nextAgent);
-    const currentDefinition = definitionContentRef.current;
-    if (!currentDefinition.trim() || currentDefinition === defaultDefinition(currentAgent)) {
-      setDefinitionContent(defaultDefinition(nextAgent));
-    }
-  }, [core, defaultDefinition]);
-
   useEffect(() => {
     let active = true;
     void fetchSubagentRuntimeCodingAgent()
@@ -306,19 +293,14 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
 
   useEffect(() => {
     if (core.isNew && !core.codingAgent && defaultCodingAgent) {
-      applyAgentTemplate(defaultCodingAgent);
+      core.setCodingAgent(defaultCodingAgent);
     }
-  }, [core.isNew, core.codingAgent, defaultCodingAgent, applyAgentTemplate]);
+  }, [core.isNew, core.codingAgent, core.setCodingAgent, defaultCodingAgent]);
 
   const isReadOnly = !core.isEditing || !core.canManageCatalog;
   const selectedDescriptor = agents.find((agent) => agent.id === core.codingAgent);
   const editorLanguage = selectedDescriptor?.subagent_language || 'plaintext';
   const definitionFileExtension = selectedDescriptor?.subagent_file_extension || '';
-  useEffect(() => {
-    if (selectedDescriptor) {
-      setDefinitionContent((current) => current.trim() ? current : selectedDescriptor.subagent_template);
-    }
-  }, [selectedDescriptor]);
   const versionSelectOptions = core.versionOptions.map((item) => ({
     value: item.value,
     label: `${item.value} · ${item.status}${item.publicationStatus ? ` · ${item.publicationStatus}` : ''}`,
@@ -405,7 +387,7 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     setName: core.setName,
     setDescription: core.setDescription,
     setSubagentId: core.setResourceId,
-    applyAgentTemplate,
+    setCodingAgent: core.setCodingAgent,
     setTeamCode: core.setTeamCode,
     setScope: core.setScope,
     setPlatformCode: core.setPlatformCode,

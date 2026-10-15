@@ -113,7 +113,7 @@ export function SubagentEditorPage(): JSX.Element {
             onNameChange={editor.setName}
             onDescriptionChange={editor.setDescription}
             onSubagentIdChange={editor.setSubagentId}
-            onCodingAgentChange={editor.applyAgentTemplate}
+            onCodingAgentChange={editor.setCodingAgent}
             onTeamCodeChange={editor.setTeamCode}
             onScopeChange={editor.setScope}
             onTagsChange={editor.setTags}

@@ -9,11 +9,9 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
-import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
-import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
@@ -32,7 +30,6 @@ public class ProjectController {
     private final ProjectPublicationTemplateService publicationTemplateService;
     private final ProjectRestMapper mapper;
     private final AuthorizationService authorizationService;
-    private final ProjectRulesTemplateService projectRulesTemplateService;
 
     @GetMapping
     public List<ProjectSummaryResponse> list(@AuthenticationPrincipal User user) {
@@ -69,22 +66,6 @@ public class ProjectController {
     ) {
         authorizationService.requireProjectRulesEdit(projectId, user);
         return mapper.toProjectRulesResponse(projectQueryUseCase.get(mapper.toGetProjectQuery(projectId)));
-    }
-
-    @GetMapping("/{projectId}/rules/templates/{provider}")
-    public ProjectRulesTemplateResponse getRulesTemplate(
-            @PathVariable UUID projectId,
-            @PathVariable String provider,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireProjectRulesEdit(projectId, user);
-        SkillProvider parsed;
-        try {
-            parsed = SkillProvider.from(provider);
-        } catch (IllegalArgumentException ex) {
-            throw new ValidationException("Unsupported provider: " + provider);
-        }
-        return ProjectRulesTemplateResponse.from(projectRulesTemplateService.loadTemplate(parsed));
     }
 
     @PatchMapping("/{projectId}")

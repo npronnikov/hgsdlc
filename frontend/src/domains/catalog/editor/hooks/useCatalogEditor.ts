@@ -8,7 +8,7 @@
  *
  * Контракт: обёртки `useSkillEditor` / `useSubagentEditor` возвращают СВОИ типы,
  * расширяя generic результат resource-specific state/actions (packageFiles /
- * frontmatterSummary / definitionContent / file-tree ops).
+ * definitionContent / file-tree ops).
  *
  * Что здесь: state + refs + load/version-switch/start flows + save + derived + publish dialog.
  *

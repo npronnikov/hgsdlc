@@ -6,7 +6,6 @@ export type {
   SubagentDraft,
   SkillSnapshot,
   SubagentSnapshot,
-  SkillTemplate,
   TagSelectOption,
   PublishVariant,
 } from './types';

@@ -1,6 +1,6 @@
 /**
  * ProjectRulesSection — секция редактора project rules (bootstrap markdown
- * + OCC resource_version + загрузка шаблонов по провайдеру + preview
+ * + OCC resource_version + preview
  * сгенерированной секции).
  *
  * Порт 1:1 из frontend/src/pages/ProjectRules.jsx (220 строк) с тем же
@@ -8,7 +8,7 @@
  */
 
 import { useState } from 'react';
-import { Button, Dropdown, Space, Spin } from 'antd';
+import { Button, Space, Spin } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import { useTranslation } from 'react-i18next';
@@ -52,17 +52,12 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const {
-    templateOptions,
     loading,
     saving,
-    templateLoading,
     rulesBootstrapMarkdown,
     generatedRepositoryRulesMarkdown,
-    loadedTemplateLabel,
-    loadedTemplateTargetFile,
     setRulesBootstrapMarkdown,
     saveProjectRules,
-    loadRulesTemplate,
   } = useProjectRules(projectId);
   const [generatedSectionOpen, setGeneratedSectionOpen] = useState<boolean>(false);
 
@@ -76,7 +71,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
                 type="primary"
                 onClick={saveProjectRules}
                 loading={saving}
-                disabled={loading || templateLoading}
+                disabled={loading}
               >
                 {t('common.save')}
               </Button>
@@ -93,39 +88,17 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
         ) : (
           <>
             <section className="project-rules-settings-section project-rules-editor-section">
-              <h3>{t('projectSettings.bootstrapTemplate')}</h3>
+              <h3>{t('projectSettings.bootstrapInstructions')}</h3>
               <p>{t('projectSettings.bootstrapDesc')}</p>
               <div className="project-rules-setting-row project-rules-editor-row">
                 <div className="project-rules-setting-row-header">
                   <div>
                     <div className="project-rules-setting-label">
-                      {loadedTemplateTargetFile ? t('projectSettings.editorWithFile', { file: loadedTemplateTargetFile }) : t('projectSettings.editor')}
+                      {t('projectSettings.editor')}
                     </div>
                     <div className="project-rules-setting-hint">
                       {t('projectSettings.editorHint')}
                     </div>
-                  </div>
-                  <div className="project-rules-editor-actions">
-                    {loadedTemplateLabel ? (
-                      <span className="rule-template-chip">{loadedTemplateLabel}</span>
-                    ) : null}
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: templateOptions.map(({ key, label }) => ({ key, label })),
-                        onClick: ({ key }) => {
-                          void loadRulesTemplate(key);
-                        },
-                      }}
-                    >
-                      <Button
-                        size="small"
-                        loading={templateLoading}
-                        disabled={loading || saving}
-                      >
-                        {t('projectSettings.loadBootstrapTemplate')}
-                      </Button>
-                    </Dropdown>
                   </div>
                 </div>
                 <div className="project-rules-editor-frame">

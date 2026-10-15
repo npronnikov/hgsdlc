@@ -28,17 +28,13 @@ public class CodingAgentCatalogProperties {
         private String skillsPath;
         private String subagentsPath;
         private List<String> privatePaths;
-        private List<FrontmatterField> skillFrontmatter = List.of();
         private Mcp mcp = new Mcp();
         private ProcessSettings process = new ProcessSettings();
         private EventFormat logFormat = EventFormat.PLAIN;
         private EventFormat usageFormat = EventFormat.PLAIN;
         private String settingsTemplateResource;
-        private String skillTemplateResource = "runtime/skill-template.md";
-        private String rulesTemplateResource;
         private String subagentLanguage = "markdown";
         private String subagentFileExtension = ".md";
-        private String subagentTemplateResource = "runtime/subagent-templates/markdown.md";
 
         public boolean isDefault() {
             return defaultAgent;
@@ -52,14 +48,6 @@ public class CodingAgentCatalogProperties {
     public enum McpFormat { NONE, ALLOWED_JSON, STRICT_JSON, TOML }
 
     public enum EventFormat { PLAIN, MESSAGE_JSON, CONTENT_JSON, ITEM_JSON, EVENT_JSON, ACP }
-
-    @Getter
-    @Setter
-    public static class FrontmatterField {
-        private String field;
-        private String meaning;
-        private boolean required;
-    }
 
     @Getter
     @Setter

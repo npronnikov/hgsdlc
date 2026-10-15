@@ -39,7 +39,6 @@ export interface SkillEditorState {
   isEditing: boolean;
   publishDialogOpen: boolean;
   publishVariant: 'minor' | 'major';
-  frontmatterSummary: string[];
 }
 
 export interface SkillEditorApi extends SkillEditorState {
@@ -59,7 +58,7 @@ export interface SkillEditorApi extends SkillEditorState {
   setName: (v: string) => void;
   setDescription: (v: string) => void;
   setSkillId: (v: string) => void;
-  setCodingAgentWithConfirm: (v: string) => Promise<void>;
+  setCodingAgent: (v: string) => void;
   setTeamCode: (v: string) => void;
   setScope: (v: string) => void;
   setPlatformCode: (v: string) => void;

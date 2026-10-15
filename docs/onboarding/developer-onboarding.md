@@ -479,7 +479,7 @@ Skill — Markdown-документ с узкоспециализированн�
 
 Как связывается с flow: `skill_refs: [write-unit-tests@1.0]` в конкретной ноде. Агент получает skill как отдельный файл рядом с промптом.
 
-Редактор может загрузить provider-specific starter через `GET /api/skill-templates/{provider}`: endpoint возвращает шаблон и краткое описание frontmatter, но сохранённая версия Skill всё равно проходит обычный catalog lifecycle.
+Примеры Skills и flow берутся из репозиториев каталога, например [hgsdlc-catalog](https://gitverse.ru/kakvsbere/hgsdlc-catalog), из ветки выбранного агента. Пользователи адаптируют готовые пакеты; встроенных provider-specific starters и API шаблонов нет. При импорте и запросе публикации один `SkillContentValidator` проверяет структуру YAML-frontmatter и `id`, `version`, `canonical_name`, `name`, `description` по общей `skill.schema.json`, дополняя недостающие значения из метаданных; `description` ограничено 1024 символами. Перед публикацией проверка выполняется после расчёта версии, до записи сущности и запроса публикации. Черновики допускают незавершённый frontmatter. Дополнительные поля интерпретирует coding agent. Сохранённая версия Skill проходит обычный catalog lifecycle; смена агента в редакторе сохраняет текст и дополнительные файлы.
 
 ### Subagent — вспомогательный агент для конкретной AI-ноды
 

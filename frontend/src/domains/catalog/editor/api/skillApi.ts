@@ -2,10 +2,10 @@
  * skillApi — все apiRequest для skill editor'а. UI/hooks не зовут apiRequest напрямую.
  *
  * Порт дословный из frontend/src/pages/SkillEditor.jsx (loadSkill, loadVersions,
- * handleVersionSelect, loadTemplate, saveSkill, deleteCurrentDraft, loadTags, loadPackageFiles).
+ * handleVersionSelect, saveSkill, deleteCurrentDraft, loadTags, loadPackageFiles).
  *
  * POST-мутации (saveSkill) используют idempotencyHeader() из shared (вместо uuidv4()).
- * Граница api: snake_case ответа → camelCase модели (SkillSnapshot / SkillTemplate / SkillFile).
+ * Граница api: snake_case ответа → camelCase модели (SkillSnapshot / SkillFile).
  */
 
 import {
@@ -17,7 +17,6 @@ import type {
   SkillDraft,
   SkillFile,
   SkillSnapshot,
-  SkillTemplate,
   TagSelectOption,
 } from '../model/types';
 
@@ -61,11 +60,6 @@ interface RawSkillSnapshot {
   resource_version?: number;
   forked_from?: string;
   skill_markdown?: string;
-}
-
-interface RawTemplate {
-  frontmatterSummary?: string[];
-  template?: string;
 }
 
 function toFiles(raw: RawFileMeta[], contents: Map<string, string>): SkillFile[] {
@@ -147,15 +141,6 @@ export async function fetchSkillFiles(skillId: string, version: string): Promise
 export async function listSkillTags(): Promise<TagSelectOption[]> {
   const data = await apiRequest<string[]>('/skills/tags');
   return (data ?? []).map((tag) => ({ value: tag, label: tag }));
-}
-
-/** GET /skill-templates/<agent> — шаблон скилла для coding_agent. */
-export async function fetchSkillTemplate(codingAgent: string): Promise<SkillTemplate> {
-  const raw = await apiRequest<RawTemplate>(`/skill-templates/${codingAgent}`);
-  return {
-    frontmatterSummary: raw?.frontmatterSummary ?? [],
-    template: raw?.template ?? '',
-  };
 }
 
 /** Тело POST /skills/<id>/save (snake_case). */

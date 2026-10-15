@@ -55,14 +55,13 @@ CLI должен быть установлен и авторизован в то
 
 Настройки агентов задаются в `backend/src/main/resources/application.yml`, в секции
 `runtime.agent-descriptors`: команда запуска находится в `launch-command` соответствующего агента,
-рядом с названием, форматом и шаблоном definition subagent. Их можно переопределить внешней конфигурацией Spring Boot.
+рядом с названием агента, путями и форматом definition subagent. Их можно переопределить внешней конфигурацией Spring Boot.
 Агент по умолчанию помечается `default: true` внутри его дескриптора (изначально `qwen`).
 Отсутствующий флаг означает `false`. Ровно один дескриптор должен иметь `default: true`;
 при отсутствии или нескольких таких флагах backend отклоняет конфигурацию при старте.
 Отдельный параметр `runtime.default-coding-agent` больше не используется.
-Шаблоны находятся в `backend/src/main/resources/runtime/subagent-templates/`.
 Frontend получает справочник через `GET /api/settings/coding-agents` и использует
-возможности MCP preview и project rules, определённые backend, без локальных списков агентов.
+возможности MCP preview и форматы редактора, определённые backend, без локальных списков агентов.
 Сохранённый выбор агента в `Settings → Runtime` имеет приоритет; frontend получает его через API.
 Сохранённая в `Settings → Runtime` команда имеет приоритет над конфигурацией.
 `Load Defaults` загружает команду из конфигурации backend; для её применения сохраните настройки.
@@ -88,13 +87,6 @@ runtime:
       skills-path: .custom/skills
       subagents-path: .custom/agents
       private-paths: [.custom]
-      skill-frontmatter:
-        - field: name
-          meaning: Skill name
-          required: true
-        - field: description
-          meaning: When to use the skill
-          required: true
       mcp:
         format: allowed-json
         merge-sections: [mcpServers, mcp]
@@ -102,7 +94,6 @@ runtime:
       usage-format: message-json
       subagent-language: markdown
       subagent-file-extension: .md
-      subagent-template-resource: runtime/subagent-templates/markdown.md
 ```
 
 Для добавления без смены агента по умолчанию достаточно нового дескриптора с `label`
@@ -121,15 +112,28 @@ skills — `.<id>/skills`, subagents — `.<id>/agents`, Markdown definition с 
 относительным именем. Первые компоненты путей зарезервированы как repository aliases;
 backend проверяет пересечения при сохранении проекта и запуске, включая ранее сохранённые проекты.
 
-`skill-frontmatter` — список полей с `field`, `meaning` и необязательным `required: true`.
-Он одновременно определяет подсказки редактора и проверку обязательных полей при публикации.
-По умолчанию список пуст: обязательных полей нет.
+Примеры flow, skills и subagents берутся из репозиториев каталога, например
+[hgsdlc-catalog](https://gitverse.ru/kakvsbere/hgsdlc-catalog), с выбором ветки нужного агента.
+Пользователи адаптируют эти примеры; платформа не поддерживает параллельную библиотеку
+встроенных шаблонов skills, subagents и Project Rules. Дескриптор определяет интеграцию
+с агентом, а `coding_agent` ресурса по-прежнему задаётся в метаданных, независимо от имени ветки.
+Редакторы сохраняют пользовательское содержимое при смене агента.
+При импорте и запросе публикации Skill применяется один `SkillContentValidator`: он
+проверяет YAML-object frontmatter и общую `skill.schema.json`. Поля `id`, `version`,
+`canonical_name`, `name` и `description` обязательны и должны быть строками длиной
+от одного символа; `description` ограничено 1024 символами. Отсутствующие, null или пустые
+текстовые значения дополняются из метаданных каталога. Остальные поля разрешены;
+их специфические требования остаются ответственностью coding agent. При публикации
+валидация выполняется после расчёта версии и `canonical_name`, до сохранения сущности
+и запроса публикации. Для черновиков проверка frontmatter и схемы не выполняется:
+незавершённый текст можно сохранить при корректных полях формы и структуре пакета.
+Проверки метаданных, путей, версий и целостности пакета сохраняются.
+Пользовательские Project Rules продолжают записываться в указанный `rules-file`.
 
-Дополнительные `settings-template-resource`, `skill-template-resource` и
-`rules-template-resource` ссылаются на ресурсы backend в classpath; можно переиспользовать
-существующие шаблоны. Без settings-шаблона используется пустой JSON-объект;
-для skills есть общий Markdown-шаблон. Без rules-шаблона кнопка его загрузки недоступна,
-но пользовательские Project Rules продолжают записываться в указанный `rules-file`.
+`settings-template-resource` остаётся ссылкой на classpath-образец Runtime Settings JSON:
+это настройка запуска агента, а не содержимое каталога. Без образца используется пустой
+JSON-объект. Образец не применяется автоматически: JSON записывается при включённой
+соответствующей настройке Runtime.
 Поддержка MCP preview/config выбирается через `mcp.format` и отражается в API каталога:
 
 | `mcp.format` | Формат |
@@ -186,8 +190,8 @@ process:
 домашнего каталога пользователя backend. Копируются только `inherit-files`, только если
 целевого файла ещё нет. Секреты в YAML не записывайте: используйте окружение или credential files.
 
-При старте backend проверяет форматы, пути, имена environment-переменных, поля frontmatter,
-ресурсы шаблонов и единственность default. Новый агент с поддерживаемыми форматами требует
+При старте backend проверяет форматы, пути, имена environment-переменных,
+ресурсы образцов Runtime Settings и единственность default. Новый агент с поддерживаемыми форматами требует
 только descriptor; новый формат протокола или конфигурации требует Java-обработчика.
 
 CLI/ACP server должен быть установлен и авторизован на runtime host. После изменения YAML

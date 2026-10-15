@@ -3,7 +3,7 @@
  *
  * Сохраняет исходный контракт SkillEditorApi (consumers не править). Добавляет над generic
  * core'ом resource-specific state/actions: packageFiles + file-tree ops (useSkillFileTree),
- * frontmatterSummary (skill-template по coding_agent), skillKind, deleteDraft Modal-флоу.
+ * skillKind, deleteDraft Modal-флоу.
  * Сетевые вызовы — через существующие api/skillApi.ts (R5: apiRequest только там).
  */
 
@@ -17,7 +17,6 @@ import {
   LOCKED_PUBLICATION_STATUSES as SKILL_LOCKED_STATUSES,
   deleteSkillDraft,
   fetchSkillFiles,
-  fetchSkillTemplate,
   fetchVersion,
   listSkillTags,
   listVersions,
@@ -28,7 +27,6 @@ import {
 import type {
   CatalogVersionEntry,
   SkillSnapshot,
-  SkillTemplate,
 } from '../model/types';
 import {
   collectFoldersFromFiles,
@@ -81,11 +79,8 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
 
   // resource-specific state
   const [skillKind, setSkillKind] = useState<string>('');
-  const [frontmatterSummary, setFrontmatterSummary] = useState<string[]>([]);
 
   // refs для async callbacks
-  const isNewSkillRef = useRef<boolean>(true);
-  const frontmatterSummaryRef = useRef<SkillTemplate | null>(null);
   const mirrorRef = useRef<SkillEditorMirror>(new SkillEditorMirror());
   // Делегат для onLoadNotFound (заполняется после создания core — startCreate/setResourceId).
   const notFoundRef = useRef<((id: string) => void) | null>(null);
@@ -112,32 +107,6 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       ]);
     },
     [tree],
-  );
-
-  const loadTemplate = useCallback(
-    async (codingAgentValue: string, opts: { replaceMarkdown: boolean }): Promise<void> => {
-      if (!codingAgentValue) {
-        setFrontmatterSummary([]);
-        return;
-      }
-      try {
-        const template = await fetchSkillTemplate(codingAgentValue);
-        frontmatterSummaryRef.current = template;
-        setFrontmatterSummary(template.frontmatterSummary);
-        if (opts.replaceMarkdown) {
-          const templateText = template.template ?? '';
-          const currentFiles = tree.packageFiles;
-          const nextFiles = currentFiles.some((item) => item.path === 'SKILL.md')
-            ? currentFiles.map((item) => (item.path === 'SKILL.md' ? { ...item, textContent: templateText } : item))
-            : [{ path: 'SKILL.md', textContent: templateText, isExecutable: false }, ...currentFiles];
-          tree.syncEditorWithSelectedFile(nextFiles, 'SKILL.md');
-        }
-      } catch (err) {
-        message.errorFrom(err, t('catalog.loadTemplateFailed'));
-        setFrontmatterSummary([]);
-      }
-    },
-    [tree, t],
   );
 
   // === Стратегия (читает mirror) =============================================
@@ -176,13 +145,6 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       setSkillKind(data.skillKind);
       mirrorRef.current.skillKind = data.skillKind;
       void loadPackageFiles(data.skillId, data.version, data.skillMarkdown);
-      void (async (): Promise<void> => {
-        if (data.codingAgent) {
-          await loadTemplate(data.codingAgent, { replaceMarkdown: false });
-        } else {
-          setFrontmatterSummary([]);
-        }
-      })();
     },
     resetResourceState: () => {
       tree.setEditorValueDirect('');
@@ -190,7 +152,6 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       tree.setFolderPathsDirect([]);
       tree.syncEditorWithSelectedFile([{ ...DEFAULT_SKILL_FILE }], 'SKILL.md');
       setSkillKind('');
-      setFrontmatterSummary([]);
     },
     validateBeforeSave: () => {
       const m = mirrorRef.current;
@@ -300,11 +261,10 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   m.canManageCatalog = core.canManageCatalog;
   m.hasPublicationRequest = core.hasPublicationRequest;
   m.skillKind = skillKind;
-  isNewSkillRef.current = core.isNew;
 
   const hasDraft = core.versionOptions.some((item) => item.status === 'draft');
 
-  // === handleVersionSelect (с refetch файлов/template) =======================
+  // === handleVersionSelect (с refetch файлов) =======================
   // Порт SkillEditor.jsx handleVersionSelect: выбранная версия несёт свой skillId
   // (canonical/fork сценарий — skill_id версии может отличаться от текущего
   // selectedResourceId). Fetch файлов/версии идёт по option.skillId; applySnapshot
@@ -317,36 +277,11 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     try {
       const data = await fetchVersion(versionSkillId, value);
       await loadPackageFiles(versionSkillId, value, data.skillMarkdown);
-      if (data.codingAgent) {
-        await loadTemplate(data.codingAgent, { replaceMarkdown: false });
-      } else {
-        setFrontmatterSummary([]);
-      }
       core.applySnapshot(data);
     } catch (err) {
       message.errorFrom(err, t('catalog.loadVersionFailed'));
     }
-  }, [core, loadPackageFiles, loadTemplate, t]);
-
-  const setCodingAgentWithConfirm = useCallback(async (nextAgent: string): Promise<void> => {
-    const hasContent = tree.editorValue.trim().length > 0;
-    const currentAgent = mirrorRef.current.codingAgent;
-    const isChange = !!currentAgent && currentAgent !== nextAgent;
-    const applyChange = async (replaceMarkdown: boolean): Promise<void> => {
-      core.setCodingAgent(nextAgent);
-      await loadTemplate(nextAgent, { replaceMarkdown });
-    };
-    if (hasContent && isChange) {
-      Modal.confirm({
-        title: t('catalog.changeCodingAgentTitle'),
-        content: t('catalog.changeCodingAgentContent'),
-        okText: t('catalog.replaceTemplate'), cancelText: t('catalog.keepCurrent'),
-        onOk: () => applyChange(true), onCancel: () => applyChange(false),
-      });
-      return;
-    }
-    await applyChange(isNewSkillRef.current || !hasContent);
-  }, [core, loadTemplate, t, tree.editorValue]);
+  }, [core, loadPackageFiles, t]);
 
   // === deleteDraft (Modal-флоу) =============================================
   const reloadSkillData = useCallback(async (targetId: string): Promise<void> => {
@@ -426,7 +361,6 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     publicationStatus: core.publicationStatus, forkedFrom: core.forkedFrom,
     isNewSkill: core.isNew, isEditing: core.isEditing,
     publishDialogOpen: core.publishDialogOpen, publishVariant: core.publishVariant,
-    frontmatterSummary,
     canManageCatalog: core.canManageCatalog, latestPublishedVersion: core.latestPublishedVersion,
     nextDraftVersion: core.nextDraftVersion, publishVersion: core.publishVersion,
     publishLabel, maxPublishedMajor: core.maxPublishedMajor,
@@ -435,7 +369,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     canEditCurrentDraft: core.canEditCurrentDraft, canDeleteDraft,
     canWithdrawPublication: core.canWithdrawPublication, withdrawPublication,
     setName: core.setName, setDescription: core.setDescription,
-    setSkillId: core.setResourceId, setCodingAgentWithConfirm,
+    setSkillId: core.setResourceId, setCodingAgent: core.setCodingAgent,
     setTeamCode: core.setTeamCode, setScope: core.setScope,
     setPlatformCode: core.setPlatformCode, setTags: core.setTags, setSkillKind,
     setEditorValue: tree.setEditorValue, setSelectedTreeKey: tree.setSelectedTreeKey,

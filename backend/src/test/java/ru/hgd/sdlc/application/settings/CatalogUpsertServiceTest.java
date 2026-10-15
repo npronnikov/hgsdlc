@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
+import ru.hgd.sdlc.application.catalog.skill.SkillContentValidator;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
@@ -33,7 +34,8 @@ class CatalogUpsertServiceTest {
                 new CatalogValidationService(
                         Mockito.mock(FlowYamlParser.class),
                         Mockito.mock(JsonSchemaValidator.class),
-                        AgentTemplateLoaderTestSupport.fromApplicationConfig()
+                        AgentTemplateLoaderTestSupport.fromApplicationConfig(),
+                        Mockito.mock(SkillContentValidator.class)
                 )
         );
         ParsedMetadata metadata = new ParsedMetadata(

@@ -5,9 +5,7 @@ export interface CodingAgentDescriptor {
   label: string;
   subagent_language: string;
   subagent_file_extension: string;
-  subagent_template: string;
   settings_path: string;
-  rules_template_supported: boolean;
   mcp_preview_supported: boolean;
 }
 

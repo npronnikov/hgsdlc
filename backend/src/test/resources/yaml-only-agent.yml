@@ -13,10 +13,6 @@ runtime:
       settings-path: .custom_acp/custom-settings.json
       skills-path: .custom-content/skills
       subagents-path: .custom-content/specialists
-      skill-frontmatter:
-        - field: specialization
-          meaning: Specialist purpose
-          required: true
       mcp:
         format: allowed-json
         merge-sections: [mcpServers, mcp]
@@ -31,4 +27,3 @@ runtime:
       usage-format: item-json
       subagent-language: toml
       subagent-file-extension: .toml
-      subagent-template-resource: runtime/subagent-templates/toml.toml

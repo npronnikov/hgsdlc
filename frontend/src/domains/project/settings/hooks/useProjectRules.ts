@@ -1,57 +1,39 @@
 /**
  * useProjectRules — состояние и actions для редактора project rules
- * (bootstrap markdown + OCC resource_version + load-template).
+ * (bootstrap markdown + OCC resource_version).
  *
  * Порт из frontend/src/pages/ProjectRules.jsx:38-105 (loadProjectRules /
- * saveProjectRules / loadRulesTemplate). UI живёт в ProjectRulesSection.tsx.
+ * saveProjectRules). UI живёт в ProjectRulesSection.tsx.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 
 import { message } from '@shared/index';
 
 import {
   getProjectRules,
   updateProjectRules,
-  getProjectRulesTemplate,
   type ProjectRulesState,
 } from '../api';
 
-export interface ProjectRulesTemplateOption {
-  key: string;
-  label: string;
-}
-
 export interface UseProjectRulesResult {
-  templateOptions: ProjectRulesTemplateOption[];
   loading: boolean;
   saving: boolean;
-  templateLoading: boolean;
   rulesBootstrapMarkdown: string;
   generatedRepositoryRulesMarkdown: string;
   resourceVersion: number;
-  loadedTemplateLabel: string;
-  loadedTemplateTargetFile: string;
   setRulesBootstrapMarkdown: (value: string) => void;
   saveProjectRules: () => Promise<void>;
-  loadRulesTemplate: (provider: string) => Promise<void>;
 }
 
 export function useProjectRules(projectId: string | undefined): UseProjectRulesResult {
   const { t } = useTranslation();
-  const { agents } = useCodingAgents();
-  const templateOptions = useMemo(() => agents.filter((agent) => agent.rules_template_supported)
-    .map((agent) => ({ key: agent.id, label: t('projectSettings.bootstrapTemplateForAgent', { agent: agent.label }) })), [agents, t]);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
-  const [templateLoading, setTemplateLoading] = useState<boolean>(false);
   const [resourceVersion, setResourceVersion] = useState<number>(0);
   const [rulesBootstrapMarkdown, setRulesBootstrapMarkdown] = useState<string>('');
   const [generatedRepositoryRulesMarkdown, setGeneratedRepositoryRulesMarkdown] = useState<string>('');
-  const [loadedTemplateLabel, setLoadedTemplateLabel] = useState<string>('');
-  const [loadedTemplateTargetFile, setLoadedTemplateTargetFile] = useState<string>('');
 
   useEffect(() => {
     if (!projectId) {
@@ -67,8 +49,6 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
         setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
         setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown);
         setResourceVersion(state.resource_version);
-        setLoadedTemplateLabel('');
-        setLoadedTemplateTargetFile('');
       } catch (err) {
         if (!active) return;
         message.errorFrom(err, t('projectSettings.failedLoadRules'));
@@ -101,34 +81,13 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
     }
   }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown, t]);
 
-  const loadRulesTemplate = useCallback(async (provider: string): Promise<void> => {
-    if (!projectId) return;
-    setTemplateLoading(true);
-    try {
-      const tpl = await getProjectRulesTemplate(projectId, provider);
-      setRulesBootstrapMarkdown(tpl.template);
-      setLoadedTemplateLabel(templateOptions.find((item) => item.key === provider)?.label || '');
-      setLoadedTemplateTargetFile(tpl.target_file ?? '');
-      message.success(t('projectSettings.bootstrapTemplateLoaded'));
-    } catch (err) {
-      message.errorFrom(err, t('projectSettings.failedLoadTemplate'));
-    } finally {
-      setTemplateLoading(false);
-    }
-  }, [projectId, templateOptions, t]);
-
   return {
-    templateOptions,
     loading,
     saving,
-    templateLoading,
     rulesBootstrapMarkdown,
     generatedRepositoryRulesMarkdown,
     resourceVersion,
-    loadedTemplateLabel,
-    loadedTemplateTargetFile,
     setRulesBootstrapMarkdown,
     saveProjectRules,
-    loadRulesTemplate,
   };
 }

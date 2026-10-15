@@ -8,8 +8,8 @@ import { useSubagentEditor } from './useSubagentEditor';
 const t = (key: string) => key;
 vi.mock('@shared/hooks/useCodingAgents', () => {
   const agents = [
-    { id: 'structured-agent', subagent_language: 'toml', subagent_file_extension: '.structured', subagent_template: 'developer_instructions = "backend template"' },
-    { id: 'markdown-agent', subagent_language: 'markdown', subagent_file_extension: '.text', subagent_template: '# Backend template' },
+    { id: 'structured-agent', label: 'Structured agent', subagent_language: 'toml', subagent_file_extension: '.structured', settings_path: '', mcp_preview_supported: false },
+    { id: 'markdown-agent', label: 'Markdown agent', subagent_language: 'markdown', subagent_file_extension: '.text', settings_path: '', mcp_preview_supported: false },
   ];
   return { useCodingAgents: () => ({ agents }) };
 });
@@ -38,14 +38,14 @@ it('uses the runtime agent and its definition format for a new subagent', async 
   await waitFor(() => expect(result.current.codingAgent).toBe('structured-agent'));
 
   expect(result.current.editorLanguage).toBe('toml');
-  expect(result.current.definitionContent).toContain('developer_instructions =');
+  expect(result.current.definitionContent).toBe('');
 });
 
 it('preserves an agent selected while the runtime default is loading', async () => {
   let resolveSettings!: (value: { coding_agent: string }) => void;
   vi.mocked(fetchRuntimeSettings).mockReturnValue(new Promise((resolve) => { resolveSettings = resolve; }));
   const { result } = renderHook(() => useSubagentEditor({ isCreateRoute: true }));
-  act(() => result.current.applyAgentTemplate('markdown-agent'));
+  act(() => result.current.setCodingAgent('markdown-agent'));
 
   await act(async () => { resolveSettings({ coding_agent: 'structured-agent' }); });
 
@@ -69,4 +69,29 @@ it('preserves the agent of an existing subagent', async () => {
 
   expect(result.current.codingAgent).toBe('saved-agent');
   expect(result.current.definitionContent).toBe('saved-definition');
+});
+
+it('preserves the definition when switching agents and updates the editor format', async () => {
+  const { result } = renderHook(() => useSubagentEditor({ isCreateRoute: true }));
+  await waitFor(() => expect(result.current.codingAgent).toBe('structured-agent'));
+  act(() => result.current.setDefinitionContent('developer_instructions = "backend template"'));
+
+  act(() => result.current.setCodingAgent('markdown-agent'));
+
+  expect(result.current.codingAgent).toBe('markdown-agent');
+  expect(result.current.editorLanguage).toBe('markdown');
+  expect(result.current.definitionFileExtension).toBe('.text');
+  expect(result.current.definitionContent).toBe('developer_instructions = "backend template"');
+  expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path)).toEqual(['/subagents/tags']);
+});
+
+it('keeps an empty saved definition empty', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (path) => path === '/subagents/existing'
+    ? { subagent_id: 'existing', coding_agent: 'structured-agent', definition_content: '' } as never
+    : [] as never);
+  const { result } = renderHook(() => useSubagentEditor({ subagentIdParam: 'existing', isCreateRoute: false }));
+
+  await waitFor(() => expect(result.current.selectedSubagentId).toBe('existing'));
+
+  expect(result.current.definitionContent).toBe('');
 });

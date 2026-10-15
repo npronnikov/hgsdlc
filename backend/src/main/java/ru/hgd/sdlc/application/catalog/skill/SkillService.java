@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.application.catalog.skill;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.command.*;
@@ -12,7 +10,7 @@ import ru.hgd.sdlc.application.catalog.skill.query.ListPendingPublicationQuery;
 import ru.hgd.sdlc.application.catalog.skill.query.SkillCatalogQuery;
 import ru.hgd.sdlc.application.catalog.skill.result.*;
 import ru.hgd.sdlc.application.publication.PublicationService;
-import ru.hgd.sdlc.application.shared.content.MarkdownFrontmatterParser;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
@@ -38,22 +36,23 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private static final List<String> ALLOWED_SKILL_KINDS = List.of("analysis", "code", "review", "refactor", "qa", "ops", "plan");
 
     private final SkillRepository repository;
-    private final MarkdownFrontmatterParser frontmatterParser;
-    private final SkillTemplateService templateService;
+    private final SkillContentValidator skillContentValidator;
+    private final AgentTemplateLoader agents;
     private final PublicationService publicationService;
     private final SkillPackageService skillPackageService;
     private final ClockPort clockPort;
 
     public SkillService(
             SkillRepository repository,
-            SkillTemplateService templateService,
+            AgentTemplateLoader agents,
+            SkillContentValidator skillContentValidator,
             PublicationService publicationService,
             SkillPackageService skillPackageService,
             ClockPort clockPort
     ) {
         this.repository = repository;
-        this.frontmatterParser = new MarkdownFrontmatterParser();
-        this.templateService = templateService;
+        this.skillContentValidator = skillContentValidator;
+        this.agents = agents;
         this.publicationService = publicationService;
         this.skillPackageService = skillPackageService;
         this.clockPort = clockPort;
@@ -361,11 +360,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         }
         SkillPackageService.PreparedPackage preparedPackage = skillPackageService.prepareForSave(command.files());
         String skillMarkdown = extractSkillMarkdown(preparedPackage.files());
-        MarkdownFrontmatterParser.ParsedMarkdown parsed = null;
-        if (publish) {
-            parsed = frontmatterParser.parse(skillMarkdown);
-            validateCodingAgentFrontmatter(codingAgent, parsed.frontmatter());
-        }
 
         List<SkillVersion> allVersions = repository.findBySkillIdOrderBySavedAtDesc(command.skillId());
         List<SkillVersion> publishedVersions = allVersions.stream()
@@ -391,6 +385,10 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
                 ? resolvePublishVersion(existingDraft, maxMinorForMajor, maxPublishedMajor, release, baseMajor)
                 : resolveDraftVersion(existingDraft, maxMinorForMajor, baseMajor, publishedVersions.isEmpty());
         String canonicalName = command.skillId() + "@" + version;
+        if (publish) {
+            skillContentValidator.validate(skillMarkdown, new SkillContentValidator.Metadata(
+                    command.skillId(), version, canonicalName, command.name().trim(), description));
+        }
 
         SkillVersion entity;
         boolean useExistingDraft = existingDraft != null && (!publish || !release);
@@ -666,7 +664,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         if (codingAgent == null || codingAgent.isBlank()) {
             return null;
         }
-        templateService.validateAgent(codingAgent);
+        agents.requireSupported(codingAgent);
         try {
             return SkillProvider.from(codingAgent);
         } catch (IllegalArgumentException ex) {
@@ -790,28 +788,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private void requireApprover(User user) {
         if (!isApprover(user)) {
             throw new ForbiddenException("Approver role is required");
-        }
-    }
-
-    private void validateCodingAgentFrontmatter(SkillProvider codingAgent, ObjectNode frontmatter) {
-        List<String> required = templateService.requiredFrontmatter(codingAgent);
-        if (frontmatter == null) {
-            if (required.isEmpty()) {
-                return;
-            }
-            throw new ValidationException("Frontmatter is required for publish");
-        }
-        for (String field : required) {
-            if (!frontmatter.hasNonNull(field)) {
-                throw new ValidationException("Frontmatter field '" + field + "' is required for coding_agent " + codingAgent.name().toLowerCase());
-            }
-            JsonNode value = frontmatter.get(field);
-            if (value.isTextual() && value.asText().isBlank()) {
-                throw new ValidationException("Frontmatter field '" + field + "' must not be blank");
-            }
-            if (value.isArray() && value.size() == 0) {
-                throw new ValidationException("Frontmatter field '" + field + "' must not be empty");
-            }
         }
     }
 

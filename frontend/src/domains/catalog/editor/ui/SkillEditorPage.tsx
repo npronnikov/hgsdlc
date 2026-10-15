@@ -130,7 +130,7 @@ export function SkillEditorPage(): JSX.Element {
             onDescriptionChange={editor.setDescription}
             onSkillIdChange={editor.setSkillId}
             onCodingAgentChange={(v) => {
-              void editor.setCodingAgentWithConfirm(v);
+              editor.setCodingAgent(v);
             }}
             onTeamCodeChange={editor.setTeamCode}
             onScopeChange={editor.setScope}

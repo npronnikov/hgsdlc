@@ -39,14 +39,12 @@ public class CodingAgentCatalogController {
             String label,
             @JsonProperty("subagent_language") String subagentLanguage,
             @JsonProperty("subagent_file_extension") String subagentFileExtension,
-            @JsonProperty("subagent_template") String subagentTemplate,
             @JsonProperty("settings_path") String settingsPath,
-            @JsonProperty("rules_template_supported") boolean rulesTemplateSupported,
             @JsonProperty("mcp_preview_supported") boolean mcpPreviewSupported
     ) {
         static AgentResponse from(CodingAgentCatalogService.Agent agent) {
             return new AgentResponse(agent.id(), agent.label(), agent.subagentLanguage(), agent.subagentFileExtension(),
-                    agent.subagentTemplate(), agent.settingsPath(), agent.rulesTemplateSupported(), agent.mcpPreviewSupported());
+                    agent.settingsPath(), agent.mcpPreviewSupported());
         }
     }
 }

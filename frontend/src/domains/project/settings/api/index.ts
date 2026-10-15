@@ -3,7 +3,6 @@ export {
   type ProjectSettingsTemplatesValues,
   type ProjectSettingsRepositoriesValues,
   type ProjectRulesState,
-  type ProjectRulesTemplate,
   type Project,
   type ScmProviderConfig,
   loadProjectSettings,
@@ -14,5 +13,4 @@ export {
   updateProject,
   getProjectRules,
   updateProjectRules,
-  getProjectRulesTemplate,
 } from './projectSettingsApi';

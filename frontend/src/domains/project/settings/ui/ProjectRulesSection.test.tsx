@@ -1,6 +1,6 @@
 /**
  * Тесты ProjectRulesSection. Порт из frontend/src/pages/ProjectRules.test.jsx
- * (4 ключевых сценария: load+save, frontmatter load, высота редактора,
+ * (ключевые сценарии: load+save, frontmatter load, высота редактора,
  * collapsed generated section). Проверка пунктов меню Projects не относится
  * к этой секции и перенесена отдельно в Projects.test.tsx.
  */
@@ -14,11 +14,6 @@ import type { JSX } from 'react';
 
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { apiRequest } from '@shared/api/request';
-
-vi.mock('@shared/hooks/useCodingAgents', () => {
-  const agents = [{ id: 'rules-agent', label: 'Backend agent', rules_template_supported: true }];
-  return { useCodingAgents: () => ({ agents }) };
-});
 
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
@@ -73,27 +68,19 @@ describe('ProjectRulesSection', () => {
     document.body.innerHTML = '';
   });
 
-  it('loads a project rules template using the backend agent identifier and label', async () => {
-    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-      if (path === '/projects/project-1/rules') return {
-        rules_bootstrap_markdown: '# Team rules', generated_repository_rules_markdown: '', resource_version: 1,
-      };
-      if (path === '/projects/project-1/rules/templates/rules-agent') return {
-        template: '# Server template', target_file: 'SERVER_RULES.md',
-      };
-      throw new Error(`Unexpected API path: ${path}`);
+  it('opens saved instructions for manual editing without requesting templates', async () => {
+    vi.mocked(apiRequest).mockResolvedValue({
+      rules_bootstrap_markdown: '# Team rules', generated_repository_rules_markdown: '', resource_version: 1,
     });
     renderSection();
-    await screen.findByDisplayValue('# Team rules');
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Load bootstrap template' }));
-    await user.click(await screen.findByText('Backend agent bootstrap template'));
 
-    expect(await screen.findByDisplayValue('# Server template')).toBeInTheDocument();
-    expect(screen.getByText(/SERVER_RULES.md/)).toBeInTheDocument();
+    await screen.findByDisplayValue('# Team rules');
+
+    expect(screen.queryByRole('button', { name: /Load bootstrap template/i })).not.toBeInTheDocument();
+    expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path)).toEqual(['/projects/project-1/rules']);
   });
 
-  it('loads project rules and saves bootstrap template with generated repository rules preview', async () => {
+  it('loads project rules and saves bootstrap instructions with generated repository rules preview', async () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: { method?: string }) => {
       if (path === '/projects/project-1/rules' && !options) {
@@ -139,7 +126,7 @@ describe('ProjectRulesSection', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Show generated section/i }));
     expect(screen.getByText(/backend\/AGENTS\.md/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Bootstrap template' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Bootstrap instructions' })).toBeInTheDocument();
   });
 
   it('loads markdown frontmatter into the bootstrap editor', async () => {

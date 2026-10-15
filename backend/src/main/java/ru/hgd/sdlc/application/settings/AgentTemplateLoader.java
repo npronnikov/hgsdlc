@@ -40,13 +40,8 @@ public class AgentTemplateLoader {
             if (descriptor.getSubagentLanguage() == null || descriptor.getSubagentLanguage().isBlank()) {
                 throw new ValidationException("Missing subagent-language for " + id);
             }
-            requireResource(descriptor.getSubagentTemplateResource());
-            requireResource(descriptor.getSkillTemplateResource());
             if (descriptor.getSettingsTemplateResource() != null) {
                 requireResource(descriptor.getSettingsTemplateResource());
-            }
-            if (descriptor.getRulesTemplateResource() != null) {
-                requireResource(descriptor.getRulesTemplateResource());
             }
         }
     }
@@ -87,12 +82,6 @@ public class AgentTemplateLoader {
             relativePath(process.getHomePath());
             if (process.getInheritedHome() != null) relativePath(process.getInheritedHome());
             process.getInheritFiles().forEach(this::relativePath);
-        }
-        var fields = descriptor.getSkillFrontmatter();
-        if (fields == null || fields.stream().anyMatch(field -> field == null || field.getField() == null
-                || field.getField().isBlank() || field.getMeaning() == null || field.getMeaning().isBlank())
-                || fields.stream().map(CodingAgentCatalogProperties.FrontmatterField::getField).distinct().count() != fields.size()) {
-            throw new ValidationException("Invalid skill-frontmatter for " + id);
         }
     }
 

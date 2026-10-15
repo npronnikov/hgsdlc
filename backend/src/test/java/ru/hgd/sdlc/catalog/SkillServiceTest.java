@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.SkillService;
-import ru.hgd.sdlc.application.catalog.skill.SkillTemplateService;
+import ru.hgd.sdlc.application.catalog.skill.SkillContentValidator;
+import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.skill.command.RequestSkillDeprecationCommand;
 import ru.hgd.sdlc.application.catalog.skill.command.SaveSkillCommand;
@@ -38,7 +41,8 @@ class SkillServiceTest {
         mockSkillPackageService = Mockito.mock(SkillPackageService.class);
         service = new SkillService(
                 repository,
-                Mockito.mock(SkillTemplateService.class),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig(),
+                new SkillContentValidator(new JsonSchemaValidator(new ObjectMapper())),
                 Mockito.mock(PublicationService.class),
                 mockSkillPackageService,
                 Mockito.mock(ClockPort.class)

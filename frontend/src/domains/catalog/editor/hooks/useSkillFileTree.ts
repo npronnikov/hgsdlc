@@ -43,7 +43,7 @@ export interface SkillFileTreeApi {
   createFileModalOpen: boolean;
   newFilePath: string;
   setNewFilePath: (v: string) => void;
-  /** sync editor с выбранным файлом (используется при load / template-load). */
+  /** sync editor с выбранным файлом (используется при загрузке). */
   syncEditorWithSelectedFile: (files: SkillFile[], preferredPath?: string | null) => void;
   /** Прямой setter для packageFiles (используется loadPackageFiles). */
   setPackageFilesDirect: (files: SkillFile[]) => void;

@@ -55,6 +55,8 @@ class YamlOnlyCodingAgentTest {
     @Autowired private RunWorkspaceBootstrap workspaceBootstrap;
     @Autowired private RunModelResolutionService models;
     @Autowired private AcpProcessLauncher launcher;
+    @Autowired private ru.hgd.sdlc.application.publication.CatalogYamlWriter catalogWriter;
+    @Autowired private CatalogValidationService catalogValidation;
     @TempDir Path temporaryRoot;
 
     @Test
@@ -100,16 +102,91 @@ class YamlOnlyCodingAgentTest {
         return process.waitFor();
     }
 
-    @Test
-    void publishingSkillEnforcesYamlFrontmatterRequirements() {
-        User admin = User.builder().id(UUID.randomUUID()).username("yaml-publish-test")
-                .roles(Set.of(Role.ADMIN)).build();
-        var error = assertThrows(ValidationException.class, () -> skills.save(new SaveSkillCommand(
-                "invalid-yaml-skill", "YAML skill", "Custom requirement", "invalid-yaml-skill", "custom_acp",
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"custom_acp", "qwen", "codex", "claude", "gigacode", "opencode"})
+    void publishingRepositoryExamplePreservesAgentOwnedFrontmatterAndCanBeImported(String agent) throws Exception {
+        User author = User.builder().id(UUID.randomUUID()).username("yaml-publish-test")
+                .roles(Set.of(Role.TEAM_MEMBER)).build();
+        String markdown = "---\ncustom_mode: review\nhooks:\n  custom_event: enabled\n---\nBody\n";
+        var saved = skills.save(new SaveSkillCommand(
+                "repository-skill", "Repository skill", "Platform metadata", "repository-skill", agent,
+                "TEST", "BACK", List.of(), "code", "organization", "active", null, null, null, null,
+                List.of(new SkillFilePayload("SKILL.md", markdown, false)),
+                true, false, null, 0L, author)).value();
+
+        entityManager.flush();
+        entityManager.clear();
+        SkillVersion persisted = entityManager.find(SkillVersion.class, saved.getId());
+        assertEquals(markdown, persisted.getSkillMarkdown());
+        assertEquals(ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus.PENDING_APPROVAL, persisted.getApprovalStatus());
+
+        String sourceDir = "skills/repository-skill/" + persisted.getVersion();
+        catalogWriter.writeSkillFiles(temporaryRoot, sourceDir, persisted, agent);
+        Path exportedRoot = temporaryRoot.resolve(sourceDir);
+        String exportedMarkdown = Files.readString(exportedRoot.resolve("SKILL.md"));
+        Map<String, Object> metadata = new com.fasterxml.jackson.databind.ObjectMapper(
+                new com.fasterxml.jackson.dataformat.yaml.YAMLFactory()).readValue(
+                exportedRoot.resolve("metadata.yaml").toFile(), new com.fasterxml.jackson.core.type.TypeReference<>() {});
+        var exported = new ParsedMetadata(
+                "skill", metadata.get("id").toString(), metadata.get("version").toString(),
+                metadata.get("canonical_name").toString(), metadata.get("display_name").toString(),
+                sourceDir, exportedMarkdown, metadata.get("checksum").toString(), List.of(), metadata);
+        assertEquals(markdown, exportedMarkdown);
+        assertDoesNotThrow(() -> catalogValidation.validateSkill(exported));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "qwen,name", "qwen,description", "gigacode,name", "gigacode,description",
+            "opencode,name", "opencode,description", "codex,name", "codex,description",
+            "claude,name", "claude,description", "custom_acp,name", "custom_acp,description"
+    })
+    void publishingRejectsInvalidCommonFieldsBeforeWritingSkillOrPublicationRequest(String agent, String field) {
+        User author = User.builder().id(UUID.randomUUID()).username("schema-publish-test")
+                .roles(Set.of(Role.TEAM_MEMBER)).build();
+        String markdown = "---\n" + field + ": []\n---\nBody\n";
+
+        assertThrows(ValidationException.class, () -> skills.save(new SaveSkillCommand(
+                "invalid-common-field", "Invalid field", "Platform metadata", "invalid-common-field", agent,
+                "TEST", "BACK", List.of(), "code", "organization", "active", null, null, null, null,
+                List.of(new SkillFilePayload("SKILL.md", markdown, false)),
+                true, false, null, 0L, author)));
+
+        assertEquals(0L, entityManager.createQuery(
+                "select count(s) from SkillVersion s where s.skillId = :id", Long.class)
+                .setParameter("id", "invalid-common-field").getSingleResult());
+        assertEquals(0L, entityManager.createQuery(
+                "select count(r) from PublicationRequest r where r.entityId = :id", Long.class)
+                .setParameter("id", "invalid-common-field").getSingleResult());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"# Work in progress", "---\nname: []\n---\nBody\n"})
+    void draftCanKeepIncompleteOrInvalidFrontmatter(String markdown) {
+        User author = User.builder().id(UUID.randomUUID()).username("schema-draft-test")
+                .roles(Set.of(Role.TEAM_MEMBER)).build();
+        var saved = skills.save(new SaveSkillCommand(
+                "incomplete-draft", "Draft", "Platform metadata", "incomplete-draft", "qwen",
+                "TEST", "BACK", List.of(), "code", "organization", "active", null, null, null, null,
+                List.of(new SkillFilePayload("SKILL.md", markdown, false)),
+                false, false, null, 0L, author)).value();
+
+        entityManager.flush();
+        entityManager.clear();
+        assertEquals(markdown, entityManager.find(SkillVersion.class, saved.getId()).getSkillMarkdown());
+        assertEquals(ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus.DRAFT, saved.getApprovalStatus());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"# Missing frontmatter", "---\nname: [broken\n---\nBody", "---\n- not-an-object\n---\nBody"})
+    void publishingStillRejectsMalformedFrontmatter(String markdown) {
+        User author = User.builder().id(UUID.randomUUID()).username("yaml-publish-test")
+                .roles(Set.of(Role.TEAM_MEMBER)).build();
+        assertThrows(ValidationException.class, () -> skills.save(new SaveSkillCommand(
+                "invalid-yaml-skill", "YAML skill", "Platform metadata", "invalid-yaml-skill", "custom_acp",
                 "TEST", "BACK", List.of(), "code", "team", "active", null, null, null, null,
-                List.of(new SkillFilePayload("SKILL.md", "---\nname: example\ndescription: Example\n---\nBody\n", false)),
-                true, false, null, 0L, admin)));
-        assertTrue(error.getMessage().contains("specialization"));
+                List.of(new SkillFilePayload("SKILL.md", markdown, false)),
+                true, false, null, 0L, author)));
     }
 
     @Test

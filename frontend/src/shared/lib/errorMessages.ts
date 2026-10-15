@@ -24,13 +24,6 @@ const RULES: Rule[] = [
 
   { re: /title is required/i, msg: 'errors.titleRequired' },
   { re: /coding_agent is required/i, msg: 'errors.codingAgentRequired' },
-  { re: /Frontmatter is required for publish/i, msg: 'errors.frontmatterRequiredForPublish' },
-  {
-    re: /Frontmatter field '(.+)' is required for coding_agent (.+)/i,
-    msg: (_, field, agent) => i18n.t('errors.frontmatterFieldRequired', { field, agent }),
-  },
-  { re: /Frontmatter field '(.+)' must not be blank/i, msg: (_, field) => i18n.t('errors.frontmatterFieldNotBlank', { field }) },
-  { re: /Frontmatter field '(.+)' must not be empty/i, msg: (_, field) => i18n.t('errors.frontmatterFieldNotEmpty', { field }) },
   { re: /files are required/i, msg: 'errors.skillFilesRequired' },
   { re: /package must contain exactly one SKILL\.md/i, msg: 'errors.skillPackageSingleSkillMd' },
   { re: /duplicate file path: (.+)/i, msg: (_, path) => i18n.t('errors.duplicateFilePath', { path }) },

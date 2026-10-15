@@ -10,22 +10,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 class AgentTemplateLoaderTest {
 
     @Test
-    void yamlOnlyAgentSuppliesSkillFrontmatterMetadataAndRequirements() {
-        var loader = AgentTemplateLoaderTestSupport.fromApplicationConfig(java.util.Map.of(
-                "runtime.agent-descriptors.custom.label", "Custom",
-                "runtime.agent-descriptors.custom.launch-command", "custom --acp",
-                "runtime.agent-descriptors.custom.skill-frontmatter[0].field", "specialization",
-                "runtime.agent-descriptors.custom.skill-frontmatter[0].meaning", "Specialist purpose",
-                "runtime.agent-descriptors.custom.skill-frontmatter[0].required", true));
-        var templates = new ru.hgd.sdlc.application.catalog.skill.SkillTemplateService(loader);
-        var provider = ru.hgd.sdlc.domain.catalog.skill.SkillProvider.from("custom");
-
-        Assertions.assertEquals(java.util.List.of("specialization"), templates.requiredFrontmatter(provider));
-        Assertions.assertEquals("Specialist purpose", templates.loadTemplate(provider)
-                .frontmatterSummary().getFirst().meaning());
-    }
-
-    @Test
     void escapingWorkspacePathFailsValidation() {
         var loader = AgentTemplateLoaderTestSupport.fromApplicationConfig(java.util.Map.of(
                 "runtime.agent-descriptors.qwen.skills-path", "../outside"));
@@ -116,8 +100,7 @@ class AgentTemplateLoaderTest {
                         "runtime.agent-descriptors.custom.label=Custom ACP",
                         "runtime.agent-descriptors.custom.launch-command=custom --acp",
                         "runtime.agent-descriptors.custom.subagent-language=markdown",
-                        "runtime.agent-descriptors.custom.subagent-file-extension=.md",
-                        "runtime.agent-descriptors.custom.subagent-template-resource=runtime/subagent-templates/markdown.md")
+                        "runtime.agent-descriptors.custom.subagent-file-extension=.md")
                 .run(context -> {
                     var catalog = context.getBean(CodingAgentCatalogService.class).catalog();
                     Assertions.assertEquals("custom", catalog.defaultCodingAgent());

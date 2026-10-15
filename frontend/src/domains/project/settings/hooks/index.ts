@@ -11,7 +11,6 @@ export {
 
 export {
   useProjectRules,
-  type ProjectRulesTemplateOption,
 } from './useProjectRules';
 
 export { type ScmProviderConfig, type Project } from '../api';

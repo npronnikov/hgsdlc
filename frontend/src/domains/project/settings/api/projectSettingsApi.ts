@@ -77,18 +77,13 @@ export async function loadProjectSettings(projectId: string): Promise<ProjectSet
 
 export type { Project, ScmProviderConfig };
 
-// --- Project Rules: GET/PATCH /projects/:id/rules, GET /projects/:id/rules/templates/:provider ---
-// Порт из frontend/src/pages/ProjectRules.jsx:43,72,95.
+// --- Project Rules: GET/PATCH /projects/:id/rules ---
+// Порт из frontend/src/pages/ProjectRules.jsx:43,72.
 
 export interface ProjectRulesState {
   rules_bootstrap_markdown: string;
   generated_repository_rules_markdown: string;
   resource_version: number;
-}
-
-export interface ProjectRulesTemplate {
-  template: string;
-  target_file?: string;
 }
 
 /** GET /projects/:id/rules — bootstrap + generated sections + resource_version. */
@@ -117,17 +112,5 @@ export async function updateProjectRules(
     rules_bootstrap_markdown: String(data?.rules_bootstrap_markdown ?? payload.rules_bootstrap_markdown),
     generated_repository_rules_markdown: String(data?.generated_repository_rules_markdown ?? ''),
     resource_version: Number(data?.resource_version ?? payload.resource_version),
-  };
-}
-
-/** GET /projects/:id/rules/templates/:provider — стартовый шаблон по провайдеру. */
-export async function getProjectRulesTemplate(
-  projectId: string,
-  provider: string,
-): Promise<ProjectRulesTemplate> {
-  const data = await apiRequest(`/projects/${projectId}/rules/templates/${provider}`) as Partial<ProjectRulesTemplate> | null;
-  return {
-    template: String(data?.template ?? ''),
-    target_file: data?.target_file,
   };
 }

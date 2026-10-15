@@ -50,13 +50,12 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].subagent_language").value(hasItem("toml")))
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].subagent_file_extension").value(hasItem(".toml")))
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].label").value(hasItem("Codex")))
-                .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].subagent_template")
-                        .value(hasItem(org.hamcrest.Matchers.containsString("developer_instructions"))))
+                .andExpect(jsonPath("$.data.agents[*].subagent_template").doesNotExist())
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'qwen')].settings_path").value(hasItem(".qwen/settings.json")))
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'qwen')].subagent_language").value(hasItem("markdown")))
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].mcp_preview_supported").value(hasItem(true)))
                 .andExpect(jsonPath("$.data.agents[?(@.id == 'opencode')].mcp_preview_supported").value(hasItem(false)))
-                .andExpect(jsonPath("$.data.agents[?(@.id == 'qwen')].rules_template_supported").value(hasItem(true)))
+                .andExpect(jsonPath("$.data.agents[*].rules_template_supported").doesNotExist())
                 .andExpect(jsonPath("$.data.reserved_repository_aliases").value(hasItem(".qwen")));
     }
 
