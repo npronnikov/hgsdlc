@@ -7,12 +7,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
@@ -150,7 +150,7 @@ class PublicationApprovalPersistenceTest extends RuntimeIntegrationTestBase {
                 .status(SkillStatus.PUBLISHED)
                 .name("Skill " + skillId)
                 .description("integration test skill")
-                .codingAgent(SkillProvider.CODEX)
+                .codingAgent(SkillProvider.from("codex"))
                 .skillMarkdown("# skill")
                 .checksum(null)
                 .teamCode("qa")

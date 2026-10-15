@@ -1,27 +1,30 @@
 package ru.hgd.sdlc.application.project;
 
-import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
-import ru.hgd.sdlc.domain.project.ProjectStatus;
-import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
-import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.ProjectRepositoryCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectRulesCommand;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
-import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
+import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 class ProjectServiceTest {
 
@@ -32,7 +35,7 @@ class ProjectServiceTest {
                 .thenAnswer((invocation) -> invocation.getArgument(0));
 
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
-        ProjectService service = new ProjectService(repository, repositoryRefs);
+        ProjectService service = new ProjectService(repository, repositoryRefs, AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.create(new CreateProjectCommand(
                 "My Project",
@@ -51,7 +54,7 @@ class ProjectServiceTest {
                 .thenAnswer((invocation) -> invocation.getArgument(0));
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
 
-        ProjectService service = new ProjectService(repository, repositoryRefs);
+        ProjectService service = new ProjectService(repository, repositoryRefs, AgentTemplateLoaderTestSupport.fromApplicationConfig());
         ProjectResult result = service.create(new CreateProjectCommand(
                 "Roadmap",
                 null,
@@ -74,7 +77,7 @@ class ProjectServiceTest {
         ScmProviderConfigService providerConfigService = Mockito.mock(ScmProviderConfigService.class);
         Mockito.when(providerConfigService.getRequired(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
-        ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
+        ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.create(new CreateProjectCommand(
                 "Roadmap",
@@ -102,7 +105,7 @@ class ProjectServiceTest {
         ScmProviderConfigService providerConfigService = Mockito.mock(ScmProviderConfigService.class);
         Mockito.when(providerConfigService.getRequired(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
-        ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
+        ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ProjectResult result = service.create(new CreateProjectCommand(
                 "Roadmap",
@@ -123,7 +126,7 @@ class ProjectServiceTest {
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existing));
         Mockito.when(repository.saveAndFlush(Mockito.any(Project.class)))
                 .thenAnswer((invocation) -> invocation.getArgument(0));
-        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved());
+        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ProjectResult result = service.update(new UpdateProjectCommand(
                 projectId,
@@ -143,7 +146,7 @@ class ProjectServiceTest {
         Project existing = existingProject(projectId, 3L);
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existing));
-        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved());
+        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.update(new UpdateProjectCommand(
                 projectId,
@@ -174,7 +177,7 @@ class ProjectServiceTest {
         ));
         Mockito.when(providerConfigService.getRequired(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
-        ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
+        ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.update(new UpdateProjectCommand(
                 projectId,
@@ -199,7 +202,7 @@ class ProjectServiceTest {
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existingProject(projectId, 3L)));
 
-        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved());
+        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         Assertions.assertThrows(
                 ConflictException.class,
@@ -222,7 +225,7 @@ class ProjectServiceTest {
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existing));
         Mockito.when(repository.saveAndFlush(Mockito.any(Project.class))).thenAnswer((invocation) -> invocation.getArgument(0));
 
-        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved());
+        ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ProjectResult rulesUpdated = service.updateRules(new UpdateProjectRulesCommand(
                 projectId,

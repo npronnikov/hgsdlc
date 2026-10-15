@@ -1,16 +1,13 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
-import ru.hgd.sdlc.application.execution.*;
-import ru.hgd.sdlc.application.execution.exception.*;
-
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.*;
+import ru.hgd.sdlc.application.execution.exception.*;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
@@ -42,19 +39,13 @@ public abstract class CodingAgentPort {
         this.runSkillMaterializer = materializer;
     }
 
-    protected String subagentFileName(String subagentId) {
-        return SubagentFileTarget.fileNameFor(codingAgent(), subagentId);
-    }
+    protected abstract String subagentFileName(String subagentId);
 
+    protected abstract Path skillsRoot(Path workingRoot);
 
-    /**
-     * Markdown file the agent CLI actually reads its rules from. Defaults to
-     * {@code <AGENT>.md}; agents whose CLI uses a different convention (Codex reads
-     * {@code AGENTS.md}, never {@code CODEX.md}) must override.
-     */
-    public String rulesFileName() {
-        return AgentRulesFile.forAgent(codingAgent());
-    }
+    protected abstract Path subagentsRoot(Path workingRoot);
+
+    public abstract String rulesFileName();
 
     public record MaterializationRequest(
         RunEntity run,
@@ -77,14 +68,12 @@ public abstract class CodingAgentPort {
         Path workingRoot = request.workingRoot();
         Path nodeExecutionRoot = request.nodeExecutionRoot();
 
-        Path root = workingRoot.resolve("." + codingAgent());
-        Path skillsRoot = root.resolve("skills");
-        Path agentsRoot = root.resolve(SubagentFileTarget.directoryFor(codingAgent()));
+        Path skillsRoot = skillsRoot(workingRoot);
+        Path agentsRoot = subagentsRoot(workingRoot);
         Path promptPath = nodeExecutionRoot.resolve("prompt.md");
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
         Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
 
-        createDirectoriesOrThrow(root);
         createDirectoriesOrThrow(skillsRoot);
         deleteDirectoryContents(skillsRoot);
         if (runSkillMaterializer != null) {

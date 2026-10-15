@@ -9,12 +9,12 @@ class CatalogProviderTest {
 
     @Test
     void parsesOpenCodeSkillProvider() {
-        Assertions.assertEquals(SkillProvider.OPENCODE, SkillProvider.from("opencode"));
+        Assertions.assertEquals(SkillProvider.from("opencode"), SkillProvider.from("opencode"));
     }
 
     @Test
     void parsesOpenCodeSubagentProvider() {
-        Assertions.assertEquals(SubagentProvider.OPENCODE, SubagentProvider.from("opencode"));
+        Assertions.assertEquals(SubagentProvider.from("opencode"), SubagentProvider.from("opencode"));
     }
     @Test
     void acceptsNewProviderWithoutAnEnumEntry() {

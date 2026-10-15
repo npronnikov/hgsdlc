@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime.application;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -378,7 +380,7 @@ class RunWorkspaceBootstrapTest {
     }
     private SettingsService configuredSettings() {
         SettingsService settings = Mockito.mock(SettingsService.class);
-        var agents = ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport.fromApplicationConfig();
+        var agents = AgentTemplateLoaderTestSupport.fromApplicationConfig();
         Mockito.when(settings.getRuntimeCodingAgent()).thenReturn(agents.defaultCodingAgent());
         Mockito.when(settings.isSupportedCodingAgent(Mockito.anyString()))
                 .thenAnswer(call -> agents.isSupported(call.getArgument(0)));
@@ -386,6 +388,11 @@ class RunWorkspaceBootstrapTest {
                 .thenAnswer(call -> agents.rulesFile(call.getArgument(0)));
         Mockito.when(settings.getAgentSettingsPath(Mockito.any(), Mockito.anyString()))
                 .thenAnswer(call -> agents.settingsPath(call.getArgument(0), call.getArgument(1)));
+        Mockito.when(settings.getAgentPrivatePaths(Mockito.anyString(), Mockito.any(), Mockito.any()))
+                .thenAnswer(call -> agents.privatePaths(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+        Mockito.when(settings.getAllAgentPrivatePaths(Mockito.any(), Mockito.any()))
+                .thenAnswer(call -> agents.supportedAgents().stream()
+                        .flatMap(id -> agents.privatePaths(id, call.getArgument(0), call.getArgument(1)).stream()).distinct().toList());
         return settings;
     }
 }

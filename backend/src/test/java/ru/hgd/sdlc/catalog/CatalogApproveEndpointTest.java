@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.catalog;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,9 +36,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * MockMvc coverage for the CATALOG approve endpoints (previously zero — which is why the
@@ -173,7 +173,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
                 .status(SkillStatus.PUBLISHED)
                 .name("Skill " + skillId)
                 .description("integration test skill")
-                .codingAgent(SkillProvider.CODEX)
+                .codingAgent(SkillProvider.from("codex"))
                 .skillMarkdown("# skill")
                 .checksum(null)
                 .teamCode("qa")
@@ -199,7 +199,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
                 .status(SubagentStatus.PUBLISHED)
                 .name("Subagent " + subagentId)
                 .description("integration test subagent")
-                .codingAgent(SubagentProvider.CODEX)
+                .codingAgent(SubagentProvider.from("codex"))
                 .definitionContent("definition")
                 .checksum(null)
                 .teamCode("qa")

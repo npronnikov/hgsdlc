@@ -8,6 +8,8 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.McpFormat;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
@@ -18,6 +20,7 @@ import java.util.Map;
 
 @Service
 public class McpServerPreviewService {
+    private final AgentTemplateLoader agents;
     private final McpSettingsNormalizer normalizer;
     private final McpSettingsValidator validator;
     private final ObjectMapper objectMapper;
@@ -27,8 +30,10 @@ public class McpServerPreviewService {
             McpSettingsNormalizer normalizer,
             McpSettingsValidator validator,
             ObjectMapper objectMapper,
-            List<AgentMcpConfigRenderer> renderers
+            List<AgentMcpConfigRenderer> renderers,
+            AgentTemplateLoader agents
     ) {
+        this.agents = agents;
         this.normalizer = normalizer;
         this.validator = validator;
         this.objectMapper = objectMapper;
@@ -39,12 +44,12 @@ public class McpServerPreviewService {
         if (command == null) {
             throw new ValidationException("Request body is required");
         }
-        String codingAgent = normalizeAgent(command.codingAgent());
+        String codingAgent = agents.requireSupported(command.codingAgent());
         if (codingAgent.isBlank()) {
             throw new ValidationException("coding_agent is required");
         }
         AgentMcpConfigRenderer renderer = renderers.stream()
-                .filter(candidate -> candidate.supportsAgent(codingAgent))
+                .filter(candidate -> candidate.format() == agents.descriptor(codingAgent).getMcp().getFormat())
                 .findFirst()
                 .orElseThrow(() -> new ValidationException("Unsupported coding_agent: " + codingAgent));
 
@@ -54,7 +59,7 @@ public class McpServerPreviewService {
         McpTransport transport = validator.resolveTransport(config);
         McpRunSnapshot.Setting setting = new McpRunSnapshot.Setting(transport, config, List.of());
 
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+        RenderedMcpConfig rendered = renderer.render(agents.mcpRequest(
                 codingAgent,
                 Path.of("/project"),
                 Path.of("/run"),
@@ -65,7 +70,7 @@ public class McpServerPreviewService {
                 .findFirst()
                 .orElseThrow(() -> new ValidationException("MCP preview renderer returned no files"));
         String path = LogicalPathUtil.toSlashString(previewFile.getKey());
-        String format = formatFor(path);
+        String format = renderer.format() == McpFormat.TOML ? "toml" : "json";
         return new McpServerPreviewResult(
                 codingAgent,
                 format,
@@ -82,14 +87,6 @@ public class McpServerPreviewService {
         ObjectNode copy = config.deepCopy();
         copy.put("server_name", canonicalName);
         return copy;
-    }
-
-    private String normalizeAgent(String value) {
-        return value == null ? "" : value.trim().toLowerCase();
-    }
-
-    private String formatFor(String path) {
-        return path != null && path.endsWith(".toml") ? "toml" : "json";
     }
 
     private String formatContent(String format, String content) {

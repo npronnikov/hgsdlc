@@ -106,6 +106,20 @@ runtime:
       subagent-language: markdown
       subagent-file-extension: .md
       subagent-template-resource: runtime/subagent-templates/markdown.md
+      skills-path: .qwen/skills
+      subagents-path: .qwen/agents
+      log-format: message-json
+      usage-format: message-json
+      skill-frontmatter:
+        - field: name
+          meaning: Skill name
+          required: true
+        - field: description
+          meaning: What the skill does and when to use it
+          required: true
+      mcp:
+        format: allowed-json
+        merge-sections: [mcpServers, mcp]
     gigacode:
       rules-file: GIGACODE.md
       settings-path: .gigacode/settings.json
@@ -117,6 +131,20 @@ runtime:
       subagent-language: markdown
       subagent-file-extension: .md
       subagent-template-resource: runtime/subagent-templates/markdown.md
+      skills-path: .gigacode/skills
+      subagents-path: .gigacode/agents
+      log-format: event-json
+      usage-format: event-json
+      skill-frontmatter:
+        - field: name
+          meaning: Skill name
+          required: true
+        - field: description
+          meaning: What the skill does and when to use it
+          required: true
+      mcp:
+        format: allowed-json
+        merge-sections: [mcpServers, mcp]
     claude:
       rules-file: CLAUDE.md
       settings-path: .claude/settings.json
@@ -128,6 +156,35 @@ runtime:
       subagent-language: markdown
       subagent-file-extension: .md
       subagent-template-resource: runtime/subagent-templates/markdown.md
+      skills-path: .claude/skills
+      subagents-path: .claude/agents
+      log-format: content-json
+      usage-format: content-json
+      skill-frontmatter:
+        - field: name
+          meaning: Skill name
+        - field: description
+          meaning: What the skill does and when to use it
+        - field: argument-hint
+          meaning: Argument hint
+        - field: disable-model-invocation
+          meaning: Disable automatic model invocation
+        - field: user-invocable
+          meaning: Show skill in menu
+        - field: allowed-tools
+          meaning: Allowed tools
+        - field: model
+          meaning: Model for the skill
+        - field: context
+          meaning: Execution context (for example, fork)
+        - field: agent
+          meaning: Subagent type
+        - field: hooks
+          meaning: Lifecycle hooks
+      mcp:
+        format: strict-json
+        path: .hgsdlc/mcp/claude-mcp.json
+        cli-args: ["--mcp-config", "{config_path}", "--strict-mcp-config"]
     codex:
       rules-file: AGENTS.md
       settings-path: .codex/settings.json
@@ -139,6 +196,18 @@ runtime:
       subagent-language: toml
       subagent-file-extension: .toml
       subagent-template-resource: runtime/subagent-templates/toml.toml
+      skills-path: .codex/skills
+      subagents-path: .codex/agents
+      log-format: item-json
+      usage-format: item-json
+      mcp:
+        format: toml
+        path: .codex-home/config.toml
+      process:
+        home-env: CODEX_HOME
+        home-path: .codex-home
+        inherited-home: .codex
+        inherit-files: [auth.json]
     opencode:
       rules-file: AGENTS.md
       settings-path: opencode.json
@@ -150,6 +219,19 @@ runtime:
       subagent-language: markdown
       subagent-file-extension: .md
       subagent-template-resource: runtime/subagent-templates/markdown.md
+      skills-path: .opencode/skills
+      subagents-path: .opencode/agents
+      log-format: plain
+      usage-format: plain
+      skill-frontmatter:
+        - field: name
+          meaning: Skill name
+          required: true
+        - field: description
+          meaning: What the skill does and when to use it
+          required: true
+      mcp:
+        format: none
   model-names-cache:
     ttl: 24h
     refresh-on-miss-min-age: 1h

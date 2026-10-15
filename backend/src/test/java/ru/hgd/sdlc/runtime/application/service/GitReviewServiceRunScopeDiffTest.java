@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime.application.service;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
@@ -33,8 +35,8 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -136,7 +138,8 @@ class GitReviewServiceRunScopeDiffTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -1355,7 +1358,8 @@ class GitReviewServiceRunScopeDiffTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,

@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

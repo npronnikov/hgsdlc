@@ -8,15 +8,15 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
-import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult.RunCodeTreeNode;
+import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
+import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
-import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -196,7 +196,7 @@ public class RunCodeViewService {
                 changeByPath.put(change.workspacePath(), change);
             }
         }
-        String agentDir = gitReviewCore.excludedAgentDir(run);
+        List<String> agentPaths = gitReviewCore.excludedAgentPaths(run, treeRoot);
         // Single batched git-ignore query per tree build (not per file) — see
         // RunGitReviewCore#listGitIgnoredPaths.
         Map<String, Set<String>> gitIgnoredByAlias = gitIgnoredByAlias(run, repositories);
@@ -212,11 +212,14 @@ public class RunCodeViewService {
         List<RunCodeTreeNode> nodes = new ArrayList<>();
         for (Path child : children) {
             String name = child.getFileName().toString();
-            if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
+            if (ALWAYS_HIDDEN.contains(name)) {
                 continue;
             }
             String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
             String projectRel = projectRelativePath(child, projectRoot);
+            if (RunGitReviewCore.isAgentWorkspacePath(childRel, agentPaths)) {
+                continue;
+            }
             RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
             if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
                 continue;
@@ -236,7 +239,7 @@ public class RunCodeViewService {
                     nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null, false));
                     continue;
                 }
-                nodes.add(collapseDirectory(child, treeRoot, projectRoot, repositories, agentDir, gitIgnoredByAlias));
+                nodes.add(collapseDirectory(child, treeRoot, projectRoot, repositories, agentPaths, gitIgnoredByAlias));
                 continue;
             }
             Long size = safeSize(child);
@@ -411,7 +414,7 @@ public class RunCodeViewService {
             Path treeRoot,
             Path projectRoot,
             List<RunRepositoryWorkspace> repositories,
-            String agentDir,
+            List<String> agentPaths,
             Map<String, Set<String>> gitIgnoredByAlias
     ) {
         Path current = startDir;
@@ -422,7 +425,7 @@ public class RunCodeViewService {
                     treeRoot,
                     projectRoot,
                     repositories,
-                    agentDir,
+                    agentPaths,
                     gitIgnoredByAlias
             );
             if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
@@ -440,18 +443,21 @@ public class RunCodeViewService {
             Path treeRoot,
             Path projectRoot,
             List<RunRepositoryWorkspace> repositories,
-            String agentDir,
+            List<String> agentPaths,
             Map<String, Set<String>> gitIgnoredByAlias
     ) {
         try {
             List<Path> result = new ArrayList<>();
             for (Path child : workspacePort.listDirectChildren(dir)) {
                 String name = child.getFileName().toString();
-                if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
+                if (ALWAYS_HIDDEN.contains(name)) {
                     continue;
                 }
                 String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
                 String projectRel = projectRelativePath(child, projectRoot);
+                if (RunGitReviewCore.isAgentWorkspacePath(childRel, agentPaths)) {
+                    continue;
+                }
                 RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
                 if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
                     continue;

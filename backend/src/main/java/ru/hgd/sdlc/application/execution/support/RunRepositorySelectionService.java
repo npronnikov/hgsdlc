@@ -2,12 +2,13 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -15,9 +16,12 @@ import java.util.stream.Collectors;
 @Service
 public class RunRepositorySelectionService {
     private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
+    private final AgentTemplateLoader agents;
 
-    public RunRepositorySelectionService(ProjectRepositoryRefRepository projectRepositoryRefRepository) {
+    public RunRepositorySelectionService(ProjectRepositoryRefRepository projectRepositoryRefRepository,
+            AgentTemplateLoader agents) {
         this.projectRepositoryRefRepository = projectRepositoryRefRepository;
+        this.agents = agents;
     }
 
     public List<ProjectRepositoryEntity> resolveSelectedRepositories(UUID projectId, List<String> requestedAliases) {
@@ -37,7 +41,7 @@ public class RunRepositorySelectionService {
             throw new ValidationException("repository_aliases must select at least one repository");
         }
         for (String alias : selected) {
-            ru.hgd.sdlc.domain.project.RepositoryAlias.requireValid(alias);
+            agents.requireRepositoryAlias(alias);
             if (!byAlias.containsKey(alias)) {
                 throw new ValidationException("project repository alias not found: " + alias);
             }

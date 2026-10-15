@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -19,7 +21,7 @@ class RunRepositorySelectionServiceTest {
                 repository(projectId, "web")
         ));
 
-        RunRepositorySelectionService service = new RunRepositorySelectionService(repositoryRefs);
+        RunRepositorySelectionService service = new RunRepositorySelectionService(repositoryRefs, AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         List<ProjectRepositoryEntity> selected = service.resolveSelectedRepositories(projectId, List.of("web", "api"));
 

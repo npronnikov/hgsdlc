@@ -1,8 +1,7 @@
 package ru.hgd.sdlc.application.settings;
 
-import org.springframework.stereotype.Service;
-
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
@@ -164,6 +163,24 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public Path getAgentSettingsPath(Path root, String codingAgent) {
         return systemSettingStore.agentConfiguration().settingsPath(root, codingAgent);
+    }
+
+    public Path getAgentSkillsPath(Path root, String codingAgent) {
+        return systemSettingStore.agentConfiguration().skillsPath(root, codingAgent);
+    }
+
+    public List<String> getAgentPrivatePaths(String codingAgent, Path workspaceRoot, Path scopeRoot) {
+        return systemSettingStore.agentConfiguration().privatePaths(codingAgent, workspaceRoot, scopeRoot);
+    }
+
+    public String requireRepositoryAlias(String alias) {
+        return systemSettingStore.agentConfiguration().requireRepositoryAlias(alias);
+    }
+
+    public List<String> getAllAgentPrivatePaths(Path workspaceRoot, Path scopeRoot) {
+        var agents = systemSettingStore.agentConfiguration();
+        return agents.supportedAgents().stream()
+                .flatMap(id -> agents.privatePaths(id, workspaceRoot, scopeRoot).stream()).distinct().toList();
     }
 
     public String getAgentRulesFile(String codingAgent) {

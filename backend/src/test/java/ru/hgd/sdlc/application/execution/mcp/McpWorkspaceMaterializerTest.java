@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.mcp;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Assertions;
@@ -7,8 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import ru.hgd.sdlc.adapters.plugin.agent.mcp.CodexMcpConfigRenderer;
-import ru.hgd.sdlc.adapters.plugin.agent.mcp.QwenMcpConfigRenderer;
+import ru.hgd.sdlc.adapters.plugin.agent.mcp.AllowedJsonMcpConfigRenderer;
+import ru.hgd.sdlc.adapters.plugin.agent.mcp.TomlMcpConfigRenderer;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -56,7 +58,8 @@ class McpWorkspaceMaterializerTest {
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new CodexMcpConfigRenderer())
+                List.of(new TomlMcpConfigRenderer()),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RenderedMcpConfig rendered = materializer.materialize(
@@ -99,7 +102,8 @@ class McpWorkspaceMaterializerTest {
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new QwenMcpConfigRenderer())
+                List.of(new AllowedJsonMcpConfigRenderer()),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         Files.createDirectories(runWorkspaceRoot.resolve(".qwen"));
         Files.writeString(runWorkspaceRoot.resolve(".qwen/settings.json"), """
@@ -159,10 +163,11 @@ class McpWorkspaceMaterializerTest {
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new QwenMcpConfigRenderer()),
+                List.of(new AllowedJsonMcpConfigRenderer()),
                 secretId -> "00000000-0000-0000-0000-000000000001".equals(secretId.toString())
                         ? java.util.Optional.of("secret")
-                        : java.util.Optional.empty()
+                        : java.util.Optional.empty(),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RenderedMcpConfig rendered = materializer.materialize(
@@ -217,8 +222,9 @@ class McpWorkspaceMaterializerTest {
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new QwenMcpConfigRenderer()),
-                ignored -> Optional.empty()
+                List.of(new AllowedJsonMcpConfigRenderer()),
+                ignored -> Optional.empty(),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         ru.hgd.sdlc.domain.shared.ValidationException ex = Assertions.assertThrows(
@@ -258,12 +264,13 @@ class McpWorkspaceMaterializerTest {
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new QwenMcpConfigRenderer()),
+                List.of(new AllowedJsonMcpConfigRenderer()),
                 secretId -> Optional.of(switch (secretId.toString()) {
                     case "00000000-0000-0000-0000-000000000001" -> "first-secret";
                     case "00000000-0000-0000-0000-000000000002" -> "second-secret";
                     default -> throw new AssertionError("Unexpected secret id: " + secretId);
-                })
+                }),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RenderedMcpConfig rendered = materializer.materialize(
@@ -309,7 +316,8 @@ class McpWorkspaceMaterializerTest {
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new CodexMcpConfigRenderer())
+                List.of(new TomlMcpConfigRenderer()),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RenderedMcpConfig rendered = materializer.materialize(

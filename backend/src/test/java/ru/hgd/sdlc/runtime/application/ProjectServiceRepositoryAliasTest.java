@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime.application;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,7 +27,7 @@ class ProjectServiceRepositoryAliasTest {
         Mockito.when(repositoryRefs.saveAll(Mockito.anyList()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        ProjectService service = new ProjectService(projectRepository, repositoryRefs);
+        ProjectService service = new ProjectService(projectRepository, repositoryRefs, AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         service.create(new CreateProjectCommand(
                 "HGS DLC",
@@ -53,7 +55,7 @@ class ProjectServiceRepositoryAliasTest {
         Mockito.when(repositoryRefs.saveAll(Mockito.anyList()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        ProjectService service = new ProjectService(projectRepository, repositoryRefs);
+        ProjectService service = new ProjectService(projectRepository, repositoryRefs, AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.create(new CreateProjectCommand(
                 "Legacy",

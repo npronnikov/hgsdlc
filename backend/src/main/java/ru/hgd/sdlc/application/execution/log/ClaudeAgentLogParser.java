@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.execution.log;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
 
 public final class ClaudeAgentLogParser implements AgentLogParser {
     private final ObjectMapper objectMapper;
@@ -13,8 +13,8 @@ public final class ClaudeAgentLogParser implements AgentLogParser {
     }
 
     @Override
-    public boolean supports(String codingAgent) {
-        return "claude".equals(TextUtil.normalize(codingAgent));
+    public EventFormat format() {
+        return EventFormat.CONTENT_JSON;
     }
 
     @Override

@@ -1,5 +1,15 @@
 package ru.hgd.sdlc.runtime.application.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -27,16 +37,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.when;
-
 class RunCodeViewServiceTest {
 
     private final ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
@@ -61,7 +61,7 @@ class RunCodeViewServiceTest {
         when(workspacePort.exists(projectRoot)).thenReturn(true);
         when(workspacePort.exists(projectRoot.resolve(".git"))).thenReturn(true);
         when(core.listChanges(eq(run), any())).thenReturn(List.of());
-        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.excludedAgentPaths(run)).thenReturn(java.util.List.of());
         when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
         when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
         return run;
@@ -114,7 +114,7 @@ class RunCodeViewServiceTest {
         when(workspacePort.isDirectory(repoRoot)).thenReturn(true);
         when(workspacePort.isDirectory(hgsdlcRoot)).thenReturn(true);
         when(core.listChanges(eq(run), any())).thenReturn(List.of());
-        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.excludedAgentPaths(run)).thenReturn(java.util.List.of());
         when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
         when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
         try {
@@ -169,7 +169,7 @@ class RunCodeViewServiceTest {
         when(workspacePort.exists(repoRoot)).thenReturn(true);
         when(workspacePort.exists(repoRoot.resolve(".git"))).thenReturn(true);
         when(core.listChanges(eq(run), eq(repository), any())).thenReturn(List.of());
-        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.excludedAgentPaths(run)).thenReturn(java.util.List.of());
         when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
         when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
 
@@ -301,7 +301,7 @@ class RunCodeViewServiceTest {
         when(workspacePort.isDirectory(frontRoot)).thenReturn(true);
         when(core.listChanges(eq(run), eq(back), any())).thenReturn(List.of());
         when(core.listChanges(eq(run), eq(front), any())).thenReturn(List.of());
-        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.excludedAgentPaths(run)).thenReturn(java.util.List.of());
         when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
         when(workspacePort.listDirectChildren(runRoot)).thenReturn(List.of(backRoot, frontRoot));
 

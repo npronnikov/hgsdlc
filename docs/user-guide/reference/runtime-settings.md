@@ -85,6 +85,21 @@ runtime:
       launch-command: 'custom-agent --acp'
       rules-file: AGENTS.md
       settings-path: .custom/settings.json
+      skills-path: .custom/skills
+      subagents-path: .custom/agents
+      private-paths: [.custom]
+      skill-frontmatter:
+        - field: name
+          meaning: Skill name
+          required: true
+        - field: description
+          meaning: When to use the skill
+          required: true
+      mcp:
+        format: allowed-json
+        merge-sections: [mcpServers, mcp]
+      log-format: message-json
+      usage-format: message-json
       subagent-language: markdown
       subagent-file-extension: .md
       subagent-template-resource: runtime/subagent-templates/markdown.md
@@ -97,15 +112,83 @@ runtime:
 
 Общие соглашения: rules — `AGENTS.md`, settings — `.<id>/settings.json`,
 skills — `.<id>/skills`, subagents — `.<id>/agents`, Markdown definition с расширением `.md`.
-`rules-file`, `settings-path`, формат и расширение definition можно переопределить.
+`rules-file`, `settings-path`, `skills-path`, `subagents-path`, формат и расширение definition можно переопределить.
 Пути файлов задаются относительно workspace и не могут выходить за его пределы.
+`private-paths` задаёт дополнительные приватные каталоги/файлы агента (по умолчанию `.<id>`).
+Пути skills, subagents, settings, MCP и изолированного home также автоматически исключаются
+из git-review и добавляются в локальные Git excludes; пользовательские Project Rules остаются видимыми.
+Эти пути относятся к корню Run workspace. Вложенный репозиторий не скрывает свои файлы с таким же
+относительным именем. Первые компоненты путей зарезервированы как repository aliases;
+backend проверяет пересечения при сохранении проекта и запуске, включая ранее сохранённые проекты.
+
+`skill-frontmatter` — список полей с `field`, `meaning` и необязательным `required: true`.
+Он одновременно определяет подсказки редактора и проверку обязательных полей при публикации.
+По умолчанию список пуст: обязательных полей нет.
 
 Дополнительные `settings-template-resource`, `skill-template-resource` и
 `rules-template-resource` ссылаются на ресурсы backend в classpath; можно переиспользовать
 существующие шаблоны. Без settings-шаблона используется пустой JSON-объект;
 для skills есть общий Markdown-шаблон. Без rules-шаблона кнопка его загрузки недоступна,
 но пользовательские Project Rules продолжают записываться в указанный `rules-file`.
-Поддержка MCP preview/config зависит от имеющегося renderer формата агента и отражается в API каталога.
+Поддержка MCP preview/config выбирается через `mcp.format` и отражается в API каталога:
+
+| `mcp.format` | Формат |
+|---|---|
+| `none` | MCP materialization и preview отключены; значение по умолчанию |
+| `allowed-json` | JSON `mcpServers` с allowlist `mcp.allowed` (как Qwen/GigaCode) |
+| `strict-json` | JSON `mcpServers` для отдельного config-файла (как Claude) |
+| `toml` | TOML `mcp_servers` (как Codex) |
+
+`mcp.path` переопределяет путь MCP-файла; без него используется `settings-path`.
+Preview и runtime используют один путь. `mcp.merge-sections` перечисляет верхнеуровневые
+JSON-секции, которые заменяются в существующем файле с сохранением остальных настроек.
+Для TOML слияние JSON-секций недоступно.
+`mcp.cli-args` — аргументы запуска; `{config_path}` заменяется путём сформированного конфига.
+Например, для отдельного строгого JSON-конфига:
+
+```yaml
+mcp:
+  format: strict-json
+  path: .custom/mcp.json
+  cli-args: ["--mcp-config", "{config_path}", "--strict-mcp-config"]
+```
+
+`log-format` и `usage-format` выбирают существующий обработчик независимо от Runtime ID:
+
+| Значение | Обработчик |
+|---|---|
+| `plain` | Не преобразовывать raw log; usage неизвестен (по умолчанию) |
+| `message-json` | Message/stream JSON и `stats.models` usage, как Qwen |
+| `content-json` | Content blocks/stream JSON и result usage, как Claude |
+| `item-json` | Item events и `turn.completed`/`token_count` usage, как Codex |
+| `event-json` | Event JSON и usage, как GigaCode |
+| `acp` | Только для `log-format`: нормализованные ACP-события |
+
+Нормализованные ACP logs/usage распознаются прежде выбранного обработчика.
+Для исторического Run с удалённым из YAML агентом raw log остаётся читаемым;
+при отсутствии агента в snapshot используется YAML-default.
+
+Окружение и изолированный home настраиваются через `process`:
+
+```yaml
+process:
+  environment:
+    CUSTOM_MODE: workspace
+  home-env: CUSTOM_HOME
+  home-path: .custom-home
+  inherited-home: .custom
+  inherit-files: [auth.json]
+```
+
+`environment` дополняет окружение процесса. `home-env` и `home-path` задаются вместе:
+агент получает workspace-local home через указанную переменную. Для наследования файлов
+исходный home берётся из той же переменной окружения, затем из `inherited-home` относительно
+домашнего каталога пользователя backend. Копируются только `inherit-files`, только если
+целевого файла ещё нет. Секреты в YAML не записывайте: используйте окружение или credential files.
+
+При старте backend проверяет форматы, пути, имена environment-переменных, поля frontmatter,
+ресурсы шаблонов и единственность default. Новый агент с поддерживаемыми форматами требует
+только descriptor; новый формат протокола или конфигурации требует Java-обработчика.
 
 CLI/ACP server должен быть установлен и авторизован на runtime host. После изменения YAML
 перезапустите backend. Уже сохранённые выбор агента и команды остаются приоритетными;

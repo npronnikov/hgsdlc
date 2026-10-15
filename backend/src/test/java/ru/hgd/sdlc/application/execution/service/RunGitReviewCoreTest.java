@@ -1,22 +1,26 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Unit tests for {@link RunGitReviewCore#listChanges}: (a) {@code .hgsdlc} paths are no longer
@@ -30,6 +34,12 @@ class RunGitReviewCoreTest {
             ProcessExecutionPort processExecutionPort,
             ProducedArtifactPaths producedArtifactPaths
     ) {
+        return newCore(processExecutionPort, producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig());
+    }
+
+    private RunGitReviewCore newCore(ProcessExecutionPort processExecutionPort,
+            ProducedArtifactPaths producedArtifactPaths, AgentTemplateLoader agents) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
@@ -42,8 +52,34 @@ class RunGitReviewCoreTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                agents
         );
+    }
+
+    @Test
+    void workspacePrivatePathDoesNotHideSameRelativePathInRepository() throws Exception {
+        var processes = Mockito.mock(ProcessExecutionPort.class);
+        Mockito.when(processes.execute(Mockito.any())).thenAnswer(call -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = call.getArgument(0);
+            String output = request.command().contains("--name-status") ? "M\ttools/settings.json\n"
+                    : request.command().contains("--numstat") ? "1\t0\ttools/settings.json\n" : "";
+            return new ProcessExecutionPort.ProcessExecutionResult(0, output, "", "out", "err");
+        });
+        var produced = Mockito.mock(ProducedArtifactPaths.class);
+        var agents = AgentTemplateLoaderTestSupport.fromApplicationConfig(Map.of(
+                "runtime.agent-descriptors.qwen.settings-path", "tools/settings.json"));
+        var core = newCore(processes, produced, agents);
+        var run = newRun();
+        run.setFlowSnapshotJson("{\"coding_agent\":\"qwen\"}");
+        java.nio.file.Path root = java.nio.file.Path.of(run.getWorkspaceRoot());
+        var repository = new ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace(
+                run.getId(), "main", root.resolve("main"), "https://example.com/main.git", "main", "work", null);
+        assertThat(core.listChanges(run, repository, new RunGitReviewCore.WorkingTreeBase("HEAD")))
+                .extracting(GitChangeEntry::path).containsExactly("tools/settings.json");
+        var legacyRepository = new ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace(
+                run.getId(), "main", root, "https://example.com/main.git", "main", "work", null);
+        assertThat(core.listChanges(run, legacyRepository, new RunGitReviewCore.WorkingTreeBase("HEAD"))).isEmpty();
     }
 
     private RunEntity newRun() {

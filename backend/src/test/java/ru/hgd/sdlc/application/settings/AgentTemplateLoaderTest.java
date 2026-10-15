@@ -10,6 +10,55 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 class AgentTemplateLoaderTest {
 
     @Test
+    void yamlOnlyAgentSuppliesSkillFrontmatterMetadataAndRequirements() {
+        var loader = AgentTemplateLoaderTestSupport.fromApplicationConfig(java.util.Map.of(
+                "runtime.agent-descriptors.custom.label", "Custom",
+                "runtime.agent-descriptors.custom.launch-command", "custom --acp",
+                "runtime.agent-descriptors.custom.skill-frontmatter[0].field", "specialization",
+                "runtime.agent-descriptors.custom.skill-frontmatter[0].meaning", "Specialist purpose",
+                "runtime.agent-descriptors.custom.skill-frontmatter[0].required", true));
+        var templates = new ru.hgd.sdlc.application.catalog.skill.SkillTemplateService(loader);
+        var provider = ru.hgd.sdlc.domain.catalog.skill.SkillProvider.from("custom");
+
+        Assertions.assertEquals(java.util.List.of("specialization"), templates.requiredFrontmatter(provider));
+        Assertions.assertEquals("Specialist purpose", templates.loadTemplate(provider)
+                .frontmatterSummary().getFirst().meaning());
+    }
+
+    @Test
+    void escapingWorkspacePathFailsValidation() {
+        var loader = AgentTemplateLoaderTestSupport.fromApplicationConfig(java.util.Map.of(
+                "runtime.agent-descriptors.qwen.skills-path", "../outside"));
+        Assertions.assertThrows(ValidationException.class, loader::validateConfiguration);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "skills-path,C:/outside",
+            "subagents-path,..",
+            "mcp.path,../outside.json",
+            "process.home-path,.isolated",
+            "process.environment.bad-name,value"
+    })
+    void invalidIntegrationConfigurationFailsValidation(String property, String value) {
+        var loader = AgentTemplateLoaderTestSupport.fromApplicationConfig(java.util.Map.of(
+                "runtime.agent-descriptors.qwen." + property, value));
+        Assertions.assertThrows(ValidationException.class, loader::validateConfiguration);
+    }
+
+    @Test
+    void unsupportedMcpFormatFailsStartup() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration.class))
+                .withUserConfiguration(AgentTemplateLoader.class, CodingAgentCatalogProperties.class)
+                .withPropertyValues("runtime.agent-descriptors.custom.default=true",
+                        "runtime.agent-descriptors.custom.label=Custom",
+                        "runtime.agent-descriptors.custom.launch-command=custom --acp",
+                        "runtime.agent-descriptors.custom.mcp.format=unimplemented")
+                .run(context -> Assertions.assertNotNull(context.getStartupFailure()));
+    }
+
+    @Test
     void descriptorFlagSelectsDefaultAndAbsentFlagIsFalse() {
         AgentTemplateLoader loader = AgentTemplateLoaderTestSupport.fromApplicationConfig(java.util.Map.of(
                 "runtime.agent-descriptors.qwen.default", false,

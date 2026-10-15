@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpEnvironmentNameUtil;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.McpFormat;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
@@ -16,12 +17,14 @@ import java.util.List;
 import java.util.Map;
 
 @Component
-public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
+public class TomlMcpConfigRenderer implements AgentMcpConfigRenderer {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+
+
     @Override
-    public boolean supportsAgent(String codingAgent) {
-        return "codex".equalsIgnoreCase(codingAgent == null ? "" : codingAgent.trim());
+    public McpFormat format() {
+        return McpFormat.TOML;
     }
 
     @Override
@@ -60,10 +63,10 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
             ObjectNode env = AgentMcpJson.stdioEnv(objectMapper, setting);
             appendTomlTable(toml, "mcp_servers." + ref + ".env", env);
         }
-        Path configPath = Path.of(".codex-home/config.toml");
+        Path configPath = request.configPath();
         return new RenderedMcpConfig(
                 Map.of(configPath, toml.toString()),
-                List.of(),
+                request.cliArgs(),
                 Map.of("mcp_config_path", LogicalPathUtil.toSlashString(configPath), "mcp_refs", request.selectedRefs())
         );
     }

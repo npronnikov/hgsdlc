@@ -3,15 +3,15 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
@@ -69,33 +69,6 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
         this.processLauncher = processLauncher;
-    }
-
-    AcpProcessManager(
-            SettingsService settingsService,
-            RunWorkspacePaths runWorkspacePaths,
-            ExecutionRunRepository runRepository,
-            ObjectMapper objectMapper,
-            ApplicationEventPublisher eventPublisher
-    ) {
-        this(
-                settingsService,
-                runWorkspacePaths,
-                runRepository,
-                objectMapper,
-                eventPublisher,
-                new AcpProcessLauncher(settingsService, objectMapper)
-        );
-    }
-
-    AcpProcessManager(
-            SettingsService settingsService,
-            RunWorkspacePaths runWorkspacePaths,
-            ExecutionRunRepository runRepository,
-            ObjectMapper objectMapper
-    ) {
-        this(settingsService, runWorkspacePaths, runRepository, objectMapper, event -> {
-        });
     }
 
     public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {

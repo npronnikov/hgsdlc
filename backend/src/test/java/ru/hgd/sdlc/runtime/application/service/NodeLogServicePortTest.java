@@ -1,25 +1,28 @@
 package ru.hgd.sdlc.runtime.application.service;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.service.NodeLogService;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
-import ru.hgd.sdlc.application.execution.result.NodeLogResult;
-import ru.hgd.sdlc.application.execution.service.NodeLogService;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
 
 class NodeLogServicePortTest {
 
@@ -37,7 +40,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder().id(runId).workspaceRoot(workspaceRoot(runId).toString()).build();
@@ -85,7 +89,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder().id(runId).workspaceRoot(workspaceRoot(runId).toString()).build();
@@ -135,7 +140,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -203,7 +209,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -263,7 +270,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -333,7 +341,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -389,7 +398,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -450,7 +460,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -508,7 +519,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()
@@ -569,7 +581,8 @@ class NodeLogServicePortTest {
                 nodeExecutionRepository,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
-                workspacePort
+                workspacePort,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder()

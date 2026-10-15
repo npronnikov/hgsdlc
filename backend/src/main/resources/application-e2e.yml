@@ -17,3 +17,10 @@ auth:
       display-name: E2E Admin
       password: admin
       global-role: ADMIN
+
+runtime:
+  agent-descriptors:
+    qwen:
+      default: false
+    claude:
+      default: true

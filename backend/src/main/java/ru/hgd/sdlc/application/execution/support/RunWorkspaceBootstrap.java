@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
@@ -15,8 +15,8 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -85,6 +85,8 @@ public class RunWorkspaceBootstrap {
         workspaceFs.createDirectories(runScopeRoot);
         Project project = run.getProjectId() == null ? null : resolveProject(run.getProjectId());
         List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        // Re-check persisted runs after YAML changes, before any checkout or agent materialization.
+        repositories.forEach(repository -> settingsService.requireRepositoryAlias(repository.alias()));
         Path projectRoot = repositories.isEmpty()
                 ? runWorkspacePaths.resolvePrimaryRepositoryRoot(run)
                 : repositories.getFirst().root();
@@ -160,7 +162,7 @@ public class RunWorkspaceBootstrap {
         }
         materializeBootstrapRules(run, project, runWorkspaceRoot, repositories);
         for (RunRepositoryWorkspace repository : repositories) {
-            ensureRuntimeMetadataIgnored(repository.root());
+            ensureRuntimeMetadataIgnored(repository.root(), runWorkspaceRoot, resolveRunCodingAgent(run));
         }
 
         workspaceFs.createDirectories(runScopeRoot.resolve("context"));
@@ -248,7 +250,7 @@ public class RunWorkspaceBootstrap {
         );
     }
 
-    private void ensureRuntimeMetadataIgnored(Path projectRoot) {
+    private void ensureRuntimeMetadataIgnored(Path projectRoot, Path workspaceRoot, String codingAgent) {
         Path excludePath = projectRoot.resolve(".git").resolve("info").resolve("exclude");
         if (!workspacePort.exists(excludePath)) {
             return;
@@ -259,12 +261,12 @@ public class RunWorkspaceBootstrap {
                     ".hgsdlc", ".hgsdlc/", ".hgsdlc/*",
                     "!.hgsdlc/nodes/", "!.hgsdlc/nodes/**",
                     ".hgsdlc/nodes/**/*.log", ".hgsdlc/nodes/**/prompt.md",
-                    ".hgsdlc/nodes/**/step-summary.json",
-                    ".qwen/", ".gigacode/", ".claude/", ".codex/", ".opencode/", ".cursor/"
+                    ".hgsdlc/nodes/**/step-summary.json"
             ));
-            String runtimeAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
-            if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {
-                managedPatterns.add("." + runtimeAgent + "/");
+            List<String> privatePaths = settingsService.getAgentPrivatePaths(codingAgent, workspaceRoot, projectRoot);
+            for (String path : settingsService.getAllAgentPrivatePaths(workspaceRoot, projectRoot)) {
+                managedPatterns.add("/" + path);
+                managedPatterns.add(path + "/");
             }
 
             List<String> preservedLines = content.lines()
@@ -278,9 +280,7 @@ public class RunWorkspaceBootstrap {
             desiredManagedPatterns.add(".hgsdlc/nodes/**/*.log");
             desiredManagedPatterns.add(".hgsdlc/nodes/**/prompt.md");
             desiredManagedPatterns.add(".hgsdlc/nodes/**/step-summary.json");
-            if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {
-                desiredManagedPatterns.add("." + runtimeAgent + "/");
-            }
+            privatePaths.forEach(path -> desiredManagedPatterns.add("/" + path));
 
             StringBuilder updated = new StringBuilder();
             for (String line : preservedLines) {

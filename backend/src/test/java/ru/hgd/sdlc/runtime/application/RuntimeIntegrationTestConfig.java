@@ -1,7 +1,28 @@
 package ru.hgd.sdlc.runtime.application;
 
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
+import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.AgentInvocationContext;
+import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,28 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
-import org.springframework.core.task.TaskExecutor;
-import org.springframework.core.task.TaskRejectedException;
-
-import ru.hgd.sdlc.application.execution.AgentInvocationContext;
-import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
-import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
-import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
-import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
-import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
-import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
-import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 
 @TestConfiguration
 public class RuntimeIntegrationTestConfig {
@@ -153,6 +152,11 @@ public class RuntimeIntegrationTestConfig {
     }
 
     private static final class StubCodingAgentStrategy extends CodingAgentPort {
+        @Override protected String subagentFileName(String id) { return id + ".md"; }
+        @Override protected Path skillsRoot(Path root) { return root.resolve(".stub/skills"); }
+        @Override protected Path subagentsRoot(Path root) { return root.resolve(".stub/agents"); }
+        @Override public String rulesFileName() { return "STUB.md"; }
+
         private static final String REWORK_ONCE_MARKER = "[[CRITIC_REWORK_ONCE]]";
         private static final String ALWAYS_REWORK_MARKER = "[[CRITIC_ALWAYS_REWORK]]";
 

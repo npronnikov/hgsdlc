@@ -1,8 +1,8 @@
 package ru.hgd.sdlc.application.project;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
@@ -18,9 +18,9 @@ import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
 import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
-import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -42,20 +42,24 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
     private final ProjectRepository repository;
     private final ProjectRepositoryRefRepository repositoryRefs;
     private final ProjectScmProviderValidator scmProviderValidator;
+    private final AgentTemplateLoader agents;
 
-    public ProjectService(ProjectRepository repository, ProjectRepositoryRefRepository repositoryRefs) {
-        this(repository, repositoryRefs, null);
+    public ProjectService(ProjectRepository repository, ProjectRepositoryRefRepository repositoryRefs,
+            AgentTemplateLoader agents) {
+        this(repository, repositoryRefs, null, agents);
     }
 
     @Autowired
     public ProjectService(
             ProjectRepository repository,
             ProjectRepositoryRefRepository repositoryRefs,
-            ProjectScmProviderValidator scmProviderValidator
+            ProjectScmProviderValidator scmProviderValidator,
+            AgentTemplateLoader agents
     ) {
         this.repository = repository;
         this.repositoryRefs = repositoryRefs;
         this.scmProviderValidator = scmProviderValidator;
+        this.agents = agents;
     }
 
     @Override
@@ -313,7 +317,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             if (command == null) {
                 continue;
             }
-            String alias = RepositoryAlias.requireValid(command.alias());
+            String alias = agents.requireRepositoryAlias(command.alias());
             if (byAlias.containsKey(alias)) {
                 throw new ValidationException("duplicate repository alias: " + alias);
             }

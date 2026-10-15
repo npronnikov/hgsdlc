@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.McpFormat;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -26,31 +28,35 @@ import java.util.UUID;
 @Service
 public class McpWorkspaceMaterializer {
     private final ObjectMapper objectMapper;
-    private final Map<String, AgentMcpConfigRenderer> renderersByAgent;
+    private final Map<McpFormat, AgentMcpConfigRenderer> renderersByFormat;
+    private final AgentTemplateLoader agents;
     private final McpSecretValueResolver secretValueResolver;
 
     @Autowired
     public McpWorkspaceMaterializer(
             ObjectMapper objectMapper,
             List<AgentMcpConfigRenderer> renderers,
-            McpServerSecretRepository secretRepository
+            McpServerSecretRepository secretRepository,
+            AgentTemplateLoader agents
     ) {
-        this(objectMapper, renderers, secretId -> secretRepository.findById(secretId).map(secret -> secret.getSecretValue()));
+        this(objectMapper, renderers, secretId -> secretRepository.findById(secretId).map(secret -> secret.getSecretValue()), agents);
     }
 
-    public McpWorkspaceMaterializer(ObjectMapper objectMapper, List<AgentMcpConfigRenderer> renderers) {
-        this(objectMapper, renderers, secretId -> Optional.empty());
+    public McpWorkspaceMaterializer(ObjectMapper objectMapper, List<AgentMcpConfigRenderer> renderers, AgentTemplateLoader agents) {
+        this(objectMapper, renderers, secretId -> Optional.empty(), agents);
     }
 
     public McpWorkspaceMaterializer(
             ObjectMapper objectMapper,
             List<AgentMcpConfigRenderer> renderers,
-            McpSecretValueResolver secretValueResolver
+            McpSecretValueResolver secretValueResolver,
+            AgentTemplateLoader agents
     ) {
         this.objectMapper = objectMapper;
-        this.renderersByAgent = (renderers == null ? List.<AgentMcpConfigRenderer>of() : renderers).stream()
+        this.agents = agents;
+        this.renderersByFormat = (renderers == null ? List.<AgentMcpConfigRenderer>of() : renderers).stream()
                 .collect(java.util.stream.Collectors.toMap(
-                        renderer -> rendererKey(renderer),
+                        AgentMcpConfigRenderer::format,
                         renderer -> renderer,
                         (left, right) -> left
                 ));
@@ -59,7 +65,8 @@ public class McpWorkspaceMaterializer {
 
     public RenderedMcpConfig materialize(RunEntity run, FlowModel flowModel, NodeModel node, Path projectRoot, Path configRoot) {
         String codingAgent = normalize(flowModel == null ? null : flowModel.getCodingAgent());
-        AgentMcpConfigRenderer renderer = renderersByAgent.get(codingAgent);
+        AgentMcpConfigRenderer renderer = agents.isSupported(codingAgent)
+                ? renderersByFormat.get(agents.descriptor(codingAgent).getMcp().getFormat()) : null;
         if (renderer == null) {
             return new RenderedMcpConfig(Map.of(), List.of(), Map.of("mcp_refs", List.of()));
         }
@@ -68,14 +75,14 @@ public class McpWorkspaceMaterializer {
         McpRunSnapshot.NodeBinding binding = snapshot.nodeBindings().get(node == null ? null : node.getId());
         List<String> selectedRefs = binding == null ? List.of() : binding.resolvedRefs();
         Map<String, String> environment = resolveEnvironment(snapshot, selectedRefs);
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+        RenderedMcpConfig rendered = renderer.render(agents.mcpRequest(
                 codingAgent,
                 projectRoot,
                 targetRoot,
                 snapshot.settings(),
                 selectedRefs
         ));
-        writeFiles(targetRoot, rendered);
+        writeFiles(targetRoot, rendered, agents.descriptor(codingAgent).getMcp().getMergeSections());
         return new RenderedMcpConfig(
                 rendered.filesToWrite(),
                 rendered.additionalCliArgs(),
@@ -96,7 +103,7 @@ public class McpWorkspaceMaterializer {
         }
     }
 
-    private void writeFiles(Path configRoot, RenderedMcpConfig rendered) {
+    private void writeFiles(Path configRoot, RenderedMcpConfig rendered, List<String> mergeSections) {
         for (Map.Entry<Path, String> entry : rendered.filesToWrite().entrySet()) {
             Path normalizedRoot = configRoot.toAbsolutePath().normalize();
             Path path = normalizedRoot.resolve(entry.getKey()).normalize();
@@ -114,7 +121,7 @@ public class McpWorkspaceMaterializer {
                 if (!realParent.startsWith(realRoot)) {
                     throw new ValidationException("MCP config path escapes config root");
                 }
-                String content = mergeExistingSettingsIfNeeded(path, entry);
+                String content = mergeExistingSettingsIfNeeded(path, entry, mergeSections);
                 Files.writeString(path, content, StandardCharsets.UTF_8);
             } catch (IOException ex) {
                 throw new ValidationException("Failed to write MCP config: " + entry.getKey());
@@ -122,21 +129,17 @@ public class McpWorkspaceMaterializer {
         }
     }
 
-    private String mergeExistingSettingsIfNeeded(Path path, Map.Entry<Path, String> entry) throws IOException {
-        String relativePath = LogicalPathUtil.toSlashString(entry.getKey());
-        if (!relativePath.equals(".qwen/settings.json") && !relativePath.equals(".gigacode/settings.json")) {
+    private String mergeExistingSettingsIfNeeded(Path path, Map.Entry<Path, String> entry, List<String> mergeSections) throws IOException {
+        if (mergeSections.isEmpty() || !Files.exists(path)) {
             return entry.getValue();
         }
-        if (!Files.exists(path)) {
-            return entry.getValue();
+        var existingNode = objectMapper.readTree(path.toFile());
+        var renderedNode = objectMapper.readTree(entry.getValue());
+        if (!(existingNode instanceof ObjectNode existing) || !(renderedNode instanceof ObjectNode rendered)) {
+            throw new ValidationException("MCP settings to merge must be JSON objects: " + entry.getKey());
         }
-        ObjectNode existing = objectMapper.readTree(path.toFile()).deepCopy();
-        ObjectNode rendered = objectMapper.readTree(entry.getValue()).deepCopy();
-        if (rendered.has("mcpServers")) {
-            existing.set("mcpServers", rendered.get("mcpServers"));
-        }
-        if (rendered.has("mcp")) {
-            existing.set("mcp", rendered.get("mcp"));
+        for (String section : mergeSections) {
+            if (rendered.has(section)) existing.set(section, rendered.get(section));
         }
         return objectMapper.writeValueAsString(existing);
     }
@@ -235,16 +238,7 @@ public class McpWorkspaceMaterializer {
         }
     }
 
-    private String rendererKey(AgentMcpConfigRenderer renderer) {
-        for (String candidate : List.of("claude", "qwen", "gigacode", "codex")) {
-            if (renderer.supportsAgent(candidate)) {
-                return candidate;
-            }
-        }
-        return renderer.getClass().getName();
-    }
-
     private String normalize(String value) {
-        return value == null ? "" : value.trim().toLowerCase();
+        return ru.hgd.sdlc.domain.shared.util.TextUtil.normalize(value);
     }
 }

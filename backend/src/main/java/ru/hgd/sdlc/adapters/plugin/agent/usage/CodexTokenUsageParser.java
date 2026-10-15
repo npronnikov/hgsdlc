@@ -7,8 +7,8 @@ import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseRequest;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParser;
 import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
-import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.List;
 
@@ -21,8 +21,8 @@ public class CodexTokenUsageParser implements AgentTokenUsageParser {
     }
 
     @Override
-    public boolean supports(String codingAgent) {
-        return "codex".equals(TextUtil.normalize(codingAgent));
+    public EventFormat format() {
+        return EventFormat.ITEM_JSON;
     }
 
     @Override

@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.settings;
 
+import static org.junit.jupiter.api.Assertions.*;
+
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,13 +37,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 @SpringBootTest(classes = HgdSdlcApplication.class,
         properties = "spring.config.import=classpath:yaml-only-agent.yml")
 @ActiveProfiles("test")
 @Transactional
 class YamlOnlyCodingAgentTest {
+    @Autowired private com.fasterxml.jackson.databind.ObjectMapper mapper;
+    @Autowired private ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer mcp;
+    @Autowired private ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService previews;
+    @Autowired private ru.hgd.sdlc.application.execution.service.RunGitReviewCore gitReview;
     @Autowired private CodingAgentCatalogService catalogService;
     @Autowired private SettingsService settings;
     @Autowired private AiNodeExecutionService aiNodes;
@@ -52,6 +56,116 @@ class YamlOnlyCodingAgentTest {
     @Autowired private RunModelResolutionService models;
     @Autowired private AcpProcessLauncher launcher;
     @TempDir Path temporaryRoot;
+
+    @Test
+    void customRuntimePathsAreExcludedFromGitReview() {
+        var run = ru.hgd.sdlc.domain.execution.RunEntity.builder()
+                .flowSnapshotJson("{\"coding_agent\":\"custom-acp\"}").build();
+        var paths = gitReview.excludedAgentPaths(run);
+        assertTrue(paths.contains(".custom-content/skills"));
+        assertTrue(paths.contains(".custom-content/specialists"));
+        assertTrue(paths.contains(".custom-home"));
+        assertTrue(ru.hgd.sdlc.application.execution.service.RunGitReviewCore
+                .isAgentWorkspacePath(".custom-home/auth.json", paths));
+        assertFalse(ru.hgd.sdlc.application.execution.service.RunGitReviewCore
+                .isAgentWorkspacePath(".custom-homework/readme.md", paths));
+    }
+
+    @Test
+    void gitExcludesApplyOnlyToPrivatePathsWithinTheRepository() throws Exception {
+        Path repository = temporaryRoot.resolve("main");
+        assertEquals(0, gitExit("init", "--quiet", repository.toString()));
+        ReflectionTestUtils.invokeMethod(workspaceBootstrap, "ensureRuntimeMetadataIgnored",
+                repository, temporaryRoot, "custom_acp");
+        Path projectFile = repository.resolve(".custom-home/auth.json");
+        Files.createDirectories(projectFile.getParent());
+        Files.writeString(projectFile, "ordinary project fixture");
+        assertEquals(1, gitExit("-C", repository.toString(), "check-ignore", "--quiet", ".custom-home/auth.json"));
+
+        assertEquals(0, gitExit("init", "--quiet", temporaryRoot.toString()));
+        ReflectionTestUtils.invokeMethod(workspaceBootstrap, "ensureRuntimeMetadataIgnored",
+                temporaryRoot, temporaryRoot, "custom_acp");
+        Path runtimeFile = temporaryRoot.resolve(".custom-home/auth.json");
+        Files.createDirectories(runtimeFile.getParent());
+        Files.writeString(runtimeFile, "runtime fixture");
+        assertEquals(0, gitExit("-C", temporaryRoot.toString(), "check-ignore", "--quiet", ".custom-home/auth.json"));
+    }
+
+    private int gitExit(String... arguments) throws Exception {
+        var command = new java.util.ArrayList<String>();
+        command.add("git");
+        command.addAll(List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        process.getInputStream().readAllBytes();
+        return process.waitFor();
+    }
+
+    @Test
+    void publishingSkillEnforcesYamlFrontmatterRequirements() {
+        User admin = User.builder().id(UUID.randomUUID()).username("yaml-publish-test")
+                .roles(Set.of(Role.ADMIN)).build();
+        var error = assertThrows(ValidationException.class, () -> skills.save(new SaveSkillCommand(
+                "invalid-yaml-skill", "YAML skill", "Custom requirement", "invalid-yaml-skill", "custom_acp",
+                "TEST", "BACK", List.of(), "code", "team", "active", null, null, null, null,
+                List.of(new SkillFilePayload("SKILL.md", "---\nname: example\ndescription: Example\n---\nBody\n", false)),
+                true, false, null, 0L, admin)));
+        assertTrue(error.getMessage().contains("specialization"));
+    }
+
+    @Test
+    void yamlOnlyAgentMaterializesMcpIntoSettingsAndPreservesUnrelatedKeys() throws Exception {
+        var config = mapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"fixture-mcp\"}}");
+        var snapshot = new ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot(1, null,
+                Map.of("tools", new ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot.Setting(
+                        ru.hgd.sdlc.domain.settings.mcp.McpTransport.STDIO, config, List.of())),
+                Map.of("work", new ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot.NodeBinding(
+                        List.of("tools"), List.of("tools"), List.of())), List.of());
+        var run = ru.hgd.sdlc.domain.execution.RunEntity.builder()
+                .mcpSnapshotJson(mapper.writeValueAsString(snapshot)).build();
+        Path target = temporaryRoot.resolve(".custom_acp/custom-settings.json");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "{\"model\":\"keep-me\",\"mcpServers\":{\"old\":{}}}");
+        mcp.materialize(run, FlowModel.builder().codingAgent("custom_acp").build(),
+                ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.builder().id("work").build(),
+                temporaryRoot, temporaryRoot);
+
+        var rendered = mapper.readTree(Files.readString(target));
+        assertEquals("keep-me", rendered.path("model").asText());
+        assertEquals("fixture-mcp", rendered.path("mcpServers").path("tools").path("command").asText());
+        assertFalse(rendered.path("mcpServers").has("old"));
+        assertTrue(catalogService.catalog().agents().stream()
+                .filter(item -> item.id().equals("custom_acp")).findFirst().orElseThrow().mcpPreviewSupported());
+
+        var preview = previews.render(new ru.hgd.sdlc.application.settings.mcp.RenderMcpServerPreviewCommand(
+                "custom-acp", "tools", config));
+        assertEquals(".custom_acp/custom-settings.json", preview.path());
+        assertEquals("fixture-mcp", mapper.readTree(preview.content())
+                .path("mcpServers").path("tools").path("command").asText());
+    }
+
+    @Test
+    void yamlOnlyAgentConfiguresEnvironmentAndInheritsOnlyMissingAuthFiles() throws Exception {
+        Path source = Files.createDirectory(temporaryRoot.resolve("source-home"));
+        Files.writeString(source.resolve("auth.json"), "fixture-auth");
+        Files.writeString(source.resolve("config.toml"), "do not inherit");
+        ProcessBuilder builder = new ProcessBuilder("bash");
+        builder.environment().put("CUSTOM_HOME", source.toString());
+        UUID context = UUID.randomUUID();
+
+        ReflectionTestUtils.invokeMethod(launcher, "configureProcessEnvironment",
+                builder, context, "custom_acp", temporaryRoot);
+
+        Path target = temporaryRoot.resolve(".custom-home");
+        assertEquals("yaml", builder.environment().get("CUSTOM_MODE"));
+        assertEquals(target.toString(), builder.environment().get("CUSTOM_HOME"));
+        assertEquals("fixture-auth", Files.readString(target.resolve("auth.json")));
+        assertFalse(Files.exists(target.resolve("config.toml")));
+        Files.writeString(target.resolve("auth.json"), "existing-auth");
+        builder.environment().put("CUSTOM_HOME", source.toString());
+        ReflectionTestUtils.invokeMethod(launcher, "configureProcessEnvironment",
+                builder, context, "custom_acp", temporaryRoot);
+        assertEquals("existing-auth", Files.readString(target.resolve("auth.json")));
+    }
 
     @Test
     void yamlOnlyAgentCanBeSelectedPersistedAndLaunched() throws Exception {

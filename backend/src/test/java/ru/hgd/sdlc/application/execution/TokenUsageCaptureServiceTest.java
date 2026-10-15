@@ -1,5 +1,13 @@
 package ru.hgd.sdlc.application.execution;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -7,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseRequest;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParser;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
@@ -17,12 +26,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 
 class TokenUsageCaptureServiceTest {
     @TempDir
@@ -41,8 +44,8 @@ class TokenUsageCaptureServiceTest {
         TokenUsageTxService txService = mock(TokenUsageTxService.class);
         AgentTokenUsageParser fallback = new AgentTokenUsageParser() {
             @Override
-            public boolean supports(String codingAgent) {
-                return false;
+            public EventFormat format() {
+                return EventFormat.PLAIN;
             }
 
             @Override
@@ -53,7 +56,8 @@ class TokenUsageCaptureServiceTest {
         TokenUsageCaptureService service = new TokenUsageCaptureService(
                 List.of(fallback),
                 txService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
@@ -94,8 +98,8 @@ class TokenUsageCaptureServiceTest {
         TokenUsageTxService txService = mock(TokenUsageTxService.class);
         AgentTokenUsageParser codexParser = new AgentTokenUsageParser() {
             @Override
-            public boolean supports(String codingAgent) {
-                return "codex".equals(codingAgent);
+            public EventFormat format() {
+                return EventFormat.ITEM_JSON;
             }
 
             @Override
@@ -110,7 +114,8 @@ class TokenUsageCaptureServiceTest {
         TokenUsageCaptureService service = new TokenUsageCaptureService(
                 List.of(codexParser),
                 txService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();

@@ -145,9 +145,9 @@ public class BenchWorkspaceFactsCollector {
 
     private List<String> trackedDiffCommand(RunEntity run, String ref) {
         List<String> command = new ArrayList<>(List.of("git", "diff", "--find-renames", ref, "--", "."));
-        String agentDir = runGitReviewCore.excludedAgentDir(run);
-        if (agentDir != null) {
-            command.add(":(top,exclude)" + agentDir + "/**");
+        for (String path : runGitReviewCore.excludedAgentPaths(run, runWorkspacePaths.resolveProjectRoot(run))) {
+            command.add(":(top,exclude)" + path);
+            command.add(":(top,exclude)" + path + "/**");
         }
         return command;
     }

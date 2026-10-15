@@ -4,8 +4,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.benchmark.eval.BenchWorkspaceFactsCollector;
 import ru.hgd.sdlc.application.benchmark.eval.BenchWorkspaceFactsCollector.WorkspaceFacts;
+import ru.hgd.sdlc.application.benchmark.eval.BenchWorkspaceFactsCollector;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -34,7 +34,7 @@ class BenchWorkspaceFactsCollectorTest {
         run.setId(java.util.UUID.fromString("22222222-2222-2222-2222-222222222222"));
         run.setStatus(RunStatus.COMPLETED);
         run.setBaseHeadSha("0123456789abcdef0123456789abcdef01234567");
-        Mockito.when(runGitReviewCore.excludedAgentDir(run)).thenReturn(null);
+        Mockito.when(runGitReviewCore.excludedAgentPaths(run)).thenReturn(java.util.List.of());
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/ws/runs/r1"));
         Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Mockito.any())).thenReturn(Path.of("/ws/runs/r1"));
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/ws/runs/r1/main"));

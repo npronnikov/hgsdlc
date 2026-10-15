@@ -12,12 +12,7 @@ public final class RepositoryAlias {
             ".",
             "..",
             ".git",
-            ".hgsdlc",
-            ".codex",
-            ".opencode",
-            ".claude",
-            ".qwen",
-            ".gigacode"
+            ".hgsdlc"
     );
 
     private RepositoryAlias() {

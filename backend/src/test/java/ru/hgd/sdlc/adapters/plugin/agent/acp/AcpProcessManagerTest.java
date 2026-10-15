@@ -6,14 +6,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import org.springframework.context.ApplicationEventPublisher;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
+import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -39,7 +39,7 @@ class AcpProcessManagerTest {
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -68,7 +68,7 @@ class AcpProcessManagerTest {
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -94,7 +94,7 @@ class AcpProcessManagerTest {
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -140,7 +140,7 @@ class AcpProcessManagerTest {
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -181,7 +181,7 @@ class AcpProcessManagerTest {
 
     @Test
     void configureProcessEnvironmentUsesRunScopedCodexHomeForCodex() {
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 Mockito.mock(SettingsService.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 Mockito.mock(ExecutionRunRepository.class),
@@ -201,7 +201,7 @@ class AcpProcessManagerTest {
 
     @Test
     void configureProcessEnvironmentCopiesCodexAuthIntoRunScopedCodexHome() throws Exception {
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 Mockito.mock(SettingsService.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 Mockito.mock(ExecutionRunRepository.class),
@@ -224,7 +224,7 @@ class AcpProcessManagerTest {
 
     @Test
     void configureProcessEnvironmentLeavesCodexHomeUntouchedForOtherAgents() {
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 Mockito.mock(SettingsService.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 Mockito.mock(ExecutionRunRepository.class),
@@ -244,7 +244,7 @@ class AcpProcessManagerTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -295,7 +295,7 @@ class AcpProcessManagerTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -340,7 +340,7 @@ class AcpProcessManagerTest {
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -412,7 +412,7 @@ class AcpProcessManagerTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -468,7 +468,7 @@ class AcpProcessManagerTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
@@ -509,7 +509,7 @@ class AcpProcessManagerTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        AcpProcessManager manager = new AcpProcessManager(
+        AcpProcessManager manager = AcpProcessManagerTestSupport.create(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,

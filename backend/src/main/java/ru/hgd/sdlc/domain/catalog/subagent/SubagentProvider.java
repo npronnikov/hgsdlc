@@ -7,11 +7,6 @@ import java.util.Locale;
 
 /** Agent identifier stored as the existing uppercase string, without a closed enum. */
 public record SubagentProvider(String name) {
-    public static final SubagentProvider QWEN = from("qwen");
-    public static final SubagentProvider GIGACODE = from("gigacode");
-    public static final SubagentProvider CLAUDE = from("claude");
-    public static final SubagentProvider CODEX = from("codex");
-    public static final SubagentProvider OPENCODE = from("opencode");
 
     public SubagentProvider {
         if (name == null || !name.trim().matches("[a-zA-Z][a-zA-Z0-9_-]{0,63}")) {

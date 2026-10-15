@@ -1,38 +1,42 @@
 package ru.hgd.sdlc.runtime.application.service;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.domain.auth.GlobalRole;
-import ru.hgd.sdlc.domain.auth.Role;
-import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
-import ru.hgd.sdlc.domain.execution.ArtifactKind;
-import ru.hgd.sdlc.domain.execution.ArtifactScope;
-import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 
 class GitReviewServicePortTest {
 
@@ -58,7 +62,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -153,7 +158,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -251,7 +257,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -342,7 +349,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -464,7 +472,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -581,7 +590,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -624,6 +634,8 @@ class GitReviewServicePortTest {
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        // This fixture models the legacy layout where the checkout is the workspace root.
+        Mockito.when(workspaceFs.exists(Path.of(run.getWorkspaceRoot()).resolve(".git"))).thenReturn(true);
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
@@ -679,7 +691,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -793,7 +806,8 @@ class GitReviewServicePortTest {
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
-                producedArtifactPaths
+                producedArtifactPaths,
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
         GitReviewService service = new GitReviewService(
                 runRepository,

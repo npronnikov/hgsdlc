@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -27,10 +28,12 @@ public class AcpProcessLauncher {
 
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
+    private final AgentTemplateLoader agents;
 
-    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper) {
+    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper, AgentTemplateLoader agents) {
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
+        this.agents = agents;
     }
 
     public StartedAcpProcess start(
@@ -94,10 +97,16 @@ public class AcpProcessLauncher {
     void configureProcessEnvironment(ProcessBuilder builder, UUID contextId, String codingAgent, Path workspaceRoot) {
         builder.environment().put("HGSDLC_ACP_RUN_ID", contextId.toString());
         builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
-        if ("codex".equals(TextUtil.normalize(codingAgent))) {
-            Path codexHome = workspaceRoot.resolve(".codex-home");
-            inheritCodexAuth(builder.environment(), codexHome);
-            builder.environment().put("CODEX_HOME", codexHome.toString());
+        var process = agents.descriptor(codingAgent).getProcess();
+        builder.environment().putAll(process.getEnvironment());
+        if (process.getHomeEnv() != null) {
+            Path targetHome = workspaceRoot.resolve(process.getHomePath()).normalize();
+            String configuredHome = TextUtil.trimToNull(builder.environment().get(process.getHomeEnv()));
+            Path sourceHome = configuredHome != null ? Path.of(configuredHome)
+                    : process.getInheritedHome() == null ? null
+                    : Path.of(System.getProperty("user.home")).resolve(process.getInheritedHome()).normalize();
+            inheritHomeFiles(sourceHome, targetHome, process.getInheritFiles());
+            builder.environment().put(process.getHomeEnv(), targetHome.toString());
         }
     }
 
@@ -163,27 +172,21 @@ public class AcpProcessLauncher {
         return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
     }
 
-    private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {
-        Path sourceCodexHome = sourceCodexHome(environment);
-        Path sourceAuth = sourceCodexHome.resolve("auth.json");
-        Path targetAuth = targetCodexHome.resolve("auth.json");
-        if (!Files.exists(sourceAuth) || sourceAuth.normalize().equals(targetAuth.normalize()) || Files.exists(targetAuth)) {
-            return;
-        }
+    private void inheritHomeFiles(Path sourceHome, Path targetHome, List<String> files) {
         try {
-            Files.createDirectories(targetCodexHome);
-            Files.copy(sourceAuth, targetAuth, StandardCopyOption.COPY_ATTRIBUTES);
+            Files.createDirectories(targetHome);
+            if (sourceHome == null) return;
+            for (String file : files) {
+                Path source = sourceHome.resolve(file).normalize();
+                Path target = targetHome.resolve(file).normalize();
+                if (!Files.exists(source) || source.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())
+                        || Files.exists(target)) continue;
+                Files.createDirectories(target.getParent());
+                Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES);
+            }
         } catch (IOException ex) {
-            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to prepare Codex auth: " + ex.getMessage());
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to prepare agent home: " + ex.getMessage());
         }
-    }
-
-    private Path sourceCodexHome(Map<String, String> environment) {
-        String configuredHome = TextUtil.trimToNull(environment.get("CODEX_HOME"));
-        if (configuredHome != null) {
-            return Path.of(configuredHome);
-        }
-        return Path.of(System.getProperty("user.home")).resolve(".codex");
     }
 
     private List<ProcessHandle> captureProcessTree(ProcessHandle handle) {

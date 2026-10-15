@@ -7,11 +7,6 @@ import java.util.Locale;
 
 /** Agent identifier stored as the existing uppercase string, without a closed enum. */
 public record SkillProvider(String name) {
-    public static final SkillProvider QWEN = from("qwen");
-    public static final SkillProvider GIGACODE = from("gigacode");
-    public static final SkillProvider CLAUDE = from("claude");
-    public static final SkillProvider CODEX = from("codex");
-    public static final SkillProvider OPENCODE = from("opencode");
 
     public SkillProvider {
         if (name == null || !name.trim().matches("[a-zA-Z][a-zA-Z0-9_-]{0,63}")) {

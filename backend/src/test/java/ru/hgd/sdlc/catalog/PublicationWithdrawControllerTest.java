@@ -6,10 +6,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Instant;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -30,6 +26,11 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * HTTP-контракт отзыва заявки на публикацию: коды ответов, а не только доменное поведение
@@ -194,7 +195,7 @@ class PublicationWithdrawControllerTest {
                 .canonicalName(skillId + "@" + version)
                 .name(skillId)
                 .description("fixture")
-                .codingAgent(ru.hgd.sdlc.domain.catalog.skill.SkillProvider.CLAUDE)
+                .codingAgent(ru.hgd.sdlc.domain.catalog.skill.SkillProvider.from("claude"))
                 .teamCode("team-a")
                 .platformCode("BACK")
                 .scope("organization")

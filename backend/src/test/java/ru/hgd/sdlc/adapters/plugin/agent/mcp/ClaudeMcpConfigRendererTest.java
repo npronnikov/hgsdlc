@@ -1,8 +1,9 @@
 package ru.hgd.sdlc.adapters.plugin.agent.mcp;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 
 import java.nio.file.Path;
@@ -10,11 +11,11 @@ import java.util.List;
 import java.util.Map;
 
 class ClaudeMcpConfigRendererTest {
-    private final ClaudeMcpConfigRenderer renderer = new ClaudeMcpConfigRenderer();
+    private final StrictJsonMcpConfigRenderer renderer = new StrictJsonMcpConfigRenderer();
 
     @Test
     void claudeEmptyConfigStillUsesStrictMode() {
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+        RenderedMcpConfig rendered = renderer.render(AgentTemplateLoaderTestSupport.fromApplicationConfig().mcpRequest(
                 "claude",
                 Path.of("/tmp/project"),
                 Path.of("/tmp/project"),

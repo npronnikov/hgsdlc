@@ -275,7 +275,7 @@ public class AssistantAcpSessionStore {
             String agent = codingAgent;
             workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
             try {
-                skillMaterializer.materializeInto(workspace.resolve("." + agent).resolve("skills"));
+                skillMaterializer.materializeInto(settingsService.getAgentSkillsPath(workspace, agent));
             } catch (RuntimeException ex) {
                 log.debug("assistant page-skill materialize failed: {}", ex.toString());
             }

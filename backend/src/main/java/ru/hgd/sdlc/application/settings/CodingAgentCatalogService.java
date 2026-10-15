@@ -4,7 +4,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
-import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
@@ -20,7 +19,8 @@ public class CodingAgentCatalogService {
 
     public Catalog catalog() {
         List<Agent> agents = defaults.supportedAgents().stream().map(this::describe).toList();
-        return new Catalog(defaults.defaultCodingAgent(), agents, RepositoryAlias.reservedNames().stream().sorted().toList());
+        return new Catalog(defaults.defaultCodingAgent(), agents,
+                defaults.reservedRepositoryAliases().stream().sorted().toList());
     }
 
     private Agent describe(String id) {
@@ -42,7 +42,7 @@ public class CodingAgentCatalogService {
                 defaults.settingsPath(Path.of(""), id).toString().replace('\\', '/'),
                 descriptor.getRulesTemplateResource() != null
                         && new ClassPathResource(descriptor.getRulesTemplateResource()).exists(),
-                mcpRenderers.stream().anyMatch(renderer -> renderer.supportsAgent(id)));
+                mcpRenderers.stream().anyMatch(renderer -> renderer.format() == descriptor.getMcp().getFormat()));
     }
 
     public record Catalog(String defaultCodingAgent, List<Agent> agents, List<String> reservedRepositoryAliases) {

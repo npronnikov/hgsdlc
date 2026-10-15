@@ -7,6 +7,8 @@ import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseRequest;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParser;
 import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
@@ -20,28 +22,18 @@ import java.util.List;
 @Service
 public class TokenUsageCaptureService {
     private final List<AgentTokenUsageParser> parsers;
-    private final AgentTokenUsageParser fallbackParser;
+    private final AgentTemplateLoader agents;
     private final TokenUsageTxService tokenUsageTxService;
     private final ObjectMapper objectMapper;
 
     public TokenUsageCaptureService(
             List<AgentTokenUsageParser> parsers,
             TokenUsageTxService tokenUsageTxService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            AgentTemplateLoader agents
     ) {
-        List<AgentTokenUsageParser> resolvedParsers = new ArrayList<>();
-        AgentTokenUsageParser resolvedFallback = null;
-        if (parsers != null) {
-            for (AgentTokenUsageParser parser : parsers) {
-                if (parser.getClass().getSimpleName().equals("FallbackTokenUsageParser")) {
-                    resolvedFallback = parser;
-                } else {
-                    resolvedParsers.add(parser);
-                }
-            }
-        }
-        this.parsers = List.copyOf(resolvedParsers);
-        this.fallbackParser = resolvedFallback;
+        this.agents = agents;
+        this.parsers = parsers == null ? List.of() : List.copyOf(parsers);
         this.tokenUsageTxService = tokenUsageTxService;
         this.objectMapper = objectMapper;
     }
@@ -147,15 +139,12 @@ public class TokenUsageCaptureService {
     }
 
     private AgentTokenUsageParser resolveParser(String codingAgent) {
-        for (AgentTokenUsageParser parser : parsers) {
-            if (parser.supports(codingAgent)) {
-                return parser;
-            }
-        }
-        if (fallbackParser != null) {
-            return fallbackParser;
-        }
-        throw new IllegalStateException("Fallback token usage parser is not configured");
+        var format = agents.isSupported(codingAgent) ? agents.descriptor(codingAgent).getUsageFormat()
+                : EventFormat.PLAIN;
+        return parsers.stream().filter(parser -> parser.format() == format).findFirst()
+                .orElseGet(() -> parsers.stream()
+                        .filter(parser -> parser.format() == EventFormat.PLAIN)
+                        .findFirst().orElseThrow(() -> new IllegalStateException("Fallback token usage parser is not configured")));
     }
 
     private ReadLogResult readLog(Path path, String label) {

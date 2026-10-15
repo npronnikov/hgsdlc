@@ -1,28 +1,30 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
+import java.io.File;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.net.URLClassLoader;
-import java.io.File;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.LinkedHashSet;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
@@ -85,7 +87,7 @@ class AcpProcessLauncherTest {
         SettingsService settings = Mockito.mock(SettingsService.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(fixture, "success"));
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         Path system32 = Path.of(System.getenv("SystemRoot"), "System32");
         Assertions.assertNotEquals(system32.resolve("bash.exe"), Path.of(ProcessShells.bashExecutable()));
         AcpProcessLauncher.StartedAcpProcess started = null;
@@ -114,7 +116,7 @@ class AcpProcessLauncherTest {
         Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
         ProcessBuilder builder = new ProcessBuilder("bash");
         builder.environment().put("CODEX_HOME", source.toString());
-        AcpProcessLauncher launcher = new AcpProcessLauncher(Mockito.mock(SettingsService.class), new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(Mockito.mock(SettingsService.class), new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         UUID context = UUID.randomUUID();
 
         launcher.configureProcessEnvironment(builder, context, "codex", workspace);
@@ -131,7 +133,7 @@ class AcpProcessLauncherTest {
     @Test
     void stopCapturesDescendantsBeforeClosingConnection() {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         Process process = Mockito.mock(Process.class);
         ProcessHandle parent = liveHandle(10L);
         ProcessHandle child = liveHandle(11L);
@@ -153,7 +155,7 @@ class AcpProcessLauncherTest {
     @Test
     void runPathStartDelegatesWithDefaultHandshakeTimeout() {
         AcpProcessLauncher launcher = Mockito.spy(
-                new AcpProcessLauncher(Mockito.mock(SettingsService.class), new ObjectMapper()));
+                new AcpProcessLauncher(Mockito.mock(SettingsService.class), new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig()));
         Path workspace = tempDir.resolve("ws");
         Path stderrDump = tempDir.resolve("agent.stderr.log");
         UUID contextId = UUID.randomUUID();
@@ -176,7 +178,7 @@ class AcpProcessLauncherTest {
         SettingsService settings = Mockito.mock(SettingsService.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(fixture, "silent"));
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         Path stderrDump = tempDir.resolve("agent.stderr.log");
         try {
             AcpRuntimeException ex = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
@@ -197,7 +199,7 @@ class AcpProcessLauncherTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude")).thenReturn(
                 "trap 'touch handshake-killed.marker; exit 0' TERM; echo agent-crashed 1>&2; while :; do sleep 0.2; done");
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         Path workspace = tempDir.resolve("probe-ws");
         Path stderrDump = tempDir.resolve("agent.stderr.log");
 

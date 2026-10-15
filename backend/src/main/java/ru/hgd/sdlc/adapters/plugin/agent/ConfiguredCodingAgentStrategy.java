@@ -9,6 +9,8 @@ import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
+import java.nio.file.Path;
+
 /** The shared ACP workspace behavior, parameterized entirely by the YAML descriptor. */
 public class ConfiguredCodingAgentStrategy extends CodingAgentPort {
     private final String id;
@@ -38,4 +40,14 @@ public class ConfiguredCodingAgentStrategy extends CodingAgentPort {
     protected String subagentFileName(String subagentId) {
         return subagentId + agents.subagentFileExtension(id);
     }
+    @Override
+    protected Path skillsRoot(Path workingRoot) {
+        return agents.skillsPath(workingRoot, id);
+    }
+
+    @Override
+    protected Path subagentsRoot(Path workingRoot) {
+        return agents.subagentsPath(workingRoot, id);
+    }
+
 }

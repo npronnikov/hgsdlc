@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -48,6 +49,7 @@ public class RunGitReviewCore {
     private static final int BINARY_PROBE_BYTES = 8000;
 
     private final SettingsService settingsService;
+    private final AgentTemplateLoader agents;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
@@ -60,9 +62,11 @@ public class RunGitReviewCore {
             ProcessExecutionPort processExecutionPort,
             WorkspacePort workspacePort,
             ObjectMapper objectMapper,
-            ProducedArtifactPaths producedArtifactPaths
+            ProducedArtifactPaths producedArtifactPaths,
+            AgentTemplateLoader agents
     ) {
         this.settingsService = settingsService;
+        this.agents = agents;
         this.runWorkspacePaths = runWorkspacePaths;
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
@@ -240,10 +244,10 @@ public class RunGitReviewCore {
         }
         List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
 
-        String excludedAgentPrefix = resolveExcludedAgentPrefix(run);
-        if (excludedAgentPrefix != null && !trackedChanges.isEmpty()) {
+        List<String> excludedAgentPaths = excludedAgentPaths(run);
+        if (!excludedAgentPaths.isEmpty() && !trackedChanges.isEmpty()) {
             trackedChanges = trackedChanges.stream()
-                    .filter((item) -> !isAgentWorkspacePath(item.path(), excludedAgentPrefix))
+                    .filter((item) -> !isAgentWorkspacePath(workspacePathFor(run, repository, item.path()), excludedAgentPaths))
                     .toList();
         }
         CommandResult numstatResult = runGitQuery(
@@ -279,9 +283,9 @@ public class RunGitReviewCore {
             throw new ValidationException("Failed to read untracked git changes for run: " + run.getId());
         }
         List<String> untrackedPaths = parseUntrackedPaths(untrackedResult.stdout());
-        if (excludedAgentPrefix != null) {
+        if (!excludedAgentPaths.isEmpty()) {
             untrackedPaths = untrackedPaths.stream()
-                    .filter((path) -> !isAgentWorkspacePath(path, excludedAgentPrefix))
+                    .filter((path) -> !isAgentWorkspacePath(workspacePathFor(run, repository, path), excludedAgentPaths))
                     .toList();
         }
         for (String path : untrackedPaths) {
@@ -396,47 +400,29 @@ public class RunGitReviewCore {
         return new java.util.LinkedHashSet<>(parseUntrackedPaths(result.stdout()));
     }
 
-    /**
-     * Directory name of the current coding agent's private workspace (e.g. {@code .gigacode}),
-     * or {@code null} when no agent is configured. Used to hide agent scaffolding from views.
-     */
-    public String excludedAgentDir(RunEntity run) {
-        String prefix = resolveExcludedAgentPrefix(run);
-        if (prefix == null) {
-            return null;
-        }
-        return prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
-    }
-
-    private String resolveExcludedAgentPrefix(RunEntity run) {
-        if (run == null) {
-            return null;
-        }
-        String flowSnapshotJson = TextUtil.trimToNull(run.getFlowSnapshotJson());
-        if (flowSnapshotJson == null) {
-            return null;
-        }
+    /** Workspace-relative private agent paths resolved from the YAML descriptor. */
+    public List<String> excludedAgentPaths(RunEntity run) {
+        if (run == null || TextUtil.trimToNull(run.getFlowSnapshotJson()) == null) return List.of();
         try {
-            FlowModel flowModel = objectMapper.readValue(flowSnapshotJson, FlowModel.class);
-            String codingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
-            if (codingAgent == null || !codingAgent.matches("[a-z0-9_-]+")) {
-                return null;
-            }
-            return "." + codingAgent + "/";
+            FlowModel flow = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+            String agent = TextUtil.normalize(flow.getCodingAgent());
+            return agents.isSupported(agent) ? agents.privatePaths(agent) : List.of();
         } catch (JsonProcessingException ex) {
-            return null;
+            return List.of();
         }
     }
 
-    private boolean isAgentWorkspacePath(String path, String excludedAgentPrefix) {
-        String normalizedPath = path == null ? "" : path.replace('\\', '/');
-        if (normalizedPath.startsWith(excludedAgentPrefix)) {
-            return true;
-        }
-        String prefixWithoutTrailingSlash = excludedAgentPrefix.endsWith("/")
-                ? excludedAgentPrefix.substring(0, excludedAgentPrefix.length() - 1)
-                : excludedAgentPrefix;
-        return normalizedPath.equals(prefixWithoutTrailingSlash);
+    public List<String> excludedAgentPaths(RunEntity run, Path scopeRoot) {
+        Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+        Path scope = scopeRoot.toAbsolutePath().normalize();
+        return excludedAgentPaths(run).stream().map(root::resolve).map(Path::normalize)
+                .filter(path -> path.startsWith(scope) && !path.equals(scope))
+                .map(path -> scope.relativize(path).toString().replace('\\', '/')).toList();
+    }
+
+    public static boolean isAgentWorkspacePath(String path, List<String> privatePaths) {
+        String normalized = path == null ? "" : path.replace('\\', '/');
+        return privatePaths.stream().anyMatch(prefix -> normalized.equals(prefix) || normalized.startsWith(prefix + "/"));
     }
 
     private GitNumstat readUntrackedNumstat(RunEntity run, RunRepositoryWorkspace repository, String path) {

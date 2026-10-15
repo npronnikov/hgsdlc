@@ -1,5 +1,12 @@
 package ru.hgd.sdlc.adapters.plugin.assistant;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -20,11 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
-
 class AssistantAcpSessionStoreLaunchTest {
     @TempDir
     Path tempDir;
@@ -35,12 +37,15 @@ class AssistantAcpSessionStoreLaunchTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getRuntimeCodingAgent()).thenReturn("claude");
         when(settings.isSupportedCodingAgent("claude")).thenReturn(true);
+        when(settings.getAgentSkillsPath(org.mockito.ArgumentMatchers.any(Path.class), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> AgentTemplateLoaderTestSupport.fromApplicationConfig()
+                        .skillsPath(invocation.getArgument(0), invocation.getArgument(1)));
         when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(tempDir, "success"));
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(3);
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         AcpProcessManager manager = mock(AcpProcessManager.class);
         doAnswer(call -> {
             launcher.stopProcessTree(call.getArgument(0));
@@ -79,6 +84,9 @@ class AssistantAcpSessionStoreLaunchTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getRuntimeCodingAgent()).thenReturn("codex");
         when(settings.isSupportedCodingAgent("codex")).thenReturn(true);
+        when(settings.getAgentSkillsPath(org.mockito.ArgumentMatchers.any(Path.class), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> AgentTemplateLoaderTestSupport.fromApplicationConfig()
+                        .skillsPath(invocation.getArgument(0), invocation.getArgument(1)));
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(turnSeconds);
         AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);

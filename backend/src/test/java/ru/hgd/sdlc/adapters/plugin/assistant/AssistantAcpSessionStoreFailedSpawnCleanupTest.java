@@ -1,5 +1,11 @@
 package ru.hgd.sdlc.adapters.plugin.assistant;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -7,8 +13,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -18,10 +24,6 @@ import ru.hgd.sdlc.support.AcpShellFixture;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
 
 class AssistantAcpSessionStoreFailedSpawnCleanupTest {
     @TempDir
@@ -34,7 +36,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
         SettingsService settings = settings();
         when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(tempDir, mode));
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper(), AgentTemplateLoaderTestSupport.fromApplicationConfig());
         AcpProcessManager manager = mock(AcpProcessManager.class);
         doAnswer(call -> {
             launcher.stopProcessTree(call.getArgument(0));
@@ -119,6 +121,9 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getRuntimeCodingAgent()).thenReturn("claude");
         when(settings.isSupportedCodingAgent("claude")).thenReturn(true);
+        when(settings.getAgentSkillsPath(org.mockito.ArgumentMatchers.any(Path.class), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> AgentTemplateLoaderTestSupport.fromApplicationConfig()
+                        .skillsPath(invocation.getArgument(0), invocation.getArgument(1)));
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(3);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);

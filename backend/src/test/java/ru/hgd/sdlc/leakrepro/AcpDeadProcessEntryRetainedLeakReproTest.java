@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.leakrepro;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -81,7 +83,7 @@ class AcpDeadProcessEntryRetainedLeakReproTest {
                 objectMapper,
                 event -> {
                 },
-                new AcpProcessLauncher(settingsService, objectMapper)
+                new AcpProcessLauncher(settingsService, objectMapper, AgentTemplateLoaderTestSupport.fromApplicationConfig())
         );
 
         // Мёртвый процесс лика: настоящий OS-процесс, который уже завершился (isAlive()==false без моков).

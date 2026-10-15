@@ -1,10 +1,11 @@
 package ru.hgd.sdlc.adapters.plugin.agent.mcp;
 
+import ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
@@ -15,11 +16,11 @@ import java.util.Map;
 
 class GigacodeMcpConfigRendererTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final GigacodeMcpConfigRenderer renderer = new GigacodeMcpConfigRenderer();
+    private final AllowedJsonMcpConfigRenderer renderer = new AllowedJsonMcpConfigRenderer();
 
     @Test
     void gigacodeSettingsContainsExactAllowlist() throws Exception {
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+        RenderedMcpConfig rendered = renderer.render(AgentTemplateLoaderTestSupport.fromApplicationConfig().mcpRequest(
                 "gigacode",
                 Path.of("/tmp/project"),
                 Path.of("/tmp/project"),
@@ -34,7 +35,7 @@ class GigacodeMcpConfigRendererTest {
 
     @Test
     void gigacodeSettingsIncludesCustomConnectionFields() throws Exception {
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+        RenderedMcpConfig rendered = renderer.render(AgentTemplateLoaderTestSupport.fromApplicationConfig().mcpRequest(
                 "gigacode",
                 Path.of("/tmp/project"),
                 Path.of("/tmp/project"),

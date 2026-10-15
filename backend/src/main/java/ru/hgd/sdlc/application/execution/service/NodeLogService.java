@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.execution.log.AgentLogParser;
 import ru.hgd.sdlc.application.execution.log.AcpAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.AgentLogParser;
 import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.CodexAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.GigacodeAgentLogParser;
@@ -17,11 +17,13 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.io.IOException;
@@ -42,14 +44,15 @@ public class NodeLogService {
     private final WorkspacePort workspacePort;
     private final AcpAgentLogParser acpAgentLogParser;
     private final List<AgentLogParser> agentLogParsers;
-    private final AgentLogParser qwenAgentLogParser;
+    private final AgentTemplateLoader agents;
 
     public NodeLogService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             RunWorkspacePaths runWorkspacePaths,
             ObjectMapper objectMapper,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            AgentTemplateLoader agents
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -57,12 +60,13 @@ public class NodeLogService {
         this.objectMapper = objectMapper;
         this.workspacePort = workspacePort;
         this.acpAgentLogParser = new AcpAgentLogParser(objectMapper);
-        this.qwenAgentLogParser = new QwenAgentLogParser(objectMapper);
+        this.agents = agents;
         this.agentLogParsers = List.of(
+                acpAgentLogParser,
                 new ClaudeAgentLogParser(objectMapper),
                 new CodexAgentLogParser(objectMapper),
                 new GigacodeAgentLogParser(objectMapper),
-                qwenAgentLogParser
+                new QwenAgentLogParser(objectMapper)
         );
     }
 
@@ -155,21 +159,23 @@ public class NodeLogService {
     private String resolveCodingAgent(RunEntity run) {
         String flowSnapshotJson = run.getFlowSnapshotJson();
         if (flowSnapshotJson == null || flowSnapshotJson.isBlank()) {
-            return "qwen";
+            return agents.defaultCodingAgent();
         }
         try {
             JsonNode root = objectMapper.readTree(flowSnapshotJson);
-            return root.path("coding_agent").asText("qwen");
+            return root.path("coding_agent").asText(agents.defaultCodingAgent());
         } catch (JsonProcessingException ex) {
-            return "qwen";
+            return agents.defaultCodingAgent();
         }
     }
 
     private AgentLogParser resolveParser(String codingAgent) {
+        var format = agents.isSupported(codingAgent) ? agents.descriptor(codingAgent).getLogFormat()
+                : EventFormat.PLAIN;
         return agentLogParsers.stream()
-                .filter(parser -> parser.supports(codingAgent))
+                .filter(parser -> parser.format() == format)
                 .findFirst()
-                .orElse(qwenAgentLogParser);
+                .orElse(raw -> raw);
     }
 
     private RunEntity getRunEntity(UUID runId) {

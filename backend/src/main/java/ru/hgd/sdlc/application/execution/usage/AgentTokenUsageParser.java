@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.application.execution.usage;
 
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
+
 public interface AgentTokenUsageParser {
-    boolean supports(String codingAgent);
+    EventFormat format();
 
     AgentTokenUsageParseResult parse(AgentTokenUsageParseRequest request);
 }

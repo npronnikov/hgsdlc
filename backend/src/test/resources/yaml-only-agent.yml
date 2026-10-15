@@ -11,6 +11,24 @@ runtime:
       launch-command: custom-acp --acp
       rules-file: CUSTOM.md
       settings-path: .custom_acp/custom-settings.json
+      skills-path: .custom-content/skills
+      subagents-path: .custom-content/specialists
+      skill-frontmatter:
+        - field: specialization
+          meaning: Specialist purpose
+          required: true
+      mcp:
+        format: allowed-json
+        merge-sections: [mcpServers, mcp]
+      process:
+        environment:
+          CUSTOM_MODE: yaml
+        home-env: CUSTOM_HOME
+        home-path: .custom-home
+        inherited-home: .custom-auth
+        inherit-files: [auth.json]
+      log-format: item-json
+      usage-format: item-json
       subagent-language: toml
       subagent-file-extension: .toml
       subagent-template-resource: runtime/subagent-templates/toml.toml

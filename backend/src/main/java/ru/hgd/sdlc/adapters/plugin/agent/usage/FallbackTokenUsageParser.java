@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseRequest;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParser;
+import ru.hgd.sdlc.application.settings.CodingAgentCatalogProperties.EventFormat;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 
 import java.util.List;
@@ -11,8 +12,8 @@ import java.util.List;
 @Component
 public class FallbackTokenUsageParser implements AgentTokenUsageParser {
     @Override
-    public boolean supports(String codingAgent) {
-        return true;
+    public EventFormat format() {
+        return EventFormat.PLAIN;
     }
 
     @Override

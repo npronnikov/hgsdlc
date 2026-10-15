@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.adapters.plugin.agent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.*;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
@@ -25,9 +28,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.*;
-
 class ConfiguredCodingAgentStrategyTest {
     @TempDir Path workspace;
 
@@ -36,6 +36,8 @@ class ConfiguredCodingAgentStrategyTest {
         var agents = AgentTemplateLoaderTestSupport.fromApplicationConfig(Map.of(
                 "runtime.agent-descriptors.custom.label", "Custom",
                 "runtime.agent-descriptors.custom.launch-command", "custom --acp",
+                "runtime.agent-descriptors.custom.skills-path", "./.custom-content/skills",
+                "runtime.agent-descriptors.custom.subagents-path", ".unused/../.custom-content/specialists",
                 "runtime.agent-descriptors.custom.subagent-file-extension", ".toml"));
         SkillRepository skills = mock(SkillRepository.class);
         SubagentRepository subagents = mock(SubagentRepository.class);
@@ -62,8 +64,8 @@ class ConfiguredCodingAgentStrategyTest {
                 run, flow, node, execution, List.of(), workspace, workspace,
                 workspace.resolve("node"), List.of(), null));
 
-        assertEquals("name = \"specialist\"\n", Files.readString(workspace.resolve(".custom/agents/specialist.toml")));
+        assertEquals("name = \"specialist\"\n", Files.readString(workspace.resolve(".custom-content/specialists/specialist.toml")));
         assertEquals("Do the work", Files.readString(workspace.resolve("node/prompt.md")));
-        verify(runSkills).materializeRunSkills(workspace.resolve(".custom/skills"));
+        verify(runSkills).materializeRunSkills(workspace.resolve(".custom-content/skills"));
     }
 }
