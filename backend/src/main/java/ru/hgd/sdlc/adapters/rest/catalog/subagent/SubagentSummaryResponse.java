@@ -34,7 +34,7 @@ public record SubagentSummaryResponse(
                 version.getSubagentId(),
                 version.getName(),
                 version.getDescription(),
-                version.getCodingAgent() == null ? null : version.getCodingAgent().name().toLowerCase().replace('_', '-'),
+                version.getCodingAgent() == null ? null : version.getCodingAgent().id(),
                 version.getTeamCode(),
                 version.getPlatformCode(),
                 version.getTags() == null ? List.of() : version.getTags(),

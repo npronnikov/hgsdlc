@@ -20,8 +20,8 @@ import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -269,9 +269,10 @@ public class AssistantAcpSessionStore {
         Path workspace = null;
         try {
             String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
-            String agent = codingAgent == null
-                    ? "claude"
-                    : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
+            if (codingAgent == null || !settingsService.isSupportedCodingAgent(codingAgent)) {
+                throw new ValidationException("Unsupported coding_agent: " + codingAgent);
+            }
+            String agent = codingAgent;
             workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
             try {
                 skillMaterializer.materializeInto(workspace.resolve("." + agent).resolve("skills"));

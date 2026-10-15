@@ -17,6 +17,7 @@ import { message } from '@shared/index';
 import { useAuth } from '@shared/index';
 import { useThemeMode, getMonacoThemeName } from '@shared/index';
 import { fetchRuntimeSettings } from '@shared/api/lookups';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 
 import { loadFlow as loadFlowApi, withdrawFlowPublication } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
@@ -159,6 +160,7 @@ import {
 } from '@domains/catalog/lib';
 
 export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseFlowEditorResult {
+  const { reserved_repository_aliases: reservedRepositoryAliases } = useCodingAgents();
   const { user } = useAuth();
   const roles = (user?.roles ?? []) as string[];
   const canManageCatalog = roles.includes('ADMIN') || roles.includes('FLOW_CONFIGURATOR');
@@ -304,6 +306,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       t,
       catalogSlice.mcpServersCatalog,
       catalogSlice.mcpServersLoaded,
+      reservedRepositoryAliases,
     ),
     [
       nodesSlice.nodes,
@@ -312,6 +315,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       catalogSlice.subagentsCatalog,
       catalogSlice.mcpServersCatalog,
       catalogSlice.mcpServersLoaded,
+      reservedRepositoryAliases,
       t,
     ],
   );

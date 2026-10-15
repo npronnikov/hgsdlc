@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
-import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
@@ -109,7 +108,7 @@ public class SettingsController {
         // только известных платформе агентов: произвольные ключи неограниченно растили кэш каталога
         // моделей, а каждый новый ключ порождал реальный ACP-процесс (spawn-DoS).
         String normalizedAgent = TextUtil.normalize(agent);
-        if (!CodingAgents.isSupported(normalizedAgent)) {
+        if (!settingsQueryUseCase.isSupportedCodingAgent(normalizedAgent)) {
             throw new ValidationException("Unsupported coding_agent: " + agent);
         }
         List<CodingAgentModelResponse> models = runModelResolutionService.loadModels(normalizedAgent).stream()
@@ -456,7 +455,8 @@ public class SettingsController {
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
-            @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
+            @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled,
+            @JsonProperty("default_agent_launch_command") String defaultAgentLaunchCommand
     ) {}
 
     public record CodingAgentModelsResponse(

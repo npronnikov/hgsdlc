@@ -143,7 +143,6 @@ export {
 export {
   EXECUTION_CONTEXT_TYPES,
   AI_DYNAMIC_RESERVED_HANDLERS,
-  RESERVED_REPOSITORY_ALIASES,
   validateFlow,
   validateFlowIssues,
 } from './flowValidator';

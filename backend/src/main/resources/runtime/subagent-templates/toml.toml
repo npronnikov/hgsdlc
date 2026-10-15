@@ -1,0 +1,5 @@
+name = "subagent-name"
+description = "When to use this subagent."
+developer_instructions = """
+Describe the specialist role, constraints, and expected output.
+"""

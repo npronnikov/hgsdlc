@@ -9,6 +9,7 @@
 import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 import { configureMonacoThemes } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';
 import { useCodingAgentModels } from '../hooks';
@@ -37,6 +38,8 @@ export function RuntimeSettingsSection({
   onLoadAgentSettingsDefaults,
 }: RuntimeSettingsSectionProps): JSX.Element {
   const { t } = useTranslation();
+  const { options: agentOptions, agents, loading: agentsLoading } = useCodingAgents();
+  const settingsPath = agents.find((agent) => agent.id === codingAgentValue)?.settings_path || '';
   // codingAgentValue/agentSettingsDefaults — используются только для документации
   // влияния кнопок load-defaults (callback'и в SettingsPage выполняют реальный setFieldValue).
   void codingAgentValue;
@@ -53,17 +56,12 @@ export function RuntimeSettingsSection({
           </Form.Item>
         </SettingRow>
         <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
-          <Form.Item name="coding_agent" noStyle>
+          <Form.Item name="coding_agent" noStyle rules={[{ required: true }]}>
             <Select
               style={{ width: 180 }}
               onChange={onCodingAgentChange}
-              options={[
-                { value: 'qwen', label: 'qwen' },
-                { value: 'gigacode', label: 'gigacode' },
-                { value: 'claude', label: 'claude' },
-                { value: 'codex', label: 'codex' },
-                { value: 'opencode', label: 'opencode' },
-              ]}
+              options={agentOptions}
+              loading={agentsLoading}
             />
           </Form.Item>
         </SettingRow>
@@ -220,7 +218,7 @@ export function RuntimeSettingsSection({
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentSettingsJson')}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {t('settingsPage.agentSettingsJsonHint')}
+                  {t('settingsPage.agentSettingsJsonHint')}{settingsPath ? ` (${settingsPath})` : ''}
                 </div>
               </div>
               <Button

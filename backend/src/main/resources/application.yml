@@ -93,6 +93,63 @@ catalog:
     default-branch: main
 
 runtime:
+  agent-descriptors:
+    qwen:
+      default: true
+      rules-file: QWEN.md
+      settings-path: .qwen/settings.json
+      settings-template-resource: runtime/agent-settings-json/qwen.settings.json
+      skill-template-resource: skill-templates/qwen.md
+      rules-template-resource: project-rules-templates/qwen.md
+      label: Qwen
+      launch-command: 'qwen mcp approve --all && qwen --acp'
+      subagent-language: markdown
+      subagent-file-extension: .md
+      subagent-template-resource: runtime/subagent-templates/markdown.md
+    gigacode:
+      rules-file: GIGACODE.md
+      settings-path: .gigacode/settings.json
+      settings-template-resource: runtime/agent-settings-json/gigacode.settings.json
+      skill-template-resource: skill-templates/gigacode.md
+      rules-template-resource: project-rules-templates/gigacode.md
+      label: GigaCode
+      launch-command: 'gigacode mcp approve --all && gigacode --acp'
+      subagent-language: markdown
+      subagent-file-extension: .md
+      subagent-template-resource: runtime/subagent-templates/markdown.md
+    claude:
+      rules-file: CLAUDE.md
+      settings-path: .claude/settings.json
+      settings-template-resource: runtime/agent-settings-json/claude.settings.json
+      skill-template-resource: skill-templates/claude.md
+      rules-template-resource: project-rules-templates/claude.md
+      label: Claude
+      launch-command: 'npx -y @agentclientprotocol/claude-agent-acp'
+      subagent-language: markdown
+      subagent-file-extension: .md
+      subagent-template-resource: runtime/subagent-templates/markdown.md
+    codex:
+      rules-file: AGENTS.md
+      settings-path: .codex/settings.json
+      settings-template-resource: runtime/agent-settings-json/codex.settings.json
+      skill-template-resource: skill-templates/codex.md
+      rules-template-resource: project-rules-templates/codex.md
+      label: Codex
+      launch-command: 'npx -y @agentclientprotocol/codex-acp'
+      subagent-language: toml
+      subagent-file-extension: .toml
+      subagent-template-resource: runtime/subagent-templates/toml.toml
+    opencode:
+      rules-file: AGENTS.md
+      settings-path: opencode.json
+      settings-template-resource: runtime/agent-settings-json/opencode.settings.json
+      skill-template-resource: skill-templates/opencode.md
+      rules-template-resource: project-rules-templates/opencode.md
+      label: OpenCode
+      launch-command: 'opencode acp'
+      subagent-language: markdown
+      subagent-file-extension: .md
+      subagent-template-resource: runtime/subagent-templates/markdown.md
   model-names-cache:
     ttl: 24h
     refresh-on-miss-min-age: 1h

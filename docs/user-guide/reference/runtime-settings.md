@@ -45,12 +45,70 @@ Runtime settings влияют на все новые запуски. Измен�
 
 | Агент | Launch command |
 |---|---|
-| Qwen | `qwen --acp` |
+| Qwen | `qwen mcp approve --all && qwen --acp` |
 | Claude | `npx -y @agentclientprotocol/claude-agent-acp` |
-| GigaCode | `gigacode --acp` |
+| GigaCode | `gigacode mcp approve --all && gigacode --acp` |
 | Codex | `npx -y @agentclientprotocol/codex-acp` |
 | OpenCode | `opencode acp` |
 
 CLI должен быть установлен и авторизован в той среде, где работает backend.
+
+Настройки агентов задаются в `backend/src/main/resources/application.yml`, в секции
+`runtime.agent-descriptors`: команда запуска находится в `launch-command` соответствующего агента,
+рядом с названием, форматом и шаблоном definition subagent. Их можно переопределить внешней конфигурацией Spring Boot.
+Агент по умолчанию помечается `default: true` внутри его дескриптора (изначально `qwen`).
+Отсутствующий флаг означает `false`. Ровно один дескриптор должен иметь `default: true`;
+при отсутствии или нескольких таких флагах backend отклоняет конфигурацию при старте.
+Отдельный параметр `runtime.default-coding-agent` больше не используется.
+Шаблоны находятся в `backend/src/main/resources/runtime/subagent-templates/`.
+Frontend получает справочник через `GET /api/settings/coding-agents` и использует
+возможности MCP preview и project rules, определённые backend, без локальных списков агентов.
+Сохранённый выбор агента в `Settings → Runtime` имеет приоритет; frontend получает его через API.
+Сохранённая в `Settings → Runtime` команда имеет приоритет над конфигурацией.
+`Load Defaults` загружает команду из конфигурации backend; для её применения сохраните настройки.
+
+## Добавление ACP-агента через YAML
+
+Список поддерживаемых агентов строится из ключей `runtime.agent-descriptors`.
+Новый ACP-совместимый агент регистрируется общей стратегией выполнения автоматически;
+изменять Java-списки, enum провайдеров Skills/Subagents или frontend не требуется.
+Например, внешняя конфигурация может добавить агента и сделать его агентом по умолчанию:
+
+```yaml
+runtime:
+  agent-descriptors:
+    qwen:
+      default: false
+    custom:
+      default: true
+      label: Custom ACP
+      launch-command: 'custom-agent --acp'
+      rules-file: AGENTS.md
+      settings-path: .custom/settings.json
+      subagent-language: markdown
+      subagent-file-extension: .md
+      subagent-template-resource: runtime/subagent-templates/markdown.md
+```
+
+Для добавления без смены агента по умолчанию достаточно нового дескриптора с `label`
+и `launch-command`: остальные показанные поля имеют общие значения по умолчанию,
+а флаг `default` можно опустить. Ключи нормализуются в нижний регистр с заменой `-` на `_`;
+например, `custom-acp` получает Runtime ID `custom_acp`.
+
+Общие соглашения: rules — `AGENTS.md`, settings — `.<id>/settings.json`,
+skills — `.<id>/skills`, subagents — `.<id>/agents`, Markdown definition с расширением `.md`.
+`rules-file`, `settings-path`, формат и расширение definition можно переопределить.
+Пути файлов задаются относительно workspace и не могут выходить за его пределы.
+
+Дополнительные `settings-template-resource`, `skill-template-resource` и
+`rules-template-resource` ссылаются на ресурсы backend в classpath; можно переиспользовать
+существующие шаблоны. Без settings-шаблона используется пустой JSON-объект;
+для skills есть общий Markdown-шаблон. Без rules-шаблона кнопка его загрузки недоступна,
+но пользовательские Project Rules продолжают записываться в указанный `rules-file`.
+Поддержка MCP preview/config зависит от имеющегося renderer формата агента и отражается в API каталога.
+
+CLI/ACP server должен быть установлен и авторизован на runtime host. После изменения YAML
+перезапустите backend. Уже сохранённые выбор агента и команды остаются приоритетными;
+для перехода выберите нового агента в `Settings → Runtime` и сохраните настройки.
 
 [Назад: Flow YAML](flow-yaml.md) · [Далее: API и webhooks](api-and-webhooks.md) · [К справочнику](README.md)

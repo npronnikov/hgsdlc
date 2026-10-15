@@ -13,6 +13,7 @@ import {
   apiRequest,
   withIdempotencyKey,
 } from '@shared/index';
+import { fetchRuntimeSettings } from '@shared/api/lookups';
 import type {
   CatalogVersionEntry,
   SubagentDraft,
@@ -53,7 +54,7 @@ function mapSnapshot(raw: RawSubagentSnapshot): SubagentSnapshot {
     version: raw.version ?? '',
     name: raw.name ?? '',
     description: raw.description ?? '',
-    codingAgent: raw.coding_agent ?? 'qwen',
+    codingAgent: raw.coding_agent ?? '',
     teamCode: raw.team_code ?? '',
     scope: raw.scope ?? 'team',
     platformCode: raw.platform_code ?? 'FRONT',
@@ -66,6 +67,11 @@ function mapSnapshot(raw: RawSubagentSnapshot): SubagentSnapshot {
     publishedPrUrl: raw.published_pr_url ?? '',
     definitionContent: raw.definition_content ?? '',
   };
+}
+
+export async function fetchSubagentRuntimeCodingAgent(): Promise<string> {
+  const settings = await fetchRuntimeSettings();
+  return settings.coding_agent?.trim().toLowerCase() || '';
 }
 
 function mapVersions(raw: RawVersion[]): CatalogVersionEntry[] {

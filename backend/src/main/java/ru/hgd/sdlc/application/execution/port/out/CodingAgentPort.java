@@ -38,6 +38,15 @@ public abstract class CodingAgentPort {
 
     public abstract String codingAgent();
 
+    public void setRunSkillMaterializer(RunSkillMaterializerPort materializer) {
+        this.runSkillMaterializer = materializer;
+    }
+
+    protected String subagentFileName(String subagentId) {
+        return SubagentFileTarget.fileNameFor(codingAgent(), subagentId);
+    }
+
+
     /**
      * Markdown file the agent CLI actually reads its rules from. Defaults to
      * {@code <AGENT>.md}; agents whose CLI uses a different convention (Codex reads
@@ -123,7 +132,7 @@ public abstract class CodingAgentPort {
             createDirectoriesOrThrow(agentsRoot);
             deleteDirectoryContents(agentsRoot);
             for (SubagentVersion subagent : subagents) {
-                String fileName = SubagentFileTarget.fileNameFor(codingAgent(), subagent.getSubagentId());
+                String fileName = subagentFileName(subagent.getSubagentId());
                 Path subagentFile = agentsRoot.resolve(fileName).normalize();
                 if (!subagentFile.startsWith(agentsRoot)) {
                     throw new CodingAgentException("SUBAGENT_FILE_PATH_INVALID", "Subagent file path escapes agents root: " + fileName);

@@ -29,9 +29,6 @@ export const PAGE_LIMIT_DEFAULT = 12;
 /** Фиксированный lifecycleStatus в запросе листинга (source: params.set('lifecycleStatus','active')). */
 export const LIFECYCLE_STATUS_ACTIVE = 'active';
 
-/** Дефолтный набор agентов в фильтре (source: DEFAULT_CODING_AGENTS). */
-export const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex', 'opencode'] as const;
-
 // Re-export scope-фильтра (consumers — useCatalogList / CatalogToolbar — берут отсюда).
 export {
   CATALOG_SCOPE_OPTIONS,

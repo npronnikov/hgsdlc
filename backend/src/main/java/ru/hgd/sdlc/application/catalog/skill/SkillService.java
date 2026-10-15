@@ -666,6 +666,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         if (codingAgent == null || codingAgent.isBlank()) {
             return null;
         }
+        templateService.validateAgent(codingAgent);
         try {
             return SkillProvider.from(codingAgent);
         } catch (IllegalArgumentException ex) {
@@ -689,7 +690,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         if (codingAgent == null) {
             return null;
         }
-        return codingAgent.name().toLowerCase().replace('_', '-');
+        return codingAgent.id();
     }
 
     private String parseScope(String scope) {

@@ -8,7 +8,7 @@ description: "Админская конфигурация платформы —
 Назначение: Админская конфигурация платформы — рантайм/агент, каталог-репо, SCM-провайдеры, MCP-серверы, API-ключи, вебхуки, состояние сервера (Server State): график CPU/RAM и очистка воркспейсов.
 
 ## Как помогать
-- Переключение кодинг-агента end-to-end: выстави `coding_agent` (`qwen|claude|gigacode|codex|opencode`), используй Load Defaults
+- Переключение кодинг-агента end-to-end: выстави `coding_agent` из справочника `GET /api/settings/coding-agents`, используй Load Defaults
   чтобы обновить и `agent_launch_command`, и `agent_settings_json`, затем Save. Команда должна соответствовать
   `coding_agent`; меняй их парой, иначе агент не запустится.
 - JSON настроек попадает в per-agent файл воркспейса рана — `.<agent>/settings.json` (`.claude` / `.qwen` / `.gigacode` / `.codex`), а для `opencode` — `opencode.json` в корне воркспейса.

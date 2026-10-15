@@ -14,6 +14,20 @@ import java.util.List;
 class SettingsRestMapperTest {
 
     @Test
+    void agentCommandResponseIncludesConfiguredDefaultAlongsideSavedCommand() throws Exception {
+        SettingsRestMapper mapper = new SettingsRestMapper(Mockito.mock(ScmProviderRegistry.class), new RuntimeRetryProperties());
+        SettingsService.AgentCommandResult result = new SettingsService.AgentCommandResult(
+                "qwen", "saved-qwen --acp", "{}", "{}", false, "configured-qwen --acp");
+
+        String json = new com.fasterxml.jackson.databind.ObjectMapper()
+                .writeValueAsString(mapper.toAgentCommandResponse(result));
+        var response = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+
+        Assertions.assertEquals("saved-qwen --acp", response.get("agent_launch_command").asText());
+        Assertions.assertEquals("configured-qwen --acp", response.get("default_agent_launch_command").asText());
+    }
+
+    @Test
     void repairResponseIncludesScannedSubagents() {
         SettingsRestMapper mapper = new SettingsRestMapper(Mockito.mock(ScmProviderRegistry.class), new RuntimeRetryProperties());
         Instant startedAt = Instant.parse("2026-07-08T00:00:00Z");

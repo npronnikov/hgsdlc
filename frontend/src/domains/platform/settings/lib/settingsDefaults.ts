@@ -58,24 +58,6 @@ export const OUTBOUND_EVENT_OPTIONS = [
 
 export const HTTP_METHOD_OPTIONS = ['POST', 'GET', 'PUT'] as const;
 
-export function defaultAgentLaunchCommand(agent: string | null | undefined): string {
-  const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return 'npx -y @agentclientprotocol/claude-agent-acp';
-  if (n === 'gigacode') return 'gigacode --acp';
-  if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
-  if (n === 'opencode') return 'opencode acp';
-  return 'qwen --acp';
-}
-
-export function defaultAgentSettingsJsonTemplate(agent: string | null | undefined): string {
-  const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
-  if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
-  if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
-  if (n === 'opencode') return '{\n  "$schema": "https://opencode.ai/config.json",\n  "permission": {\n    "edit": "allow",\n    "bash": "allow",\n    "skill": {\n      "*": "allow"\n    }\n  }\n}\n';
-  return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
-}
-
 export function defaultSettingsFormValues(agent: string): import('../model').SettingsFormValues {
   return {
     workspace_root: '/tmp/workspace',
@@ -88,7 +70,7 @@ export function defaultSettingsFormValues(agent: string): import('../model').Set
     assistant_staleness_margin_tokens: 130000,
     allow_parallel_runs: false,
     prompt_language: 'en',
-    agent_launch_command: defaultAgentLaunchCommand(agent),
+    agent_launch_command: '',
     agent_settings_json: '',
     agent_settings_json_enabled: false,
     agent_login_shell_enabled: true,
@@ -115,7 +97,7 @@ export function runtimeDataToFormValues(
     providers.find((provider) => provider.default_provider) ||
     providers[0] ||
     null;
-  const agent = data?.coding_agent || 'qwen';
+  const agent = data?.coding_agent || '';
   return {
     workspace_root: data?.workspace_root || '/tmp/workspace',
     coding_agent: agent,
@@ -128,7 +110,7 @@ export function runtimeDataToFormValues(
     assistant_staleness_margin_tokens: data?.assistant_staleness_margin_tokens ?? 130000,
     allow_parallel_runs: Boolean(data?.allow_parallel_runs),
     prompt_language: data?.prompt_language || 'en',
-    agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(agent),
+    agent_launch_command: data?.agent_launch_command || '',
     agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
     agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
     agent_login_shell_enabled: data?.agent_login_shell_enabled ?? true,

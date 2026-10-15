@@ -18,7 +18,6 @@ import java.util.stream.Collectors;
 public class SystemSettingStore {
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
-    private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;
@@ -37,6 +36,10 @@ public class SystemSettingStore {
     private final SettingsRepository repository;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
+
+    public AgentTemplateLoader agentConfiguration() {
+        return agentTemplateLoader;
+    }
 
     public Optional<SystemSetting> findSetting(String key) {
         return repository.findById(key);
@@ -57,8 +60,8 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.CODING_AGENT_KEY)
                 .map(SystemSetting::getSettingValue)
                 .filter(value -> !value.isBlank())
-                .map(normalizer::normalizeCodingAgent)
-                .orElse(DEFAULT_CODING_AGENT);
+                .map(agentTemplateLoader::requireSupported)
+                .orElseGet(agentTemplateLoader::defaultCodingAgent);
     }
 
     public Optional<SystemSetting> getRuntimeCodingAgentSetting() {
@@ -66,7 +69,7 @@ public class SystemSettingStore {
     }
 
     public String getRuntimeAgentLaunchCommand(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         String settingKey = agentTemplateLoader.agentLaunchCommandKey(normalizedAgent);
         return repository.findById(settingKey)
                 .map(SystemSetting::getSettingValue)
@@ -79,7 +82,7 @@ public class SystemSettingStore {
     }
 
     public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
                 .map(String::trim)
@@ -97,7 +100,7 @@ public class SystemSettingStore {
     }
 
     public String getRuntimeAgentSettingsJson(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         return repository.findById(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
                 .orElse("");
@@ -369,7 +372,7 @@ public class SystemSettingStore {
     public SystemSetting updateRuntimeCodingAgent(String codingAgent, String actorId) {
         return upsert(
                 SettingsService.CODING_AGENT_KEY,
-                normalizer.normalizeCodingAgent(codingAgent),
+                agentTemplateLoader.requireSupported(codingAgent),
                 actorId
         );
     }
@@ -473,18 +476,18 @@ public class SystemSettingStore {
     }
 
     public SystemSetting updateRuntimeAgentLaunchCommand(String codingAgent, String launchCommand, String actorId) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         String normalizedCommand = normalizer.normalizeAgentLaunchCommand(launchCommand);
         return upsert(agentTemplateLoader.agentLaunchCommandKey(normalizedAgent), normalizedCommand, actorId);
     }
 
     public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         return upsert(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent), Boolean.toString(enabled), actorId);
     }
 
     public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         String normalizedValue = normalizer.normalizeAgentSettingsJson(settingsJson);
         return upsert(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent), normalizedValue, actorId);
     }

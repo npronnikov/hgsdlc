@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.catalog.subagent;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.catalog.subagent.command.*;
 import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentCommandUseCase;
 import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentQueryUseCase;
@@ -39,15 +40,18 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     private final SubagentRepository repository;
     private final PublicationService publicationService;
     private final ClockPort clockPort;
+    private final AgentTemplateLoader agents;
 
     public SubagentService(
             SubagentRepository repository,
             PublicationService publicationService,
-            ClockPort clockPort
+            ClockPort clockPort,
+            AgentTemplateLoader agents
     ) {
         this.repository = repository;
         this.publicationService = publicationService;
         this.clockPort = clockPort;
+        this.agents = agents;
     }
 
     @Override
@@ -556,6 +560,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
         if (codingAgent == null || codingAgent.isBlank()) {
             return null;
         }
+        agents.descriptor(codingAgent);
         try {
             return SubagentProvider.from(codingAgent);
         } catch (IllegalArgumentException ex) {
@@ -576,7 +581,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     }
 
     private String toApiCodingAgent(SubagentProvider codingAgent) {
-        return codingAgent == null ? null : codingAgent.name().toLowerCase().replace('_', '-');
+        return codingAgent == null ? null : codingAgent.id();
     }
 
     private String parseScope(String scope) {

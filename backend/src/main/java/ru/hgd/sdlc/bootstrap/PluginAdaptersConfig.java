@@ -2,11 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import ru.hgd.sdlc.adapters.plugin.agent.ClaudeCodingAgentStrategy;
-import ru.hgd.sdlc.adapters.plugin.agent.CodexCodingAgentStrategy;
-import ru.hgd.sdlc.adapters.plugin.agent.GigacodeCodingAgentStrategy;
-import ru.hgd.sdlc.adapters.plugin.agent.OpenCodeCodingAgentStrategy;
-import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
+import ru.hgd.sdlc.adapters.plugin.agent.ConfiguredCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.executor.*;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultDiskSpaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
@@ -18,12 +14,15 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+
+import java.util.List;
 
 @Configuration
 public class PluginAdaptersConfig {
@@ -83,97 +82,22 @@ public class PluginAdaptersConfig {
     }
 
     @Bean
-    public CodingAgentPort claudeCodingAgentPort(
+    public List<CodingAgentPort> codingAgentStrategies(
+            AgentTemplateLoader agents,
             SkillRepository skillRepository,
             SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            RunSkillMaterializerPort runSkillMaterializer
     ) {
-        return new ClaudeCodingAgentStrategy(
-                skillRepository,
-                subagentRepository,
-                auditTxService,
-                agentPromptBuilder,
-                catalogContentResolver,
-                workspacePort
-        );
-    }
-
-    @Bean
-    public CodingAgentPort qwenCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
-            AuditTxService auditTxService,
-            AgentPromptBuilder agentPromptBuilder,
-            CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort
-    ) {
-        return new QwenCodingAgentStrategy(
-                skillRepository,
-                subagentRepository,
-                auditTxService,
-                agentPromptBuilder,
-                catalogContentResolver,
-                workspacePort
-        );
-    }
-
-    @Bean
-    public CodingAgentPort codexCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
-            AuditTxService auditTxService,
-            AgentPromptBuilder agentPromptBuilder,
-            CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort
-    ) {
-        return new CodexCodingAgentStrategy(
-                skillRepository,
-                subagentRepository,
-                auditTxService,
-                agentPromptBuilder,
-                catalogContentResolver,
-                workspacePort
-        );
-    }
-
-    @Bean
-    public CodingAgentPort gigacodeCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
-            AuditTxService auditTxService,
-            AgentPromptBuilder agentPromptBuilder,
-            CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort
-    ) {
-        return new GigacodeCodingAgentStrategy(
-                skillRepository,
-                subagentRepository,
-                auditTxService,
-                agentPromptBuilder,
-                catalogContentResolver,
-                workspacePort
-        );
-    }
-
-    @Bean
-    public CodingAgentPort openCodeCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
-            AuditTxService auditTxService,
-            AgentPromptBuilder agentPromptBuilder,
-            CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort
-    ) {
-        return new OpenCodeCodingAgentStrategy(
-                skillRepository,
-                subagentRepository,
-                auditTxService,
-                agentPromptBuilder,
-                catalogContentResolver,
-                workspacePort
-        );
+        return agents.supportedAgents().stream().map(id -> {
+            CodingAgentPort strategy = new ConfiguredCodingAgentStrategy(
+                    id, agents, skillRepository, subagentRepository, auditTxService,
+                    agentPromptBuilder, catalogContentResolver, workspacePort);
+            strategy.setRunSkillMaterializer(runSkillMaterializer);
+            return strategy;
+        }).toList();
     }
 }

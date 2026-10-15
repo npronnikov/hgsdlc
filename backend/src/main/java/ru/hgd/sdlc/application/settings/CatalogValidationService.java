@@ -11,11 +11,13 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 @Service
 public class CatalogValidationService {
 
+    private final AgentTemplateLoader agents;
     private final FlowYamlParser flowYamlParser;
     private final JsonSchemaValidator schemaValidator;
     private final MarkdownFrontmatterParser frontmatterParser;
 
-    public CatalogValidationService(FlowYamlParser flowYamlParser, JsonSchemaValidator schemaValidator) {
+    public CatalogValidationService(FlowYamlParser flowYamlParser, JsonSchemaValidator schemaValidator, AgentTemplateLoader agents) {
+        this.agents = agents;
         this.flowYamlParser = flowYamlParser;
         this.schemaValidator = schemaValidator;
         this.frontmatterParser = new MarkdownFrontmatterParser();
@@ -56,6 +58,7 @@ public class CatalogValidationService {
     }
 
     public void validateSkill(ParsedMetadata metadata) {
+        agents.descriptor(metadata.require("coding_agent"));
         MarkdownFrontmatterParser.ParsedMarkdown parsed;
         try {
             parsed = frontmatterParser.parse(metadata.content());
@@ -84,7 +87,7 @@ public class CatalogValidationService {
         if (metadata.content() == null || metadata.content().isBlank()) {
             throw new ValidationException("Catalog subagent definition is empty: " + metadata.canonicalName());
         }
-        metadata.require("coding_agent");
+        agents.descriptor(metadata.require("coding_agent"));
     }
 
     private void putIfMissing(ObjectNode node, String fieldName, String value) {

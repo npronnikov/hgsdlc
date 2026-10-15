@@ -11,7 +11,6 @@ export {
 
 export {
   useProjectRules,
-  PROJECT_RULES_TEMPLATE_OPTIONS,
   type ProjectRulesTemplateOption,
 } from './useProjectRules';
 

@@ -1,6 +1,5 @@
 /**
- * SubagentContentEditor — Monaco-style редактор definition_content (markdown для qwen/gigacode/claude;
- * toml для codex) + Preview.
+ * SubagentContentEditor — редактор definition_content и preview формата из backend.
  *
  * Порт дословный из Card className="editor-panel" в SubagentEditor.jsx. ВАЖНО: frontend пока не
  * подключил @monaco-editor/react — здесь используется <Input.TextArea> с тем же className/structure.
@@ -21,16 +20,17 @@ const { Text } = Typography;
 
 export interface SubagentContentEditorProps {
   isEditing: boolean;
-  codingAgent: string;
+  language: string;
+  fileExtension: string;
   subagentId: string;
   definitionContent: string;
   onDefinitionContentChange: (value: string) => void;
 }
 
 export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.Element {
-  const { isEditing, codingAgent, subagentId, definitionContent, onDefinitionContentChange } = props;
+  const { isEditing, language, fileExtension, subagentId, definitionContent, onDefinitionContentChange } = props;
   const { t } = useTranslation();
-  const isCodex = codingAgent === 'codex';
+  const isMarkdown = language === 'markdown';
 
   const previewContent = useMemo(() => splitMarkdownFrontmatter(definitionContent), [definitionContent]);
   const frontmatterBlock = useMemo(
@@ -62,7 +62,7 @@ export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.El
     <div className="editor-pane">
       <Text strong>{t('catalog.preview')}</Text>
       <div className="editor-pane-body markdown-preview">
-        {isCodex ? (
+        {!isMarkdown ? (
           <pre className="frontmatter-block">{definitionContent || ''}</pre>
         ) : (
           <>
@@ -87,9 +87,9 @@ export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.El
         </div>
       ) : (
         <div className="editor-pane">
-          <Text className="muted">{isCodex ? `${subagentId || 'subagent'}.toml` : `${subagentId || 'subagent'}.md`}</Text>
+          <Text className="muted">{`${subagentId || 'subagent'}${fileExtension}`}</Text>
           <div className="editor-pane-body markdown-preview">
-            {isCodex ? (
+            {!isMarkdown ? (
               <pre className="frontmatter-block">{definitionContent || ''}</pre>
             ) : (
               <>

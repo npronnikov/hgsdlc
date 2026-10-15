@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -190,14 +191,14 @@ public class RunWorkspaceBootstrap {
     }
 
     public Path materializeAgentSettingsJson(String codingAgent, Path projectRoot) {
-        if (!CodingAgents.isSupported(codingAgent)) {
+        if (!settingsService.isSupportedCodingAgent(codingAgent)) {
             return null;
         }
         if (!settingsService.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
             return null;
         }
         String settingsJson = settingsService.getRuntimeAgentSettingsJson(codingAgent);
-        Path settingsJsonPath = CodingAgents.agentSettingsPath(projectRoot, codingAgent);
+        Path settingsJsonPath = settingsService.getAgentSettingsPath(projectRoot, codingAgent);
         workspaceFs.createDirectories(settingsJsonPath.getParent());
         workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
         return settingsJsonPath;
@@ -215,7 +216,7 @@ public class RunWorkspaceBootstrap {
                 repositories.stream().map(RunRepositoryWorkspace::alias).toList()
         );
         String content = composeBootstrapRules(userTemplate, generatedSection);
-        Path rulesPath = runWorkspaceRoot.resolve(AgentRulesFile.forAgent(codingAgent));
+        Path rulesPath = runWorkspaceRoot.resolve(settingsService.getAgentRulesFile(codingAgent));
         workspaceFs.writeFile(rulesPath, content.getBytes(StandardCharsets.UTF_8));
         auditTxService.appendAudit(
                 run.getId(), null, null, "bootstrap_rules_materialized", ActorType.SYSTEM, "runtime",
@@ -319,7 +320,7 @@ public class RunWorkspaceBootstrap {
         if (!runtimeCodingAgent.isBlank()) {
             return runtimeCodingAgent;
         }
-        return "qwen";
+        throw new ValidationException("Runtime coding_agent is required");
     }
 
     private Project resolveProject(UUID projectId) {

@@ -6,8 +6,6 @@ export {
   OUTBOUND_EVENT_OPTIONS,
   HTTP_METHOD_OPTIONS,
   buildMcpCanonicalNameRules,
-  defaultAgentLaunchCommand,
-  defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
   runtimeDataToFormValues,
   type SettingsSectionMeta,

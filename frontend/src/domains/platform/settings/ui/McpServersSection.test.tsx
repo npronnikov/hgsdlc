@@ -5,6 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiRequest, type ApiRequestOptions } from '@shared/index';
 import { McpServersSection } from './McpServersSection';
 
+vi.mock('@shared/hooks/useCodingAgents', () => {
+  const agents = [
+    { id: 'test-agent', label: 'Test agent', mcp_preview_supported: true },
+    { id: 'unsupported-agent', label: 'Unsupported agent', mcp_preview_supported: false },
+  ];
+  return { useCodingAgents: () => ({ agents }) };
+});
+
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return {
@@ -165,9 +173,9 @@ describe('McpServersSection', () => {
       }
       if (path === '/settings/mcp-servers/render-preview' && options?.method === 'POST') {
         return {
-          coding_agent: 'codex',
+          coding_agent: 'test-agent',
           format: 'toml',
-          path: '.codex-home/config.toml',
+          path: '.test-agent-home/config.toml',
           content: '[mcp_servers.filesystem]\ncommand = "uvx"\n',
           additional_cli_args: [],
         };
@@ -182,9 +190,9 @@ describe('McpServersSection', () => {
     await user.clear(screen.getByLabelText('Command'));
     await user.type(screen.getByLabelText('Command'), 'uvx');
     await user.click(screen.getByRole('combobox', { name: 'Preview mode' }));
-    await user.click(await screen.findByText('Codex'));
+    await user.click(await screen.findByText('Test agent'));
 
-    expect(await screen.findByText('.codex-home/config.toml')).toBeInTheDocument();
+    expect(await screen.findByText('.test-agent-home/config.toml')).toBeInTheDocument();
     const preview = screen.getByLabelText('Generated config preview');
     expect(preview).toHaveValue('[mcp_servers.filesystem]\ncommand = "uvx"\n');
     expect(preview).toHaveAttribute('readonly');
@@ -193,7 +201,7 @@ describe('McpServersSection', () => {
     );
     expect(previewCall).toBeTruthy();
     expect(JSON.parse(String(previewCall?.[1]?.body))).toMatchObject({
-      coding_agent: 'codex',
+      coding_agent: 'test-agent',
       canonical_name: 'filesystem',
       config: {
         connection: {

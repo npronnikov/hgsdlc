@@ -2,15 +2,19 @@
 
 HG SDLC запускает coding agents как ACP server processes. CLI или ACP adapter должен быть установлен и авторизован на том же runtime host, где работает backend.
 
-## Поддерживаемые агенты
+## Агенты в стандартной конфигурации
 
 | Agent | Runtime ID | Команда по умолчанию | Root rules | Settings в Workspace | Docker image |
 |---|---|---|---|---|---|
-| Qwen | `qwen` | `qwen --acp` | `QWEN.md` | `.qwen/settings.json` | Да |
+| Qwen | `qwen` | `qwen mcp approve --all && qwen --acp` | `QWEN.md` | `.qwen/settings.json` | Да |
 | Claude | `claude` | `npx -y @agentclientprotocol/claude-agent-acp` | `CLAUDE.md` | `.claude/settings.json` | Нет |
-| GigaCode | `gigacode` | `gigacode --acp` | `GIGACODE.md` | `.gigacode/settings.json` | Нет |
+| GigaCode | `gigacode` | `gigacode mcp approve --all && gigacode --acp` | `GIGACODE.md` | `.gigacode/settings.json` | Нет |
 | Codex | `codex` | `npx -y @agentclientprotocol/codex-acp` | `AGENTS.md` | `.codex/settings.json` | Нет |
 | OpenCode | `opencode` | `opencode acp` | `AGENTS.md` | `opencode.json` | Нет |
+
+Справочник формируется из `runtime.agent-descriptors` в конфигурации backend.
+Новый ACP-совместимый агент добавляется через YAML; описание полей и пример — в
+[справочнике runtime settings](../reference/runtime-settings.md#добавление-acp-агента-через-yaml).
 
 ## Настройка
 
@@ -19,7 +23,7 @@ HG SDLC запускает coding agents как ACP server processes. CLI или
 3. Проверьте, что команда доступна тому же OS-пользователю, который запускает backend.
 4. В HG SDLC откройте `Settings → Runtime`.
 5. Выберите `coding_agent`.
-6. Нажмите `Load Defaults`, чтобы синхронно загрузить launch command и шаблон settings JSON.
+6. Нажмите `Load Defaults` отдельно возле launch command и возле settings JSON, чтобы загрузить их значения по умолчанию.
 7. Проверьте JSON, настройте нужные environment bindings и сохраните изменения.
 8. Запустите preflight/получение списка моделей либо создайте тестовый Run.
 

@@ -332,10 +332,7 @@ public class CatalogService implements CatalogRepairUseCase {
             return explicit.trim();
         }
         String codingAgent = stringValue(metadata.get("coding_agent"));
-        if (codingAgent != null && "codex".equals(codingAgent.trim().toLowerCase(Locale.ROOT))) {
-            return id + ".toml";
-        }
-        return id + ".md";
+        return id + settingsService.getSubagentFileExtension(codingAgent);
     }
 
     // ---- DB cleanup ----

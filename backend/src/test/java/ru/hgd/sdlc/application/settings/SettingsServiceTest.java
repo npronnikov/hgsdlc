@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,12 +13,33 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 
 class SettingsServiceTest {
 
+    @Test
+    void agentCommandReturnsSavedOverrideAndConfiguredDefaultSeparately() {
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
+        SystemSetting saved = new SystemSetting();
+        saved.setSettingValue("custom-qwen --acp");
+        Mockito.when(repository.findById(SettingsService.AGENT_LAUNCH_COMMAND_KEY_PREFIX + "qwen"))
+                .thenReturn(Optional.of(saved));
+
+        SettingsService service = newService(repository);
+        SettingsService.AgentCommandResult result = service.getRuntimeAgentCommand(new GetRuntimeAgentCommandQuery("qwen"));
+
+        Assertions.assertEquals("custom-qwen --acp", service.getRuntimeAgentLaunchCommand("qwen"));
+        Assertions.assertEquals("custom-qwen --acp", result.agentLaunchCommand());
+        Assertions.assertEquals("qwen mcp approve --all && qwen --acp", result.defaultAgentLaunchCommand());
+    }
+
     private SettingsService newService(SettingsRepository repository) {
+        return newService(repository, AgentTemplateLoaderTestSupport.fromApplicationConfig());
+    }
+
+    private SettingsService newService(SettingsRepository repository, AgentTemplateLoader agentTemplateLoader) {
         SettingsNormalizer normalizer = new SettingsNormalizer();
-        AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
         SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader);
         RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer, agentTemplateLoader, null, null);
         return new SettingsService(
@@ -28,6 +50,36 @@ class SettingsServiceTest {
     }
 
     @Test
+    void configuredDefaultCodingAgentIsUsedForRuntimeAndSettingsSnapshot() {
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
+        Mockito.when(repository.findAll()).thenReturn(List.of());
+        AgentTemplateLoader defaults = AgentTemplateLoaderTestSupport.fromApplicationConfig(
+                Map.of("runtime.agent-descriptors.qwen.default", false, "runtime.agent-descriptors.codex.default", true));
+        SettingsService service = newService(repository, defaults);
+
+        Assertions.assertEquals("codex", service.getRuntimeCodingAgent());
+        Assertions.assertEquals("codex", service.getRuntimeSettings().codingAgent());
+        Assertions.assertEquals("npx -y @agentclientprotocol/codex-acp", service.getRuntimeSettings().agentLaunchCommand());
+    }
+
+    @Test
+    void savedCodingAgentOverridesConfiguredDefault() {
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
+        SystemSetting saved = new SystemSetting();
+        saved.setSettingKey(SettingsService.CODING_AGENT_KEY);
+        saved.setSettingValue("gigacode");
+        Mockito.when(repository.findById(SettingsService.CODING_AGENT_KEY)).thenReturn(Optional.of(saved));
+        Mockito.when(repository.findAll()).thenReturn(List.of(saved));
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertEquals("gigacode", service.getRuntimeCodingAgent());
+        Assertions.assertEquals("gigacode", service.getRuntimeSettings().codingAgent());
+    }
+
+    @Test
     void defaultAgentLaunchCommandsStartAcpServers() {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
@@ -35,7 +87,7 @@ class SettingsServiceTest {
         SettingsService service = newService(repository);
 
         Assertions.assertEquals(
-                "qwen --acp",
+                "qwen mcp approve --all && qwen --acp",
                 service.getRuntimeAgentLaunchCommand("qwen")
         );
         Assertions.assertEquals(
@@ -47,7 +99,7 @@ class SettingsServiceTest {
                 service.getRuntimeAgentLaunchCommand("codex")
         );
         Assertions.assertEquals(
-                "gigacode --acp",
+                "gigacode mcp approve --all && gigacode --acp",
                 service.getRuntimeAgentLaunchCommand("gigacode")
         );
         Assertions.assertEquals(

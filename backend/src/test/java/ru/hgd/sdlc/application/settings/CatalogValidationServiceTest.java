@@ -17,7 +17,8 @@ class CatalogValidationServiceTest {
     void validateSkillRejectsDescriptionLongerThan1024Characters() {
         CatalogValidationService service = new CatalogValidationService(
                 Mockito.mock(FlowYamlParser.class),
-                new JsonSchemaValidator(new ObjectMapper())
+                new JsonSchemaValidator(new ObjectMapper()),
+                AgentTemplateLoaderTestSupport.fromApplicationConfig()
         );
 
         ParsedMetadata metadata = new ParsedMetadata(
@@ -30,7 +31,7 @@ class CatalogValidationServiceTest {
                 "---\n{}\n---\n# Skill\n",
                 "checksum",
                 List.of(),
-                Map.of("description", "a".repeat(1025))
+                Map.of("description", "a".repeat(1025), "coding_agent", "qwen")
         );
 
         Assertions.assertThrows(ValidationException.class, () -> service.validateSkill(metadata));

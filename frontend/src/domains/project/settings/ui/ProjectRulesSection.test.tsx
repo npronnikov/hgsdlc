@@ -15,6 +15,11 @@ import type { JSX } from 'react';
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { apiRequest } from '@shared/api/request';
 
+vi.mock('@shared/hooks/useCodingAgents', () => {
+  const agents = [{ id: 'rules-agent', label: 'Backend agent', rules_template_supported: true }];
+  return { useCodingAgents: () => ({ agents }) };
+});
+
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
   return {
@@ -66,6 +71,26 @@ describe('ProjectRulesSection', () => {
   afterEach(() => {
     vi.clearAllMocks();
     document.body.innerHTML = '';
+  });
+
+  it('loads a project rules template using the backend agent identifier and label', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/projects/project-1/rules') return {
+        rules_bootstrap_markdown: '# Team rules', generated_repository_rules_markdown: '', resource_version: 1,
+      };
+      if (path === '/projects/project-1/rules/templates/rules-agent') return {
+        template: '# Server template', target_file: 'SERVER_RULES.md',
+      };
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    renderSection();
+    await screen.findByDisplayValue('# Team rules');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Load bootstrap template' }));
+    await user.click(await screen.findByText('Backend agent bootstrap template'));
+
+    expect(await screen.findByDisplayValue('# Server template')).toBeInTheDocument();
+    expect(screen.getByText(/SERVER_RULES.md/)).toBeInTheDocument();
   });
 
   it('loads project rules and saves bootstrap template with generated repository rules preview', async () => {

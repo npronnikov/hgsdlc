@@ -7,7 +7,7 @@
  * чтобы избежать глобал-объектов.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Typography, type FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { message, isFormValidationError } from '@shared/index';
@@ -25,8 +25,6 @@ import {
   updateScmProvider,
 } from '../api';
 import {
-  defaultAgentLaunchCommand,
-  defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
   runtimeDataToFormValues,
 } from '../lib';
@@ -70,7 +68,7 @@ export interface UseSettingsResult {
   openDeleteProviderModal: (provider: ScmProviderConfig) => Promise<void>;
   cancelDeleteProvider: () => void;
   confirmDeleteProvider: () => Promise<void>;
-  loadAgentCommandDefaults: () => void;
+  loadAgentCommandDefaults: () => Promise<void>;
   loadAgentSettingsDefaults: () => void;
   setFormInstance: (form: FormInstance<SettingsFormValues> | null) => void;
 }
@@ -84,11 +82,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const [scmProviderOptions, setScmProviderOptions] = useState<ScmProviderOption[]>([]);
   const [scmProviderConfigs, setScmProviderConfigs] = useState<ScmProviderConfig[]>([]);
   const [acpStatus, setAcpStatus] = useState<AcpStatus | null>(null);
-  const [codingAgentValue, setCodingAgentValue] = useState<string>('qwen');
+  const [codingAgentValue, setCodingAgentValue] = useState<string>('');
+  const currentCodingAgent = useRef(codingAgentValue);
+  currentCodingAgent.current = codingAgentValue;
   const [commandAgent, setCommandAgent] = useState<string | null>(null);
-  const [agentSettingsDefaults, setAgentSettingsDefaults] = useState<string>(
-    defaultAgentSettingsJsonTemplate('qwen'),
-  );
+  const [agentSettingsDefaults, setAgentSettingsDefaults] = useState<string>('');
   const [repairModalOpen, setRepairModalOpen] = useState(false);
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ScmProviderConfig | null>(null);
@@ -111,20 +109,17 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       setScmProviderConfigs(configuredProviders);
       setCommandAgent(values.coding_agent);
       setCodingAgentValue(values.coding_agent);
-      setAgentSettingsDefaults(
-        data?.agent_settings_json_template ||
-          defaultAgentSettingsJsonTemplate(values.coding_agent),
-      );
+      setAgentSettingsDefaults(data?.agent_settings_json_template || '');
       formInstance?.setFieldsValue(values);
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedLoadSettings'));
-      const fallback = defaultSettingsFormValues('qwen');
+      const fallback = defaultSettingsFormValues('');
       setInitialValues(fallback);
       setScmProviderOptions([]);
       setScmProviderConfigs([]);
-      setCommandAgent('qwen');
-      setCodingAgentValue('qwen');
-      setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate('qwen'));
+      setCommandAgent(null);
+      setCodingAgentValue('');
+      setAgentSettingsDefaults('');
       formInstance?.setFieldsValue(fallback);
     } finally {
       setLoading(false);
@@ -154,7 +149,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         if (!active) return;
         formInstance?.setFieldValue(
           'agent_launch_command',
-          data?.agent_launch_command || defaultAgentLaunchCommand(codingAgentValue),
+          data?.agent_launch_command || '',
         );
         formInstance?.setFieldValue(
           'agent_settings_json',
@@ -164,10 +159,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
           'agent_settings_json_enabled',
           Boolean(data?.agent_settings_json_enabled),
         );
-        setAgentSettingsDefaults(
-          data?.agent_settings_json_template ||
-            defaultAgentSettingsJsonTemplate(codingAgentValue),
-        );
+        setAgentSettingsDefaults(data?.agent_settings_json_template || '');
         setCommandAgent(
           String(data?.coding_agent || codingAgentValue).trim().toLowerCase(),
         );
@@ -175,11 +167,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         if (!active) return;
         formInstance?.setFieldValue(
           'agent_launch_command',
-          defaultAgentLaunchCommand(codingAgentValue),
+          '',
         );
         formInstance?.setFieldValue('agent_settings_json', '');
         formInstance?.setFieldValue('agent_settings_json_enabled', false);
-        setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
+        setAgentSettingsDefaults('');
         setCommandAgent(String(codingAgentValue).trim().toLowerCase());
         message.errorFrom(err as Error, t('settingsPage.failedLoadAgentCommands'));
       }
@@ -199,11 +191,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     setSaving(true);
     try {
       const values = await formInstance.validateFields();
-      const agent = values.coding_agent || 'qwen';
+      const agent = values.coding_agent;
       await updateRuntimeSettings({
         ...values,
         coding_agent: agent,
-        agent_launch_command: values.agent_launch_command || defaultAgentLaunchCommand(agent),
+        agent_launch_command: values.agent_launch_command,
       });
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
@@ -386,12 +378,20 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     }
   }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings, t]);
 
-  const loadAgentCommandDefaults = useCallback(() => {
-    formInstance?.setFieldValue(
-      'agent_launch_command',
-      defaultAgentLaunchCommand(codingAgentValue || 'qwen'),
-    );
-  }, [codingAgentValue, formInstance]);
+  const loadAgentCommandDefaults = useCallback(async () => {
+    const agent = codingAgentValue;
+    if (!agent) return;
+    try {
+      const data = await getAgentLaunchCommand(agent);
+      if (currentCodingAgent.current !== agent) return;
+      const command = data.default_agent_launch_command;
+      if (!command?.trim()) throw new Error('Default agent launch command is missing');
+      formInstance?.setFieldValue('agent_launch_command', command);
+    } catch (err) {
+      if (currentCodingAgent.current !== agent) return;
+      message.errorFrom(err as Error, t('settingsPage.failedLoadAgentCommands'));
+    }
+  }, [codingAgentValue, formInstance, t]);
 
   const loadAgentSettingsDefaults = useCallback(() => {
     formInstance?.setFieldValue('agent_settings_json', agentSettingsDefaults || '');

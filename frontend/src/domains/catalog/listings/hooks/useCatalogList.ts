@@ -7,7 +7,7 @@
  *     ОДИН раз, если его ещё нет в URL;
  *   - debounced (250ms) запрос через listCatalog с AbortController;
  *   - load-more через next_cursor (mergePage дедуплит по id);
- *   - codingAgents-список: DEFAULT_CODING_AGENTS ∪ runtimeAgent ∪ items' codingAgent.
+ *   - codingAgents-список: справочник backend + runtimeAgent + агенты ресурсов.
  *
  * Возвращает всё состояние + сеттеры + reload() для deprecate/remove-draft.
  */
@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 import { message } from '@shared/index';
 import {
   deprecate as deprecateApi,
@@ -23,7 +24,6 @@ import {
 } from '../api/catalogApi';
 import { useRuntimeCodingAgent } from './useRuntimeCodingAgent';
 import {
-  DEFAULT_CODING_AGENTS,
   appendCatalogScopeParams,
   areFiltersEqual,
   buildQuery,
@@ -93,6 +93,7 @@ export function useCatalogList(kind: CatalogResourceKind): UseCatalogListResult 
 
   // runtime coding_agent из /settings/runtime (через api-хук; без сетевых вызовов здесь).
   const { agent: runtimeAgent, loaded: runtimeLoaded } = useRuntimeCodingAgent();
+  const { agents } = useCodingAgents();
 
   // Рефы для одноразового применения runtime-агента (как в source).
   const defaultAgentAppliedRef = useRef(false);
@@ -124,16 +125,16 @@ export function useCatalogList(kind: CatalogResourceKind): UseCatalogListResult 
     setFiltersState((prev) => (prev.codingAgent ? prev : { ...prev, codingAgent: runtimeAgent }));
   }, [runtimeAgent, runtimeLoaded]);
 
-  // Список агентов для фильтра (DEFAULT ∪ runtime ∪ items' codingAgent), отсортировано.
+  // Список из справочника backend, runtime и загруженных ресурсов.
   const codingAgents = useMemo(() => {
-    const merged = new Set<string>(DEFAULT_CODING_AGENTS);
+    const merged = new Set<string>(agents.map((agent) => agent.id));
     if (runtimeAgent) merged.add(runtimeAgent);
     items.forEach((item) => {
       const value = normalizeAgent(item.codingAgent);
       if (value) merged.add(value);
     });
     return Array.from(merged).sort();
-  }, [items, runtimeAgent]);
+  }, [agents, items, runtimeAgent]);
 
   // Загрузка страницы списка. cursor=null → новая первая страница; append=true → добавление.
   const loadPage = useCallback(async (opts: { cursor?: string | null; append?: boolean; signal?: AbortSignal } = {}): Promise<void> => {

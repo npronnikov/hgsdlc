@@ -39,6 +39,33 @@ class SettingsControllerTest {
     private ObjectMapper objectMapper;
 
     @Test
+    void codingAgentCatalogExposesBackendCapabilitiesToAuthenticatedUsers() throws Exception {
+        String token = loginAsTeamMember();
+
+        mockMvc.perform(get("/api/settings/coding-agents")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_agent").value("qwen"))
+                .andExpect(jsonPath("$.data.agents.length()").value(5))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].subagent_language").value(hasItem("toml")))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].subagent_file_extension").value(hasItem(".toml")))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].label").value(hasItem("Codex")))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].subagent_template")
+                        .value(hasItem(org.hamcrest.Matchers.containsString("developer_instructions"))))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'qwen')].settings_path").value(hasItem(".qwen/settings.json")))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'qwen')].subagent_language").value(hasItem("markdown")))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'codex')].mcp_preview_supported").value(hasItem(true)))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'opencode')].mcp_preview_supported").value(hasItem(false)))
+                .andExpect(jsonPath("$.data.agents[?(@.id == 'qwen')].rules_template_supported").value(hasItem(true)))
+                .andExpect(jsonPath("$.data.reserved_repository_aliases").value(hasItem(".qwen")));
+    }
+
+    @Test
+    void codingAgentCatalogRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/settings/coding-agents")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void runtimeAndAgentCommandUseEnvelopeContract() throws Exception {
         String token = loginAsAdmin();
 

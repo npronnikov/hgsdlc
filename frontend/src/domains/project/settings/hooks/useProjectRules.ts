@@ -6,8 +6,9 @@
  * saveProjectRules / loadRulesTemplate). UI живёт в ProjectRulesSection.tsx.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 
 import { message } from '@shared/index';
 
@@ -20,18 +21,11 @@ import {
 
 export interface ProjectRulesTemplateOption {
   key: string;
-  labelKey: string;
+  label: string;
 }
 
-export const PROJECT_RULES_TEMPLATE_OPTIONS: ProjectRulesTemplateOption[] = [
-  { key: 'claude', labelKey: 'projectSettings.bootstrapTemplateClaude' },
-  { key: 'qwen', labelKey: 'projectSettings.bootstrapTemplateQwen' },
-  { key: 'gigacode', labelKey: 'projectSettings.bootstrapTemplateGigacode' },
-  { key: 'codex', labelKey: 'projectSettings.bootstrapTemplateCodex' },
-  { key: 'opencode', labelKey: 'projectSettings.bootstrapTemplateOpencode' },
-];
-
 export interface UseProjectRulesResult {
+  templateOptions: ProjectRulesTemplateOption[];
   loading: boolean;
   saving: boolean;
   templateLoading: boolean;
@@ -47,6 +41,9 @@ export interface UseProjectRulesResult {
 
 export function useProjectRules(projectId: string | undefined): UseProjectRulesResult {
   const { t } = useTranslation();
+  const { agents } = useCodingAgents();
+  const templateOptions = useMemo(() => agents.filter((agent) => agent.rules_template_supported)
+    .map((agent) => ({ key: agent.id, label: t('projectSettings.bootstrapTemplateForAgent', { agent: agent.label }) })), [agents, t]);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [templateLoading, setTemplateLoading] = useState<boolean>(false);
@@ -110,8 +107,7 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
     try {
       const tpl = await getProjectRulesTemplate(projectId, provider);
       setRulesBootstrapMarkdown(tpl.template);
-      const optionLabelKey = PROJECT_RULES_TEMPLATE_OPTIONS.find((item) => item.key === provider)?.labelKey;
-      setLoadedTemplateLabel(optionLabelKey ? t(optionLabelKey) : '');
+      setLoadedTemplateLabel(templateOptions.find((item) => item.key === provider)?.label || '');
       setLoadedTemplateTargetFile(tpl.target_file ?? '');
       message.success(t('projectSettings.bootstrapTemplateLoaded'));
     } catch (err) {
@@ -119,9 +115,10 @@ export function useProjectRules(projectId: string | undefined): UseProjectRulesR
     } finally {
       setTemplateLoading(false);
     }
-  }, [projectId, t]);
+  }, [projectId, templateOptions, t]);
 
   return {
+    templateOptions,
     loading,
     saving,
     templateLoading,

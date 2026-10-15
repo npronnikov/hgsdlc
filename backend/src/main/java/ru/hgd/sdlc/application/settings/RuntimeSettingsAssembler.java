@@ -56,8 +56,8 @@ public class RuntimeSettingsAssembler {
 
         String rawAgent = str(all, SettingsService.CODING_AGENT_KEY, null);
         String codingAgent = (rawAgent == null || rawAgent.isBlank())
-                ? "qwen"
-                : normalizer.normalizeCodingAgent(rawAgent);
+                ? agentTemplateLoader.defaultCodingAgent()
+                : agentTemplateLoader.requireSupported(rawAgent);
 
         String launchKey = agentTemplateLoader.agentLaunchCommandKey(codingAgent);
         String settingsJsonKey = agentTemplateLoader.agentSettingsJsonKey(codingAgent);
@@ -118,13 +118,14 @@ public class RuntimeSettingsAssembler {
         if (codingAgent == null || codingAgent.isBlank()) {
             throw new ValidationException("coding_agent is required");
         }
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedAgent = agentTemplateLoader.requireSupported(codingAgent);
         return new SettingsService.AgentCommandResult(
                 normalizedAgent,
                 systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJsonTemplate(normalizedAgent),
-                systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent)
+                systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent),
+                agentTemplateLoader.defaultAgentLaunchCommand(normalizedAgent)
         );
     }
 

@@ -38,18 +38,6 @@ export const AI_DYNAMIC_RESERVED_HANDLERS = new Set([
   'on_rework',
 ]);
 
-export const RESERVED_REPOSITORY_ALIASES = new Set([
-  '.',
-  '..',
-  '.git',
-  '.hgsdlc',
-  '.codex',
-  '.opencode',
-  '.claude',
-  '.qwen',
-  '.gigacode',
-]);
-
 type DataLike = FlowNodeData;
 
 interface ValidationIssueSink {
@@ -60,7 +48,7 @@ function hasGlobPattern(path: unknown): boolean {
   return typeof path === 'string' && path.includes('*');
 }
 
-function validateRepositoryAlias(alias: unknown, errors: ValidationIssueSink, t: TFunction): void {
+function validateRepositoryAlias(alias: unknown, errors: ValidationIssueSink, t: TFunction, reservedAliases: ReadonlySet<string>): void {
   const normalized = String(alias ?? '').trim();
   if (!normalized) {
     errors.push(t('flowEditor.valRepoAliasRequired'));
@@ -70,7 +58,7 @@ function validateRepositoryAlias(alias: unknown, errors: ValidationIssueSink, t:
     errors.push(t('flowEditor.valRepoAliasUnsafe', { alias: normalized }));
     return;
   }
-  if (RESERVED_REPOSITORY_ALIASES.has(normalized.toLowerCase())) {
+  if (reservedAliases.has(normalized.toLowerCase())) {
     errors.push(t('flowEditor.valRepoAliasReserved', { alias: normalized }));
   }
 }
@@ -97,6 +85,7 @@ function validateProjectPathForMultirepoMode(
   path: unknown,
   errors: ValidationIssueSink,
   t: TFunction,
+  reservedAliases: ReadonlySet<string>,
 ): void {
   const normalized = String(path ?? '').trim();
   if (!normalized) return;
@@ -111,7 +100,7 @@ function validateProjectPathForMultirepoMode(
     return;
   }
   if (multirepo) {
-    validateRepositoryAlias(normalized.slice(0, colon), errors, t);
+    validateRepositoryAlias(normalized.slice(0, colon), errors, t, reservedAliases);
     validateRelativeProjectPath(normalized.slice(colon + 1), normalized, errors, t);
   } else {
     validateRelativeProjectPath(normalized, normalized, errors, t);
@@ -203,7 +192,9 @@ export function validateFlowIssues(
   t: TFunction = i18n.t,
   mcpServersCatalog: ReadonlyArray<CatalogItem> | null | undefined = [],
   mcpServersLoaded = false,
+  reservedRepositoryAliases: ReadonlyArray<string> = [],
 ): ValidationIssue[] {
+  const reservedAliases = new Set(reservedRepositoryAliases.map((alias) => alias.toLowerCase()));
   const issues: ValidationIssue[] = [];
   let activeNodeId: string | undefined;
   const errors: ValidationIssueSink = {
@@ -349,7 +340,7 @@ export function validateFlowIssues(
               errors.push(t('flowEditor.valContextScopeNotSet', { nodeId: node.id }));
             }
             if (entry.scope === 'project') {
-              validateProjectPathForMultirepoMode(Boolean(meta.multirepository), node.id, entry.path, errors, t);
+              validateProjectPathForMultirepoMode(Boolean(meta.multirepository), node.id, entry.path, errors, t, reservedAliases);
             }
             if (entry.transfer_mode && !['by_ref', 'by_value'].includes(entry.transfer_mode)) {
               errors.push(t('flowEditor.valTransferModeUnsupported', { nodeId: node.id }));
@@ -385,7 +376,7 @@ export function validateFlowIssues(
           errors.push(t('flowEditor.valListScopeNotSet', { label, nodeId: node.id }));
         }
         if (item.scope === 'project') {
-          validateProjectPathForMultirepoMode(Boolean(meta.multirepository), node.id, item.path, errors, t);
+          validateProjectPathForMultirepoMode(Boolean(meta.multirepository), node.id, item.path, errors, t, reservedAliases);
         }
         if (label === 'produced_artifacts' && (kind === 'ai' || kind === 'command') && item.modifiable === true) {
           errors.push(t('flowEditor.valProducedModifiableUnsupported', { nodeId: node.id }));
@@ -708,7 +699,8 @@ export function validateFlow(
   t: TFunction = i18n.t,
   mcpServersCatalog: ReadonlyArray<CatalogItem> | null | undefined = [],
   mcpServersLoaded = false,
+  reservedRepositoryAliases: ReadonlyArray<string> = [],
 ): string[] {
-  return validateFlowIssues(nodes, meta, skillsCatalog, subagentsCatalog, t, mcpServersCatalog, mcpServersLoaded)
+  return validateFlowIssues(nodes, meta, skillsCatalog, subagentsCatalog, t, mcpServersCatalog, mcpServersLoaded, reservedRepositoryAliases)
     .map((issue) => issue.message);
 }

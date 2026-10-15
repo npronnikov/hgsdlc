@@ -3,7 +3,7 @@
  *
  * Сохраняет исходный контракт SubagentEditorApi (consumers не править). Добавляет над generic
  * core'ом resource-specific state/actions:
- *   - definitionContent (markdown для qwen/gigacode/claude; toml для codex);
+ *   - definitionContent (формат и шаблон из справочника backend);
  *   - publishedPrUrl (ссылка на PR для organization scope);
  *   - applyAgentTemplate (смена coding_agent с reset на дефолт-шаблон);
  *   - saving флаг (subagent показывает loading-состояние);
@@ -12,13 +12,15 @@
  * Сетевые вызовы — через существующие api/subagentApi.ts (R5: apiRequest только там).
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 import { message, toRussianError } from '@shared/index';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
 import {
   fetchSubagentVersion,
+  fetchSubagentRuntimeCodingAgent,
   listSubagentTags,
   listSubagentVersions,
   loadSubagent,
@@ -34,14 +36,6 @@ import { useCatalogEditor } from './useCatalogEditor';
 import type { CatalogEditorStrategy } from './catalogEditorTypes';
 
 const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing', 'published']);
-
-/** Дефолтный шаблон definition_content для агента. Порт defaultDefinition. */
-export function defaultDefinition(agent: string): string {
-  if (agent === 'codex') {
-    return 'name = "subagent-name"\ndescription = "When to use this subagent."\ndeveloper_instructions = """\nDescribe the specialist role, constraints, and expected output.\n"""\n';
-  }
-  return '---\nname: subagent-name\ndescription: When to use this subagent.\nmodel: inherit\n---\n\nDescribe the specialist role, constraints, and expected output.\n';
-}
 
 export interface SubagentEditorState {
   selectedSubagentId: string | null;
@@ -74,7 +68,8 @@ export interface SubagentEditorState {
 export interface SubagentEditorApi extends SubagentEditorState {
   canManageCatalog: boolean;
   isReadOnly: boolean;
-  editorLanguage: 'toml' | 'markdown';
+  editorLanguage: string;
+  definitionFileExtension: string;
   versionSelectOptions: { value: string; label: string }[];
   latestPublishedVersion: string;
   nextDraftVersion: string;
@@ -116,7 +111,7 @@ class SubagentEditorMirror {
   name = '';
   description = '';
   resourceId = '';
-  codingAgent = 'qwen';
+  codingAgent = '';
   teamCode = '';
   scope = 'team';
   platformCode = 'FRONT';
@@ -133,9 +128,13 @@ class SubagentEditorMirror {
 export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorApi {
   const { subagentIdParam, isCreateRoute } = args;
   const { t } = useTranslation();
+  const { agents } = useCodingAgents();
+  const defaultDefinition = useCallback((agent: string): string =>
+    agents.find((item) => item.id === agent)?.subagent_template || '', [agents]);
 
   // resource-specific state
-  const [definitionContent, setDefinitionContent] = useState<string>(defaultDefinition('qwen'));
+  const [definitionContent, setDefinitionContent] = useState<string>('');
+  const [defaultCodingAgent, setDefaultCodingAgent] = useState<string>('');
   const [publishedPrUrl, setPublishedPrUrl] = useState<string>('');
   const [saving, setSaving] = useState<boolean>(false);
 
@@ -153,7 +152,7 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     loadTags: () => listSubagentTags(),
     loadErrorMessage: t('catalog.loadSubagentFailed'),
     versionErrorMessage: t('catalog.loadVersionFailed'),
-    defaultCodingAgent: 'qwen',
+    defaultCodingAgent,
     defaultScope: 'team',
     defaultPlatformCode: 'FRONT',
     defaultLifecycleStatus: 'active',
@@ -174,11 +173,11 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
       publicationStatus: data.publicationStatus,
     }),
     onApplySnapshot: (data) => {
-      setDefinitionContent(data.definitionContent || defaultDefinition(data.codingAgent || 'qwen'));
+      setDefinitionContent(data.definitionContent || defaultDefinition(data.codingAgent || defaultCodingAgent));
       setPublishedPrUrl(data.publishedPrUrl);
     },
     resetResourceState: () => {
-      setDefinitionContent(defaultDefinition('qwen'));
+      setDefinitionContent(defaultCodingAgent ? defaultDefinition(defaultCodingAgent) : '');
       setPublishedPrUrl('');
     },
     validateBeforeSave: () => {
@@ -295,10 +294,31 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     if (!currentDefinition.trim() || currentDefinition === defaultDefinition(currentAgent)) {
       setDefinitionContent(defaultDefinition(nextAgent));
     }
-  }, [core]);
+  }, [core, defaultDefinition]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchSubagentRuntimeCodingAgent()
+      .then((agent) => { if (active) setDefaultCodingAgent(agent); })
+      .catch((err) => { if (active) message.errorFrom(err, t('catalog.loadSubagentFailed')); });
+    return () => { active = false; };
+  }, [t]);
+
+  useEffect(() => {
+    if (core.isNew && !core.codingAgent && defaultCodingAgent) {
+      applyAgentTemplate(defaultCodingAgent);
+    }
+  }, [core.isNew, core.codingAgent, defaultCodingAgent, applyAgentTemplate]);
 
   const isReadOnly = !core.isEditing || !core.canManageCatalog;
-  const editorLanguage: 'toml' | 'markdown' = core.codingAgent === 'codex' ? 'toml' : 'markdown';
+  const selectedDescriptor = agents.find((agent) => agent.id === core.codingAgent);
+  const editorLanguage = selectedDescriptor?.subagent_language || 'plaintext';
+  const definitionFileExtension = selectedDescriptor?.subagent_file_extension || '';
+  useEffect(() => {
+    if (selectedDescriptor) {
+      setDefinitionContent((current) => current.trim() ? current : selectedDescriptor.subagent_template);
+    }
+  }, [selectedDescriptor]);
   const versionSelectOptions = core.versionOptions.map((item) => ({
     value: item.value,
     label: `${item.value} · ${item.status}${item.publicationStatus ? ` · ${item.publicationStatus}` : ''}`,
@@ -371,6 +391,7 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     canManageCatalog: core.canManageCatalog,
     isReadOnly,
     editorLanguage,
+    definitionFileExtension,
     versionSelectOptions,
     latestPublishedVersion: core.latestPublishedVersion,
     nextDraftVersion: core.nextDraftVersion,

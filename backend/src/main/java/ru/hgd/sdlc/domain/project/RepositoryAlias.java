@@ -23,6 +23,10 @@ public final class RepositoryAlias {
     private RepositoryAlias() {
     }
 
+    public static Set<String> reservedNames() {
+        return RESERVED;
+    }
+
     public static String requireValid(String rawAlias) {
         String alias = TextUtil.trimToNull(rawAlias);
         if (alias == null) {

@@ -9,6 +9,7 @@ import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 import { HeaderActionsPortal } from '@app/shell';
 import { isFormValidationError } from '@shared/index';
 import { useMcpServers } from '../hooks';
@@ -32,13 +33,11 @@ interface McpServersSectionProps {
 
 export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
   const { t } = useTranslation();
+  const { agents } = useCodingAgents();
   const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
   const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
     { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
-    { value: 'codex', label: 'Codex' },
-    { value: 'qwen', label: 'Qwen' },
-    { value: 'gigacode', label: 'Gigacode' },
-    { value: 'claude', label: 'Claude' },
+    ...agents.filter((agent) => agent.mcp_preview_supported).map((agent) => ({ value: agent.id, label: agent.label })),
   ];
   const [form] = Form.useForm<McpServerFormValues>();
   const [modalOpen, setModalOpen] = useState(false);

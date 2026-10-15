@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -155,6 +156,22 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public String getRuntimeCodingAgent() {
         return systemSettingStore.getRuntimeCodingAgent();
+    }
+
+    public boolean isSupportedCodingAgent(String codingAgent) {
+        return systemSettingStore.agentConfiguration().isSupported(codingAgent);
+    }
+
+    public Path getAgentSettingsPath(Path root, String codingAgent) {
+        return systemSettingStore.agentConfiguration().settingsPath(root, codingAgent);
+    }
+
+    public String getAgentRulesFile(String codingAgent) {
+        return systemSettingStore.agentConfiguration().rulesFile(codingAgent);
+    }
+
+    public String getSubagentFileExtension(String codingAgent) {
+        return systemSettingStore.agentConfiguration().subagentFileExtension(codingAgent);
     }
 
     public Optional<SystemSetting> getRuntimeCodingAgentSetting() {
@@ -547,7 +564,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String agentLaunchCommand,
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
-            boolean agentSettingsJsonEnabled
+            boolean agentSettingsJsonEnabled,
+            String defaultAgentLaunchCommand
     ) {
     }
 }

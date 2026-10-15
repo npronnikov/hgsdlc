@@ -15,7 +15,6 @@ export {
   type UseSubagentEditorArgs,
   type SubagentEditorApi,
   type SubagentEditorState,
-  defaultDefinition,
 } from './useSubagentEditor';
 
 export {

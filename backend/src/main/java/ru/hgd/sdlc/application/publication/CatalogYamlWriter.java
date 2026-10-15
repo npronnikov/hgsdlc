@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
@@ -22,12 +23,14 @@ import java.util.Locale;
 @Component
 public class CatalogYamlWriter {
 
-    private static final String DEFAULT_CODING_AGENT = "gigacode";
 
+    private final AgentTemplateLoader agents;
     private final SkillRepository skillRepository;
     private final SkillPackageService skillPackageService;
 
-    public CatalogYamlWriter(SkillRepository skillRepository, SkillPackageService skillPackageService) {
+    public CatalogYamlWriter(SkillRepository skillRepository, SkillPackageService skillPackageService,
+            AgentTemplateLoader agents) {
+        this.agents = agents;
         this.skillRepository = skillRepository;
         this.skillPackageService = skillPackageService;
     }
@@ -83,7 +86,7 @@ public class CatalogYamlWriter {
         metadata.append("canonical_name: ").append(skill.getCanonicalName()).append('\n');
         metadata.append("display_name: ").append(toYamlString(skill.getName())).append('\n');
         metadata.append("description: ").append(toYamlString(skill.getDescription())).append('\n');
-        metadata.append("coding_agent: ").append(skill.getCodingAgent() == null ? DEFAULT_CODING_AGENT : skill.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
+        metadata.append("coding_agent: ").append(skill.getCodingAgent() == null ? agents.defaultCodingAgent() : skill.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
         metadata.append("team_code: ").append(toYamlString(skill.getTeamCode())).append('\n');
         metadata.append("platform_code: ").append(toYamlString(skill.getPlatformCode())).append('\n');
         metadata.append("tags: ").append(toYamlInlineList(skill.getTags())).append('\n');
@@ -104,7 +107,8 @@ public class CatalogYamlWriter {
     public void writeSubagentFiles(Path repoPath, String sourceDir, SubagentVersion subagent, String baseBranch) throws IOException {
         Path dir = repoPath.resolve(sourceDir);
         Files.createDirectories(dir);
-        String fileName = isCodex(subagent) ? subagent.getSubagentId() + ".toml" : subagent.getSubagentId() + ".md";
+        String fileName = subagent.getSubagentId() + agents.subagentFileExtension(subagent.getCodingAgent() == null
+                ? agents.defaultCodingAgent() : subagent.getCodingAgent().name());
         String definition = normalizeText(subagent.getDefinitionContent());
         Files.writeString(dir.resolve(fileName), definition, StandardCharsets.UTF_8);
 
@@ -120,7 +124,7 @@ public class CatalogYamlWriter {
         metadata.append("canonical_name: ").append(subagent.getCanonicalName()).append('\n');
         metadata.append("display_name: ").append(toYamlString(subagent.getName())).append('\n');
         metadata.append("description: ").append(toYamlString(subagent.getDescription())).append('\n');
-        metadata.append("coding_agent: ").append(subagent.getCodingAgent() == null ? DEFAULT_CODING_AGENT : subagent.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
+        metadata.append("coding_agent: ").append(subagent.getCodingAgent() == null ? agents.defaultCodingAgent() : subagent.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
         metadata.append("team_code: ").append(toYamlString(subagent.getTeamCode())).append('\n');
         metadata.append("platform_code: ").append(toYamlString(subagent.getPlatformCode())).append('\n');
         metadata.append("tags: ").append(toYamlInlineList(subagent.getTags())).append('\n');
@@ -178,11 +182,7 @@ public class CatalogYamlWriter {
         return "\"" + value.replace("\"", "\\\"") + "\"";
     }
 
-    private boolean isCodex(SubagentVersion subagent) {
-        return subagent != null
-                && subagent.getCodingAgent() != null
-                && "CODEX".equals(subagent.getCodingAgent().name());
-    }
+
 
     private String normalizeText(String value) {
         if (value == null) {

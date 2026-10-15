@@ -39,7 +39,7 @@ public class SubagentVersion {
     @Column(nullable = false, length = 512)
     private String description;
 
-    @Enumerated(EnumType.STRING)
+    @Convert(converter = SubagentProvider.PersistenceConverter.class)
     @Column(name = "coding_agent", nullable = false, length = 64)
     private SubagentProvider codingAgent;
 

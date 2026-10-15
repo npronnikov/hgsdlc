@@ -26,7 +26,8 @@ class CatalogYamlWriterTest {
     Path repoPath;
 
     private final SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-    private final CatalogYamlWriter writer = new CatalogYamlWriter(skillRepository, new SkillPackageService());
+    private final CatalogYamlWriter writer = new CatalogYamlWriter(skillRepository, new SkillPackageService(),
+            ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport.fromApplicationConfig());
 
     @Test
     void writeSkillFilesCarriesApproverIntoMetadataYaml() throws IOException {

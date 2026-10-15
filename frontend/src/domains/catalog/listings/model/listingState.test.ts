@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import {
   PAGE_LIMIT_DEFAULT,
   LIFECYCLE_STATUS_ACTIVE,
-  DEFAULT_CODING_AGENTS,
   areFiltersEqual,
   buildQuery,
   emptyFilters,
@@ -123,8 +122,5 @@ describe('constants (дословный порт source)', () => {
   });
   it('LIFECYCLE_STATUS_ACTIVE = active', () => {
     expect(LIFECYCLE_STATUS_ACTIVE).toBe('active');
-  });
-  it('DEFAULT_CODING_AGENTS', () => {
-    expect([...DEFAULT_CODING_AGENTS]).toEqual(['claude', 'qwen', 'gigacode', 'codex', 'opencode']);
   });
 });

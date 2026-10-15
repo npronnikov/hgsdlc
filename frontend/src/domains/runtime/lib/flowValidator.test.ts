@@ -48,6 +48,15 @@ function baseMeta(overrides: Partial<FlowMetadata>): FlowMetadata {
 }
 
 describe('flowValidator multirepository project paths', () => {
+  it('uses reserved aliases supplied by the backend', () => {
+    const errors = validateFlow(
+      [nodeWithMutation('server-reserved:src/App.java'), terminalNode()],
+      baseMeta({ multirepository: true }), [], [], undefined, [], false, ['server-reserved'],
+    );
+
+    expect(errors.some((error) => /reserved.*server-reserved/i.test(error))).toBe(true);
+  });
+
   it('requires alias:path for project paths when multirepository is enabled', () => {
     const errors = validateFlow(
       [nodeWithMutation('src/App.java'), terminalNode()],

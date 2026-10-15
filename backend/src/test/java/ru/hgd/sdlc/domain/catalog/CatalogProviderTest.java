@@ -16,4 +16,9 @@ class CatalogProviderTest {
     void parsesOpenCodeSubagentProvider() {
         Assertions.assertEquals(SubagentProvider.OPENCODE, SubagentProvider.from("opencode"));
     }
+    @Test
+    void acceptsNewProviderWithoutAnEnumEntry() {
+        Assertions.assertEquals("CUSTOM_ACP", SkillProvider.from("custom-acp").name());
+        Assertions.assertEquals("CUSTOM_ACP", SubagentProvider.from("custom-acp").name());
+    }
 }

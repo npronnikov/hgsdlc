@@ -164,7 +164,8 @@ public class SettingsRestMapper {
                 commandResult.agentLaunchCommand(),
                 commandResult.agentSettingsJson(),
                 commandResult.agentSettingsJsonTemplate(),
-                commandResult.agentSettingsJsonEnabled()
+                commandResult.agentSettingsJsonEnabled(),
+                commandResult.defaultAgentLaunchCommand()
         );
     }
 

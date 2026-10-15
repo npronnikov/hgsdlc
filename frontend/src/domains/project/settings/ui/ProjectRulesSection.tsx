@@ -22,7 +22,6 @@ import { HeaderActionsPortal } from '@app/shell';
 
 import {
   useProjectRules,
-  PROJECT_RULES_TEMPLATE_OPTIONS,
 } from '../hooks/useProjectRules';
 
 const BOOTSTRAP_EDITOR_HEIGHT = '360px';
@@ -53,6 +52,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const {
+    templateOptions,
     loading,
     saving,
     templateLoading,
@@ -112,7 +112,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
                     <Dropdown
                       trigger={['click']}
                       menu={{
-                        items: PROJECT_RULES_TEMPLATE_OPTIONS.map((item) => ({ key: item.key, label: t(item.labelKey) })),
+                        items: templateOptions.map(({ key, label }) => ({ key, label })),
                         onClick: ({ key }) => {
                           void loadRulesTemplate(key);
                         },

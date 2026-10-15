@@ -15,7 +15,7 @@ public record SkillTemplateResponse(
                 .map(field -> new FrontmatterField(field.field(), field.meaning()))
                 .toList();
         return new SkillTemplateResponse(
-                template.provider().name().toLowerCase().replace('_', '-'),
+                template.provider().id(),
                 template.template(),
                 summary
         );

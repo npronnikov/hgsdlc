@@ -8,6 +8,7 @@
 import { Button, Input, Select, Switch, Typography } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 
@@ -136,6 +137,7 @@ export function FlowVersionPanel({ editor }: FlowEditorPanelProps): JSX.Element 
 
 export function FlowMetaPanel({ editor }: FlowEditorPanelProps): JSX.Element {
   const { t } = useTranslation();
+  const { options: agentOptions, loading: agentsLoading } = useCodingAgents();
   const {
     flowMeta, updateFlowMeta, handleFlowIdChange, handleScopeChange, handleStartNodeChange, handleFailureNodeChange,
     isReadOnly, isCreateMode, versionOptions, nodes,
@@ -154,13 +156,8 @@ export function FlowMetaPanel({ editor }: FlowEditorPanelProps): JSX.Element {
               value={flowMeta.codingAgent}
               disabled={isReadOnly}
               onChange={(value: string) => updateFlowMeta({ codingAgent: value })}
-              options={[
-                { value: 'qwen', label: 'qwen' },
-                { value: 'gigacode', label: 'gigacode' },
-                { value: 'claude', label: 'claude' },
-                { value: 'codex', label: 'codex' },
-                { value: 'opencode', label: 'opencode' },
-              ]}
+              options={agentOptions}
+              loading={agentsLoading}
               placeholder={t('flowEditor.phSelectCodingAgent')}
               title={t('flowEditor.tipCodingAgent')}
             />

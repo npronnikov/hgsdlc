@@ -8,6 +8,8 @@ import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
 import java.util.List;
 
 public interface SettingsQueryUseCase {
+    boolean isSupportedCodingAgent(String codingAgent);
+
     SettingsService.RuntimeSettings getRuntimeSettings(GetRuntimeSettingsQuery query);
 
     SettingsService.AgentCommandResult getRuntimeAgentCommand(GetRuntimeAgentCommandQuery query);

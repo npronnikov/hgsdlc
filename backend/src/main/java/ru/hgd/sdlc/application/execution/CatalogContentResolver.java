@@ -69,7 +69,8 @@ public class CatalogContentResolver {
             return subagentVersion.getDefinitionContent();
         }
         String fallbackPath = "subagents/" + subagentVersion.getSubagentId() + "/" + subagentVersion.getVersion();
-        String defaultFileName = isCodex(subagentVersion) ? subagentVersion.getSubagentId() + ".toml" : subagentVersion.getSubagentId() + ".md";
+        String defaultFileName = subagentVersion.getSubagentId()
+                + settingsService.getSubagentFileExtension(subagentVersion.getCodingAgent().name());
         return readFromMirror(resolveSourcePath(subagentVersion.getSourcePath(), fallbackPath), defaultFileName);
     }
 
@@ -144,7 +145,5 @@ public class CatalogContentResolver {
         return root.resolve(".catalog-repo").resolve(suffix);
     }
 
-    private boolean isCodex(SubagentVersion subagentVersion) {
-        return subagentVersion.getCodingAgent() != null && "CODEX".equals(subagentVersion.getCodingAgent().name());
-    }
+
 }

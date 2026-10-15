@@ -196,7 +196,7 @@ python3 cli/server.py --cli-js /opt/gigacode/cli.js
 
 ### Использование в приложении
 
-Авторизуйте GigaCode отдельно под тем же пользователем ОС, который запускает backend. В `Settings → Runtime` выберите `gigacode`, загрузите значения по умолчанию через `Load Defaults`, проверьте настройки и сохраните их. Стандартная команда запуска агента — `gigacode --acp`; настройки workspace — `.gigacode/settings.json`.
+Авторизуйте GigaCode отдельно под тем же пользователем ОС, который запускает backend. В `Settings → Runtime` выберите `gigacode`, загрузите значения по умолчанию через `Load Defaults`, проверьте настройки и сохраните их. Стандартная команда запуска агента — `gigacode mcp approve --all && gigacode --acp`; настройки workspace — `.gigacode/settings.json`.
 
 Backend запускает агент для выполнения задач. `setup` не выполняет авторизацию и не заменяет настройку runtime. Подробнее: [подключение coding agent](../docs/user-guide/getting-started/coding-agents.md) и [Runtime settings](../docs/user-guide/reference/runtime-settings.md).
 

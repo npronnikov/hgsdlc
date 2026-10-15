@@ -49,6 +49,7 @@ export interface RuntimeSettingsData {
   allow_parallel_runs?: boolean;
   prompt_language?: string;
   agent_launch_command?: string;
+  default_agent_launch_command?: string;
   agent_settings_json?: string;
   agent_settings_json_enabled?: boolean | null;
   agent_settings_json_template?: string;
@@ -211,7 +212,7 @@ export interface McpServerPayload {
   resource_version?: number;
 }
 
-export type McpServerPreviewMode = 'DEFAULT' | 'codex' | 'qwen' | 'gigacode' | 'claude';
+export type McpServerPreviewMode = string;
 
 export interface McpServerPreviewPayload {
   coding_agent: Exclude<McpServerPreviewMode, 'DEFAULT'>;

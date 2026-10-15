@@ -52,7 +52,7 @@ import java.util.function.LongSupplier;
  * <p>Фикс двухслойный:
  * <ul>
  *   <li>валидация на границе: {@code SettingsController.getCodingAgentModels} пропускает к
- *       адаптеру только агентов из {@code CodingAgents.SUPPORTED}; неизвестные значения
+ *       адаптеру только агентов из YAML-каталога; неизвестные значения
  *       Reject-ятся {@link ValidationException} (HTTP 400 через GlobalExceptionHandler)
  *       ДО адаптера — нет роста кэша и нет запуска ACP-проба;</li>
  *   <li>защитная граница в адаптере: {@code modelNamesCache} (и {@code invalidationGenerations})
@@ -263,8 +263,12 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
                 new ObjectMapper(),
                 Mockito.mock(SettingsService.class)
         );
+        SettingsQueryUseCase settings = Mockito.mock(SettingsQueryUseCase.class);
+        var agents = ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport.fromApplicationConfig();
+        Mockito.when(settings.isSupportedCodingAgent(Mockito.anyString()))
+                .thenAnswer(call -> agents.isSupported(call.getArgument(0)));
         return new SettingsController(
-                Mockito.mock(SettingsQueryUseCase.class),
+                settings,
                 Mockito.mock(SettingsCommandUseCase.class),
                 Mockito.mock(CatalogRepairUseCase.class),
                 Mockito.mock(SettingsRestMapper.class),

@@ -34,6 +34,7 @@ class AssistantAcpSessionStoreLaunchTest {
     void launchesInRuntimeEnvironmentAndReusesInitializedSession() throws Exception {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getRuntimeCodingAgent()).thenReturn("claude");
+        when(settings.isSupportedCodingAgent("claude")).thenReturn(true);
         when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(tempDir, "success"));
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(3);
@@ -77,6 +78,7 @@ class AssistantAcpSessionStoreLaunchTest {
     void handshakeKeepsSeparateBoundedTimeoutsAndReturnedSession(int turnSeconds, int handshakeSeconds) throws Exception {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getRuntimeCodingAgent()).thenReturn("codex");
+        when(settings.isSupportedCodingAgent("codex")).thenReturn(true);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(turnSeconds);
         AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);

@@ -90,7 +90,8 @@ export function SubagentEditorPage(): JSX.Element {
       <div className="split-layout rule-editor-layout subagent-editor-layout">
         <SubagentContentEditor
           isEditing={editor.isEditing}
-          codingAgent={editor.codingAgent}
+          language={editor.editorLanguage}
+          fileExtension={editor.definitionFileExtension}
           subagentId={editor.subagentId}
           definitionContent={editor.definitionContent}
           onDefinitionContentChange={editor.setDefinitionContent}

@@ -13,18 +13,11 @@
 
 import { Card, Input, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { useCodingAgents } from '@shared/hooks/useCodingAgents';
 import type { TagSelectOption } from '../model/types';
 import type { CatalogResourceKind } from '../hooks/useCatalogEditor';
 
 const { Title, Text } = Typography;
-
-const CODING_AGENT_OPTIONS = [
-  { value: 'qwen', label: 'qwen' },
-  { value: 'gigacode', label: 'gigacode' },
-  { value: 'claude', label: 'claude' },
-  { value: 'codex', label: 'codex' },
-  { value: 'opencode', label: 'opencode' },
-];
 
 const PLATFORM_OPTIONS = [
   { value: 'FRONT', labelKey: 'catalog.platformFrontend' },
@@ -88,6 +81,7 @@ export interface CatalogBasicFieldsProps {
 }
 
 export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element {
+  const { options: agentOptions, loading: agentsLoading } = useCodingAgents();
   const {
     kind,
     isEditing,
@@ -158,7 +152,8 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
         <Select
           value={codingAgent || undefined}
           onChange={onCodingAgentChange}
-          options={CODING_AGENT_OPTIONS}
+          options={agentOptions}
+          loading={agentsLoading}
           placeholder={t('catalog.selectCodingAgent')}
           title={codingAgentTitle}
           style={{ width: '100%', marginTop: 4 }}

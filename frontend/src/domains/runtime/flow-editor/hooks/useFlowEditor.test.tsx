@@ -20,6 +20,12 @@ import { apiRequest, message } from '@shared/index';
 import { emptyFlow } from '../model';
 import { useFlowEditor } from './useFlowEditor';
 
+vi.mock('@shared/api/codingAgents', () => ({
+  fetchCodingAgentCatalog: vi.fn().mockResolvedValue({
+    agents: [], default_coding_agent: '', reserved_repository_aliases: [],
+  }),
+}));
+
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return {

@@ -10,7 +10,7 @@ public record ProjectRulesTemplateResponse(
 ) {
     public static ProjectRulesTemplateResponse from(ProjectRulesTemplateService.ProjectRulesTemplate template) {
         return new ProjectRulesTemplateResponse(
-                template.provider().name().toLowerCase().replace('_', '-'),
+                template.provider().id(),
                 template.targetFile(),
                 template.template()
         );

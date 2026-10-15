@@ -156,7 +156,7 @@ class DisabledScmProviderUsageTest {
 
     private void updateLocalIdentity(UUID catalogProviderId) {
         RuntimeSettingsAssembler assembler = new RuntimeSettingsAssembler(
-                settings, new SettingsNormalizer(), new AgentTemplateLoader(), service, null);
+                settings, new SettingsNormalizer(), AgentTemplateLoaderTestSupport.fromApplicationConfig(), service, null);
         assembler.updateCatalogSettings(null, null, null, null, null, null, null, null, null,
                 catalogProviderId, "New Name", "new@example.com", "admin");
     }

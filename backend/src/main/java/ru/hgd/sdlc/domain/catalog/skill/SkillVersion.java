@@ -39,7 +39,7 @@ public class SkillVersion {
     @Column(nullable = false, length = 1024)
     private String description;
 
-    @Enumerated(EnumType.STRING)
+    @Convert(converter = SkillProvider.PersistenceConverter.class)
     @Column(name = "coding_agent", nullable = false, length = 64)
     private SkillProvider codingAgent;
 

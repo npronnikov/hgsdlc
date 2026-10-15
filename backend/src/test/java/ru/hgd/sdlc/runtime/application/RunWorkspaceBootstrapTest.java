@@ -41,7 +41,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapDoesNotMaterializeCodexSettingsJsonBeforeAiNodeExecution() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        SettingsService settingsService = configuredSettings();
         Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("codex")).thenReturn(true);
         Mockito.when(settingsService.getRuntimeAgentSettingsJson("codex")).thenReturn("{\n  \"env\": {}\n}\n");
 
@@ -95,7 +95,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void materializeAgentSettingsJsonWritesOpenCodeProjectConfig() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        SettingsService settingsService = configuredSettings();
         Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("opencode")).thenReturn(true);
         Mockito.when(settingsService.getRuntimeAgentSettingsJson("opencode")).thenReturn("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
         AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
@@ -144,7 +144,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        SettingsService settingsService = configuredSettings();
         Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
         Mockito.when(settingsService.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
 
@@ -230,7 +230,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapChecksOutEveryRunRepositoryUnderAliasFolderAndAuditsOneOperation() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        SettingsService settingsService = configuredSettings();
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("qwen");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
@@ -333,7 +333,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapWritesUserCtxEntriesToContextManifestAndKeepsFilesOnReentry() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        SettingsService settingsService = configuredSettings();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
@@ -375,5 +375,17 @@ class RunWorkspaceBootstrapTest {
         bootstrap.ensureWorkspacePrepared(run);
 
         Assertions.assertEquals("# Spec\n", Files.readString(userFile));
+    }
+    private SettingsService configuredSettings() {
+        SettingsService settings = Mockito.mock(SettingsService.class);
+        var agents = ru.hgd.sdlc.application.settings.AgentTemplateLoaderTestSupport.fromApplicationConfig();
+        Mockito.when(settings.getRuntimeCodingAgent()).thenReturn(agents.defaultCodingAgent());
+        Mockito.when(settings.isSupportedCodingAgent(Mockito.anyString()))
+                .thenAnswer(call -> agents.isSupported(call.getArgument(0)));
+        Mockito.when(settings.getAgentRulesFile(Mockito.anyString()))
+                .thenAnswer(call -> agents.rulesFile(call.getArgument(0)));
+        Mockito.when(settings.getAgentSettingsPath(Mockito.any(), Mockito.anyString()))
+                .thenAnswer(call -> agents.settingsPath(call.getArgument(0), call.getArgument(1)));
+        return settings;
     }
 }

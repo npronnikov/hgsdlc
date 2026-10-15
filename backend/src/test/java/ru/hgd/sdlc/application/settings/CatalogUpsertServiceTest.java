@@ -32,7 +32,8 @@ class CatalogUpsertServiceTest {
                 Mockito.mock(SkillPackageService.class),
                 new CatalogValidationService(
                         Mockito.mock(FlowYamlParser.class),
-                        Mockito.mock(JsonSchemaValidator.class)
+                        Mockito.mock(JsonSchemaValidator.class),
+                        AgentTemplateLoaderTestSupport.fromApplicationConfig()
                 )
         );
         ParsedMetadata metadata = new ParsedMetadata(
