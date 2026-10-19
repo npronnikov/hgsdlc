@@ -29,22 +29,81 @@ import java.util.concurrent.TimeoutException;
 @Component
 @Profile("!e2e")
 public class AcpRuntimeAdapter implements AcpRuntimePort {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AcpRuntimeAdapter.class);
     private final AcpProcessManager processManager;
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
+    private final AcpSessionResumeProperties sessionResumeProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AcpRuntimeAdapter(
+            AcpProcessManager processManager,
+            SettingsService settingsService,
+            ObjectMapper objectMapper,
+            AcpSessionResumeProperties sessionResumeProperties
+    ) {
+        this.processManager = processManager;
+        this.settingsService = settingsService;
+        this.objectMapper = objectMapper;
+        this.sessionResumeProperties = sessionResumeProperties;
+    }
 
     public AcpRuntimeAdapter(
             AcpProcessManager processManager,
             SettingsService settingsService,
             ObjectMapper objectMapper
     ) {
-        this.processManager = processManager;
-        this.settingsService = settingsService;
-        this.objectMapper = objectMapper;
+        this(processManager, settingsService, objectMapper, new AcpSessionResumeProperties());
     }
 
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
+        int maxAttempts = Math.max(1, sessionResumeProperties.getMaxAttempts());
+        java.util.concurrent.atomic.AtomicReference<String> sessionIdRef = new java.util.concurrent.atomic.AtomicReference<>(
+                ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(request.sessionId())
+        );
+        AcpSessionOperation operation = request.sessionOperation();
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return executeNodeTurnOnce(request, operation, sessionIdRef);
+            } catch (AcpRuntimeException ex) {
+                boolean lastAttempt = attempt >= maxAttempts;
+                if (lastAttempt || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
+                    throw ex;
+                }
+                // Сессия уже создана — продолжаем ЕЁ (session/load по сохранённому id,
+                // в т.ч. в пересозданном процессе), задачу узла не начинаем заново
+                String savedSessionId = sessionIdRef.get();
+                AcpSessionOperation nextOperation = savedSessionId != null
+                        ? AcpSessionOperation.LOAD_SESSION
+                        : operation;
+                Duration backoff = sessionResumeProperties.backoffForAttempt(attempt);
+                log.warn("acp_session_resume_retry runId={} nodeExecutionId? attempt={}/{} errorCode={} backoff={}ms resume={} sessionId={}",
+                        request.run().getId(), attempt, maxAttempts, ex.getErrorCode(), backoff.toMillis(),
+                        nextOperation == AcpSessionOperation.LOAD_SESSION, savedSessionId);
+                sleepBeforeRetry(backoff);
+                operation = nextOperation;
+            }
+        }
+    }
+
+    /** Пауза между попытками продолжения сессии; отдельный метод — для тестов. */
+    void sleepBeforeRetry(Duration backoff) {
+        try {
+            Thread.sleep(backoff.toMillis());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AcpRuntimeException("ACP_SESSION_RESUME_INTERRUPTED", "Session resume wait interrupted");
+        }
+    }
+
+    // attempt-логика одной попытки; sessionIdRef фиксирует id сразу после создания,
+    // чтобы сбой промпта не потерял сессию для повторной попытки
+    AcpTurnResult executeNodeTurnOnce(
+            NodeTurnRequest request,
+            AcpSessionOperation operation,
+            java.util.concurrent.atomic.AtomicReference<String> sessionIdRef
+    ) {
         AcpRunProcess process = processManager.ensureRunProcess(
                 request.run(),
                 request.codingAgent(),
@@ -56,9 +115,10 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         AcpClientSideConnection connection = process.connection();
         Duration sessionOpTimeout = aiOpTimeout();
         try {
-            AcpClientSideConnection.SessionResult session = request.sessionOperation() == AcpSessionOperation.LOAD_SESSION
-                    ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId(), sessionOpTimeout)
+            AcpClientSideConnection.SessionResult session = operation == AcpSessionOperation.LOAD_SESSION
+                    ? connection.loadSession(request.runWorkspaceRoot(), sessionIdRef.get(), sessionOpTimeout)
                     : connection.newSession(request.runWorkspaceRoot(), sessionOpTimeout);
+            sessionIdRef.set(session.sessionId());
 
             AcpModelSelection modelSelection = selectModel(
                     connection,

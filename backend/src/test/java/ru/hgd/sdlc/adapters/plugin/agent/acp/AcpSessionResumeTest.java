@@ -1,0 +1,171 @@
+package ru.hgd.sdlc.adapters.plugin.agent.acp;
+
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+/**
+ * Продолжение ACP-сессии вместо переделывания узла: retry-петля
+ * executeNodeTurn при кодах из настроек, резюм через LOAD_SESSION
+ * с сохранённым id сессии, backoff 3→30с, лимит попыток.
+ */
+class AcpSessionResumeTest {
+
+    private AcpRuntimeAdapter adapter(AcpSessionResumeProperties properties) {
+        AcpRuntimeAdapter real = new AcpRuntimeAdapter(
+                mock(AcpProcessManager.class), mock(ru.hgd.sdlc.application.settings.SettingsService.class),
+                mock(com.fasterxml.jackson.databind.ObjectMapper.class), properties);
+        AcpRuntimeAdapter spied = spy(real);
+        // спим по-настоящему только там, где проверяем паузы отдельно
+        return spied;
+    }
+
+    private ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort.NodeTurnRequest request(
+            AcpSessionOperation operation, String sessionId) {
+        return new ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort.NodeTurnRequest(
+                new RunEntity(), null, new NodeExecutionEntity(), "claude",
+                java.nio.file.Path.of("/tmp/ws"), java.nio.file.Path.of("/tmp/prompt.txt"),
+                java.nio.file.Path.of("/tmp/stdout.log"), java.nio.file.Path.of("/tmp/stderr.log"),
+                null, null, operation, sessionId, null, null, java.util.List.of(), java.util.Map.of(), ""
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubAttempt(
+            AcpRuntimeAdapter spied,
+            AtomicReference<String> sessionIdSink,
+            Object outcome
+    ) {
+        doAnswer(invocation -> {
+            AtomicReference<String> ref = invocation.getArgument(2);
+            if (sessionIdSink.get() != null) {
+                ref.set(sessionIdSink.get());
+            }
+            if (outcome instanceof RuntimeException ex) {
+                // сессия успела создаться до сбоя промпта — id фиксируется
+                if (sessionIdSink.get() == null) {
+                    ref.set("session-created-before-failure");
+                    sessionIdSink.set("session-created-before-failure");
+                }
+                throw ex;
+            }
+            return outcome;
+        }).when(spied).executeNodeTurnOnce(any(), any(), any());
+    }
+
+    @Test
+    void resumesSameSessionOnRetryableErrorAndSucceeds() {
+        AcpSessionResumeProperties props = new AcpSessionResumeProperties();
+        AcpRuntimeAdapter spied = adapter(props);
+        doNothing().when(spied).sleepBeforeRetry(any());
+        // первая попытка: сессия создана, промпт упал ретраебельным кодом; вторая — успех
+        doAnswer(invocation -> {
+            ((AtomicReference<String>) invocation.getArgument(2)).set("session-created-before-failure");
+            throw new AcpRuntimeException("ACP_REQUEST_FAILED", "agent error");
+        }).doAnswer(invocation -> {
+            ((AtomicReference<String>) invocation.getArgument(2)).set("session-created-before-failure");
+            return new AcpTurnResult("session-created-before-failure", null, "end_turn", "ok");
+        }).when(spied).executeNodeTurnOnce(any(), any(), any());
+
+        AcpTurnResult result = spied.executeNodeTurn(request(AcpSessionOperation.NEW_SESSION, null));
+
+        assertThat(result.sessionId()).isEqualTo("session-created-before-failure");
+        verify(spied, times(2)).executeNodeTurnOnce(any(), any(), any());
+        // вторая попытка обязана идти через LOAD_SESSION с сохранённым id
+        var captor = org.mockito.ArgumentCaptor.forClass(AcpSessionOperation.class);
+        var refCaptor = org.mockito.ArgumentCaptor.forClass(AtomicReference.class);
+        verify(spied, times(2)).executeNodeTurnOnce(any(), captor.capture(), refCaptor.capture());
+        assertThat(captor.getAllValues()).containsExactly(
+                AcpSessionOperation.NEW_SESSION, AcpSessionOperation.LOAD_SESSION);
+        verify(spied).sleepBeforeRetry(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void givesUpAfterMaxAttemptsAndRethrows() {
+        AcpSessionResumeProperties props = new AcpSessionResumeProperties();
+        props.setMaxAttempts(3);
+        AcpRuntimeAdapter spied = adapter(props);
+        doNothing().when(spied).sleepBeforeRetry(any());
+        doThrow(new AcpRuntimeException("ACP_TIMEOUT", "timeout"))
+                .when(spied).executeNodeTurnOnce(any(), any(), any());
+
+        assertThatThrownBy(() -> spied.executeNodeTurn(request(AcpSessionOperation.NEW_SESSION, null)))
+                .isInstanceOf(AcpRuntimeException.class)
+                .hasMessageContaining("timeout");
+        verify(spied, times(3)).executeNodeTurnOnce(any(), any(), any());
+        verify(spied, times(2)).sleepBeforeRetry(any());
+        verify(spied).sleepBeforeRetry(Duration.ofSeconds(3));
+        verify(spied).sleepBeforeRetry(Duration.ofSeconds(6));
+    }
+
+    @Test
+    void nonRetryableCodeFailsImmediately() {
+        AcpRuntimeAdapter spied = adapter(new AcpSessionResumeProperties());
+        doThrow(new AcpRuntimeException("ACP_PROCESS_START_FAILED", "spawn"))
+                .when(spied).executeNodeTurnOnce(any(), any(), any());
+
+        assertThatThrownBy(() -> spied.executeNodeTurn(request(AcpSessionOperation.NEW_SESSION, null)))
+                .isInstanceOf(AcpRuntimeException.class)
+                .hasMessageContaining("spawn");
+        verify(spied, times(1)).executeNodeTurnOnce(any(), any(), any());
+    }
+
+    @Test
+    void keepsOriginalOperationWhenSessionWasNeverCreated() {
+        AcpRuntimeAdapter spied = adapter(new AcpSessionResumeProperties());
+        doNothing().when(spied).sleepBeforeRetry(any());
+        // сессия не создана (сбой на newSession): id остаётся null, повтор — та же операция
+        doThrow(new AcpRuntimeException("ACP_TIMEOUT", "timeout"))
+                .doThrow(new AcpRuntimeException("ACP_TIMEOUT", "timeout"))
+                .doReturn(new AcpTurnResult("finally-created", null, "end_turn", "ok"))
+                .when(spied).executeNodeTurnOnce(any(), any(), any());
+
+        AcpTurnResult result = spied.executeNodeTurn(request(AcpSessionOperation.NEW_SESSION, null));
+        assertThat(result.sessionId()).isEqualTo("finally-created");
+        var captor = org.mockito.ArgumentCaptor.forClass(AcpSessionOperation.class);
+        verify(spied, times(3)).executeNodeTurnOnce(any(), captor.capture(), any());
+        assertThat(captor.getAllValues()).containsOnly(AcpSessionOperation.NEW_SESSION);
+    }
+
+    @Test
+    void backoffGrowsExponentiallyAndCaps() {
+        AcpSessionResumeProperties props = new AcpSessionResumeProperties();
+        assertThat(props.backoffForAttempt(1)).isEqualTo(Duration.ofSeconds(3));
+        assertThat(props.backoffForAttempt(2)).isEqualTo(Duration.ofSeconds(6));
+        assertThat(props.backoffForAttempt(3)).isEqualTo(Duration.ofSeconds(12));
+        assertThat(props.backoffForAttempt(4)).isEqualTo(Duration.ofSeconds(24));
+        assertThat(props.backoffForAttempt(5)).isEqualTo(Duration.ofSeconds(30));
+        assertThat(props.backoffForAttempt(9)).isEqualTo(Duration.ofSeconds(30));
+    }
+
+    @Test
+    void retryableCodesComeFromConfig() {
+        AcpSessionResumeProperties props = new AcpSessionResumeProperties();
+        assertThat(props.isRetryable("ACP_REQUEST_FAILED")).isTrue();
+        assertThat(props.isRetryable("ACP_TIMEOUT")).isTrue();
+        assertThat(props.isRetryable("ACP_CALL_FAILED")).isFalse();
+        props.setEnabled(false);
+        assertThat(props.isRetryable("ACP_TIMEOUT")).isFalse();
+        props.setEnabled(true);
+        props.setRetryableErrorCodes(java.util.List.of("ACP_CALL_FAILED"));
+        assertThat(props.isRetryable("ACP_TIMEOUT")).isFalse();
+        assertThat(props.isRetryable("ACP_CALL_FAILED")).isTrue();
+    }
+}

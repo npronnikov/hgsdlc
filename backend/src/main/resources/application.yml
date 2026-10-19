@@ -93,6 +93,18 @@ catalog:
     default-branch: main
 
 runtime:
+  acp:
+    session-resume:
+      # Продолжение ACP-сессии вместо переделывания задачи узла: при этих ошибках
+      # промпт повторяется в сохранённой сессии (session/load), а не с нуля.
+      enabled: true
+      retryable-error-codes:
+        - ACP_REQUEST_FAILED
+        - ACP_TIMEOUT
+      max-attempts: 10
+      # Экспоненциальный backoff: 3s → 6s → 12s → 24s → 30s → 30s…
+      initial-backoff: 3s
+      max-backoff: 30s
   model-names-cache:
     ttl: 24h
     refresh-on-miss-min-age: 1h
