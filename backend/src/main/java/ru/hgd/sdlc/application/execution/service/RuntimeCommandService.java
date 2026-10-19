@@ -59,6 +59,9 @@ public class RuntimeCommandService implements
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
     private RunModelPreflightUseCase runModelPreflightUseCase;
+    private GateReviewFinalizationService gateFinalizationService;
+    private ru.hgd.sdlc.application.execution.support.GateReviewPolicyService reviewPolicy;
+    private ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates;
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
@@ -88,6 +91,19 @@ public class RuntimeCommandService implements
     void setRunModelPreflightUseCase(RunModelPreflightUseCase runModelPreflightUseCase) {
         this.runModelPreflightUseCase = runModelPreflightUseCase;
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setGateFinalizationService(GateReviewFinalizationService service) { this.gateFinalizationService = service; }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setApprovalMutationPolicy(ru.hgd.sdlc.application.execution.support.GateReviewPolicyService policy,
+            ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates) {
+        this.reviewPolicy = policy;
+        this.gates = gates;
+    }
+
+    @org.springframework.context.event.EventListener
+    public void onGateFinalized(GateReviewFinalizationService.Finalized event) { dispatchProcessRunStep(event.runId()); }
 
     @Override
     public RunModelPreflightResult preflight(RunModelPreflightCommand command, User user) {
@@ -167,6 +183,14 @@ public class RuntimeCommandService implements
         return gateDecisionService.requestRework(gateId, command, user);
     }
 
+    public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, UUID key, User user) {
+        return gateDecisionService.approveGate(gateId, command, key, user);
+    }
+
+    public GateActionResult requestRework(UUID gateId, ReworkGateCommand command, UUID key, User user) {
+        return gateDecisionService.requestRework(gateId, command, key, user);
+    }
+
     public GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user) {
         return gateDecisionService.startTakeover(gateId, command, user);
     }
@@ -177,6 +201,7 @@ public class RuntimeCommandService implements
 
     public void recoverActiveRuns() {
         runLifecycleService.recoverActiveRuns();
+        gateFinalizationService.recoverPendingOutcomes();
     }
 
     public RunEntity recoverCrashedRun(UUID runId, User user) {
@@ -243,6 +268,14 @@ public class RuntimeCommandService implements
     @Override
     public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user) {
         authorizationService.requireRunOperate(runId, user);
+        gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(
+                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION,
+                ru.hgd.sdlc.domain.execution.GateStatus.REVIEW_IN_PROGRESS,
+                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION,
+                ru.hgd.sdlc.domain.execution.GateStatus.TAKEOVER_IN_PROGRESS))
+                .filter(gate -> gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL)
+                .ifPresent(gate -> reviewPolicy.requireAssignee(runId,
+                        ru.hgd.sdlc.domain.auth.TeamRole.valueOf(gate.getAssigneeRole()), user));
         return runCodeEditService.saveFile(runId, path, content, baseHash);
     }
 }

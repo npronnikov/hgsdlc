@@ -1,0 +1,9 @@
+{
+  "command": "cd e2e && LD_LIBRARY_PATH=/tmp/hgsdlc-browser-libs/usr/lib/x86_64-linux-gnu PLAYWRIGHT_BROWSERS_PATH=/tmp/hgsdlc-playwright npx playwright test --config playwright.role-review.config.js",
+  "passed": 19,
+  "failed": 0,
+  "duration": "2.8m",
+  "typecheck": "passed",
+  "http": "deterministic mocked API; actual React and Monaco in Chromium",
+  "live_sa": "separate read-only1440/390 check passes; no mutations; updated backend/migration required for live GENERAL persistence"
+}

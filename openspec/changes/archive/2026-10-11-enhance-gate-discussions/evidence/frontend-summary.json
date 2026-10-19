@@ -1,0 +1,13 @@
+{
+  "command": "cd frontend && npm test -- --maxWorkers=2 --minWorkers=2",
+  "files_passed": 186,
+  "files_skipped": 1,
+  "tests_passed": 1764,
+  "tests_skipped": 4,
+  "failures": 0,
+  "duration_seconds": 166.66,
+  "typecheck": "passed",
+  "production_build": "passed after final locale copy (21.17s; existing large-chunk advisory)",
+  "after_full_suite": "ru/en save-error copy clarified; 15 covering tests passed; no production logic changes",
+  "product_docs": "build and test passed: 38 documents x 2 languages, 25 capabilities"
+}

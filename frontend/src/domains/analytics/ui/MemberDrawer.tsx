@@ -2,7 +2,7 @@ import { Alert, Card, Col, Drawer, Row, Table, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { StatusTag, isPlatformOperator, useAuth } from '@shared/index';
+import { StatusTag, canViewCrossTeam, useAuth } from '@shared/index';
 import { useMemberRuns } from '../hooks/useAnalyticsData';
 import type { AnalyticsFilters, AnalyticsMember, AnalyticsRunDetail, AnalyticsTeam } from '../model/types';
 import { AnalyticsSummary } from './AnalyticsSummary';
@@ -28,7 +28,7 @@ export function MemberDrawer({ team, member, filters, onClose }: {
   ];
   const columns: ColumnsType<AnalyticsRunDetail> = [
     { title: t('analytics.run'), key: 'run', width: 150, render: (_, run) => <>
-      {(isPlatformOperator(user) || user?.teamId === team.id) ? <Link to={`/run-console?runId=${encodeURIComponent(run.id)}`}>{run.id.slice(0, 8)}</Link> : run.id.slice(0, 8)}
+      {(canViewCrossTeam(user) || user?.teamId === team.id) ? <Link to={`/run-console?runId=${encodeURIComponent(run.id)}`}>{run.id.slice(0, 8)}</Link> : run.id.slice(0, 8)}
       <div><Typography.Text type="secondary">{run.project_name}</Typography.Text></div>
     </> },
     { title: 'Flow', dataIndex: 'flow', width: 180 },

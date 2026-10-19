@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.shared.content;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.networknt.schema.JsonSchema;
@@ -40,6 +42,12 @@ public class JsonSchemaValidator {
     private JsonSchema loadSchema(String schemaPath) {
         try (InputStream inputStream = new ClassPathResource(schemaPath).getInputStream()) {
             JsonNode schemaNode = objectMapper.readTree(inputStream);
+            JsonNode approvalRole = schemaNode.path("$defs").path("approval_role");
+            if (approvalRole.isObject()) {
+                var values = objectMapper.createArrayNode();
+                for (var role : TeamRole.values()) values.add(role.name());
+                ((ObjectNode) approvalRole).set("enum", values);
+            }
             return schemaFactory.getSchema(schemaNode);
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to load schema: " + schemaPath, ex);

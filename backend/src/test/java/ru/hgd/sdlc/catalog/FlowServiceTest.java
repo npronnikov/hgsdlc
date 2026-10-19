@@ -66,6 +66,20 @@ class FlowServiceTest {
     }
 
     @Test
+    void readOnlyValidationDoesNotTouchRepositoriesPublicationOrClock() {
+        FlowModel model = FlowModel.builder().nodes(List.of()).build();
+        Mockito.when(mockFlowYamlParser.parse("draft")).thenReturn(model);
+        Mockito.when(mockFlowValidator.validate(model)).thenReturn(List.of());
+        Assertions.assertTrue(service.validate("draft").valid());
+        Mockito.verifyNoInteractions(repository, mockPublicationService, mockClock,
+                mockSkillRepository, mockSubagentRepository, mockMcpServerSettingsRepository);
+        Mockito.when(mockFlowValidator.validate(model)).thenReturn(List.of("invalid assignment"));
+        Assertions.assertEquals(List.of("invalid assignment"), service.validate("draft").errors());
+        Mockito.verifyNoInteractions(repository, mockPublicationService, mockClock,
+                mockSkillRepository, mockSubagentRepository, mockMcpServerSettingsRepository);
+    }
+
+    @Test
     void saveRejectsBlankFlowYaml() {
         SaveFlowCommand command = new SaveFlowCommand(
                 "my-flow", "my-flow", "claude", null, "BACK",

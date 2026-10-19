@@ -52,6 +52,7 @@ const EXPECTED_KEYS = [
   'startRun', 'requestStopRun', 'recalcStageGapHeight', 'currentNodeTitle',
   'currentProjectName', 'statusText', 'elapsedRunTimeLabel', 'hasHumanGate',
   'showsInlineHumanInputPanel', 'showsInlineGatePanel', 'currentGate', 'loadRunRuntime',
+  'canSubmitInput', 'canApproveGate', 'gatePermissionsError', 'gatePermissionsLoading', 'gateDraftIdentity', 'reloadGatePermissions',
   'encodeBase64Utf8', 'resolveGateActionLabel', 'formatGateAssigneeRoleCopy',
   'isFlowFinished', 'progressMessageIndex', 'selectedProjectRecord', 'selectedFlowRecord',
   'launchRepository', 'launchRepositories', 'setLaunchRepoAlias', 'launchConfirmOpen',

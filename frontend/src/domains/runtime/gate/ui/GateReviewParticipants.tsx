@@ -1,0 +1,67 @@
+import { Spin } from 'antd';
+import { useTranslation } from 'react-i18next';
+import type { GateReview, GateReviewSlot } from '../model/reviewTypes';
+import { GateReviewAvatar, GateReviewIcon } from './GateReviewPrimitives';
+
+export function GateReviewParticipants({ state, reviewerRoles, loading }: {
+  state: GateReview | null;
+  reviewerRoles: readonly string[];
+  loading: boolean;
+}) {
+  const { t } = useTranslation();
+  const initialActor = state?.cycle?.initiated_by_display_name?.trim() || state?.cycle?.initiated_by_username;
+  const finalActor = state?.final_decision?.actor_type === 'HUMAN'
+    ? state.final_decision.actor_display_name?.trim() || state.final_decision.actor_id : undefined;
+  const initial = state?.phase === 'AWAITING_ASSIGNEE_DECISION' && !state.cycle;
+  const people: { key: string; name: string; role: string; assignee?: boolean; status: GateReviewSlot['status']; label: string }[] = [];
+  if (state) {
+    const addRole = (key: string, role: string, status: GateReviewSlot['status'], actor?: string | null, assignee = false, decisionLabel?: string) => {
+      const label = `${role}: ${decisionLabel || t(`gate.review.slot.${status}`)}`;
+      if (actor) {
+        people.push({ key, name: actor, role, assignee, status, label: `${label} · ${actor}` });
+        return;
+      }
+      const candidates = state.role_candidates?.filter((person) => person.role === role) ?? [];
+      if (candidates.length) {
+        for (const candidate of candidates) {
+          const name = candidate.display_name?.trim() || candidate.username;
+          people.push({ key: `${key}:${candidate.user_id}`, name, role, assignee, status, label: `${label} · ${name}` });
+        }
+      } else people.push({ key, name: state.role_candidates ? t('gate.review.people.unassigned') : role, role, assignee, status, label });
+    };
+    const verdict = state.initial_verdict || state.final_decision?.verdict;
+    const status = verdict === 'APPROVE' ? 'APPROVED' : verdict === 'REWORK' ? 'REWORK_REQUESTED' : 'IN_PROGRESS';
+    addRole('assignee', state.assignee_role, status, initialActor || finalActor, true, state.initial_verdict
+      ? `${t('gate.review.initialVerdict')}: ${t(`gate.review.verdict.${state.initial_verdict}`)}` : undefined);
+    if (initial) for (const role of reviewerRoles) addRole(`planned:${role}`, role, 'PENDING');
+    else for (const slot of state.slots) {
+      const actor = slot.reviewer_display_name?.trim() || slot.reviewer_username;
+      addRole(slot.id, slot.reviewer_role, slot.status, actor);
+    }
+  }
+  const caption = initial ? t('gate.review.people.notStarted')
+    : state?.cycle?.status === 'RETURNED_TO_ASSIGNEE' ? t('gate.review.people.disagreement')
+      : state?.cycle?.status === 'COMPLETED_UNANIMOUS' && state.phase === 'REVIEW_IN_PROGRESS' ? t('gate.review.pendingApplication')
+        : state ? t(`gate.review.phase.${state.phase}`) : '';
+  return <section className="gate-review-people">
+    <header className="gate-review-people-head">
+      <h3>{t('gate.review.participants')}</h3>
+      {caption && <p>{caption}</p>}
+      {loading && <Spin size="small" />}
+    </header>
+    <ul aria-label={t('gate.review.participants')}>
+      {people.map((person) => <li className="gate-review-person" key={person.key}>
+        <GateReviewAvatar name={person.name} />
+        <div className="gate-review-person-copy"><strong>{person.name}</strong>
+          <div>{person.role}{person.assignee && ` · ${t('gate.review.people.assignee')}`}</div>
+        </div>
+        <span className="gate-review-person-status" data-status={person.status}>
+          <span role="img" aria-label={person.label} data-status={person.status}>
+            <GateReviewIcon name={person.status === 'APPROVED' ? 'check' : person.status === 'REWORK_REQUESTED' ? 'close' : 'clock'} />
+          </span>
+          {t(`gate.review.slot.${person.status}`)}
+        </span>
+      </li>)}
+    </ul>
+  </section>;
+}

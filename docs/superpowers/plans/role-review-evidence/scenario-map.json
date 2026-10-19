@@ -1,0 +1,632 @@
+[
+  {
+    "id": "team-role-review-access:01",
+    "scenario": "Administrator assigns a new team role",
+    "test": "UserManagementControllerTest.createAndUpdatePreserveExactTeamRole",
+    "assertion": "Create/update/auth claims parameterized over all team roles retain exactly one assigned role/team; user forms covered in full Vitest."
+  },
+  {
+    "id": "team-role-review-access:02",
+    "scenario": "Multiple team roles or missing team",
+    "test": "UserManagementControllerTest.invalidTeamRoleAssignmentPreservesExistingUser",
+    "assertion": "Multiple team roles, missing team and mixed global/team assignment400 leave previous user unchanged."
+  },
+  {
+    "id": "team-role-review-access:03",
+    "scenario": "Existing product owner remains a product owner",
+    "test": "SeedUserInitializerTest.seedKeepsExactTeamRoleForExplicitAndLegacyConfiguration",
+    "assertion": "Existing explicit/legacy PRODUCT_OWNER remains PRODUCT_OWNER; no specialization migration."
+  },
+  {
+    "id": "team-role-review-access:04",
+    "scenario": "Developer uses technical launch and project settings",
+    "test": "AuthorizationServiceTest.teamCapabilitiesStayScopedAndDoNotGrantOperatorAccess",
+    "assertion": "DEV/QA/SA same-team technical/project/schedule actions allowed, other-team access denied; frontend roleModel matrix matches."
+  },
+  {
+    "id": "team-role-review-access:05",
+    "scenario": "General capability does not imply operator or product owner role",
+    "test": "roleModel.test.ts::%s uses member capabilities without acquiring another exact role",
+    "assertion": "Each DEV/QA/SA denies catalog edit, product UI, benchmark and user management; backend capability matrix independently tests scope."
+  },
+  {
+    "id": "team-role-review-access:06",
+    "scenario": "Different product owners make initial and final decisions",
+    "test": "GateRoleReviewRuntimeIntegrationTest.mixedReviewFinalReworkComposesAllCommentsPreservesPoliciesAndOpensNewGate",
+    "assertion": "Keep variant starts with first PO and finalizes with second PO; final actor differs while initial actor is preserved."
+  },
+  {
+    "id": "team-role-review-access:07",
+    "scenario": "Team member cannot replace another assignee role",
+    "test": "GateReviewPolicyServiceTest.assigneeRequiresExactRole",
+    "assertion": "Every assignee/actor role pair enforces exact equality; TEAM_MEMBER cannot replace QA."
+  },
+  {
+    "id": "team-role-review-access:08",
+    "scenario": "Fallback role is still exact",
+    "test": "GateReviewPolicyServiceTest.omittedAssigneeMeansExactTeamMember",
+    "assertion": "Omitted-assignee policy accepts TEAM_MEMBER and rejects DEV."
+  },
+  {
+    "id": "team-role-review-access:09",
+    "scenario": "Eligible QA claims QA slot",
+    "test": "GateReviewCommentServiceTest.firstCommentClaimsAndLaterCommentUsesOwnerUuidAfterRoleAndLoginChange",
+    "assertion": "Eligible own-team QA comment claims free QA slot atomically."
+  },
+  {
+    "id": "team-role-review-access:10",
+    "scenario": "Wrong role attempts reviewer action",
+    "test": "GateReviewAggregationTest.wrongRoleDisabledForeignAndOperatorActorsCannotClaimReviewerSlot",
+    "assertion": "DEV claiming QA returns Forbidden with no ownership/version/receipt mutation."
+  },
+  {
+    "id": "team-role-review-access:11",
+    "scenario": "User from another team attempts access",
+    "test": "GateReviewControllerTest.mutationAccessIs403ForKnownForeignGateAnd404ForMissingGate",
+    "assertion": "Foreign mutation403; replay access test denies foreign reads404 and no leaked history."
+  },
+  {
+    "id": "team-role-review-access:12",
+    "scenario": "Operator attempts reviewer override",
+    "test": "GateReviewPolicyServiceTest.operatorMayActAsAssigneeButCannotOverrideReviewerRole",
+    "assertion": "ADMIN/FLOW_CONFIGURATOR matrix allows assignee override but rejects QA reviewer claim."
+  },
+  {
+    "id": "team-role-review-access:13",
+    "scenario": "Owner changes role and username",
+    "test": "GateReviewControllerTest.ownedReviewerSlotContinuesByUuidAfterRoleAndLoginChange",
+    "assertion": "Persisted renamed QA-to-DEV owner completes own slot; claimed username snapshot stays original."
+  },
+  {
+    "id": "team-role-review-access:14",
+    "scenario": "Another QA sees an owned slot",
+    "test": "GateReviewControllerTest.reviewerDecisionAdvancesVersionClaimsServerActorAndDeniesOtherOwner",
+    "assertion": "Another QA gets403, can_review_decide=false and cannot change owner/verdict."
+  },
+  {
+    "id": "team-role-review-access:15",
+    "scenario": "Owner loses current access",
+    "test": "GateReviewPolicyServiceTest.transferredOwnerLosesRunAccessWithoutReleasingOwnership",
+    "assertion": "Foreign-team owner cannot act, owner stays bound; disabledActorCannotReadOrMutateEvenOwnedSlot checks disabled state."
+  },
+  {
+    "id": "team-role-review-access:16",
+    "scenario": "Operator resolves a disputed review",
+    "test": "GateRoleReviewRuntimeIntegrationTest.mixedReviewFinalReworkComposesAllCommentsPreservesPoliciesAndOpensNewGate",
+    "assertion": "Discard variant completes disputed review as ADMIN and records HUMAN/admin; operator role matrix covers FLOW_CONFIGURATOR."
+  },
+  {
+    "id": "team-role-review-access:17",
+    "scenario": "Operator attempts to close unfinished review",
+    "test": "GateReviewControllerTest.assigneeAndOperatorCannotCloseOrTakeOverActiveReview",
+    "assertion": "Actual PO and ADMIN approve/rework each return409 in active review; same full GET state, only start receipt and zero dispatch."
+  },
+  {
+    "id": "team-role-review-access:18",
+    "scenario": "Read-only participant opens completed review",
+    "test": "GateReviewControllerTest.closedNonCurrentGateAndCommentsRemainReadableWithoutWorkspace",
+    "assertion": "Own-team read-only QA sees complete closed final history with mutation permissions false."
+  },
+  {
+    "id": "team-role-review-access:19",
+    "scenario": "Forged client permission",
+    "test": "GateReviewControllerTest.qaCanViewPoDiffButCannotWriteAskOrTakeoverFromViewPermission",
+    "assertion": "Direct hidden mutation attempts cannot use readable diff as authorization; actual server policy controls access."
+  },
+  {
+    "id": "team-role-review-access:20",
+    "scenario": "Reviewer reads a product owner gate diff",
+    "test": "GateReviewControllerTest.qaCanViewPoDiffButCannotWriteAskOrTakeoverFromViewPermission",
+    "assertion": "QA reads PRODUCT_OWNER gate diff successfully; PUT/ask/takeover are denied."
+  },
+  {
+    "id": "human-approval-role-review:01",
+    "scenario": "No assignment fields",
+    "test": "FlowYamlParserRoleReviewTest.missingFieldsKeepAssigneeAbsentForEffectiveDefault",
+    "assertion": "YAML with both assignment fields absent parses successfully and leaves assignee absent/null.",
+    "supporting_checks": [
+      {
+        "test": "GateReviewPolicyServiceTest.omittedAssigneeMeansExactTeamMember",
+        "assertion": "Omitted-assignee policy accepts TEAM_MEMBER and rejects DEV."
+      }
+    ]
+  },
+  {
+    "id": "human-approval-role-review:02",
+    "scenario": "Lowercase roles",
+    "test": "FlowYamlParserRoleReviewTest.rolesNormalizeBeforeMapping",
+    "assertion": "Lowercase assignee/reviewers become exact upper-case roles before semantic checks."
+  },
+  {
+    "id": "human-approval-role-review:03",
+    "scenario": "Invalid assignee",
+    "test": "FlowYamlParserRoleReviewTest.rejectsInvalidRawFieldWithNodeFieldValue",
+    "assertion": "Null/blank/array/operator/unknown assignee rejected with node, field and value diagnostic."
+  },
+  {
+    "id": "human-approval-role-review:04",
+    "scenario": "Invalid reviewers",
+    "test": "FlowYamlParserRoleReviewTest.rejectsInvalidRawFieldWithNodeFieldValue",
+    "assertion": "Null/empty/scalar/bad reviewer and case-normalized duplicate arrays rejected."
+  },
+  {
+    "id": "human-approval-role-review:05",
+    "scenario": "Reviewers include effective assignee",
+    "test": "FlowYamlParserRoleReviewTest.rejectsInvalidRawFieldWithNodeFieldValue",
+    "assertion": "Explicit DEV overlap and omitted-assignee TEAM_MEMBER overlap both rejected."
+  },
+  {
+    "id": "human-approval-role-review:06",
+    "scenario": "Legacy allowed_roles is present",
+    "test": "FlowYamlParserRoleReviewTest.rejectsInvalidRawFieldWithNodeFieldValue",
+    "assertion": "Present allowed_roles null/empty/list/scalar all rejected with node/field/value."
+  },
+  {
+    "id": "human-approval-role-review:07",
+    "scenario": "Old run reaches an approval node after update",
+    "test": "HumanApprovalNodeExecutorTest.oldRunThatHasNotReachedGateIsRejectedEvenWhenGatesAreSkipped",
+    "assertion": "Markerless run reaches real opening orchestration and fails even in skip-all mode; no compatibility gate is created."
+  },
+  {
+    "id": "human-approval-role-review:08",
+    "scenario": "Human input still uses its own assignment field",
+    "test": "FlowYamlParserRoleReviewTest.humanInputAllowedRolesRemainSupported",
+    "assertion": "Input still parses allowed_roles; actual input submission/rework regression remains in full suite."
+  },
+  {
+    "id": "human-approval-role-review:09",
+    "scenario": "Assignment survives YAML graph round-trip",
+    "test": "useFlowYaml.roleReview.test.ts::imports normalized fields and emits scalar assignee and reviewer array",
+    "assertion": "YAML-to-graph-to-YAML preserves normalized scalar/array and omits allowed_roles."
+  },
+  {
+    "id": "human-approval-role-review:10",
+    "scenario": "Legacy YAML is imported through graph editor",
+    "test": "useFlowYaml.roleReview.test.ts::failed import leaves the coherent editor snapshot intact",
+    "assertion": "Legacy YAML import returns false and performs zero editor state writes; null/empty/list variants also tested."
+  },
+  {
+    "id": "human-approval-role-review:11",
+    "scenario": "Direct approve with configured reviewers",
+    "test": "GateRoleReviewRuntimeIntegrationTest.directDecisionsNeedNoReviewCycleEvenWhenReviewersAreConfigured",
+    "assertion": "Configured reviewers plus direct Approve closes gate with HUMAN actor and zero cycle."
+  },
+  {
+    "id": "human-approval-role-review:12",
+    "scenario": "Direct rework without review",
+    "test": "GateRoleReviewRuntimeIntegrationTest.directDecisionsNeedNoReviewCycleEvenWhenReviewersAreConfigured",
+    "assertion": "Direct Rework follows on_rework with explicit policy and zero cycle, reviewers present/absent."
+  },
+  {
+    "id": "human-approval-role-review:13",
+    "scenario": "Review requested without reviewers",
+    "test": "GateReviewServiceTest.missingReviewersRejectsWithoutCycleSlotsOrReceipt",
+    "assertion": "Start review without configured roles fails with zero cycle/slots/receipt."
+  },
+  {
+    "id": "human-approval-role-review:14",
+    "scenario": "Initial approve starts parallel role review",
+    "test": "GateReviewServiceTest.approvePersistsAllPendingSlotsAndOriginalActorPayloadAndFlushedResponseAtomically",
+    "assertion": "Initial APPROVE creates pending role slots and frozen initial actor/payload in one transaction."
+  },
+  {
+    "id": "human-approval-role-review:15",
+    "scenario": "Initial rework saves policy without applying it",
+    "test": "GateReviewServiceTest.reworkStoresExactPoliciesAndOuterVersionWithoutGitRevisitOrDispatch",
+    "assertion": "Initial REWORK persists exact policy without applying Git/revisit/run continuation."
+  },
+  {
+    "id": "human-approval-role-review:16",
+    "scenario": "Invalid initial rework parameters",
+    "test": "GateReviewServiceTest.invalidReworkPoliciesAndMissingOrUnknownTransitionRollbackEverything",
+    "assertion": "Invalid policy or transition rolls back all review rows/receipt; prior-session eligibility separately checked."
+  },
+  {
+    "id": "human-approval-role-review:17",
+    "scenario": "Live flow is republished",
+    "test": "GateReviewServiceTest.actualCatalogRepublishAndGatePayloadCannotReplaceFrozenLaunchReviewers",
+    "assertion": "Real catalog republish and mutable gate payload cannot alter launch-frozen reviewers."
+  },
+  {
+    "id": "human-approval-role-review:18",
+    "scenario": "A second review cycle is attempted",
+    "test": "GateReviewServiceTest.anotherKeyAfterStartFinalReturnOrTakeoverReturnCannotCreateSecondCycleEvenIfInitialPhaseRestored",
+    "assertion": "A second cycle is refused after every return path and artificial phase reset."
+  },
+  {
+    "id": "human-approval-role-review:19",
+    "scenario": "Decision is the first reviewer action",
+    "test": "GateReviewAggregationTest.intermediateVerdictClaimsWithoutCommentAdvancesCycleAndReplaysOriginalFlushedAcknowledgment",
+    "assertion": "First verdict writes owner UUID, claimed/decided timestamps and immutable terminal slot without comment."
+  },
+  {
+    "id": "human-approval-role-review:20",
+    "scenario": "Two users claim one role concurrently",
+    "test": "GateReviewConcurrencyTest.twoQaVerdictsAtSameVersionHaveOneOwnerOneReceiptAndOneConflict",
+    "assertion": "Barrier race produces one owner, one decision receipt and one conflict; separate comment race also covered."
+  },
+  {
+    "id": "human-approval-role-review:21",
+    "scenario": "Different roles work concurrently",
+    "test": "GateReviewCommentServiceTest.devAndQaCommentWithIndependentSlotVersionsAndNoCycleOrGateVersionChange",
+    "assertion": "Concurrent different-role comments both persist and affect only their own slot versions."
+  },
+  {
+    "id": "human-approval-role-review:22",
+    "scenario": "Final verdict is changed or slot is reassigned",
+    "test": "GateReviewAggregationTest.immutableVerdictAndUuidOwnershipRejectNewMutationWithoutReceipt",
+    "assertion": "Changing terminal verdict or using same login/different UUID fails, receipt count stable; no release/reassign endpoint exists (route inventory)."
+  },
+  {
+    "id": "human-approval-role-review:23",
+    "scenario": "All reviewers match initial approve",
+    "test": "GateRoleReviewRuntimeIntegrationTest.manualAndScheduledUnanimousReviewUsesFrozenRolesAndRecordsSystemFinalActor",
+    "assertion": "Actual matching APPROVE votes close once, SYSTEM final actor, initiator retained and run completes."
+  },
+  {
+    "id": "human-approval-role-review:24",
+    "scenario": "All reviewers match initial rework",
+    "test": "GateRoleReviewRuntimeIntegrationTest.manualAndScheduledUnanimousReviewUsesFrozenRolesAndRecordsSystemFinalActor",
+    "assertion": "Actual scheduled matching REWORK uses frozen policy/comments and one transition to a new gate."
+  },
+  {
+    "id": "human-approval-role-review:25",
+    "scenario": "Reviewers unanimously disagree with initial approve",
+    "test": "GateReviewAggregationTest.waitsForEverySlotBeforeComparingAllVerdicts",
+    "assertion": "APPROVE/REWORK/REWORK row returns to assignee, never auto-closes."
+  },
+  {
+    "id": "human-approval-role-review:26",
+    "scenario": "Reviewers unanimously disagree with initial rework",
+    "test": "GateReviewAggregationTest.waitsForEverySlotBeforeComparingAllVerdicts",
+    "assertion": "REWORK/APPROVE/APPROVE row returns to assignee, never auto-closes."
+  },
+  {
+    "id": "human-approval-role-review:27",
+    "scenario": "Reviewer verdicts are mixed",
+    "test": "GateReviewAggregationTest.waitsForEverySlotBeforeComparingAllVerdicts",
+    "assertion": "All mixed permutations return to final assignee only after last slot."
+  },
+  {
+    "id": "human-approval-role-review:28",
+    "scenario": "One disagreeing slot finishes early",
+    "test": "GateReviewAggregationTest.waitsForEverySlotBeforeComparingAllVerdicts",
+    "assertion": "After first disagreeing vote cycle remains IN_PROGRESS and gate has no closed timestamp."
+  },
+  {
+    "id": "human-approval-role-review:29",
+    "scenario": "Assignee resolves disagreement",
+    "test": "RuntimeGateDecisionServiceTest.finalPhaseAllowsDirectDecisionAndRetainsExistingCycle",
+    "assertion": "Final Approve closes using existing transition while keeping cycle identity and slots."
+  },
+  {
+    "id": "human-approval-role-review:30",
+    "scenario": "Rework reaches approval node again",
+    "test": "GateRoleReviewRuntimeIntegrationTest.mixedReviewFinalReworkComposesAllCommentsPreservesPoliciesAndOpensNewGate",
+    "assertion": "Real on_rework executes work again, opens distinct gate with no cycle and preserves old history."
+  },
+  {
+    "id": "human-approval-role-review:31",
+    "scenario": "Two final decisions share a cycle version",
+    "test": "GateReviewConcurrencyTest.lastTwoVerdictsWithSameCycleVersionConflictThenRefreshedExplicitRetryCompletes",
+    "assertion": "Same version races conflict; explicit new-key/current-version retry completes remaining slot."
+  },
+  {
+    "id": "human-approval-role-review:32",
+    "scenario": "Final request response is lost",
+    "test": "GateReviewFinalizationTest.failureAfterDatabaseCommitReplaysOriginalResultWithoutSecondTransitionOrCommit",
+    "assertion": "Post-commit response-loss replay preserves Git SHA/one transition; controller direct Rework/start/reviewer receipts and UI frozen retries complement variants."
+  },
+  {
+    "id": "human-approval-role-review:33",
+    "scenario": "Client handles conflict",
+    "test": "GatePanel.review.test.tsx::409 keeps approval draft and blocks fresh verdict until explicit refresh and deliberate submit",
+    "assertion": "React integration retains draft, requires explicit refresh and never auto-resubmits; actual browser comment409 recovery recorded."
+  },
+  {
+    "id": "human-approval-role-review:34",
+    "scenario": "Takeover returns to initial decision",
+    "test": "RuntimeGateDecisionServiceTest.assigneeTakeoverServiceRoundTripPreservesOriginAndReviewHistory",
+    "assertion": "Initial-phase local takeover returns to exact initial phase with contract intact."
+  },
+  {
+    "id": "human-approval-role-review:35",
+    "scenario": "Takeover returns to final decision",
+    "test": "RuntimeGateDecisionServiceTest.assigneeTakeoverServiceRoundTripPreservesOriginAndReviewHistory",
+    "assertion": "Final-phase local takeover returns to final phase, retains cycle/slots; second cycle rejection in GateReviewServiceTest."
+  },
+  {
+    "id": "human-approval-role-review:36",
+    "scenario": "Takeover is attempted during role review",
+    "test": "GateReviewControllerTest.assigneeAndOperatorCannotCloseOrTakeOverActiveReview",
+    "assertion": "Actual PO and ADMIN HTTP takeover start each return409 during active review; state, receipts and dispatch remain unchanged."
+  },
+  {
+    "id": "human-approval-role-review:37",
+    "scenario": "Takeover resumes with approval",
+    "test": "RuntimeGateDecisionServiceTest.assigneeTakeoverServiceRoundTripPreservesOriginAndReviewHistory",
+    "assertion": "Following return, second takeover approves through real local Git and preserves cycle; takeover transition tests pin atomic completion."
+  },
+  {
+    "id": "human-approval-role-review:38",
+    "scenario": "Failure follows last persisted verdict",
+    "test": "GateReviewFinalizationTest.lastVerdictReceiptReplayFinishesPendingOutcomeOnceAndKeepsOriginalAcknowledgment",
+    "assertion": "Last saved verdict receipt after Git fault drives first pending transition; original acknowledgment remains identical, repeated replay/recovery adds no transition/commit/event."
+  },
+  {
+    "id": "human-approval-role-review:39",
+    "scenario": "Recovery sees a closed gate",
+    "test": "GateReviewFinalizationTest.directCompletionDispatchesOnlyAfterActualTransitionAndReplayNeverDispatches",
+    "assertion": "Closed outcome replay and recovery retain one finalization event; actual transition owns dispatch."
+  },
+  {
+    "id": "human-approval-role-review:40",
+    "scenario": "Cancel races with reviewer completion",
+    "test": "GateReviewFinalizationTest.cancelledPendingIntentNeverExecutesAgainAndReviewerReplayRemainsAvailable",
+    "assertion": "Cancel pending unanimous intent prevents Git/transition/recovery while accepted reviewer receipt stays readable."
+  },
+  {
+    "id": "human-approval-role-review:41",
+    "scenario": "Reviewer submits rework without assignee policy",
+    "test": "GateReviewControllerTest.reviewerDecisionAdvancesVersionClaimsServerActorAndDeniesOtherOwner",
+    "assertion": "HTTP reviewer REWORK has only role/version/verdict; persists owner and terminal result without assignee policy."
+  },
+  {
+    "id": "human-approval-role-review:42",
+    "scenario": "Review state is read for a closed gate",
+    "test": "GateReviewControllerTest.closedNonCurrentGateAndCommentsRemainReadableWithoutWorkspace",
+    "assertion": "Selected non-current closed gate exposes final actor/history and all mutation permissions false after workspace removal."
+  },
+  {
+    "id": "human-approval-role-review:43",
+    "scenario": "Start-review body contains invalid verdict",
+    "test": "GateReviewControllerTest.malformedCommandsAndHeadersAre400WithoutMutations",
+    "assertion": "Added invalid initial NEEDS_CHANGES and reviewer CANCEL verdicts return400, with no cycle/comments."
+  },
+  {
+    "id": "human-approval-role-review:44",
+    "scenario": "Command starts review but not run continuation",
+    "test": "GateReviewControllerTest.startReplayPreservesAcknowledgmentBeforeStaleChecksAndRejectsChangedPayload",
+    "assertion": "Start has zero dispatcher calls; intermediate reviewer test also verifies zero dispatch."
+  },
+  {
+    "id": "human-approval-role-review:45",
+    "scenario": "Request id and header disagree",
+    "test": "GateReviewControllerTest.malformedCommandsAndHeadersAre400WithoutMutations",
+    "assertion": "Mismatched UUID header/body and malformed IDs return400 with no mutations."
+  },
+  {
+    "id": "human-approval-role-review:46",
+    "scenario": "QA discovers its reviewer task",
+    "test": "RuntimeRoleReviewQueryTest.inboxUsesExactCandidatesAndOwnedUnfinishedSlotsWithCurrentAccess",
+    "assertion": "QA sees active free role slot; phase/current access predicates govern action item."
+  },
+  {
+    "id": "human-approval-role-review:47",
+    "scenario": "Another QA no longer has an action item",
+    "test": "GateReviewControllerTest.ownedReviewerSlotContinuesByUuidAfterRoleAndLoginChange",
+    "assertion": "Claim removes other QA inbox item; owner UUID still sees unfinished task after role/login change."
+  },
+  {
+    "id": "human-approval-role-review:48",
+    "scenario": "Product owner gate mode waits for assignee role",
+    "test": "RuntimeRegressionFlowTest.approvalModesUseEffectiveAssigneeWithoutReviewCycle",
+    "assertion": "PO-assignee/require_po row waits in initial phase with zero cycles."
+  },
+  {
+    "id": "human-approval-role-review:49",
+    "scenario": "Product owner is only a reviewer",
+    "test": "RuntimeRegressionFlowTest.approvalModesUseEffectiveAssigneeWithoutReviewCycle",
+    "assertion": "DEV-assignee/PO-reviewer/require_po row completes with no gate/cycle/slots."
+  },
+  {
+    "id": "human-approval-role-review:50",
+    "scenario": "Skip all gates mode",
+    "test": "RuntimeRegressionFlowTest.approvalModesUseEffectiveAssigneeWithoutReviewCycle",
+    "assertion": "skip_all PO-assignee row completes with no gate/cycle/slots."
+  },
+  {
+    "id": "human-approval-role-review:51",
+    "scenario": "Scheduled and benchmark launches",
+    "test": "GateRoleReviewRuntimeIntegrationTest.manualAndScheduledUnanimousReviewUsesFrozenRolesAndRecordsSystemFinalActor",
+    "assertion": "Real scheduler freezes role list/no personal field; BenchDispatchRuntimeIntegrationTest.autoBenchmarkClosesActualInitialApprovalWithoutReviewCycle checks actual auto close; GateReviewControllerTest.manualBenchmarkKeepsExactRoleAndOwnerPoliciesAndModeChangeAllowsCompletedReplayOnly checks manual roles and replay."
+  },
+  {
+    "id": "human-approval-role-review:52",
+    "scenario": "Initial gate has no reviewers",
+    "test": "GatePanel.review.test.tsx::initial gate without reviewers keeps direct %s but offers no review action",
+    "assertion": "Both initial Approve/Rework drawers expose direct actions and no start-review action for empty reviewers; GateRoleReviewRuntimeIntegrationTest.directDecisionsNeedNoReviewCycleEvenWhenReviewersAreConfigured checks actual GET can_start_review=false."
+  },
+  {
+    "id": "human-approval-role-review:53",
+    "scenario": "Review is active",
+    "test": "GatePanel.review.test.tsx::reviewer uses server own-slot predicates and reads diff without direct assignee actions",
+    "assertion": "Review screen uses server permissions and immutable slots; real browser review screenshot validates rendered controls."
+  },
+  {
+    "id": "human-approval-role-review:54",
+    "scenario": "Standalone gate closes while page is open",
+    "test": "useGateReview.test.tsx::periodic refresh updates remote state without resolving",
+    "assertion": "Remote closure refresh updates selected state without navigation; GatePanel.review.test.tsx test closed selected history stays visible when another gate is current and workspace is unavailable checks retained selected history."
+  },
+  {
+    "id": "human-approval-role-review:55",
+    "scenario": "Reviewer calls hidden code mutation directly",
+    "test": "GateReviewControllerTest.qaCanViewPoDiffButCannotWriteAskOrTakeoverFromViewPermission",
+    "assertion": "Direct HTTP attempts to write code, ask AI or takeover fail despite readable PO diff."
+  },
+  {
+    "id": "gate-review-comments:01",
+    "scenario": "Comment survives reload before any verdict",
+    "test": "GateReviewControllerTest.commentsPersistContextReplayAndClaimSlotWithoutDispatch",
+    "assertion": "POST then GET retains server ID/context before verdict and claims QA without dispatch."
+  },
+  {
+    "id": "gate-review-comments:02",
+    "scenario": "Failed save preserves draft",
+    "test": "useGateReviewComments.test.tsx::preserves drafts on409 and requires visible refresh before a fresh save",
+    "assertion": "409 retains body/selection and blocks fresh save until explicit recovery; real browser recovery below also exercises the masked dialog."
+  },
+  {
+    "id": "gate-review-comments:03",
+    "scenario": "Attempt to edit a stored comment",
+    "test": "GateReviewPersistenceTest.persistedCommentCannotBeOverwritten",
+    "assertion": "Real persistence rejects modification to an already stored immutable comment; UI history has no edit/delete controls."
+  },
+  {
+    "id": "gate-review-comments:04",
+    "scenario": "Assignee comments before, during and after review",
+    "test": "GateReviewCommentServiceTest.assigneeAndOperatorCommentInEveryOpenPhaseWithoutChangingGateOrCycle",
+    "assertion": "Initial, review and final phases accept assignee/operator comments without changing aggregate versions."
+  },
+  {
+    "id": "gate-review-comments:05",
+    "scenario": "First reviewer comment claims a free slot",
+    "test": "GateReviewCommentServiceTest.firstCommentClaimsAndLaterCommentUsesOwnerUuidAfterRoleAndLoginChange",
+    "assertion": "First comment atomically persists slot owner and comment; later owner identified by UUID."
+  },
+  {
+    "id": "gate-review-comments:06",
+    "scenario": "Failed comment insert rolls back ownership",
+    "test": "GateReviewCommentServiceTest.insertFailureRollsBackClaimAndReceipt",
+    "assertion": "Forced insert failure leaves no ownership, comment or receipt in H2."
+  },
+  {
+    "id": "gate-review-comments:07",
+    "scenario": "Reviewer comments after final verdict",
+    "test": "GateReviewCommentServiceTest.rejectsFinalSlotAndClosedGateButReplaysCompletedRequestBeforeVersionChecks",
+    "assertion": "New comment on final slot rejected while exact accepted replay is retained."
+  },
+  {
+    "id": "gate-review-comments:08",
+    "scenario": "Gate is already closed or cancelled",
+    "test": "GateReviewCommentServiceTest.closedCancelledAndTakeoverGateRejectNewComments",
+    "assertion": "Closed/cancelled/takeover phase matrix denies fresh comments."
+  },
+  {
+    "id": "gate-review-comments:09",
+    "scenario": "Same path exists in two repositories",
+    "test": "GateReviewCommentServiceTest.diffDistinguishesSamePathInTwoRepositoriesAndWorkingTreeFromHeadCommit",
+    "assertion": "Two local Git repositories with same relative path return their own SHA/content/context."
+  },
+  {
+    "id": "gate-review-comments:10",
+    "scenario": "Selection is on BASE side",
+    "test": "DiffViewer.reviewContext.test.tsx::captures BASE and HEAD from the actual originating Monaco model and selection",
+    "assertion": "Each editor-side callback captures its own model selection and BASE/HEAD label (Monaco test double; actual HEAD browser selection separately)."
+  },
+  {
+    "id": "gate-review-comments:11",
+    "scenario": "Selection is on HEAD side",
+    "test": "DiffViewer.reviewContext.test.tsx::captures BASE and HEAD from the actual originating Monaco model and selection",
+    "assertion": "HEAD captures modified model range/text; browser recovery records actual Monaco HEAD payload."
+  },
+  {
+    "id": "gate-review-comments:12",
+    "scenario": "Selected file changes while modal is open",
+    "test": "useGateReviewComments.test.tsx::freezes range and snippet across file switches and external context changes",
+    "assertion": "Draft keeps the original complete context despite later workbench selection changes."
+  },
+  {
+    "id": "gate-review-comments:13",
+    "scenario": "Invalid selection or repository",
+    "test": "GateReviewCommentServiceTest.invalidContextDoesNotClaimSlotAndActualShaMustBelongToSelectedRepository",
+    "assertion": "Invalid repository/range/SHA rejects before claim; SHA must resolve in the selected local repository."
+  },
+  {
+    "id": "gate-review-comments:14",
+    "scenario": "File is renamed or deleted",
+    "test": "GateReviewCommentServiceTest.historyAndReplayRetainUncommittedSnippetAfterFileAndWorkspaceRemoval",
+    "assertion": "Persisted historical path/SHA/snippet survives file deletion and workspace removal."
+  },
+  {
+    "id": "gate-review-comments:15",
+    "scenario": "Workspace is cleaned after run completion",
+    "test": "GateRoleReviewRuntimeIntegrationTest.cancelAndWorkspaceCleanupRetainHistoryUntilExplicitPurgeDeletesReviewChildren",
+    "assertion": "Real cleanup removes local files, retains identical GET comment/cycle history; explicit purge removes dependent rows."
+  },
+  {
+    "id": "gate-review-comments:16",
+    "scenario": "Current line has different content",
+    "test": "DiffViewer.reviewContext.test.tsx::revalidates exact model context before jumping and refuses stale same-SHA text",
+    "assertion": "Same SHA with changed model text cannot advertise or execute a misleading jump."
+  },
+  {
+    "id": "gate-review-comments:17",
+    "scenario": "Equal timestamps have stable order",
+    "test": "GateReviewPersistenceTest.commentsRoundTripContextAndStableOrderAtEqualTimes",
+    "assertion": "H2 read order uses created_at then UUID; useGateReviewComments nanosecond test checks no precision truncation."
+  },
+  {
+    "id": "gate-review-comments:18",
+    "scenario": "HTTP response is lost after comment commit",
+    "test": "useGateReviewComments.test.tsx::retries identical original UUID/body after lost response, final slot and gate closure without duplicates",
+    "assertion": "Uncertain POST retry freezes original UUID/body and deduplicates confirmed ID; H2 same-key race has one row."
+  },
+  {
+    "id": "gate-review-comments:19",
+    "scenario": "Replay follows reviewer completion",
+    "test": "GateReviewCommentServiceTest.rejectsFinalSlotAndClosedGateButReplaysCompletedRequestBeforeVersionChecks",
+    "assertion": "Completed receipt replay occurs before stale slot/closed-gate mutation checks."
+  },
+  {
+    "id": "gate-review-comments:20",
+    "scenario": "Request id is reused with another body",
+    "test": "GateReviewCommentServiceTest.rejectsFinalSlotAndClosedGateButReplaysCompletedRequestBeforeVersionChecks",
+    "assertion": "Same request ID with changed body conflicts; original stored record is unchanged."
+  },
+  {
+    "id": "gate-review-comments:21",
+    "scenario": "Automatic rework includes comments from all phases",
+    "test": "GateReviewFinalizationTest.automaticReworkUsesInitialFrozenPoliciesAndAllCommentsAndCompletesOnce",
+    "assertion": "Automatic Rework uses initial policy and comments before/during review; one transition and restore audit."
+  },
+  {
+    "id": "gate-review-comments:22",
+    "scenario": "Assignee chooses rework after initial approve",
+    "test": "GateRoleReviewRuntimeIntegrationTest.mixedReviewFinalReworkComposesAllCommentsPreservesPoliciesAndOpensNewGate",
+    "assertion": "Initial Approve then mixed votes and final Rework includes before/reviewer/during/after comments with final policy."
+  },
+  {
+    "id": "gate-review-comments:23",
+    "scenario": "Approve preserves comments without passing them onward",
+    "test": "RuntimeGateDecisionServiceTest.approveLeavesCommentsInHistoryWithoutAddingReworkInstruction",
+    "assertion": "Approve retains saved comments but adds no rework instruction."
+  },
+  {
+    "id": "gate-review-comments:24",
+    "scenario": "Reviewer verdict comment is separate from inline comment",
+    "test": "RuntimeGateDecisionServiceTest.reworkBuildsAllGateCommentsAndUsesOriginalOrExplicitPolicies",
+    "assertion": "Instruction explicitly excludes reviewer decision_comment while including inline history; covers direct/automatic/final and session policies."
+  },
+  {
+    "id": "gate-review-comments:25",
+    "scenario": "Comment wins a race against rework",
+    "test": "GateReviewFinalizationTest.commentFirstBarrierIncludesSuccessfulSaveInFrozenRework",
+    "assertion": "Barrier after real comment save forces comment-first order; successful record appears in frozen final instruction."
+  },
+  {
+    "id": "gate-review-comments:26",
+    "scenario": "Rework starts before a concurrent comment",
+    "test": "GateReviewFinalizationTest.finalizationFirstBarrierRejectsNewCommentButReplaysAcceptedComment",
+    "assertion": "Finalization reservation rejects late comment; earlier accepted receipt remains replayable."
+  },
+  {
+    "id": "gate-review-comments:27",
+    "scenario": "Assignee comment has no reviewer role",
+    "test": "GateReviewCommentServiceTest.assigneeAndOperatorCommentInEveryOpenPhaseWithoutChangingGateOrCycle",
+    "assertion": "Assignee command omits slot role/version and does not claim any reviewer slot."
+  },
+  {
+    "id": "gate-review-comments:28",
+    "scenario": "Reviewer request includes slot version",
+    "test": "GateReviewControllerTest.commentsPersistContextReplayAndClaimSlotWithoutDispatch",
+    "assertion": "Snake-case HTTP slot version and role produce a saved server record and claimed owner."
+  },
+  {
+    "id": "gate-review-comments:29",
+    "scenario": "Historical gate differs from current gate",
+    "test": "GateRoleReviewRuntimeIntegrationTest.mixedReviewFinalReworkComposesAllCommentsPreservesPoliciesAndOpensNewGate",
+    "assertion": "New gate is current after rework; old gate-specific GET still returns all four original comments."
+  }
+]

@@ -120,6 +120,11 @@ export function createGateCodeDataSource(
         const data = (dataRaw ?? {}) as Record<string, unknown>;
         const modified = (data.modified_content as string) || '';
         return {
+          repository_alias: data.repository_alias as string | null | undefined,
+          file_path: data.file_path as string | null | undefined,
+          base_sha: data.base_sha as string | null | undefined,
+          head_sha: data.head_sha as string | null | undefined,
+          is_working_tree: data.is_working_tree as boolean | undefined,
           patch: (data.patch as string) || '',
           original_content: (data.original_content as string) || '',
           modified_content: modified,
@@ -137,6 +142,7 @@ export function createGateCodeDataSource(
     // Гейт не имеет отдельного /file: source-режим показывает modified из диффа.
     loadFile(path: string): Promise<FileData> {
       return this.loadDiff(path).then((diff) => ({
+        ...diff,
         content: diff.modified_content,
         language: diff.language,
         is_binary: diff.is_binary,

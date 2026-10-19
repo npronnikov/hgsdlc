@@ -7,11 +7,11 @@ import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
   formatStatusLabel,
-  isPlatformOperator,
+  canDebugFlow,
   getRunDetailPath,
   useAuth,
 } from '@shared/index';
-import type { RoleHaver } from '@shared/rbac/roleModel';
+import type { PermissionHaver } from '@shared/rbac/roleModel';
 import { ALL_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   formatDate,
@@ -23,13 +23,12 @@ const RUN_LIST_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const RUN_LIST_SEARCH_DEBOUNCE_MS = 300;
 const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
 
-/** Debug-ран ведёт в flow-debug только платформенным операторам (ADMIN/FLOW_CONFIGURATOR);
- *  остальные роли (TEAM_MEMBER, PRODUCT_OWNER) — на обычный run-detail. */
+/** Debug runs open in flow-debug when the server grants that capability. */
 export function canOpenDebugFromRun(
   record: { debug_mode?: boolean; flow_canonical_name?: string | null },
-  user: RoleHaver,
+  user: PermissionHaver,
 ): boolean {
-  return Boolean(record.debug_mode && record.flow_canonical_name && isPlatformOperator(user));
+  return Boolean(record.debug_mode && record.flow_canonical_name && canDebugFlow(user));
 }
 
 type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
@@ -163,6 +162,7 @@ export function RunListView({
       render: (value: string, run: any): ReactNode => (
         <Space size={4}>
           <StatusTag value={value} />
+          {run.current_gate?.status && <StatusTag value={run.current_gate.status} />}
           {Boolean(run.cleared_at) && (
             <Tooltip title={t('runConsole.clearedRunHint')}>
               <ClearOutlined

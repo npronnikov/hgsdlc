@@ -1,0 +1,71 @@
+[
+  {
+    "command": "cd frontend && npm test",
+    "exit_code": 0,
+    "tests": 1709,
+    "passed": 1705,
+    "skipped": 4,
+    "files_passed": 185,
+    "files_skipped": 1,
+    "duration_seconds": 72.88,
+    "log": "logs/frontend-full.log",
+    "note": "Full run started before test-only GatePanel DTO-field correction; affected test rerun recorded separately."
+  },
+  {
+    "command": "cd frontend && npm run typecheck",
+    "attempt": "first",
+    "exit_code": 2,
+    "log": "logs/frontend-typecheck-first.log",
+    "reason": "New test fixture used non-DTO reviewers field; corrected to slots/cycle/permissions."
+  },
+  {
+    "command": "cd frontend && npm run typecheck",
+    "attempt": "final",
+    "exit_code": 0,
+    "log": "logs/frontend-typecheck.log"
+  },
+  {
+    "command": "cd frontend && npm run build",
+    "exit_code": 0,
+    "duration": "1m 3s",
+    "log": "logs/frontend-build.log",
+    "warning": "chunks over500kB"
+  },
+  {
+    "command": "cd frontend && npm test -- --run src/domains/runtime/gate/ui/GatePanel.review.test.tsx",
+    "attempt": "after DTO correction",
+    "exit_code": 0,
+    "tests": 7,
+    "log": "logs/no-reviewers-ui-final.log"
+  },
+  {
+    "command": "npm --prefix docs/product test",
+    "exit_code": 0,
+    "tests": 10,
+    "log": "logs/docs.log",
+    "note": "Invokes official generator;38 documents per language,25capabilities."
+  },
+  {
+    "command": "node e2e/node_modules/@playwright/test/cli.js test --config e2e/playwright.role-review.config.js",
+    "exit_code": 0,
+    "tests": 3,
+    "duration_seconds": 27.6,
+    "log": "logs/browser-final.log",
+    "kind": "real Chromium+Monaco with deterministic mock API"
+  },
+  {
+    "command": "npm --prefix e2e run typecheck",
+    "exit_code": 0,
+    "log": "logs/e2e-typecheck.log"
+  },
+  {
+    "command": "openspec validate add-human-approval-role-review --strict --no-interactive",
+    "exit_code": 0,
+    "log": "logs/openspec.log"
+  },
+  {
+    "command": "git diff --check",
+    "exit_code": 0,
+    "log": "logs/diff-check.log"
+  }
+]

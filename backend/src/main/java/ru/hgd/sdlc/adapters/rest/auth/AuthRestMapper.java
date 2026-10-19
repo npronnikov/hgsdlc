@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.auth;
 
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.auth.command.LoginCommand;
 import ru.hgd.sdlc.application.auth.result.LoginResult;
@@ -14,9 +15,11 @@ import java.util.List;
 @Component
 public class AuthRestMapper {
     private final TeamRepository teamRepository;
+    private final AuthorizationService authorization;
 
-    public AuthRestMapper(TeamRepository teamRepository) {
+    public AuthRestMapper(TeamRepository teamRepository, AuthorizationService authorization) {
         this.teamRepository = teamRepository;
+        this.authorization = authorization;
     }
 
     public LoginCommand toLoginCommand(LoginRequest request) {
@@ -41,6 +44,7 @@ public class AuthRestMapper {
         response.setTeamRole(user.getTeamRole() == null ? null : user.getTeamRole().name());
         response.setTeamId(user.getTeamId());
         response.setTeamName(team == null ? null : team.getName());
+        response.setPermissions(authorization.permissions(user));
         return response;
     }
 }

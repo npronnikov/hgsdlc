@@ -1,0 +1,499 @@
+{
+  "environment": "Live localhost:5173 frontend and localhost:8080 backend; SA account; read-only browser interaction, no comments or decisions sent",
+  "checked_at": "2026-10-11T11:36:59.139Z",
+  "observations": [
+    {
+      "label": "initial",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 965,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 1061,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "click1",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "false",
+      "panels": 0,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 1330,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "click2",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 965,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 1061,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "click3",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "false",
+      "panels": 0,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 1330,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "click4",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 965,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 1061,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "resize1000",
+      "viewport": {
+        "width": 1000,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 908,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 892,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 525,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 621,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "reopened1000",
+      "viewport": {
+        "width": 1000,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 908,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 892,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 525,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 621,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "resize860",
+      "viewport": {
+        "width": 860,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 768,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card gate-auxiliary-narrow css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 752,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 750,
+          "height": 569,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 91,
+          "width": 750,
+          "height": 569,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "reopened860",
+      "viewport": {
+        "width": 860,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 768,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card gate-auxiliary-narrow css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 752,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 750,
+          "height": 569,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 91,
+          "width": 750,
+          "height": 569,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "resize390",
+      "viewport": {
+        "width": 390,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 298,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card gate-auxiliary-narrow css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 282,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 280,
+          "height": 569,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 91,
+          "width": 280,
+          "height": 569,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "reopened390",
+      "viewport": {
+        "width": 390,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 298,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card gate-auxiliary-narrow css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 282,
+          "height": 571,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 280,
+          "height": 569,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 91,
+          "width": 280,
+          "height": 569,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "resize1440",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 965,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 1061,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    },
+    {
+      "label": "reopened1440",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "pressed": "true",
+      "panels": 1,
+      "layout": [
+        {
+          "cls": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+          "x": 82,
+          "width": 1348,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "ant-card ant-card-bordered human-gate-main-card css-dev-only-do-not-override-15qkhga",
+          "x": 90,
+          "width": 1332,
+          "height": 571.40625,
+          "display": "flex"
+        },
+        {
+          "cls": "gate-code-workspace",
+          "x": 91,
+          "width": 965,
+          "height": 569.40625,
+          "display": "block"
+        },
+        {
+          "cls": "gate-discussions-pane",
+          "x": 1061,
+          "width": 360,
+          "height": 569.40625,
+          "display": "block"
+        }
+      ]
+    }
+  ]
+}

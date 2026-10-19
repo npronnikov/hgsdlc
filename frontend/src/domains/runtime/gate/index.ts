@@ -83,3 +83,15 @@ export type {
 } from './model/types';
 
 export type { ChatModelsResponse } from './api/gateApi';
+
+export { useGateReview, type UseGateReviewArgs, type UseGateReviewResult } from './hooks/useGateReview';
+export { GateReviewPanel, type GateReviewPanelProps } from './ui/GateReviewPanel';
+export type * from './model/reviewTypes';
+
+export { useGateReviewComments, type UseGateReviewCommentsArgs, type UseGateReviewCommentsResult } from './hooks/useGateReviewComments';
+export { GateReviewComments, type GateReviewCommentsProps } from './ui/GateReviewComments';
+export { GateReviewCommentModal, type GateReviewCommentModalProps } from './ui/GateReviewCommentModal';
+export * from './model/commentTypes';
+export { loadGateReviewComments, createGateReviewComment } from './api/gateApi';
+
+export { loadInputGatePermissions, loadGateReview } from "./api/gateApi";

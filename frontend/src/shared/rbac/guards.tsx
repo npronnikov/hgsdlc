@@ -1,114 +1,63 @@
-import type { ReactNode } from 'react';
+import { useCallback, useRef, type ReactNode, type SyntheticEvent } from 'react';
 import { Navigate } from 'react-router-dom';
-import { Spin } from 'antd';
-import { useAuth, type Role } from '@shared/auth/AuthContext';
-import { AccessDenied } from '@shared/rbac/AccessDenied';
-import {
-  hasAnyRole,
-  canUseProductLaunch,
-  canUseRunConsole,
-  canUseRunList,
-  canUseBenchmark,
-  canEditProjectSettings,
-  projectSettingsDenialRoles,
-  PRODUCT_LAUNCH_ROLES,
-  RUN_CONSOLE_ROLES,
-  RUN_LIST_ROLES,
-  BENCHMARK_ROLES,
-} from '@shared/rbac/roleModel';
-
-/**
- * Маршрутные guard'ы — порт frontend/src/App.jsx.
- *   loading  → центрированный Spin;
- *   no user  → /login;
- *   no permission → экран AccessDenied.
- *
- * Раньше отказ по правам делал молчаливый redirect на /overview (для RequireProjectSettings —
- * на /projects). Это было неотличимо от бага: пользователь кликал по элементу, который ему
- * показали, и без объяснений оказывался на другой странице. Теперь отказ виден и назван.
- * Скрывать недоступное нужно на уровне навигации и списков, а не редиректом из детали.
- *
- * Списки ролей для сообщения об отказе берутся из roleModel — рядом с предикатами,
- * которыми guard'ы и гейтят. Хардкодить их здесь нельзя: разъедутся с правилом.
- *
- * 4 guard'а сверх исходных (RequireProductLaunch/RunConsole/RunList/ProjectSettings)
- * добавлены здесь. Долгосрочно они могут быть упразднены в пользу декларативной таблицы
- * маршрутов {path, roles} (§2.9) — routes.tsx уже использует её для общего потока.
- */
-
-const loadingStyle: React.CSSProperties = {
-  minHeight: '100vh',
-  display: 'grid',
-  placeItems: 'center',
-};
+import { ConfigProvider, Spin } from 'antd';
+import { useAuth } from '@shared/auth/AuthContext';
+import type { PermissionKey } from '@shared/auth/types';
+import { AccessDenied } from './AccessDenied';
+import { hasPermission } from './roleModel';
+import { PermissionVisibilityContext, usePermissionVisibility } from './PermissionVisibility';
+import { PermissionModalProvider } from './PermissionModal';
 
 export function RequireAuth({ children }: { children: ReactNode }): ReactNode {
   const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div style={loadingStyle}>
-        <Spin size="large" />
+  if (loading) return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}><Spin size="large" /></div>;
+  if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+
+export function RequirePermission({ permission, children }: { permission: PermissionKey; children: ReactNode }): ReactNode {
+  const { user, token } = useAuth();
+  const actorKey = `${token || ''}:${user?.id || user?.username || ''}`;
+  const parentVisible = usePermissionVisibility();
+  const { componentDisabled } = ConfigProvider.useConfig();
+  const granted = parentVisible && hasPermission(user, permission);
+  const popupContainer = useRef<HTMLDivElement>(null);
+  const getPopupContainer = useCallback(() => popupContainer.current!, []);
+  const blockDeniedEvent = (event: SyntheticEvent) => {
+    if (!granted) { event.preventDefault(); event.stopPropagation(); }
+  };
+  const retained = useRef({ actorKey, granted: false });
+  if (retained.current.actorKey !== actorKey) retained.current = { actorKey, granted: false };
+  if (granted) retained.current.granted = true;
+  return <>
+    {retained.current.granted && <PermissionVisibilityContext.Provider value={granted}>
+      <div key={actorKey} ref={popupContainer} style={{ display: granted ? 'contents' : 'none' }}
+        aria-hidden={!granted || undefined} onClickCapture={blockDeniedEvent} onSubmitCapture={blockDeniedEvent} onKeyDownCapture={blockDeniedEvent}>
+        <ConfigProvider getPopupContainer={getPopupContainer} componentDisabled={!granted || Boolean(componentDisabled)}>
+          <PermissionModalProvider>{children}</PermissionModalProvider>
+        </ConfigProvider>
       </div>
-    );
-  }
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-  return children;
-}
-
-export function RequireRole({ role, children }: { role: Role; children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!hasAnyRole(user, [role])) {
-    return <AccessDenied requiredRoles={[role]} />;
-  }
-  return children;
-}
-
-export function RequireAnyRole({ roles, children }: { roles: Role[]; children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!hasAnyRole(user, roles)) {
-    return <AccessDenied requiredRoles={roles} />;
-  }
-  return children;
+    </PermissionVisibilityContext.Provider>}
+    {!granted && <AccessDenied />}
+  </>;
 }
 
 export function RequireProductLaunch({ children }: { children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!canUseProductLaunch(user)) {
-    return <AccessDenied requiredRoles={PRODUCT_LAUNCH_ROLES} />;
-  }
-  return children;
+  return <RequirePermission permission="product_launch">{children}</RequirePermission>;
 }
 
 export function RequireRunConsole({ children }: { children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!canUseRunConsole(user)) {
-    return <AccessDenied requiredRoles={RUN_CONSOLE_ROLES} />;
-  }
-  return children;
+  return <RequirePermission permission="run_console">{children}</RequirePermission>;
 }
 
 export function RequireRunList({ children }: { children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!canUseRunList(user)) {
-    return <AccessDenied requiredRoles={RUN_LIST_ROLES} />;
-  }
-  return children;
+  return <RequirePermission permission="run_list">{children}</RequirePermission>;
 }
 
 export function RequireBenchmark({ children }: { children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!canUseBenchmark(user)) {
-    return <AccessDenied requiredRoles={BENCHMARK_ROLES} />;
-  }
-  return children;
+  return <RequirePermission permission="benchmark">{children}</RequirePermission>;
 }
 
 export function RequireProjectSettings({ children }: { children: ReactNode }): ReactNode {
-  const { user } = useAuth();
-  if (!canEditProjectSettings(user)) {
-    return <AccessDenied requiredRoles={projectSettingsDenialRoles(user)} />;
-  }
-  return children;
+  return <RequirePermission permission="project_settings_edit">{children}</RequirePermission>;
 }

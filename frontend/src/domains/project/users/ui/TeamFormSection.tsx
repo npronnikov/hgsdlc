@@ -5,6 +5,7 @@
 
 import { Checkbox, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import type { AdminTeam } from '../hooks';
 import type { TeamFormValues } from '../hooks';
 
@@ -24,6 +25,7 @@ export function TeamFormSection({
   onClose,
 }: TeamFormSectionProps): JSX.Element {
   const { t } = useTranslation();
+  const canInteract = usePermissionVisibility();
   const [teamForm] = Form.useForm<TeamFormValues>();
   const initialValues: Partial<TeamFormValues> | undefined = editingTeam
     ? {
@@ -37,7 +39,7 @@ export function TeamFormSection({
     <Modal
       title={editingTeam ? t('users.editTeam') : t('users.newTeam')}
       open={open}
-      onOk={() => teamForm.submit()}
+      onOk={() => { if (canInteract) teamForm.submit(); }}
       confirmLoading={submitting}
       onCancel={onClose}
       okText={editingTeam ? t('common.save') : t('common.create')}
@@ -49,7 +51,7 @@ export function TeamFormSection({
         layout="vertical"
         initialValues={initialValues}
         onFinish={(values) => {
-          onSubmit(values as TeamFormValues);
+          if (canInteract) onSubmit(values as TeamFormValues);
         }}
       >
         <Form.Item

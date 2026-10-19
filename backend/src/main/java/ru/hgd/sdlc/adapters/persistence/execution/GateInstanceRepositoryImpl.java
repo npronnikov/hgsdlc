@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -24,6 +25,18 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
     public Optional<GateInstanceEntity> findByIdAndProjectTeamId(UUID id, UUID teamId) {
         return repository.findByIdAndProjectTeamId(id, teamId);
     }
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<GateInstanceEntity> findByIdForShare(UUID id) {
+        return repository.findByIdForShare(id);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<GateInstanceEntity> findByIdForUpdate(UUID id) {
+        return repository.findByIdForUpdate(id);
+    }
+
     @Override
     public GateInstanceEntity save(GateInstanceEntity gate) {
         return repository.save(gate);

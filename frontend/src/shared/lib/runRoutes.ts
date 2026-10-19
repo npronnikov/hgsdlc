@@ -1,3 +1,4 @@
+import { canUseRunConsole, canUseProductLaunch, type PermissionHaver } from '@shared/rbac/roleModel';
 /**
  * Построители путей к рантайм-страницам. Перенесено из frontend/src/auth/roleModel.js
  * (getRunsListPath / getRunDetailPath) — это path-builders, не RBAC-функции,
@@ -5,6 +6,14 @@
  */
 
 type Params = Record<string, string | number | null | undefined>;
+
+export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_kind: string }): string {
+  return buildPath(gate.gate_kind === 'human_input' ? '/gate-input' : '/gate-approval', {
+    runId: gate.run_id,
+    gateId: gate.gate_id,
+    gateKind: gate.gate_kind,
+  });
+}
 
 function buildPath(pathname: string, params: Params = {}): string {
   const searchParams = new URLSearchParams();
@@ -20,18 +29,13 @@ export function getRunsListPath(params: Params = {}): string {
   return buildPath('/run-console', params);
 }
 
-/**
- * Run detail маршрут зависит от роли: PRODUCT_OWNER идут через /product-pipeline,
- * остальные через /run-console. Сохранено дословно из roleModel.js:99.
- */
+/** Console capability takes priority when both run surfaces are available. */
 export function getRunDetailPath(
-  user: { roles?: string[] } | null | undefined,
+  user: PermissionHaver,
   runId: string,
   params: Params = {},
 ): string {
-  const isProductOwner = user?.roles?.includes('PRODUCT_OWNER') ?? false;
-  return buildPath(isProductOwner ? '/product-pipeline' : '/run-console', {
-    ...params,
-    runId,
-  });
+  const path = canUseRunConsole(user) ? '/run-console'
+    : canUseProductLaunch(user) ? '/product-pipeline' : '/run-console';
+  return buildPath(path, { ...params, runId });
 }

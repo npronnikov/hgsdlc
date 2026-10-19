@@ -7,10 +7,11 @@
  * Сетевые вызовы — через существующие api/skillApi.ts (R5: apiRequest только там).
  */
 
-import { useCallback, useRef, useState } from 'react';
-import { Modal } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message, toRussianError } from '@shared/index';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { DEFAULT_VERSION, parseMajorMinor } from '../../lib/versionMath';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
 import {
@@ -78,6 +79,8 @@ class SkillEditorMirror {
 export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   const { skillIdParam, isCreateRoute } = args;
   const { t } = useTranslation();
+  const permissionVisible = usePermissionVisibility();
+  const canMutateRef = useRef(false);
 
   // resource-specific state
   const [skillKind, setSkillKind] = useState<string>('');
@@ -260,6 +263,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     saveSuccessMessage: t('catalog.draftSaved'),
     saveErrorRussianTitle: t('catalog.saveSkillFailed'),
     confirmOrganizationReplace: async (skillIdValue) => {
+      if (!canMutateRef.current) return false;
       try {
         const versions = await listVersions(skillIdValue);
         if (!hasPublishedOrganizationConflict(versions)) return true;
@@ -267,11 +271,12 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
         return true;
       }
       return new Promise<boolean>((resolve) => {
-        Modal.confirm({
+        if (!canMutateRef.current) { resolve(false); return; }
+        modal.confirm({
           title: t('catalog.replaceOrgSkillTitle'),
           content: t('catalog.replaceOrgSkillContent', { id: skillIdValue }),
           okText: t('catalog.replace'), cancelText: t('common.cancel'),
-          onOk: () => resolve(true), onCancel: () => resolve(false),
+          onOk: () => resolve(canMutateRef.current), onCancel: () => resolve(false),
         });
       });
     },
@@ -280,6 +285,12 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   const core = useCatalogEditor<SkillSnapshot>({
     strategy, resourceIdParam: skillIdParam, isCreateRoute,
   });
+  canMutateRef.current = permissionVisible && core.canManageCatalog;
+  const modal = usePermissionModal(core.canManageCatalog);
+  useEffect(() => {
+    canMutateRef.current = permissionVisible && core.canManageCatalog;
+    return () => { canMutateRef.current = false; };
+  }, [permissionVisible, core.canManageCatalog]);
 
   // «Skill not found» → открыть предзаполненную форму создания для запрошенного id.
   notFoundRef.current = (id: string): void => {
@@ -329,15 +340,17 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   }, [core, loadPackageFiles, loadTemplate, t]);
 
   const setCodingAgentWithConfirm = useCallback(async (nextAgent: string): Promise<void> => {
+    if (!canMutateRef.current) return;
     const hasContent = tree.editorValue.trim().length > 0;
     const currentAgent = mirrorRef.current.codingAgent;
     const isChange = !!currentAgent && currentAgent !== nextAgent;
     const applyChange = async (replaceMarkdown: boolean): Promise<void> => {
+      if (!canMutateRef.current) return;
       core.setCodingAgent(nextAgent);
       await loadTemplate(nextAgent, { replaceMarkdown });
     };
     if (hasContent && isChange) {
-      Modal.confirm({
+      modal.confirm({
         title: t('catalog.changeCodingAgentTitle'),
         content: t('catalog.changeCodingAgentContent'),
         okText: t('catalog.replaceTemplate'), cancelText: t('catalog.keepCurrent'),
@@ -346,7 +359,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       return;
     }
     await applyChange(isNewSkillRef.current || !hasContent);
-  }, [core, loadTemplate, t, tree.editorValue]);
+  }, [core, loadTemplate, modal, t, tree.editorValue]);
 
   // === deleteDraft (Modal-флоу) =============================================
   const reloadSkillData = useCallback(async (targetId: string): Promise<void> => {
@@ -361,12 +374,13 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
   const deleteDraft = useCallback(async (): Promise<void> => {
     const targetId = core.selectedResourceId;
     const version = core.versionNumber;
-    if (!targetId || !version) return;
-    Modal.confirm({
+    if (!targetId || !version || !canMutateRef.current) return;
+    modal.confirm({
       title: t('catalog.deleteDraftSkillTitle'),
       content: t('catalog.deleteDraftSkillContent', { id: targetId, version }),
       okText: t('common.delete'), okButtonProps: { danger: true }, cancelText: t('common.cancel'),
       onOk: async () => {
+        if (!canMutateRef.current) return;
         try {
           await deleteSkillDraft(targetId, version);
           message.success(t('catalog.draftDeleted'));
@@ -381,18 +395,19 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
         }
       },
     });
-  }, [core, reloadSkillData, t]);
+  }, [core, modal, reloadSkillData, t]);
 
   // === withdrawPublication (T1: автор отзывает собственную заявку) ==========
   const withdrawPublication = useCallback(async (): Promise<void> => {
     const targetId = core.selectedResourceId;
     const version = core.versionNumber;
-    if (!targetId || !version) return;
-    Modal.confirm({
+    if (!targetId || !version || !canMutateRef.current) return;
+    modal.confirm({
       title: t('catalog.withdrawPublicationTitle'),
       content: t('catalog.withdrawPublicationContent', { id: targetId, version }),
       okText: t('catalog.withdrawPublication'), cancelText: t('common.cancel'),
       onOk: async () => {
+        if (!canMutateRef.current) return;
         try {
           await withdrawSkillPublication(targetId, version);
           message.success(t('catalog.publicationWithdrawn'));
@@ -402,7 +417,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
         }
       },
     });
-  }, [core.selectedResourceId, core.versionNumber, reloadSkillData, t]);
+  }, [core.selectedResourceId, core.versionNumber, modal, reloadSkillData, t]);
 
   // === Skill-specific derived ===============================================
   const publishLabel = t('catalog.publishVersionLabel', { version: core.publishVersion });

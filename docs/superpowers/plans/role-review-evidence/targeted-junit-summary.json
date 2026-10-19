@@ -1,0 +1,50 @@
+[
+  {
+    "run": "hgsdlc-task12-active-review-green-xml",
+    "tests": 30,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 0
+  },
+  {
+    "run": "hgsdlc-task12-actors-green-xml",
+    "tests": 10,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 0
+  },
+  {
+    "run": "hgsdlc-task12-fixtures-red-xml",
+    "tests": 4,
+    "failures": 3,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 1
+  },
+  {
+    "run": "hgsdlc-task12-integration-first-xml",
+    "tests": 14,
+    "failures": 9,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 1
+  },
+  {
+    "run": "hgsdlc-task12-integration-green-xml",
+    "tests": 14,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 0
+  },
+  {
+    "run": "hgsdlc-task12-integration-second-xml",
+    "tests": 14,
+    "failures": 3,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 1
+  }
+]

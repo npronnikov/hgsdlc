@@ -2,6 +2,11 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -12,8 +17,10 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -23,18 +30,13 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-
 @Service
 public class RunGateOrchestrationService {
 
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TEAM_MEMBER.name();
     private static final Set<String> FAILURE_TRANSITIONS = Set.of(TransitionName.ON_FAILURE, TransitionName.IMPLICIT_FAILURE);
 
+    private final HumanApprovalContract approvalContract;
     private final GateTxService gateTxService;
     private final NodeExecutionTxService nodeExecutionTxService;
     private final RunStateTxService runStateTxService;
@@ -58,8 +60,10 @@ public class RunGateOrchestrationService {
             GatePayloadBuilder gatePayloadBuilder,
             ExecutionAuditEventRepository auditEventRepository,
             ObjectMapper objectMapper,
-            AcpProcessLifecyclePort acpProcessLifecyclePort
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
+            HumanApprovalContract approvalContract
     ) {
+        this.approvalContract = approvalContract;
         this.gateTxService = gateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.runStateTxService = runStateTxService;
@@ -81,6 +85,11 @@ public class RunGateOrchestrationService {
             GateKind gateKind,
             GateStatus initialStatus
     ) {
+        if (gateKind == GateKind.HUMAN_APPROVAL) {
+            approvalContract.requireRun(run);
+            HumanApprovalContract.assignee(node);
+            initialStatus = GateStatus.AWAITING_ASSIGNEE_DECISION;
+        }
         if (shouldSkipGate(run, node)) {
             auditTxService.appendAudit(
                     run.getId(),
@@ -115,7 +124,9 @@ public class RunGateOrchestrationService {
                 node.getId(),
                 gateKind,
                 initialStatus,
-                firstAllowedRole(node.getAllowedRoles()),
+                gateKind == GateKind.HUMAN_APPROVAL
+                        ? HumanApprovalContract.assignee(node).name()
+                        : firstAllowedRole(node.getAllowedRoles()),
                 payloadJson);
         return false;
     }
@@ -161,6 +172,10 @@ public class RunGateOrchestrationService {
     }
 
     private boolean isNotPoGate(NodeModel node) {
+        if ("human_approval".equals(node.getNodeKind()) || "human_approval".equals(node.getType())) {
+            return HumanApprovalContract.assignee(node)
+                    != TeamRole.PRODUCT_OWNER;
+        }
         List<String> allowedRoles = node.getAllowedRoles();
         if (allowedRoles == null || allowedRoles.isEmpty()) {
             return true;

@@ -30,6 +30,7 @@ public interface ExecutionRunRepository {
 
     Optional<RunStatus> findStatusById(UUID id);
 
+    /** Under the caller's workflow lock, acquire the current gate guard before marking the run cleared. */
     void markCleared(UUID id, Instant clearedAt);
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);

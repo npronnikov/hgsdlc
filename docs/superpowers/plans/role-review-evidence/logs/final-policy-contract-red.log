@@ -1,0 +1,1867 @@
+
+> human-guided-sdlc-frontend@0.0.1 test
+> vitest run src/domains/runtime/gate/ui/GateReviewPanel.test.tsx
+
+
+ RUN  v2.1.9 /home/ivano/projects/hgsdlc/frontend
+
+ ❯ src/domains/runtime/gate/ui/GateReviewPanel.test.tsx (9 tests | 2 failed) 436ms
+   × GateReviewPanel > closed Rework history shows final keep policies from the actual decision payload 23ms
+     → Unable to find an element with the text: Keep current changes. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"ant-card ant-card-bordered css-dev-only-do-not-override-mncuj7"[39m
+      [33mstyle[39m=[32m"margin-bottom: 16px;"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-head"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-head-title"[39m
+          [36m>[39m
+            [0mRole review[0m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-extra"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0mRefresh review[0m
+              [36m</span>[39m
+            [36m</button>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-body"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+          [33mstyle[39m=[32m"column-gap: 12px; row-gap: 12px; width: 100%;"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mRework requested[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mClosed review history[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mAssignee role[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mPRODUCT_OWNER[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mGate version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m3[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInitial verdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mApprove[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted by[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mowner[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mReview result[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mIn progress[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mCycle version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m7[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"2"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:01:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0minitial[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-card ant-card-bordered ant-card-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-head"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-head-title"[39m
+                  [36m>[39m
+                    [0mQA[0m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-extra"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mPending[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-body"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+                  [33mstyle[39m=[32m"column-gap: 4px; row-gap: 4px;"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mUnclaimed[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mSlot version: 4[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-header"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-descriptions-title"[39m
+                [36m>[39m
+                  [0mFinal decision[0m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mVerdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0massignee[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor type[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mHuman[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mDecision time[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:04:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInstruction[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mfinal repair[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mDiscard to checkpoint[0m
+                            [36m</span>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mResume Previous Session[0m
+                            [36m</span>[39m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+   × GateReviewPanel > closed Rework history shows final discard policies from the actual decision payload 23ms
+     → Unable to find an element with the text: Start New Session. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"ant-card ant-card-bordered css-dev-only-do-not-override-mncuj7"[39m
+      [33mstyle[39m=[32m"margin-bottom: 16px;"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-head"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-head-title"[39m
+          [36m>[39m
+            [0mRole review[0m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-extra"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0mRefresh review[0m
+              [36m</span>[39m
+            [36m</button>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-body"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+          [33mstyle[39m=[32m"column-gap: 12px; row-gap: 12px; width: 100%;"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mRework requested[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mClosed review history[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mAssignee role[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mPRODUCT_OWNER[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mGate version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m3[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInitial verdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mApprove[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted by[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mowner[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mReview result[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mIn progress[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mCycle version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m7[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"2"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:01:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0minitial[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-card ant-card-bordered ant-card-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-head"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-head-title"[39m
+                  [36m>[39m
+                    [0mQA[0m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-extra"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mPending[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-body"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+                  [33mstyle[39m=[32m"column-gap: 4px; row-gap: 4px;"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mUnclaimed[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mSlot version: 4[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-header"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-descriptions-title"[39m
+                [36m>[39m
+                  [0mFinal decision[0m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mVerdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0massignee[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor type[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mHuman[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mDecision time[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:04:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInstruction[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mfinal repair[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mDiscard to checkpoint[0m
+                            [36m</span>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mResume Previous Session[0m
+                            [36m</span>[39m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/domains/runtime/gate/ui/GateReviewPanel.test.tsx > GateReviewPanel > closed Rework history shows final keep policies from the actual decision payload
+TestingLibraryElementError: Unable to find an element with the text: Keep current changes. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"ant-card ant-card-bordered css-dev-only-do-not-override-mncuj7"[39m
+      [33mstyle[39m=[32m"margin-bottom: 16px;"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-head"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-head-title"[39m
+          [36m>[39m
+            [0mRole review[0m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-extra"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0mRefresh review[0m
+              [36m</span>[39m
+            [36m</button>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-body"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+          [33mstyle[39m=[32m"column-gap: 12px; row-gap: 12px; width: 100%;"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mRework requested[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mClosed review history[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mAssignee role[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mPRODUCT_OWNER[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mGate version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m3[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInitial verdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mApprove[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted by[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mowner[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mReview result[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mIn progress[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mCycle version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m7[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"2"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:01:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0minitial[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-card ant-card-bordered ant-card-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-head"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-head-title"[39m
+                  [36m>[39m
+                    [0mQA[0m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-extra"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mPending[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-body"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+                  [33mstyle[39m=[32m"column-gap: 4px; row-gap: 4px;"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mUnclaimed[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mSlot version: 4[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-header"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-descriptions-title"[39m
+                [36m>[39m
+                  [0mFinal decision[0m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mVerdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0massignee[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor type[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mHuman[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mDecision time[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:04:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInstruction[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mfinal repair[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mDiscard to checkpoint[0m
+                            [36m</span>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mResume Previous Session[0m
+                            [36m</span>[39m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+ ❯ Object.getElementError node_modules/@testing-library/dom/dist/config.js:37:19
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:76:38
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+ ❯ src/domains/runtime/gate/ui/GateReviewPanel.test.tsx:63:19
+     61|           instruction: 'final repair', mode, session_policy_requested:…
+     62|     render(<GateReviewPanel review={hook(state)} decisionComment="" on…
+     63|     expect(screen.getByText(mode === 'keep' ? 'Keep current changes' :…
+       |                   ^
+     64|     expect(screen.getByText('Start New Session')).toBeInTheDocument();
+     65|     expect(screen.queryByRole('textbox')).toBeNull();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/domains/runtime/gate/ui/GateReviewPanel.test.tsx > GateReviewPanel > closed Rework history shows final discard policies from the actual decision payload
+TestingLibraryElementError: Unable to find an element with the text: Start New Session. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+
+Ignored nodes: comments, script, style
+[36m<body>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"ant-card ant-card-bordered css-dev-only-do-not-override-mncuj7"[39m
+      [33mstyle[39m=[32m"margin-bottom: 16px;"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-head"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-head-title"[39m
+          [36m>[39m
+            [0mRole review[0m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-card-extra"[39m
+          [36m>[39m
+            [36m<button[39m
+              [33mclass[39m=[32m"ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"[39m
+              [33mtype[39m=[32m"button"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0mRefresh review[0m
+              [36m</span>[39m
+            [36m</button>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"ant-card-body"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+          [33mstyle[39m=[32m"column-gap: 12px; row-gap: 12px; width: 100%;"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mRework requested[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0mClosed review history[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mAssignee role[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mPRODUCT_OWNER[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mGate version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m3[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInitial verdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mApprove[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted by[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mowner[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mReview result[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mIn progress[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mCycle version[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m7[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"2"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mStarted[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:01:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [0minitial[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-card ant-card-bordered ant-card-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-head"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-card-head-wrapper"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-head-title"[39m
+                  [36m>[39m
+                    [0mQA[0m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-card-extra"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mPending[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-card-body"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-space css-dev-only-do-not-override-mncuj7 ant-space-vertical"[39m
+                  [33mstyle[39m=[32m"column-gap: 4px; row-gap: 4px;"[39m
+                [36m>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mUnclaimed[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                  [36m<div[39m
+                    [33mclass[39m=[32m"ant-space-item"[39m
+                  [36m>[39m
+                    [36m<span[39m
+                      [33mclass[39m=[32m"ant-typography ant-typography-secondary css-dev-only-do-not-override-mncuj7"[39m
+                    [36m>[39m
+                      [0mSlot version: 4[0m
+                    [36m</span>[39m
+                  [36m</div>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"ant-space-item"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"ant-descriptions ant-descriptions-small css-dev-only-do-not-override-mncuj7"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-header"[39m
+              [36m>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"ant-descriptions-title"[39m
+                [36m>[39m
+                  [0mFinal decision[0m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"ant-descriptions-view"[39m
+              [36m>[39m
+                [36m<table>[39m
+                  [36m<tbody>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mVerdict[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0massignee[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mActor type[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mHuman[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mDecision time[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0m2026-10-08T10:04:00Z[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                    [36m<tr[39m
+                      [33mclass[39m=[32m"ant-descriptions-row"[39m
+                    [36m>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mInstruction[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [0mfinal repair[0m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                      [36m<td[39m
+                        [33mclass[39m=[32m"ant-descriptions-item"[39m
+                        [33mcolspan[39m=[32m"1"[39m
+                      [36m>[39m
+                        [36m<div[39m
+                          [33mclass[39m=[32m"ant-descriptions-item-container"[39m
+                        [36m>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-label"[39m
+                          [36m>[39m
+                            [0mRework[0m
+                          [36m</span>[39m
+                          [36m<span[39m
+                            [33mclass[39m=[32m"ant-descriptions-item-content"[39m
+                          [36m>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mDiscard to checkpoint[0m
+                            [36m</span>[39m
+                            [36m<span[39m
+                              [33mclass[39m=[32m"ant-tag css-dev-only-do-not-override-mncuj7"[39m
+                            [36m>[39m
+                              [0mResume Previous Session[0m
+                            [36m</span>[39m
+                          [36m</span>[39m
+                        [36m</div>[39m
+                      [36m</td>[39m
+                    [36m</tr>[39m
+                  [36m</tbody>[39m
+                [36m</table>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+ ❯ Object.getElementError node_modules/@testing-library/dom/dist/config.js:37:19
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:76:38
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+ ❯ src/domains/runtime/gate/ui/GateReviewPanel.test.tsx:64:19
+     62|     render(<GateReviewPanel review={hook(state)} decisionComment="" on…
+     63|     expect(screen.getByText(mode === 'keep' ? 'Keep current changes' :…
+     64|     expect(screen.getByText('Start New Session')).toBeInTheDocument();
+       |                   ^
+     65|     expect(screen.queryByRole('textbox')).toBeNull();
+     66|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 7 passed (9)
+   Start at  12:52:10
+   Duration  1.96s (transform 238ms, setup 189ms, collect 867ms, tests 436ms, environment 210ms, prepare 53ms)

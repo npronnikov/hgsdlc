@@ -1,0 +1,27 @@
+
+> human-guided-sdlc-docs@0.0.1 test
+> npm run build && node --test scripts/product-docs.test.mjs
+
+
+> human-guided-sdlc-docs@0.0.1 build
+> node scripts/build-product-docs.mjs
+
+Built docs/index.html: 38 documents × 2 languages, 25 capabilities
+✔ both languages contain complete documents with unique IDs and working internal links (1547.251195ms)
+✔ legacy Russian links override a stored English preference (317.052037ms)
+✔ English deep links override a stored Russian preference (364.095877ms)
+✔ language switch preserves the article and translated subsection (392.297959ms)
+✔ all navigation entries open the corresponding localized article (4710.781292ms)
+✔ search uses the active language and clears the old query on switching (351.884972ms)
+✔ new visits restore the saved language, then use the browser language as a fallback (834.29634ms)
+✔ local file mode works when localStorage is blocked (370.111011ms)
+✔ malformed and missing document fragments do not break the page (341.426724ms)
+✔ switching language after Skip to content keeps the current document (384.788204ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9998.690207

@@ -24,3 +24,6 @@ export type {
   SaveFileResult,
   SubmitBufferParams,
 } from './types';
+
+export type { CodeRevisionContext, CodeSelectionContext, CodeDiffContext } from './types';
+export { matchesSelection } from './selectionContext';

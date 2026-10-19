@@ -34,11 +34,13 @@ Legacy-алиасы (нормализуются ДО валидации): `type:
 |---|---|---|
 | `ai` | id, title, type, execution_context, routing_type | instruction (обязат. для start ai), model, skill_refs, subagent_refs, mcp_refs, retry_policy, produced_artifacts, expected_mutations, on_success, кастомные `on_*` |
 | `command` | id, title, type, on_success | instruction, execution_context, command_spec, success_exit_codes, idempotent, retry_policy, produced_artifacts, expected_mutations, кастомные `on_*` |
-| `human_approval` | id, title, type, execution_context, on_approve, on_rework | instruction, allowed_roles, allowed_actions, review_artifacts, produced_artifacts, expected_mutations |
+| `human_approval` | id, title, type, execution_context, on_approve, on_rework | instruction, assignee, reviewers, allowed_actions, review_artifacts, produced_artifacts, expected_mutations |
 | `human_input` | id, title, type, instruction, execution_context (≥1), on_submit, on_rework | input_artifact, output_artifact, allowed_roles, completion_policy, produced_artifacts, expected_mutations |
 | `terminal` | id, title, type, execution_context | instruction, produced_artifacts, expected_mutations |
 
 Вид ноды фиксирован при создании — сменить kind нельзя, только удалить и пересоздать. `on_failure` у ai/command ЗАПРЕЩЁН валидатором (unrecoverable-ошибки идут неявно в `failure_node_id` — см. flow-validation); значение `on_failure` в enum TransitionName существует только для этого неявного маршрута.
+
+Human approval: `assignee` — одна из PRODUCT_OWNER, TEAM_MEMBER, DEV, QA, SA (по умолчанию TEAM_MEMBER). `reviewers` — необязательный непустой массив уникальных ролей без assignee; регистр нормализуется. Старое `allowed_roles` запрещено, включая null/пустой массив. Human input сохраняет `allowed_roles`.
 
 ## Handlers и HandlerConfig
 - `ai`/`command`: предопределённые `on_success`, `on_failure` + КАСТОМНЫЕ `on_<route>` (любой ключ `on_*` кроме системных; нужны для `routing_type: dynamic`). Поля handler: `transition` (обязат., target node id), `max_loop_count` (≥1), `session_policy`, `keep_changes`.
@@ -145,7 +147,7 @@ nodes:
     execution_context:
       - { type: directory_ref, path: src, scope: project, required: true }
     instruction: "Проверь результат"
-    allowed_roles: [FLOW_CONFIGURATOR]
+    assignee: TEAM_MEMBER
     on_approve: { transition: build }
     on_rework:   { transition: generate }  # handler гейта = только transition; не terminal
   - id: build

@@ -40,7 +40,7 @@ description: "Каталог и редактор флоу — контекст �
 - YAML-редактор: Ctrl/Cmd+S применяет YAML и сохраняет одним действием; иначе дерево применяет само через ~900ms. Dirty guard хранит ручные правки над авто-применённым результатом — скажи пользователю сохраниться, а не отменять.
 - Node id уникальны (дубль — ошибка). Rename выбранной ноды каскадно протаскивает новый id по всем handlers и start/failure_node_id — переименовывать ссылочную ноду безопасно; поле id редактируется только в owned draft.
 - AI-нода: `model` — свободная строка, резолвится ACP (напр. `claude-opus-4-8`), плюс retry policy и skill/subagent/mcp refs. Не выдумывай model id — направь к тому, что отдаёт ACP-подключение пользователя.
-- Human-гейт: выбери allowed_roles (`ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TEAM_MEMBER`; пусто → рантайм-дефолт `TEAM_MEMBER`, в UI подписан «Tech Approver»), напиши инструкцию гейта, задай transition target.
+- Human approval: выбери scalar assignee (`PRODUCT_OWNER | TEAM_MEMBER | DEV | QA | SA`; отсутствие → `TEAM_MEMBER`) и необязательный непустой массив reviewers без дублей/assignee. Старое allowed_roles запрещено. Human input сохраняет allowed_roles. Напиши инструкцию гейта и задай transition target.
 - Human-гейт ревьюит результат без объявления review_artifacts: git-дифф и run-scope изменения прикрепляются к гейту автоматически — в instruction перечисли пути и чек-лист проверки, produced-артефакты в гейт не дублируй.
 
 ## Lifecycle драфта и публикация

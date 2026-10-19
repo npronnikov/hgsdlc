@@ -1,3 +1,5 @@
+import { inputPermissionsFixture } from '../testing/inputPermissionsFixture';
+import { reviewFixture } from '../testing/reviewFixtures';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { message } from '@shared/ui/notifications';
@@ -30,13 +32,17 @@ type GateLike = Record<string, unknown>;
 
 const APPROVAL_GATE: GateLike = {
   gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_approval',
-  status: 'awaiting_decision', assignee_role: '', resource_version: 3,
+  status: 'awaiting_assignee_decision', assignee_role: '', resource_version: 3,
   payload: { user_instructions: 'r', human_input_artifacts: [] },
 };
 
 function mockApi(gate: GateLike = APPROVAL_GATE, runOverrides: Record<string, unknown> = {}): void {
+  let review = reviewFixture();
   vi.mocked(apiRequest).mockImplementation(async (path) => {
-    if (path === '/runs/run-1') {
+    if (path === '/runtime/gates/gate-1/review-comments') return [];
+    if (path === '/runtime/gates/gate-1/review') return review;
+    if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture({ phase: String(gate.status), gate_version: gate.resource_version as number });
+      if (path === '/runs/run-1') {
       return {
         run_id: 'run-1',
         status: 'waiting_gate',
@@ -48,7 +54,7 @@ function mockApi(gate: GateLike = APPROVAL_GATE, runOverrides: Record<string, un
     if (path === '/gates/gate-1/changes') {
       return { git_changes: [], git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 } };
     }
-    if (path === '/gates/gate-1/approve') return {};
+    if (path === '/gates/gate-1/approve') { review = { ...review, phase: 'APPROVED' }; return { status: 'approved' }; }
     if (path === '/gates/gate-1/request-rework') return {};
     if (path === '/gates/gate-1/submit-input') return {};
     if (path === '/gates/gate-1/takeover/start') return {};
@@ -60,6 +66,58 @@ function mockApi(gate: GateLike = APPROVAL_GATE, runOverrides: Record<string, un
 describe('useGate', () => {
   beforeEach(() => {
     vi.mocked(apiRequest).mockReset();
+  });
+
+  it('keeps failed-validation input on refresh and submits corrected content only on user action', async () => {
+    const inputGate = { ...APPROVAL_GATE, gate_kind: 'human_input', status: 'awaiting_input',
+      payload: { human_input_artifacts: [{ artifact_key: 'answer', path: 'answer.txt', content: 'old' }] } };
+    mockApi(inputGate);
+    const onResolved = vi.fn();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved }));
+    await waitFor(() => expect(result.current.canSubmitInput).toBe(true));
+    mockApi({ ...inputGate, status: 'failed_validation' });
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.gate?.status).toBe('failed_validation');
+    expect(result.current.isInput).toBe(true);
+    expect(result.current.canRework).toBe(true);
+    act(() => {
+      result.current.setSelectedPath('answer.txt');
+      result.current.handleBufferChange({ 'answer.txt': 'corrected answer' });
+    });
+    expect(result.current.selectedIsEditable).toBe(true);
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(apiRequest).not.toHaveBeenCalledWith('/gates/gate-1/submit-input', expect.anything());
+    await act(async () => { await result.current.submitInput(); });
+    const post = vi.mocked(apiRequest).mock.calls.find(([path]) => path === '/gates/gate-1/submit-input');
+    const body = JSON.parse(post?.[1]?.body as string);
+    expect(body.expected_gate_version).toBe(3);
+    expect(body.artifacts[0].artifact_key).toBe('answer');
+    expect(atob(body.artifacts[0].content_base64)).toBe('corrected answer');
+    expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['missing', 'different', 'closed'])('existing input page refresh resolves a %s current gate and removes edit and submit state', async (kind) => {
+    const inputGate = { ...APPROVAL_GATE, gate_kind: 'human_input', status: 'awaiting_input',
+      payload: { human_input_artifacts: [{ artifact_key: 'answer', path: 'answer.txt', content: 'old' }] } };
+    mockApi(inputGate);
+    const onResolved = vi.fn();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved }));
+    await waitFor(() => expect(result.current.canSubmitInput).toBe(true));
+    act(() => { result.current.handleBufferChange({ 'answer.txt': 'draft' }); });
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', current_gate: kind === 'missing' ? null
+        : kind === 'different' ? { gate_id: 'next' } : { ...inputGate, status: 'completed' } };
+      if (path === '/runs/run-1/gates') return [{ ...inputGate, status: 'completed' }];
+      throw new Error('obsolete workspace is unavailable');
+    });
+    await act(async () => { await result.current.refresh(); });
+    expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(result.current.gate).toBeNull();
+    expect(result.current.isInput).toBe(false);
+    expect(result.current.canRework).toBe(false);
+    expect(result.current.editablePaths).toEqual([]);
+    await act(async () => { await result.current.submitInput(); });
+    expect(apiRequest).not.toHaveBeenCalledWith('/gates/gate-1/submit-input', expect.anything());
   });
 
   it('refresh грузит run и gate, вычисляет isApproval', async () => {
@@ -83,6 +141,8 @@ describe('useGate', () => {
       },
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
       if (path === '/runs/run-1') {
         return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
       }
@@ -113,6 +173,8 @@ describe('useGate', () => {
       payload: { user_instructions: 'review' },
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
       if (path === '/runs/run-1') {
         return {
           run_id: 'run-1',
@@ -159,6 +221,8 @@ describe('useGate', () => {
       payload: { user_instructions: 'review', takeover_mode: 'local' },
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
       if (path === '/runs/run-1') {
         return {
           run_id: 'run-1',
@@ -204,6 +268,8 @@ describe('useGate', () => {
       payload: { user_instructions: 'review' },
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
       if (path === '/runs/run-1') {
         return {
           run_id: 'run-1',
@@ -254,13 +320,16 @@ describe('useGate', () => {
       },
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture({ gate_version: inputGate.resource_version });
       if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
       if (path === '/gates/gate-1/changes') return { git_changes: [{ path: 'docs/demo/diagram.mmd', status: 'untracked' }], git_summary: { files_changed: 1, added_lines: 0, removed_lines: 0 } };
       return {};
     });
     const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
-    await waitFor(() => expect(result.current.gate?.gate_id).toBe('gate-1'));
+    await waitFor(() => expect(result.current.canSubmitInput).toBe(true));
 
     await act(async () => { await result.current.submitInput(); });
 
@@ -277,13 +346,16 @@ describe('useGate', () => {
       payload: { user_instructions: 'fill', human_input_artifacts: [] },
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture({ gate_version: inputGate.resource_version });
       if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
       if (path === '/gates/gate-1/changes') return { git_changes: [{ path: 'src/demo/Sample.java', status: 'modified' }], git_summary: { files_changed: 1, added_lines: 0, removed_lines: 0 } };
       return {};
     });
     const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
-    await waitFor(() => expect(result.current.gate?.gate_id).toBe('gate-1'));
+    await waitFor(() => expect(result.current.canSubmitInput).toBe(true));
 
     await act(async () => { await result.current.submitInput(); });
 
@@ -296,7 +368,7 @@ describe('useGate', () => {
     mockApi();
     const onResolved = vi.fn();
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved }));
-    await waitFor(() => expect(result.current.gate).toBeTruthy());
+    await waitFor(() => expect(result.current.review.state).toBeTruthy());
     await act(async () => { await result.current.approve(); });
     const call = vi.mocked(apiRequest).mock.calls.find((c) => c[0] === '/gates/gate-1/approve');
     const opts = call?.[1] as { body?: string } | undefined;
@@ -308,6 +380,8 @@ describe('useGate', () => {
     let resolveStale!: (value: unknown) => void;
     const gate2 = { ...APPROVAL_GATE, gate_id: 'gate-2' };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-2/review') return reviewFixture({ gate_id: 'gate-2', run_id: 'run-2' });
+      if (path === '/runtime/gates/gate-2/review-comments') return [];
       // Первый /runs/run-1 зависает — его ответ придёт уже после смены рана.
       if (path === '/runs/run-1') {
         return new Promise((resolve) => { resolveStale = resolve; });
@@ -376,7 +450,7 @@ describe('useGate', () => {
   it('requestRework мержит инструкцию, keep_changes и session_policy', async () => {
     mockApi();
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
-    await waitFor(() => expect(result.current.gate).toBeTruthy());
+    await waitFor(() => expect(result.current.review.state).toBeTruthy());
     act(() => { result.current.setReworkInstruction('do it'); });
     await act(async () => { await result.current.requestRework(); });
     const call = vi.mocked(apiRequest).mock.calls.find((c) => c[0] === '/gates/gate-1/request-rework');
@@ -398,7 +472,7 @@ describe('useGate', () => {
     };
     mockApi(inputGate);
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
-    await waitFor(() => expect(result.current.isInput).toBe(true));
+    await waitFor(() => expect(result.current.canSubmitInput).toBe(true));
     // Буфер правок приходит из workbench через handleBufferChange (Фаза 4).
     act(() => { result.current.handleBufferChange({ 'a.txt': 'new' }); });
     await act(async () => { await result.current.submitInput(); });

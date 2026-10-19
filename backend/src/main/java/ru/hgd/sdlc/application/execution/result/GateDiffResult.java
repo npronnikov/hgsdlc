@@ -11,8 +11,19 @@ public record GateDiffResult(
         String modifiedContent,
         boolean binary,
         boolean tooLarge,
-        boolean deleted
+        boolean deleted,
+        String repositoryAlias,
+        String filePath,
+        String baseSha,
+        String headSha,
+        boolean workingTree
 ) {
+    public GateDiffResult(UUID gateId, UUID runId, String path, String patch,
+            String originalContent, String modifiedContent, boolean binary, boolean tooLarge, boolean deleted) {
+        this(gateId, runId, path, patch, originalContent, modifiedContent, binary, tooLarge, deleted,
+                null, null, null, null, false);
+    }
+
     public GateDiffResult(
             UUID gateId,
             UUID runId,

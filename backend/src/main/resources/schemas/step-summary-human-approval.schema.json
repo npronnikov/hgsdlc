@@ -2,34 +2,124 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "step-summary-human-approval-schema",
   "type": "object",
-  "required": ["step_id", "attempt", "status", "route", "actions"],
+  "required": [
+    "step_id",
+    "attempt",
+    "status",
+    "route",
+    "actions",
+    "human_approval_contract",
+    "assignee_role",
+    "reviewers"
+  ],
   "properties": {
-    "step_id": { "type": "string", "minLength": 1 },
-    "attempt": { "type": "integer", "minimum": 1 },
-    "status": { "type": "string", "minLength": 1 },
+    "step_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1
+    },
     "route": {
       "type": "string",
-      "enum": ["on_approve", "on_rework"]
+      "enum": [
+        "on_approve",
+        "on_rework"
+      ]
     },
-    "decision": { "type": "string" },
-    "comment": { "type": "string" },
-    "keep_changes": { "type": "boolean" },
+    "decision": {
+      "type": "string"
+    },
+    "comment": {
+      "type": "string"
+    },
+    "keep_changes": {
+      "type": "boolean"
+    },
     "session_policy": {
       "type": "string",
-      "enum": ["new_session", "resume_previous_session"]
+      "enum": [
+        "new_session",
+        "resume_previous_session"
+      ]
     },
-    "rework_instruction": { "type": "string" },
-    "actions": { "type": "array", "items": { "type": "string" } }
+    "rework_instruction": {
+      "type": "string"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "human_approval_contract": {
+      "const": "role_review_v1"
+    },
+    "assignee_role": {
+      "type": "string",
+      "enum": [
+        "TEAM_MEMBER",
+        "PRODUCT_OWNER",
+        "DEV",
+        "QA",
+        "SA"
+      ]
+    },
+    "reviewers": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "TEAM_MEMBER",
+          "PRODUCT_OWNER",
+          "DEV",
+          "QA",
+          "SA"
+        ]
+      }
+    },
+    "decision_actor_type": {
+      "type": "string",
+      "enum": [
+        "HUMAN",
+        "SYSTEM"
+      ]
+    },
+    "decision_actor_id": {
+      "type": "string"
+    },
+    "review_cycle_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "initial_actor_user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "initial_actor_username": {
+      "type": "string"
+    }
   },
   "allOf": [
     {
       "if": {
         "properties": {
-          "route": { "const": "on_rework" }
+          "route": {
+            "const": "on_rework"
+          }
         }
       },
       "then": {
-        "required": ["keep_changes", "session_policy"]
+        "required": [
+          "keep_changes",
+          "session_policy"
+        ]
       }
     }
   ],

@@ -39,8 +39,10 @@ class RunStateTxServiceBaseHeadShaTest {
                 Mockito.mock(RunRepositoryRepository.class),
                 Mockito.mock(JsonPayloads.class),
                 Mockito.mock(ClockPort.class),
-                Mockito.mock(AfterCommitHookDispatcher.class)
-        );
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService.class),
+                Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService.class)
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
 
     @Test

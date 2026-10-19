@@ -10,10 +10,9 @@ import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, EditOutlined, KeyOutlined, MoreOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
 import { i18n } from '@shared/i18n';
-import { ROLE_COLORS } from '../hooks/useUsersPage';
+import type { RoleCatalog } from '@shared/auth/types';
 import type { AdminUser } from '../hooks';
 
-const ROLE_COLORS_LOCAL = ROLE_COLORS;
 
 export type UserAction = 'edit' | 'password' | 'delete';
 
@@ -21,6 +20,7 @@ export function buildUserColumns(
   onAction: (record: AdminUser, action: UserAction) => void,
   isSelf: (record: AdminUser) => boolean,
   t: TFunction = i18n.t,
+  catalog?: RoleCatalog | null,
 ): ColumnsType<AdminUser> {
   return [
     {
@@ -40,7 +40,9 @@ export function buildUserColumns(
       render: (_: unknown, record: AdminUser) => {
         const role = record.global_role || record.team_role;
         return role ? (
-          <Tag color={ROLE_COLORS_LOCAL[role] || 'default'}>{role}</Tag>
+          catalog?.roles.some((item) => item.id === role)
+            ? <Tag color={catalog.roles.find((item) => item.id === role)?.color}>{catalog.roles.find((item) => item.id === role)?.label}</Tag>
+            : <span>{role}</span>
         ) : (
           '—'
         );

@@ -16,3 +16,7 @@ export {
   type GateTakeoverPanelProps,
   type GateTakeoverEmptyDiffProps,
 } from './GateTakeoverPanel';
+export { GateReviewPanel, type GateReviewPanelProps } from './GateReviewPanel';
+
+export { GateReviewComments, type GateReviewCommentsProps } from './GateReviewComments';
+export { GateReviewCommentModal, type GateReviewCommentModalProps } from './GateReviewCommentModal';

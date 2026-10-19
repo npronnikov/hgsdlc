@@ -8,10 +8,11 @@
  * которая внутри себя использует idempotencyHeader() из @shared/api/idempotency.
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { createElement, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Modal, type FormInstance } from 'antd';
+import type { FormInstance } from 'antd';
 import { message, isFormValidationError, writeLastRunId } from '@shared/index';
 import type { PipelineProject } from '@domains/project/pipeline';
 import {
@@ -54,6 +55,7 @@ export interface UseRunLaunchActionsResult {
 }
 
 export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunchActionsResult {
+  const modal = usePermissionModal();
   const {
     form,
     launchConfig,
@@ -126,7 +128,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       let confirmed = replacements.length === 0;
       if (replacements.length > 0) {
         confirmed = await new Promise<boolean>((resolve) => {
-          Modal.confirm({
+          modal.confirm({
             title: t('runLaunch.replaceModelsTitle'),
             content: createElement(
               'div',

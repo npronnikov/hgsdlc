@@ -369,3 +369,11 @@ describe('flowValidator custom handler contracts', () => {
     expect(errors.some((err) => err.includes('retry_policy'))).toBe(false);
   });
 });
+
+describe('approval graph validation', () => {
+  it.each([{ reviewers: ['qa', 'QA'] }, { reviewers: ['TEAM_MEMBER'] }, { assignee: 'ADMIN' }, { allowedRoles: [] }, { rawNode: { allowed_roles: null } }])('leaves assignment validation to backend: %s', fields => {
+    const node: FlowGraphNode = { id: 'review', position: { x: 0, y: 0 }, data: { type: 'human_approval', executionContext: [], onApprove: 'end', onRework: { transition: 'review', maxLoopCount: 1, keepChanges: null, sessionPolicy: '' }, ...fields } };
+    const issues = validateFlowIssues([node, terminalNode()], baseMeta({ startNodeId: 'review' }), [], []);
+    expect(issues.some(issue => issue.nodeId === 'review' && issue.message.includes('value='))).toBe(false);
+  });
+});

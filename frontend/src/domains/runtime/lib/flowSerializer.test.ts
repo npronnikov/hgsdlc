@@ -709,3 +709,32 @@ describe('flowSerializer layout', () => {
     expect(badSpecEdge?.data?.reworkLaneIndex).toBeUndefined();
   });
 });
+
+describe('approval role contract parser paths', () => {
+  it('preserves raw approval fields on the plain parser path', () => {
+    const nodes = parseFlowYaml('nodes:\n  - id: review\n    type: human_approval\n    assignee: dev\n    reviewers: [qa, sa]', 'review');
+    expect(nodes[0]?.data.assignee).toBe('dev');
+    expect(nodes[0]?.data.reviewers).toEqual(['qa', 'sa']);
+  });
+
+  it('plain parser preserves legacy field for server validation', () => {
+    expect(parseFlowYaml('nodes:\n  - id: review\n    type: human_approval\n    allowed_roles: null', 'review')[0]?.data.rawNode?.allowed_roles).toBeNull();
+  });
+});
+
+describe('effective approval kinds before assignment validation', () => {
+  const representations = [
+    'type: gate\n    gate_kind: human_approval',
+    'type: "  GATE  "\n    gate_kind: human_approval',
+    'type: human_approval\n    node_kind: " HUMAN-APPROVAL "',
+    'type: human_approval\n    node_kind: "Human Approval"',
+    'type: gate\n    node_kind: human_approval',
+    'type: gate\n    node_kind: "  "\n    gate_kind: human_approval',
+  ];
+  it.each(representations.flatMap(kind => ['null', '[]', '[PRODUCT_OWNER]'].map(value => [kind, value])))('preserves old field for %s = %s through both parsers', (kind, value) => {
+    const yaml = `nodes:\n  - id: review\n    ${kind}\n    allowed_roles: ${value}`;
+    const expected = value === 'null' ? null : value === '[]' ? [] : ['PRODUCT_OWNER'];
+    expect(parseFlowYaml(yaml, 'review')[0]?.data.rawNode?.allowed_roles).toEqual(expected);
+    expect(parseFlowYamlWithMeta(yaml)?.nodes[0]?.data.rawNode?.allowed_roles).toEqual(expected);
+  });
+});

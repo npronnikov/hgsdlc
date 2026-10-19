@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Modal, Segmented, Space, Tag, Typography } from 'antd';
+import { Button, Checkbox, Segmented, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
+import { filePaneWidth } from '../model/paneWidths';
 import ChangedFilesList from './ChangedFilesList';
 import CodeFileTree from './CodeFileTree';
 import FileEditorPane from './FileEditorPane';
+import type { InlineCodeThread } from './InlineCodeThreads';
 import { useCodeWorkbench } from '../hooks/useCodeWorkbench';
 import { diffBaseLabel, matchesAnyEditablePath } from '../model/codeReview';
-import type { CodeChange, CodeContextMenuContext, CodeDecoration, DataSourceAdapter } from '../model/types';
+import type { CodeChange, CodeContextMenuContext, CodeDiffContext, CodeSelectionContext, CodeDecoration, DataSourceAdapter } from '../model/types';
 
 const { Text } = Typography;
 
@@ -18,6 +22,14 @@ type DefaultPanel = 'changes' | 'tree' | 'run' | 'auto';
 
 interface ModalLike {
   destroy: () => void;
+}
+
+function matchesCommentFile(change: CodeChange, context: CodeSelectionContext, groupAlias = ''): boolean {
+  const alias = change.repo_alias || (typeof change.repository_alias === 'string' ? change.repository_alias : '') || groupAlias;
+  if (alias && alias !== context.repositoryAlias) return false;
+  const paths = [change.repo_path, change.file_path, change.path, change.workspace_path].filter((path): path is string => typeof path === 'string');
+  const workspacePath = `${context.repositoryAlias}/${context.filePath}`;
+  return paths.some(path => path === workspacePath || (!!alias && path === context.filePath));
 }
 
 type RepositoryGroupLite = { alias: string; changes: CodeChange[] };
@@ -54,7 +66,15 @@ export interface CodeChangesWorkbenchProps {
   viewedTracking?: boolean;
   onViewedChange?: (paths: string[], total: number) => void;
   decorations?: CodeDecoration[];
+  inlineThreads?: InlineCodeThread[];
+  commentContexts?: CodeSelectionContext[];
   contextMenu?: (ctx: CodeContextMenuContext) => void;
+  contextMenuLabel?: string;
+  onVisibleDiffContext?: (context: CodeDiffContext | null) => void;
+  jumpTo?: CodeSelectionContext | null;
+  filesVisible?: boolean;
+  filesOverlay?: boolean;
+  onFileOpened?: (path: string) => void;
   forms?: boolean;
   onSelectPath?: (path: string) => void;
   onBufferChange?: (buffer: Record<string, string>) => void;
@@ -88,7 +108,15 @@ export function CodeChangesWorkbench({
   viewedTracking = false,
   onViewedChange,
   decorations,
+  inlineThreads,
+  commentContexts,
   contextMenu,
+  contextMenuLabel,
+  onVisibleDiffContext,
+  jumpTo,
+  filesVisible = true,
+  filesOverlay = false,
+  onFileOpened,
   forms = false,
   onSelectPath,
   onBufferChange,
@@ -97,6 +125,10 @@ export function CodeChangesWorkbench({
   defaultPanel = 'changes',
 }: CodeChangesWorkbenchProps): JSX.Element {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
+  const canInteract = useRef(visible);
+  canInteract.current = visible;
+  const modal = usePermissionModal();
   const hasEditableTab =
     !!editableTab && Array.isArray(editablePaths) && editablePaths.length > 0;
   const [panel, setPanel] = useState<Panel>(() => {
@@ -119,7 +151,16 @@ export function CodeChangesWorkbench({
       setPanel('editable');
     }
   }, [hasEditableTab]);
+  const [commentsOnly, setCommentsOnly] = useState(false);
   const [diffMode, setDiffMode] = useState<DiffMode>('side-by-side');
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [surfaceWidth, setSurfaceWidth] = useState(1440);
+  useEffect(() => {
+    const node = surfaceRef.current; if (!node) return;
+    const update = () => { if (node.clientWidth > 0) setSurfaceWidth(node.clientWidth); };
+    update(); const observer = new ResizeObserver(update); observer.observe(node); return () => observer.disconnect();
+  }, []);
+  const stackedFiles = commentContexts !== undefined && surfaceWidth < 640;
   const [leftWidth, setLeftWidth] = useState(320);
   const [viewedPaths, setViewedPaths] = useState<Set<string>>(() => new Set());
 
@@ -242,6 +283,7 @@ export function CodeChangesWorkbench({
   // из editedByPath на Submit input, так что подтверждение там не нужно и не должно показываться.
   const guardedSelect = useCallback(
     (targetPath: string, opener: (path: string) => void) => {
+      if (!canInteract.current) return;
       const dirtySwitch =
         editMode === 'direct-save' && wb.isDirty && !!wb.selectedPath && targetPath !== wb.selectedPath;
       if (!dirtySwitch) {
@@ -255,11 +297,12 @@ export function CodeChangesWorkbench({
       // рядом обычную antd-кнопку для discard.
       const holder: { modal?: ModalLike } = {};
       const discard = async () => {
+        if (!canInteract.current) return;
         wb.revert();
         opener(targetPath);
         holder.modal?.destroy();
       };
-      holder.modal = Modal.confirm({
+      const confirmation = modal.confirm({
         title: t('code.unsavedChangesIn', { path: fromPath }),
         content: t('code.saveOrDiscardPrompt'),
         okText: t('common.save'),
@@ -269,8 +312,9 @@ export function CodeChangesWorkbench({
         // пользователь видит saveError в FileEditorPane под текущим (ещё не закрытым) файлом
         // и может повторить Save или нажать Cancel/Отменить правки.
         async onOk() {
+          if (!canInteract.current) return Promise.reject();
           const ok = await wb.save();
-          if (!ok) return Promise.reject();
+          if (!ok || !canInteract.current) return Promise.reject();
           opener(targetPath);
         },
         footer: (_, { OkBtn, CancelBtn }) => (
@@ -281,8 +325,9 @@ export function CodeChangesWorkbench({
           </div>
         ),
       });
+      holder.modal = confirmation;
     },
-    [editMode, t, wb],
+    [editMode, modal, t, wb],
   );
 
   const openSelectedPath = useCallback(
@@ -295,8 +340,9 @@ export function CodeChangesWorkbench({
   const handleTreeSelect = useCallback(
     ({ path, changeStatus }: { path: string; changeStatus?: string | null }) => {
       guardedSelect(path, changeStatus ? wb.openDiff : wb.openFile);
+      onFileOpened?.(path);
     },
-    [guardedSelect, wb.openDiff, wb.openFile],
+    [guardedSelect, wb.openDiff, wb.openFile, onFileOpened],
   );
 
   const hasFilter = Array.isArray(filterPaths) && filterPaths.length > 0;
@@ -349,9 +395,16 @@ export function CodeChangesWorkbench({
     return opts;
   }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, runChanges.length, showFullTree, t]);
 
-  const listChanges: CodeChange[] =
+  const panelChanges: CodeChange[] =
     panel === 'editable' ? editableChanges : panel === 'run' ? runChanges : nonEditableChanges;
-  const listRepositoryGroups = panel === 'run' ? [] : filterRepositoryGroups(wb.repositoryGroups, listChanges);
+  const filterCommentFiles = panel === 'changes' && commentContexts !== undefined && commentsOnly;
+  const listChanges = filterCommentFiles
+    ? panelChanges.filter(change => commentContexts.some(context => matchesCommentFile(change, context)))
+    : panelChanges;
+  const listRepositoryGroups = (panel === 'run' ? [] : filterRepositoryGroups(wb.repositoryGroups, listChanges))
+    .map(group => filterCommentFiles ? { ...group, changes: group.changes.filter(change =>
+      commentContexts.some(context => matchesCommentFile(change, context, group.alias))) } : group)
+    .filter(group => group.changes.length > 0);
 
   useEffect(() => {
     if (
@@ -379,19 +432,42 @@ export function CodeChangesWorkbench({
         wb.changes.find((item) => item.path === path) ||
         null;
       openSelectedPath(path, resolveOpenMode({ path, change, panel }));
+      onFileOpened?.(path);
     },
-    [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes],
+    [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes, onFileOpened],
   );
+
+  const openedDiscussion = useRef<CodeSelectionContext | null>(null);
+  const [acceptedJump, setAcceptedJump] = useState<CodeSelectionContext | null>(null);
+  useEffect(() => {
+    if (!jumpTo) {
+      openedDiscussion.current = null;
+      setAcceptedJump(null);
+      return;
+    }
+    if (openedDiscussion.current === jumpTo) return;
+    openedDiscussion.current = jumpTo;
+    const target = wb.changes.find((change) => change.file_path === jumpTo.filePath && change.repository_alias === jumpTo.repositoryAlias)
+      ?? wb.changes.find((change) => change.path === `${jumpTo.repositoryAlias}/${jumpTo.filePath}` || change.path === jumpTo.filePath);
+    guardedSelect(target?.path ?? `${jumpTo.repositoryAlias}/${jumpTo.filePath}`, (path) => {
+      wb.openDiff(path);
+      setDiffMode((mode) => mode === 'patch' ? 'side-by-side' : mode);
+      setAcceptedJump(jumpTo);
+    });
+  }, [jumpTo, guardedSelect, wb.openDiff]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase, t);
 
   return (
-    <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
-      <div
+    <div ref={surfaceRef} style={{ display: 'flex', flexDirection: stackedFiles ? 'column' : 'row', height: '100%', minHeight: 0, minWidth: 0, position: 'relative', isolation: 'isolate' }}>
+      <div role="region" aria-label={t('code.files')}
         style={{
-          width: leftWidth,
+          ...(filesOverlay ? { position: 'absolute', inset: 0, width: '100%', zIndex: 3, background: 'var(--surface, var(--bg, #fff))' } : { width: filePaneWidth(surfaceWidth, leftWidth) }),
+          width: filesOverlay || stackedFiles ? '100%' : filePaneWidth(surfaceWidth, leftWidth),
+          ...(stackedFiles ? { height: 180, maxHeight: '40%', borderBottom: '1px solid var(--border)' } : {}),
+          ...(filesVisible ? {} : { display: 'none' }),
           flexShrink: 0,
-          display: 'flex',
+          display: filesVisible ? 'flex' : 'none',
           flexDirection: 'column',
           minWidth: 0,
         }}
@@ -406,6 +482,11 @@ export function CodeChangesWorkbench({
           }}
         >
           <Segmented size="small" options={panelOptions} value={panel} onChange={handlePanelChange} block />
+          {panel === 'changes' && commentContexts !== undefined && (
+            <Checkbox checked={commentsOnly} onChange={event => setCommentsOnly(event.target.checked)}>
+              {t('gate.review.comments.filesWithComments')}
+            </Checkbox>
+          )}
           <Space size={6} wrap>
             {baseLabel && <Tag color="blue" style={{ marginInlineEnd: 0 }}>{baseLabel}</Tag>}
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -435,9 +516,10 @@ export function CodeChangesWorkbench({
         aria-orientation="vertical"
         onMouseDown={startResize}
         title={t('code.dragToResize')}
-        style={{ width: 5, flexShrink: 0, cursor: 'col-resize', background: 'var(--border)' }}
+        style={{ display: filesVisible && !filesOverlay && !stackedFiles ? undefined : 'none', width: 5, flexShrink: 0, cursor: 'col-resize', background: 'var(--border)' }}
       />
 
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', position: 'relative', isolation: 'isolate', zIndex: 0 }}>
       <FileEditorPane
         selectedPath={wb.selectedPath}
         viewMode={wb.viewMode}
@@ -459,10 +541,15 @@ export function CodeChangesWorkbench({
         hasChanges={wb.changes.some((c) => c.path === wb.selectedPath)}
         forms={forms}
         decorations={decorations}
+        inlineThreads={inlineThreads}
         contextMenu={contextMenu}
+        contextMenuLabel={contextMenuLabel}
+        onVisibleDiffContext={onVisibleDiffContext}
+        jumpTo={acceptedJump}
         isActionFile={selectedIsActionFile}
         fileEditable={selectedEditable}
       />
+      </div>
     </div>
   );
 }

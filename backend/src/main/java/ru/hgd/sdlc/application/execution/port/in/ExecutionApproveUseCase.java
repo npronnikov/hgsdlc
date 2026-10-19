@@ -9,5 +9,8 @@ import java.util.UUID;
 public interface ExecutionApproveUseCase {
     GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user);
 
+    /** Durable UUID-keyed command. Dispatch is owned by the executor after an actual transition; replay never dispatches. */
+    GateActionResult approveGate(UUID gateId, ApproveGateCommand command, UUID key, User user);
+
     void dispatchProcessRunStep(UUID runId);
 }

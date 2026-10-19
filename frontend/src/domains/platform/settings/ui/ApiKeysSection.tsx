@@ -3,8 +3,9 @@
  * Дословный порт из pages/Settings.jsx (функция ApiKeysSection).
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useState } from 'react';
-import { Button, Modal, Space, Switch, Table, Tag, Tooltip } from 'antd';
+import { Button, Space, Switch, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { useApiKeys } from '../hooks';
@@ -23,6 +24,7 @@ export function ApiKeysSection({
   onCloseCreate,
   readOnly,
 }: ApiKeysSectionProps): JSX.Element {
+  const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
   const { keys, keysLoading, projectsById, revoking, load, revoke } = useApiKeys();
   const [revealOpen, setRevealOpen] = useState(false);
@@ -114,7 +116,7 @@ export function ApiKeysSection({
               disabled={readOnly}
               loading={revoking === record.id}
               onClick={() => {
-                Modal.confirm({
+                modal.confirm({
                   title: t('settingsPage.revokeApiKeyTitle'),
                   content: t('settingsPage.revokeApiKeyContent', { name: record.name }),
                   okText: t('settingsPage.revoke'),

@@ -6,6 +6,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -22,6 +23,8 @@ import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration
 @EnableMethodSecurity
@@ -46,7 +49,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenAuthFilter tokenAuthFilter,
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
-                                                   JsonAuthErrorHandler jsonAuthErrorHandler) throws Exception {
+                                                   JsonAuthErrorHandler jsonAuthErrorHandler,
+                                                   AuthorizationService authorization) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -71,7 +75,9 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/external/v1/**").hasRole("API_KEY")
                         .requestMatchers("/api/analytics/**")
-                        .hasAnyRole("ADMIN", "FLOW_CONFIGURATOR", "PRODUCT_OWNER", "TEAM_MEMBER")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                authentication.get().getPrincipal() instanceof User user
+                                        && authorization.canViewAnalytics(user)))
                         .anyRequest().authenticated()
                 )
                 .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))

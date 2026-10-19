@@ -1,0 +1,92 @@
+[WebServer] (node:28) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:46) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 e2e/ui-tests/gate-role-review.spec.ts:84:1 › initial review final and closed gate display persisted permissions and history (10.0s)
+(node:149) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  2 e2e/ui-tests/gate-role-review.spec.ts:117:1 › losing QA reads claimed slot without actions (3.9s)
+  ✘  3 e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save (11.1s)
+
+
+  1) e2e/ui-tests/gate-role-review.spec.ts:84:1 › initial review final and closed gate display persisted permissions and history
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('Initial assignee decision', { exact: true })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByText('Initial assignee decision', { exact: true })
+
+
+      84 | test('initial review final and closed gate display persisted permissions and history', async ({ page }) => {
+      85 |   const { model, errors } = await prepare(page, reviewFixture({ permissions: { ...reviewFixture().permissions, can_start_review: true } }));
+    > 86 |   await expect(page.getByText('Initial assignee decision', { exact: true })).toBeVisible();
+         |                                                                              ^
+      87 |   await expect(page.getByTestId('gate-approve-open')).toBeVisible();
+      88 |   await screenshot(page, 'initial-mock-api');
+      89 |   model.state = activeReviewFixture();
+        at /home/ivano/projects/hgsdlc/e2e/ui-tests/gate-role-review.spec.ts:86:78
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-initial-r-7b0cd-ted-permissions-and-history/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-initial-r-7b0cd-ted-permissions-and-history/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-initial-r-7b0cd-ted-permissions-and-history/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-initial-r-7b0cd-ted-permissions-and-history/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('dialog').getByText('Unable to load review state')
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByRole('dialog').getByText('Unable to load review state')
+
+
+      158 |     model.failRead = failingRead;
+      159 |     await dialog.getByRole('button', { name: 'Refresh review' }).click();
+    > 160 |     await expect(dialog.getByText('Unable to load review state')).toBeVisible();
+          |                                                                   ^
+      161 |     await expect(dialog.getByRole('button', { name: 'Save comment' })).toBeDisabled();
+      162 |     await expect(dialog.getByRole('textbox', { name: 'Review comment' })).toHaveValue('Preserve this selected code and draft');
+      163 |     await expect(dialog.getByText('const total = 2;', { exact: true })).toBeVisible();
+        at /home/ivano/projects/hgsdlc/e2e/ui-tests/gate-role-review.spec.ts:160:67
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2 failed
+    e2e/ui-tests/gate-role-review.spec.ts:84:1 › initial review final and closed gate display persisted permissions and history
+    e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+  1 passed (29.4s)

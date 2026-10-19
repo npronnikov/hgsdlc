@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.util.DisconnectedClientHelper;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
@@ -119,7 +120,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(AsyncRequestNotUsableException.class)
-    public ResponseEntity<ApiError> handleAsyncClientGone(AsyncRequestNotUsableException ex) {
+    public ResponseEntity<ApiError> handleAsyncClientGone(Exception ex) {
         // Клиент ушёл посреди SSE/NDJSON-стрима (вкладка закрыта, разрыв сети, logout):
         // Spring помечает async-ответ непригодным и диспетчеризует завершение. Это штатное
         // окончание стрима, а не внутренняя ошибка — без ERROR-стектрейса, в DEBUG.
@@ -149,6 +150,12 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, "validation_error", ex.getMessage());
     }
 
+    @ExceptionHandler({org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ApiError> handleMalformedRequest(Exception ex) {
+        return error(HttpStatus.BAD_REQUEST, "validation_error", "Malformed request body or parameter");
+    }
+
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiError> handleNoResourceFound(NoResourceFoundException ex) {
         return error(HttpStatus.NOT_FOUND, "not_found", ex.getMessage());
@@ -156,6 +163,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleUnhandled(Exception ex) {
+        if (DisconnectedClientHelper.isClientDisconnectedException(ex)) {
+            return handleAsyncClientGone(ex);
+        }
         log.error("request_failed error_code=internal_error handler=global_exception", ex);
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error");
     }

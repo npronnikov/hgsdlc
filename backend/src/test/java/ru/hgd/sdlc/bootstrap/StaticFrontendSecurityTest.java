@@ -43,6 +43,9 @@ class StaticFrontendSecurityTest {
     @MockBean
     private ApiKeyQueryUseCase apiKeyQueryUseCase;
 
+    @MockBean
+    private ru.hgd.sdlc.application.authz.AuthorizationService authorizationService;
+
     private final MockMvc mockMvc;
 
     @Autowired

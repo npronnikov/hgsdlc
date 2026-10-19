@@ -1,0 +1,34 @@
+{
+  "scope": "Real Chromium/Monaco and production React routes with mocked HTTP APIs; desktop/narrow, standalone/compact fullscreen, replies/navigation/retries/verdict and responsive hide/reopen",
+  "runs": [
+    {
+      "command": "npx playwright test --config playwright.role-review.config.js",
+      "passed": 9,
+      "failed": 4,
+      "failure": "New keyboard-focus tooltip assertion exposed missing focus trigger in four layouts"
+    },
+    {
+      "command": "npx playwright test --config playwright.role-review.config.js --grep 'discussion workbench'",
+      "passed": 4,
+      "failed": 0,
+      "duration_seconds": 44.0,
+      "correction": "Tooltip explicitly supports hover and focus; all four layout, color, tooltip and inline discussion cases pass"
+    }
+  ],
+  "distinct_scenarios_with_passing_evidence": 13,
+  "live_check": "Separate read-only live SA compact-summary and modal check at 1440/390px; live-sa-review-summary.json. No comments or decisions submitted.",
+  "icon_revision": {
+    "approved": "green checkmark",
+    "rework": "red cross",
+    "pending": "gray clock",
+    "component_tests_passed": 14,
+    "typecheck": "passed",
+    "browser_layout_cases_passed": 4,
+    "browser_duration_seconds": 42.9,
+    "live_sa_read_only_widths": [
+      1440,
+      390
+    ],
+    "screenshots": "refreshed and visually checked"
+  }
+}

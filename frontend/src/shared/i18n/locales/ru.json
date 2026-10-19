@@ -583,7 +583,7 @@
     "loadVersionsFailed": "Не удалось загрузить версии навыка",
     "loadSkillFailed": "Не удалось загрузить навык",
     "loadVersionFailed": "Не удалось загрузить выбранную версию",
-    "cannotEditSkills": "Только ADMIN и FLOW_CONFIGURATOR могут редактировать навыки",
+    "cannotEditSkills": "Нет разрешения на редактирование навыков",
     "editingLocked": "Редактирование заблокировано после запроса на публикацию",
     "skillIdRequired": "Требуется ID навыка",
     "nameRequired": "Требуется название",
@@ -655,6 +655,8 @@
     "withdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
   "flowEditor": {
+    "loadingRoles": "Загрузка ролей…",
+    "validationLoading": "Проверка flow…",
     "libDescAi": "Выполнить инструкцию AI",
     "libDescCommand": "Выполнить shell-команду",
     "libDescHumanInput": "Собрать ручной ввод",
@@ -744,6 +746,8 @@
     "tipNodeDescription": "Описание назначения узла.",
     "fieldNodeType": "Тип узла",
     "tipNodeType": "Тип узла задаётся при создании и не может быть изменён.",
+    "fieldAssigneeRole": "Роль принимающего решение",
+    "fieldReviewerRoles": "Роли ревьюеров (необязательно)",
     "fieldApproveInputRole": "Роль для одобрения/ввода",
     "phUserRolePassGate": "Роль пользователя для прохождения гейта",
     "tipUserRolePassGate": "Роль пользователя для прохождения гейта",
@@ -827,7 +831,7 @@
     "toastNeedPublishedFlow": "Для создания новой версии нужен опубликованный сценарий",
     "toastNodeIdUsed": "ID узла уже используется: {{id}}",
     "toastLayoutFailed": "Не удалось распределить узлы сценария",
-    "toastOnlyAdminCanEdit": "Только ADMIN и FLOW_CONFIGURATOR могут редактировать сценарии",
+    "toastOnlyAdminCanEdit": "Нет разрешения на редактирование сценариев",
     "toastEditingLocked": "Редактирование заблокировано после запроса публикации",
     "toastFlowIdRequired": "ID сценария обязателен",
     "toastNameRequired": "Имя обязательно",
@@ -1136,6 +1140,143 @@
     "tabEditDraft": "Правка черновика"
   },
   "gate": {
+    "review": {
+      "startedAt": "Начато",
+      "completedAt": "Завершено",
+      "showDiff": "Показать diff",
+      "refresh": "Обновить ревью",
+      "reloadState": "Загрузить актуальные данные",
+      "retry": "Повторить исходный запрос",
+      "conflict": "Ревью изменилось. Обновите его перед новым решением. Черновик сохранён.",
+      "transportError": "Результат запроса неизвестен. Повторите исходный запрос, чтобы его восстановить.",
+      "loadFailed": "Не удалось загрузить или обновить ревью",
+      "closedHistory": "История закрытого ревью",
+      "assignee": "Роль assignee",
+      "gateVersion": "Версия gate",
+      "initialVerdict": "Исходное решение",
+      "startedBy": "Инициатор",
+      "cycleStatus": "Результат ревью",
+      "cycleVersion": "Версия цикла",
+      "waitingAll": "Ожидаем всех reviewer. Assignee может комментировать и наблюдать.",
+      "pendingApplication": "Согласованное решение ожидает применения.",
+      "unclaimed": "Не занят",
+      "slotVersion": "Версия слота: {{version}}",
+      "claimedAt": "Занят: {{time}}",
+      "decidedAt": "Решение: {{time}}",
+      "reviewerDecision": "Итоговое решение reviewer неизменяемо. Слот роли занимает только подтверждённое решение.",
+      "decisionComment": "Комментарий к решению",
+      "finalDecision": "Окончательное решение",
+      "verdictLabel": "Решение",
+      "actor": "Автор",
+      "actorType": "Тип автора",
+      "decidedAtLabel": "Время решения",
+      "commentsAvailable": "Вы можете добавить комментарии к выбранному diff.",
+      "approveWithoutReview": "Одобрить без ревью",
+      "reworkWithoutReview": "Отправить на доработку без ревью",
+      "confirmApprove": "Одобрить",
+      "confirmRework": "Отправить на доработку",
+      "choiceHint": "Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами",
+      "startApprove": "Одобрить и отправить на ревью",
+      "startRework": "Предложить доработку и отправить на ревью",
+      "phase": {
+        "AWAITING_ASSIGNEE_DECISION": "Решение assignee",
+        "REVIEW_IN_PROGRESS": "Ревью идёт",
+        "AWAITING_FINAL_ASSIGNEE_DECISION": "Окончательное решение assignee",
+        "TAKEOVER_IN_PROGRESS": "Ручная доработка идёт",
+        "APPROVED": "Одобрено",
+        "REWORK_REQUESTED": "Запрошена доработка",
+        "CANCELLED": "Отменено"
+      },
+      "slot": {
+        "PENDING": "Ожидает",
+        "IN_PROGRESS": "В работе",
+        "APPROVED": "Одобрено",
+        "REWORK_REQUESTED": "Нужна доработка"
+      },
+      "cycle": {
+        "IN_PROGRESS": "В работе",
+        "COMPLETED_UNANIMOUS": "Единогласное решение",
+        "RETURNED_TO_ASSIGNEE": "Возвращено assignee"
+      },
+      "verdict": {
+        "APPROVE": "Одобрить",
+        "REWORK": "Доработать"
+      },
+      "comments": {
+        "title": "Комментарии ревью",
+        "empty": "Сохранённых комментариев нет",
+        "add": "Добавить комментарий ревью",
+        "save": "Сохранить комментарий",
+        "body": "Комментарий ревью",
+        "historical": "Исторический фрагмент",
+        "showSelection": "Показать выделение",
+        "loadFailed": "Не удалось загрузить комментарии ревью",
+        "saveFailed": "Не удалось подтвердить сохранение комментария. Черновик сохранён в форме.",
+        "openFile": "Открыть файл",
+        "selectedOnly": "Только выбранный файл",
+        "reply": "Ответ",
+        "sendReply": "Отправить ответ",
+        "general": "Общий комментарий",
+        "generalPlaceholder": "Начните обсуждение этого gate…",
+        "sendGeneral": "Отправить комментарий",
+        "filesWithComments": "Только файлы с комментариями",
+        "thread": "Комментарии: {{count}}",
+        "thread_one": "{{count}} комментарий",
+        "thread_few": "{{count}} комментария",
+        "thread_many": "{{count}} комментариев",
+        "thread_other": "{{count}} комментария",
+        "commentKind": "комментарий",
+        "replyKind": "ответ",
+        "replyAction": "Ответить",
+        "replyPlaceholder": "Ответить в ветке…",
+        "showThread": "Показать комментарии",
+        "hideThread": "Скрыть комментарии"
+      },
+      "actorTypes": {
+        "SYSTEM": "Система",
+        "HUMAN": "Пользователь",
+        "AGENT": "Агент"
+      },
+      "confirmDecision": "Подтвердить решение",
+      "immutableDecision": "Это решение нельзя изменить.",
+      "discussions": "Обсуждения",
+      "resizeDiscussions": "Изменить ширину обсуждений",
+      "actions": "Действия",
+      "participants": "Участники согласования",
+      "people": {
+        "notStarted": "Ревью ещё не запущено",
+        "disagreement": "Ревью завершено · решения расходятся",
+        "assignee": "assignee",
+        "unassigned": "Пользователь не назначен"
+      },
+      "actionHints": {
+        "approve": "Проверить и подтвердить решение",
+        "rework": "Собрать инструкцию из комментариев",
+        "takeover": "Продолжить работу вручную",
+        "continue": "Завершить ручную работу"
+      },
+      "approveHint": "Подтвердите согласование изменений. Комментарий будет сохранён вместе с решением.",
+      "approveComment": "Комментарий к одобрению",
+      "optionalComment": "Необязательный комментарий",
+      "sendForReview": "Отправить на ревью",
+      "instructionPreview": "Итоговая инструкция",
+      "reworkReasons": "Причины доработки",
+      "reworkComments": {
+        "title": "Комментарии ревью",
+        "hint": "Галочка у первого комментария выбирает всю ветку. Тире означает, что выбрана часть ответов.",
+        "selectAll": "Выбрать все",
+        "expandAll": "Развернуть все ветки",
+        "collapseAll": "Свернуть все ветки",
+        "expand": "Показать ответы ({{count}})",
+        "collapse": "Скрыть ответы",
+        "include": "Включить в инструкцию: {{body}}",
+        "empty": "Нет комментариев к коду.",
+        "selected": "Выбрано: {{count}}",
+        "additionalInstruction": "Дополнительная инструкция",
+        "instructionPlaceholder": "Опишите, что ещё нужно исправить"
+      }
+    },
+    "gateNotFound": "Выбранный gate не найден",
     "filesChanged_one": "{{count}} файл изменён",
     "filesChanged_few": "{{count}} файла изменено",
     "filesChanged_many": "{{count}} файлов изменено",
@@ -1328,6 +1469,7 @@
     "accountTypeGlobal": "Глобальная",
     "accountTypeTeam": "Командная",
     "teamRoleLabel": "Роль в команде",
+    "teamRoleHelp": "Выберите одну роль в команде из серверного справочника. Доступные действия и назначения на gate проверяет backend.",
     "selectTeamRole": "Выберите роль в команде",
     "teamLabel": "Команда",
     "selectTeam": "Выберите команду",
@@ -2343,7 +2485,8 @@
     "formTab": "Форма",
     "jsonKindRequired": "JSON должен содержать \"kind\": \"human-form\"",
     "invalidJson": "Некорректный JSON: {{message}}",
-    "notHumanForm": "Содержимое — некорректный JSON human-form."
+    "notHumanForm": "Содержимое — некорректный JSON human-form.",
+    "files": "Файлы"
   },
   "publishMode": {
     "noPublication": "Без публикации",
@@ -2362,12 +2505,12 @@
       "runs_one": "запуск",
       "runs_few": "запуска",
       "runs_many": "запусков",
-    "tasks_one": "задача",
-    "tasks_few": "задачи",
-    "tasks_many": "задач",
-    "variants_one": "кандидат",
-    "variants_few": "кандидата",
-    "variants_many": "кандидатов"
+      "tasks_one": "задача",
+      "tasks_few": "задачи",
+      "tasks_many": "задач",
+      "variants_one": "кандидат",
+      "variants_few": "кандидата",
+      "variants_many": "кандидатов"
     },
     "gates": {
       "auto": "авто",
@@ -2622,5 +2765,11 @@
       "savedToast": "Каталог задач сохранён — задачи переиндексируются",
       "saveFailed": "Не удалось сохранить каталог задач"
     }
+  },
+  "auth": {
+    "roleCatalogInvalid": "Сервер вернул некорректный каталог ролей.",
+    "roleCatalogLoading": "Загрузка вариантов ролей…",
+    "roleCatalogError": "Не удалось загрузить варианты ролей.",
+    "permissionsUnavailable": "Сведения о доступе отсутствуют или некорректны. Повторите загрузку."
   }
 }

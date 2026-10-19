@@ -1,6 +1,6 @@
 {
   "data" : [ {
-    "assignee_role" : "FLOW_CONFIGURATOR",
+    "assignee_role" : "TEAM_MEMBER",
     "chat_conversation_id" : null,
     "chat_title" : null,
     "closed_at" : null,
@@ -10,6 +10,7 @@
     "node_id" : "review-change",
     "opened_at" : "<instant>",
     "payload" : {
+      "assignee_role" : "TEAM_MEMBER",
       "git_changes" : [ {
         "added" : 1,
         "is_binary" : false,
@@ -24,10 +25,12 @@
         "removed_lines" : 0,
         "status_label" : "Ready for review"
       },
+      "human_approval_contract" : "role_review_v1",
       "review_base_head_sha" : "<hex>",
       "review_base_head_shas" : {
         "main" : "<hex>"
       },
+      "reviewers" : [ ],
       "rework_discard_available" : true,
       "rework_keep_changes" : true,
       "rework_keep_changes_selectable" : true,
@@ -42,7 +45,7 @@
     },
     "resource_version" : 0,
     "run_id" : "<uuid>",
-    "status" : "awaiting_decision"
+    "status" : "awaiting_assignee_decision"
   } ],
   "meta" : {
     "timestamp" : "<instant>"

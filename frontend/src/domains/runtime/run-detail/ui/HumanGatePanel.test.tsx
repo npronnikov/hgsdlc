@@ -1,13 +1,16 @@
+import { inputPermissionsFixture } from '../../gate/testing/inputPermissionsFixture';
+import { reviewFixture } from '../../gate/testing/reviewFixtures';
 import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { HumanGatePanel } from './HumanGatePanel';
 import { apiRequest } from '@shared/api/request';
 
 const authState = {
   user: { roles: ['TEAM_MEMBER'] },
   loading: false,
+  roleCatalog: { roles: [{ id: 'PRODUCT_OWNER', label: 'Product Owner' }] },
 };
 
 vi.mock('@shared/api/request', async () => {
@@ -47,7 +50,7 @@ function buildRunResponse({ gateKind = 'human_approval' } = {}): Record<string, 
       node_execution_id: 'node-exec-1',
       node_id: 'review-change',
       gate_kind: gateKind,
-      status: gateKind === 'human_input' ? 'awaiting_input' : 'awaiting_decision',
+      status: gateKind === 'human_input' ? 'awaiting_input' : 'awaiting_assignee_decision',
       assignee_role: 'PRODUCT_OWNER',
       resource_version: 0,
       payload: {
@@ -66,11 +69,12 @@ describe('HumanGatePanel role-aware warnings', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    document.body.innerHTML = '';
   });
 
-  it('shows an inline warning instead of approval actions when the gate is assigned to product owner', async () => {
+  it('keeps approval view available while server permissions deny mutation', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') { const review = reviewFixture(); review.permissions = { ...review.permissions, can_approve: false, can_rework: false, can_takeover: false }; return review; }
       if (path === '/runs/run-1') {
         return buildRunResponse({ gateKind: 'human_approval' });
       }
@@ -85,13 +89,19 @@ describe('HumanGatePanel role-aware warnings', () => {
 
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
 
-    expect(await screen.findByText('This gate is waiting for Product Owner approval')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Approval participants' }));
+    expect(await screen.findByRole('img', { name: 'PRODUCT_OWNER: In progress' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).not.toBeInTheDocument();
   });
 
-  it('shows an inline warning instead of input actions when the gate is assigned to product owner', async () => {
+  it('shows an inline warning when the server denies input read and submit despite matching actor role', async () => {
+    authState.user = { roles: ['PRODUCT_OWNER'] };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') { const review = reviewFixture(); review.permissions = { ...review.permissions, can_approve: false, can_rework: false, can_takeover: false }; return review; }
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture({ gate_version: 0,
+        permissions: { can_view_code: false, can_submit: false, can_rework: false } });
       if (path === '/runs/run-1') {
         return buildRunResponse({ gateKind: 'human_input' });
       }

@@ -11,6 +11,8 @@ import java.util.UUID;
 // Narrow authz port: assistant depends on port.in, not the concrete AuthorizationService.
 public interface AuthorizeUseCase {
 
+    ru.hgd.sdlc.domain.execution.GateInstanceEntity requireGateRespond(UUID gateId, User user);
+
     RunEntity requireRunView(UUID runId, User user);
 
     Project requireProjectView(UUID projectId, User user);

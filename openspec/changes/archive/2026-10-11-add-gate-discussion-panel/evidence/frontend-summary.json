@@ -1,0 +1,29 @@
+{
+  "command": "cd frontend && npm test -- --maxWorkers=2 --minWorkers=2",
+  "passed": 1754,
+  "skipped": 4,
+  "failed": 0,
+  "files_passed": 186,
+  "files_skipped": 1,
+  "duration_seconds": 154.18,
+  "typecheck": "frontend and e2e npm run typecheck passed",
+  "production_build": "Final npm run build passed in 21.78s; existing bundle size warning",
+  "final_overlay_correction": {
+    "command": "npm test -- --run src/domains/runtime/code/ui/CodeChangesWorkbench --maxWorkers=2 --minWorkers=2",
+    "passed": 36,
+    "files_passed": 4,
+    "failed": 0,
+    "typecheck": "passed after correction",
+    "review": "frontend-stacking-review.md approved"
+  },
+  "suite_scope": "Full frontend suite after compact summary and modal-comment revision; final tooltip focus trigger verified afterward by 14 component tests, 4 browser layout cases, typecheck and build",
+  "final_summary_revision": {
+    "component_tests_passed": 14,
+    "layout_browser_cases_passed": 4,
+    "live_sa_viewports": [
+      1440,
+      390
+    ],
+    "live_verdicts_submitted": 0
+  }
+}

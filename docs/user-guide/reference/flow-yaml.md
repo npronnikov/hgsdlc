@@ -48,7 +48,7 @@
 
 ## Human Approval
 
-Дополнительные поля: `review_artifacts`, `allowed_actions`, `allowed_roles`.
+Дополнительные поля: `review_artifacts`, `allowed_actions`, scalar `assignee`, массив `reviewers`. Для `assignee` и `reviewers` допустимы только `PRODUCT_OWNER`, `TEAM_MEMBER`, `DEV`, `QA`, `SA`; регистр нормализуется. Отсутствие `assignee` означает `TEAM_MEMBER`. Указанный `reviewers` должен быть непустым, без повторов и роли assignee. Старое `allowed_roles` запрещено, включая `null` и `[]`.
 
 ## Context entry
 

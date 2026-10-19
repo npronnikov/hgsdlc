@@ -30,7 +30,9 @@ class RunCodeEditServiceTest {
     private final WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
     private final RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
     private final RunCodeEditService service = new RunCodeEditService(
-            runRepository, runWorkspacePaths, workspacePort, gitReviewCore);
+            runRepository, runWorkspacePaths, workspacePort, gitReviewCore,
+            new ru.hgd.sdlc.application.execution.support.RunWorkflowLockService(),
+            Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository.class), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
 
     @Test
     void saveFileRejectsHiddenRunScopePathsInTakeoverMode() throws Exception {

@@ -125,6 +125,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 .targetBranch("main")
                 .flowCanonicalName("takeover-atomicity")
                 .flowSnapshotJson("{}")
+                .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}")
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .currentNodeId("review")
                 .featureRequest("Review changes")
@@ -149,12 +150,28 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 .nodeExecutionId(nodeExecutionId)
                 .nodeId("review")
                 .gateKind(GateKind.HUMAN_APPROVAL)
+                .assigneeRole("TEAM_MEMBER")
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_mode\":\"ide\"}")
+                .payloadJson("{\"human_approval_contract\":\"role_review_v1\",\"takeover_mode\":\"ide\",\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"}}")
                 .openedAt(now)
                 .closedAt(initialClosedAt)
                 .build());
         gateVersion = gate.getResourceVersion();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = GateStatus.class,
+            names = {"AWAITING_ASSIGNEE_DECISION", "AWAITING_FINAL_ASSIGNEE_DECISION"})
+    void takeoverReturnRestoresPersistedOriginInsteadOfCallerPayload(GateStatus origin) throws Exception {
+        GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
+        gate.setPayloadJson(objectMapper.writeValueAsString(Map.of("takeover",
+                Map.of("origin_approval_phase", origin.name()), "reviewers", java.util.List.of("QA"))));
+        gate = gateInstanceRepository.save(gate);
+        var result = runStateTxService.returnHumanTakeoverToGate(runId, gateId, nodeExecutionId,
+                gate.getResourceVersion(), Map.of("takeover", Map.of("origin_approval_phase", "AWAITING_ASSIGNEE_DECISION")),
+                "reviewer", Map.of());
+        assertEquals(origin, result.gate().getStatus());
+        assertEquals(origin, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
     }
 
     @Test
@@ -248,7 +265,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         RunEntity runAfterFailure = runRepository.findById(runId).orElseThrow();
         GateInstanceEntity gateAfterFailure = gateInstanceRepository.findById(gateId).orElseThrow();
         assertEquals(RunStatus.WAITING_GATE, runAfterFailure.getStatus());
-        assertEquals(GateStatus.AWAITING_DECISION, gateAfterFailure.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateAfterFailure.getStatus());
         assertEquals(expectedVersion, gateAfterFailure.getResourceVersion());
         assertEquals(previousPayload, gateAfterFailure.getPayloadJson());
         assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
@@ -287,7 +304,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertEquals("Human takeover start conflicted with another update", conflict.getMessage());
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertEquals(expectedVersion, persistedGate.getResourceVersion());
         assertEquals(previousPayload, persistedGate.getPayloadJson());
         assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
@@ -308,7 +325,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertEquals(expectedVersion, persistedGate.getResourceVersion());
         assertEquals(previousPayload, persistedGate.getPayloadJson());
     }
@@ -332,7 +349,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertEquals(expectedVersion, persistedGate.getResourceVersion());
         assertEquals(previousPayload, persistedGate.getPayloadJson());
     }
@@ -355,7 +372,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertEquals(previousPayload, persistedGate.getPayloadJson());
     }
 
@@ -377,7 +394,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertEquals(previousPayload, persistedGate.getPayloadJson());
     }
 
@@ -405,7 +422,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertInstanceOf(ConflictException.class, conflict.getCause());
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity persistedGate = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertEquals(previousPayload, persistedGate.getPayloadJson());
         assertEquals(
                 NodeExecutionStatus.RUNNING,
@@ -426,7 +443,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
 
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
-        assertEquals(GateStatus.AWAITING_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.WAITING_GATE,
                 nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
@@ -448,7 +465,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertEquals("Gate approval conflicted with another update", conflict.getMessage());
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
-        assertEquals(GateStatus.AWAITING_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.WAITING_GATE,
                 nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
@@ -490,13 +507,13 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 .toList();
 
         assertEquals(RunStatus.WAITING_GATE, result.run().getStatus());
-        assertEquals(GateStatus.AWAITING_DECISION, result.gate().getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, result.gate().getStatus());
         assertEquals(1L, result.gate().getResourceVersion());
         assertEquals(1L, result.run().getResourceVersion());
         assertEquals(RunStatus.WAITING_GATE, persistedRun.getStatus());
         assertNull(persistedRun.getErrorCode());
         assertNull(persistedRun.getErrorMessage());
-        assertEquals(GateStatus.AWAITING_DECISION, persistedGate.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persistedGate.getStatus());
         assertNull(persistedGate.getClosedAt());
         assertEquals(
                 "return_to_gate",
@@ -562,7 +579,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertEquals("STALE_ERROR", persistedRun.getErrorCode());
         assertEquals("must be cleared", persistedRun.getErrorMessage());
         assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, persistedGate.getStatus());
-        assertEquals("{\"takeover_mode\":\"ide\"}", persistedGate.getPayloadJson());
+        assertEquals("{\"human_approval_contract\":\"role_review_v1\",\"takeover_mode\":\"ide\",\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"}}", persistedGate.getPayloadJson());
         assertEquals(initialClosedAt, persistedGate.getClosedAt());
         assertEquals(NodeExecutionStatus.WAITING_GATE, persistedNode.getStatus());
         assertEquals(0L, persistedNode.getResourceVersion());
@@ -684,9 +701,9 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         CompletionException loser = assertThrows(CompletionException.class, approval::join);
         assertInstanceOf(ConflictException.class, loser.getCause());
-        assertEquals(GateStatus.AWAITING_DECISION, returned.gate().getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, returned.gate().getStatus());
         assertEquals(RunStatus.WAITING_GATE, returned.run().getStatus());
-        assertEquals(GateStatus.AWAITING_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.WAITING_GATE, nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
         assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
@@ -800,7 +817,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     @Test
     void gateTxApprovalOnlyCompletionRejectsGateNotInTakeover() {
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
-        gate.setStatus(GateStatus.AWAITING_DECISION);
+        gate.setStatus(GateStatus.AWAITING_ASSIGNEE_DECISION);
         gate.setClosedAt(null);
         gateInstanceRepository.save(gate);
 
@@ -815,7 +832,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
 
         GateInstanceEntity persisted = gateInstanceRepository.findById(gateId).orElseThrow();
-        assertEquals(GateStatus.AWAITING_DECISION, persisted.getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, persisted.getStatus());
         assertNull(persisted.getClosedAt());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
     }
@@ -850,7 +867,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 nodeExecutionId,
                 "review",
                 gate.getResourceVersion(),
-                GateStatus.AWAITING_DECISION,
+                GateStatus.AWAITING_ASSIGNEE_DECISION,
                 GateKind.HUMAN_APPROVAL,
                 run.getResourceVersion(),
                 expectedNodeExecutionVersion,
@@ -876,11 +893,11 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         schedule.setLastRunStatus("waiting_gate");
         runScheduleRepository.save(schedule);
 
-        String previousPayload = "{\"review_base_head_sha\":\"accepted-a\","
+        String previousPayload = "{\"human_approval_contract\":\"role_review_v1\",\"review_base_head_sha\":\"accepted-a\","
                 + "\"takeover_completion_mode\":\"return_to_gate\","
                 + "\"takeover_completed_at\":\"2026-08-29T10:00:00Z\"}";
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
-        gate.setStatus(GateStatus.AWAITING_DECISION);
+        gate.setStatus(GateStatus.AWAITING_ASSIGNEE_DECISION);
         gate.setPayloadJson(previousPayload);
         gate.setClosedAt(null);
         gate = gateInstanceRepository.save(gate);

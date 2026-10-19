@@ -45,6 +45,12 @@ public class BenchGatePolicyService {
                 .build();
     }
 
+    public boolean isSystemDecision(RunEntity run, User actor) {
+        return run != null && run.getLaunchSource() == RunLaunchSource.BENCHMARK
+                && actor != null && actor.isEnabled() && SYSTEM_USER_ID.equals(actor.getId())
+                && SYSTEM_USERNAME.equals(actor.getUsername());
+    }
+
     public boolean isManualAllowed(UUID runId) {
         return suiteRepository.findCellByRunId(runId)
                 .flatMap(cell -> suiteRepository.findSuiteById(cell.getSuiteId()))
@@ -62,7 +68,7 @@ public class BenchGatePolicyService {
         }
         // доверяем суррогатному актору диспетчера (фиксированный id), а не имени:
         // реальный аккаунт с логином benchmark-system системой не является
-        if (actor != null && SYSTEM_USER_ID.equals(actor.getId())) {
+        if (isSystemDecision(run, actor)) {
             return;
         }
         if (actor != null && isManualAllowed(run.getId())) {

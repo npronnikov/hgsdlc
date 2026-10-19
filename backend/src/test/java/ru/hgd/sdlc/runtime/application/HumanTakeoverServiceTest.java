@@ -156,8 +156,9 @@ class HumanTakeoverServiceTest {
                 identityPort,
                 clockPort,
                 new RunWorkflowLockService(),
-                new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(null)
-        );
+                new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(null),
+                Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewPolicyService.class)
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
 
     @Test
@@ -177,7 +178,7 @@ class HumanTakeoverServiceTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .payloadJson("{\"comment\":\"ready\"}")
                 .resourceVersion(3L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
@@ -281,7 +282,7 @@ class HumanTakeoverServiceTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .payloadJson("{}")
                 .resourceVersion(3L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
@@ -376,7 +377,7 @@ class HumanTakeoverServiceTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .payloadJson("{}")
                 .resourceVersion(3L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
@@ -468,7 +469,7 @@ class HumanTakeoverServiceTest {
         completedFirstPayload.put("takeover_complete_comment", "first completion");
         gate.setPayloadJson(new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()).toJson(completedFirstPayload));
         gate.setResourceVersion(5L);
-        gate.setStatus(GateStatus.AWAITING_DECISION);
+        gate.setStatus(GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         service.startTakeover(gateId, new StartTakeoverCommand(5L, "   ", "local"), user);
 
@@ -529,12 +530,13 @@ class HumanTakeoverServiceTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .payloadJson("""
                         {
                           "review_base_head_sha": "original",
                           "review_base_head_shas": {"main": "original"},
                           "takeover_session_id": 99,
+                          "takeover": {"origin_approval_phase":"AWAITING_ASSIGNEE_DECISION"},
                           "takeover_branch": "run/previous",
                           "takeover_base_head_sha": "previous-base",
                           "takeover_repository_base_head_shas": {"main": "legacy-base"},
@@ -619,7 +621,7 @@ class HumanTakeoverServiceTest {
                 "return_to_gate",
                 ((Map<?, ?>) persistedPayload.get("takeover_completion_mode")).get("legacy")
         );
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gate.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gate.getStatus());
         Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
         Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
                 run, repository, gate, "Take over", "flow-configurator"
@@ -657,7 +659,7 @@ class HumanTakeoverServiceTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .payloadJson("{}")
                 .resourceVersion(3L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
@@ -766,7 +768,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -837,6 +839,7 @@ class HumanTakeoverServiceTest {
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
                 .payloadJson("""
                         {
+                          "takeover": {"origin_approval_phase":"AWAITING_ASSIGNEE_DECISION"},
                           "takeover_branch": "run/%s",
                           "takeover_base_head_sha": "main-base",
                           "takeover_remote_name": "origin",
@@ -916,7 +919,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\",\"takeover_mode\":\"local\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\",\"takeover_mode\":\"local\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -998,7 +1001,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\",\"takeover_mode\":\"local\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\",\"takeover_mode\":\"local\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -1008,7 +1011,7 @@ class HumanTakeoverServiceTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .resourceVersion(5L)
                 .openedAt(gate.getOpenedAt())
                 .build();
@@ -1051,7 +1054,7 @@ class HumanTakeoverServiceTest {
 
         GateActionResult result = service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.RETURN_TO_GATE), user);
 
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, result.gate().getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, result.gate().getStatus());
         ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<Map<String, Object>> auditPayloadCaptor = ArgumentCaptor.forClass(Map.class);
         Mockito.verify(runStateTxService).returnHumanTakeoverToGate(
@@ -1072,7 +1075,7 @@ class HumanTakeoverServiceTest {
         Assertions.assertNull(auditPayloadCaptor.getValue().get("takeover_remote_head_sha"));
         Assertions.assertEquals(List.of(), auditPayloadCaptor.getValue().get("takeover_completed_repositories"));
         Assertions.assertEquals("return_to_gate", auditPayloadCaptor.getValue().get("completion_mode"));
-        Assertions.assertEquals("awaiting_decision", auditPayloadCaptor.getValue().get("gate_status_after"));
+        Assertions.assertEquals("awaiting_assignee_decision", auditPayloadCaptor.getValue().get("gate_status_after"));
         Assertions.assertEquals("waiting_gate", auditPayloadCaptor.getValue().get("run_status_after"));
         Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(gateTransitionService, Mockito.never()).applyTransition(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
@@ -1118,7 +1121,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -1210,6 +1213,7 @@ class HumanTakeoverServiceTest {
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
                 .payloadJson("""
                         {
+                          "takeover": {"origin_approval_phase":"AWAITING_ASSIGNEE_DECISION"},
                           "takeover_branch": "run/%s",
                           "takeover_base_head_sha": "abc123",
                           "takeover_remote_name": "origin",
@@ -1365,7 +1369,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\",\"takeover_mode\":\"ide\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\",\"takeover_mode\":\"ide\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -1451,7 +1455,7 @@ class HumanTakeoverServiceTest {
                     if (completions.incrementAndGet() == 1) {
                         firstDatabaseCompletionStarted.countDown();
                         Assertions.assertTrue(releaseFirstDatabaseCompletion.await(5, TimeUnit.SECONDS));
-                        gate.setStatus(GateStatus.AWAITING_DECISION);
+                        gate.setStatus(GateStatus.AWAITING_ASSIGNEE_DECISION);
                         gate.setResourceVersion(5L);
                     }
                     return new GateActionResult(gate, run);
@@ -1505,7 +1509,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -1598,7 +1602,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();
@@ -1668,7 +1672,8 @@ class HumanTakeoverServiceTest {
         CompletionFixture fixture = completionFixture();
         fixture.gate().setPayloadJson("""
                 {
-                  "takeover_branch": "run/%s",
+                  "takeover": {"origin_approval_phase":"AWAITING_ASSIGNEE_DECISION"},
+                          "takeover_branch": "run/%s",
                   "takeover_base_head_sha": "abc123",
                   "takeover_remote_name": "origin",
                   "takeover_repositories": [
@@ -1811,7 +1816,8 @@ class HumanTakeoverServiceTest {
         );
         fixture.gate().setPayloadJson("""
                 {
-                  "takeover_branch": "run/%s",
+                  "takeover": {"origin_approval_phase":"AWAITING_ASSIGNEE_DECISION"},
+                          "takeover_branch": "run/%s",
                   "takeover_base_head_sha": "abc123",
                   "takeover_remote_name": "origin",
                   "takeover_repositories": [
@@ -1995,7 +2001,7 @@ class HumanTakeoverServiceTest {
                 .nodeId("review-change")
                 .gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.TAKEOVER_IN_PROGRESS)
-                .payloadJson("{\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
+                .payloadJson("{\"takeover\":{\"origin_approval_phase\":\"AWAITING_ASSIGNEE_DECISION\"},\"takeover_branch\":\"run/" + runId + "\",\"takeover_base_head_sha\":\"abc123\",\"takeover_remote_name\":\"origin\"}")
                 .resourceVersion(4L)
                 .openedAt(Instant.parse("2026-06-27T10:00:00Z"))
                 .build();

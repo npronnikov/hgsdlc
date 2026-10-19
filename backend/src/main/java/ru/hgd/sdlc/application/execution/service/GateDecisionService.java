@@ -16,6 +16,10 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
+import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
+import ru.hgd.sdlc.application.execution.support.GateFinalizationIntent;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
@@ -39,6 +43,13 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.List;
+import java.util.Objects;
+import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -46,6 +57,7 @@ import java.util.function.Consumer;
 @Service
 public class GateDecisionService {
 
+    private final HumanApprovalContract approvalContract;
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
@@ -62,6 +74,12 @@ public class GateDecisionService {
     private final HumanTakeoverService humanTakeoverService;
     private final RunWorkflowLockService runWorkflowLockService;
     private final BenchGatePolicyService benchGatePolicyService;
+    private final GateReviewPolicyService gateReviewPolicyService;
+    private final GateReviewOutcomeTxService reviewOutcomeTxService;
+    private final GateReviewCommentRepository reviewComments;
+    private final GateReworkInstructionService reworkInstructions;
+    private final GateReviewRequestReceiptService reviewReceipts;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
@@ -79,8 +97,16 @@ public class GateDecisionService {
             RevisitOrchestrationService revisitOrchestrationService,
             HumanTakeoverService humanTakeoverService,
             RunWorkflowLockService runWorkflowLockService,
-            BenchGatePolicyService benchGatePolicyService
+            BenchGatePolicyService benchGatePolicyService,
+            GateReviewPolicyService gateReviewPolicyService,
+            GateReviewOutcomeTxService reviewOutcomeTxService,
+            GateReviewCommentRepository reviewComments,
+            GateReworkInstructionService reworkInstructions,
+            GateReviewRequestReceiptService reviewReceipts,
+            org.springframework.context.ApplicationEventPublisher events,
+            HumanApprovalContract approvalContract
     ) {
+        this.approvalContract = approvalContract;
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
@@ -97,6 +123,12 @@ public class GateDecisionService {
         this.humanTakeoverService = humanTakeoverService;
         this.runWorkflowLockService = runWorkflowLockService;
         this.benchGatePolicyService = benchGatePolicyService;
+        this.gateReviewPolicyService = gateReviewPolicyService;
+        this.reviewOutcomeTxService = reviewOutcomeTxService;
+        this.reviewComments = reviewComments;
+        this.reworkInstructions = reworkInstructions;
+        this.reviewReceipts = reviewReceipts;
+        this.events = events;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -140,14 +172,22 @@ public class GateDecisionService {
     public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user) {
         gateDecisionPolicyService.validateApproveCommand(command);
         UUID runId = getGateEntity(gateId).getRunId();
+        if (benchGatePolicyService.isSystemDecision(getRunEntity(runId), user)) {
+            UUID key = UUID.nameUUIDFromBytes(("benchmark-approve:" + gateId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return approveGate(gateId, command, key, user);
+        }
         return runWorkflowLockService.withLock(runId, () -> approveGateLocked(gateId, command, user));
     }
 
     private GateActionResult approveGateLocked(UUID gateId, ApproveGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
-        requireRunWorkspaceNotCleared(ctx);
+        return executeApprove(ctx, command, directExecution(ctx.run(), user));
+    }
 
+    private GateActionResult executeApprove(GateContext ctx, ApproveGateCommand command, GateDecisionExecution actor) {
+        requireRunWorkspaceNotCleared(ctx);
+        requireCurrentExecution(ctx);
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
         gateTransitionService.validateTransition(ctx.run(), transitionTarget, TransitionName.ON_APPROVE);
@@ -155,7 +195,7 @@ public class GateDecisionService {
                 ctx.run(),
                 ctx.gate(),
                 command.comment(),
-                user == null ? null : user.getUsername()
+                actor.actorId()
         );
         String approveCommitSha = approveCommits.stream()
                 .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
@@ -174,6 +214,8 @@ public class GateDecisionService {
         );
         var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
                 ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
+        actor.appendAudit(summary);
+        if (actor.actorType() == ActorType.SYSTEM) summary.put("actions", List.of("system_approved"));
         return runStateTxService.approveGateDecision(new RunStateTxService.GateApprovalTransitionCommand(
                 ctx.run().getId(),
                 ctx.gate().getId(),
@@ -185,13 +227,13 @@ public class GateDecisionService {
                 ctx.run().getResourceVersion(),
                 gateExecution.getResourceVersion(),
                 gateExecution.getNodeKind(),
-                identityPort.resolveActorId(user),
+                actor.actorId(),
                 TextUtil.trimToNull(command.comment()),
                 command.reviewedArtifactVersionIds(),
                 approveCommitAuditPayload,
                 jsonPayloads.toJson(summary),
                 transitionTarget
-        ));
+        ), actor);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -204,8 +246,20 @@ public class GateDecisionService {
     private GateActionResult requestReworkLocked(UUID gateId, ReworkGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
-        requireRunWorkspaceNotCleared(ctx);
+        return executeRework(ctx, command, directExecution(ctx.run(), user));
+    }
 
+    private GateActionResult executeRework(GateContext ctx, ReworkGateCommand command, GateDecisionExecution actor) {
+        String instruction = reworkInstructions.build(ctx.gate(), command, actor,
+                reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId()));
+        return executeRework(ctx, command, actor, instruction);
+    }
+
+    // One executor also accepts an already assembled instruction, for the durable reservation consumer.
+    private GateActionResult executeRework(GateContext ctx, ReworkGateCommand command,
+            GateDecisionExecution actor, String reworkInstruction) {
+        requireRunWorkspaceNotCleared(ctx);
+        requireCurrentExecution(ctx);
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
         if (transitionTarget == null) {
             throw new ValidationException("on_rework transition is not configured for this gate node: " + ctx.node().getId());
@@ -213,11 +267,12 @@ public class GateDecisionService {
         GateDecisionPolicyService.ReworkPlan reworkPlan = gateDecisionPolicyService.resolveReworkPlan(
                 ctx.run(), ctx.flowModel(), transitionTarget, command);
 
-        String reworkInstruction = TextUtil.trimToNull(command.instruction());
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
         var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(ctx.node(), gateExecution,
                 reworkPlan.keepChanges(), reworkPlan.sessionPolicyEffective().apiValue(),
                 reworkInstruction, TextUtil.trimToNull(command.comment()));
+        actor.appendAudit(summary);
+        if (actor.actorType() == ActorType.SYSTEM) summary.put("actions", List.of("system_requested_rework"));
         RevisitDecision decision = new RevisitDecision(
                 ctx.gate().getNodeId(),
                 TransitionName.ON_REWORK,
@@ -232,7 +287,7 @@ public class GateDecisionService {
                 ctx.gate().getNodeExecutionId(),
                 ctx.gate().getId(),
                 decision,
-                identityPort.resolveActorId(user),
+                actor.actorId(),
                 reworkPlan.effectiveMode(),
                 reworkPlan.sessionPolicyRequested(),
                 command.reviewedArtifactVersionIds(),
@@ -242,7 +297,9 @@ public class GateDecisionService {
                 ctx.gate().getGateKind(),
                 ctx.run().getResourceVersion(),
                 gateExecution.getResourceVersion(),
-                gateExecution.getNodeKind()
+                gateExecution.getNodeKind(),
+                actor,
+                actor.receipt() == null ? null : readIntent(ctx.gate()).checkpoint()
         );
         return new GateActionResult(getGateEntity(ctx.gate().getId()), getRunEntity(ctx.run().getId()));
     }
@@ -259,6 +316,180 @@ public class GateDecisionService {
         return humanTakeoverService.completeTakeover(gateId, command, user);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult applyReviewOutcome(UUID gateId, UUID cycleId) {
+        UUID runId = getGateEntity(gateId).getRunId();
+        return runWorkflowLockService.withLock(runId, () -> {
+            var existing = readIntent(getGateEntity(gateId));
+            if (existing != null) {
+                if (!Objects.equals(cycleId, existing.execution().cycleId())) throw new ConflictException("Another finalization owns this gate");
+                return executeReserved(existing);
+            }
+            var outcome = reviewOutcomeTxService.prepare(gateId, cycleId);
+            UUID key = UUID.nameUUIDFromBytes(("gate-review-outcome:" + cycleId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var reservation = reviewReceipts.reserveFinalization(gateId, "outcome", outcome.execution().initiatedByUserId(),
+                    key, Map.of("cycle_id", cycleId), (receipt, flush) -> {
+                        var guarded = reviewOutcomeTxService.prepareInTransaction(gateId, cycleId);
+                        var gate = getGateEntity(gateId);
+                        approvalContract.requireNoFinalizationIntent(gate);
+                        var run = getRunEntity(runId);
+                        var flow = gateDecisionPolicyService.parseFlowSnapshot(run);
+                        var ctx = new GateContext(gate, run, flow, gateDecisionPolicyService.requireNode(flow, gate.getNodeId()));
+                        return freezeIntent(ctx, guarded.verdict(), guarded.initialDecisionPayloadJson(),
+                                guarded.execution().withReceipt(receipt), flush);
+                    });
+            return reservation.completed() != null ? reservation.completed() : executeReserved(reservation.intent());
+        });
+    }
+
+    /** Explicit key boundary used by approval REST integration; the existing command body is unchanged. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, UUID key, User user) {
+        gateDecisionPolicyService.validateApproveCommand(command);
+        return reserveDirect(gateId, command, key, user, GateReviewVerdict.APPROVE);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult requestRework(UUID gateId, ReworkGateCommand command, UUID key, User user) {
+        gateDecisionPolicyService.validateReworkCommand(command);
+        return reserveDirect(gateId, command, key, user, GateReviewVerdict.REWORK);
+    }
+
+    private GateActionResult reserveDirect(UUID gateId, Object command, UUID key, User user, GateReviewVerdict verdict) {
+        var gate = getGateEntity(gateId);
+        requireFinalizationAccess(gate.getRunId(), user);
+        return runWorkflowLockService.withLock(gate.getRunId(), () -> {
+            requireFinalizationAccess(gate.getRunId(), user);
+            var reservation = reviewReceipts.reserveFinalization(gateId,
+                    verdict == GateReviewVerdict.APPROVE ? "approve" : "rework", user.getId(), key, command,
+                    (receipt, flush) -> {
+                        var locked = gateInstanceRepository.findByIdForUpdate(gateId)
+                                .orElseThrow(() -> new NotFoundException("Gate not found"));
+                        requireFinalizationAccess(locked.getRunId(), user);
+                        // Completed receipts return before this callback; pending/fresh writes still honor the mode.
+                        gateReviewPolicyService.requireHumanWriteAccess(getRunEntity(locked.getRunId()), user);
+                        var existing = readIntent(locked);
+                        if (existing != null) {
+                            if (!Objects.equals(receipt, existing.execution().receipt())) throw new ConflictException("Another finalization owns this gate");
+                            return existing;
+                        }
+                        var ctx = loadGateContext(gateId, user, candidate -> {
+                            if (verdict == GateReviewVerdict.APPROVE) gateDecisionPolicyService.validateApproveGateState(candidate, ((ApproveGateCommand) command).expectedGateVersion());
+                            else gateDecisionPolicyService.validateReworkGateState(candidate, ((ReworkGateCommand) command).expectedGateVersion());
+                        });
+                        approvalContract.requireNoFinalizationIntent(locked);
+                        var attribution = directExecution(ctx.run(), user);
+                        var actor = new GateDecisionExecution(attribution.actorType(), attribution.actorId(), null, null,
+                                user.getId(), user.getUsername()).withReceipt(receipt);
+                        return freezeIntent(ctx, verdict, jsonPayloads.toJson(command), actor, flush);
+                    });
+            return reservation.completed() != null ? reservation.completed() : executeReserved(reservation.intent());
+        });
+    }
+
+    private void requireFinalizationAccess(UUID runId, User user) {
+        var run = getRunEntity(runId);
+        if (!benchGatePolicyService.isSystemDecision(run, user)) gateReviewPolicyService.requireMutationAccess(runId, user);
+        if (user == null || user.getId() == null || user.getUsername() == null || user.getUsername().isBlank()) {
+            throw new ValidationException("Explicit actor identity is required");
+        }
+    }
+
+    private GateFinalizationIntent freezeIntent(GateContext ctx, GateReviewVerdict verdict,
+            String commandJson, GateDecisionExecution actor, Runnable flush) {
+        requireRunWorkspaceNotCleared(ctx);
+        requireCurrentExecution(ctx);
+        String route = verdict == GateReviewVerdict.APPROVE ? TransitionName.ON_APPROVE : TransitionName.ON_REWORK;
+        gateTransitionService.validateTransition(ctx.run(), ctx.node().getHandlerTransition(route), route);
+        var included = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
+        String instruction = null;
+        ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint checkpoint = null;
+        if (verdict == GateReviewVerdict.REWORK) {
+            var command = jsonPayloads.parse(commandJson, ReworkGateCommand.class);
+            gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), ctx.node().getHandlerTransition(route), command);
+            instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
+            checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), ctx.node().getHandlerTransition(route), command.keepChanges());
+        }
+        var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson, instruction,
+                included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(), actor,
+                ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now());
+        var payload = jsonPayloads.parseMap(ctx.gate().getPayloadJson());
+        payload.put(GateFinalizationIntent.PAYLOAD_KEY, intent);
+        ctx.gate().setPayloadJson(jsonPayloads.toJson(payload));
+        gateInstanceRepository.save(ctx.gate());
+        flush.run();
+        return intent;
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult recoverFinalization(UUID gateId) {
+        var gate = getGateEntity(gateId);
+        return runWorkflowLockService.withLock(gate.getRunId(), () -> {
+            var intent = readIntent(getGateEntity(gateId));
+            if (intent == null) throw new ConflictException("Finalization intent is missing");
+            return executeReserved(intent);
+        });
+    }
+
+    private GateActionResult executeReserved(GateFinalizationIntent intent) {
+        var completed = reviewReceipts.completedFinalization(intent.execution().receipt());
+        if (completed != null) return completed;
+        var gate = getGateEntity(intent.gateId());
+        var run = getRunEntity(gate.getRunId());
+        // Run versions also change for ACP telemetry. Resume against the guarded gate/execution
+        // context; the final transition still checks the freshly loaded run version and @Version.
+        if (gate.getStatus() != intent.originPhase()
+                || loadGateExecution(gate.getNodeExecutionId()).getResourceVersion() != intent.nodeExecutionVersion()
+                || !Objects.equals(intent, readIntent(gate))) throw new ConflictException("Reserved gate context changed");
+        var flow = gateDecisionPolicyService.parseFlowSnapshot(run);
+        var ctx = new GateContext(gate, run, flow, gateDecisionPolicyService.requireNode(flow, gate.getNodeId()));
+        requireCurrentExecution(ctx);
+        requireRunWorkspaceNotCleared(ctx);
+        if (intent.execution().cycleId() != null) {
+            var outcome = reviewOutcomeTxService.prepare(gate.getId(), intent.execution().cycleId());
+            if (outcome.verdict() != intent.verdict()
+                    || !Objects.equals(outcome.initialDecisionPayloadJson(), intent.commandJson())
+                    || !Objects.equals(outcome.execution().withReceipt(intent.execution().receipt()), intent.execution())) {
+                throw new ConflictException("Reserved review outcome changed before execution");
+            }
+        }
+        GateActionResult result;
+        if (intent.verdict() == GateReviewVerdict.APPROVE) {
+            var initial = jsonPayloads.parse(intent.commandJson(), ApproveGateCommand.class);
+            result = executeApprove(ctx, new ApproveGateCommand(gate.getResourceVersion(), initial.comment(),
+                    initial.reviewedArtifactVersionIds()), intent.execution());
+        } else {
+            var initial = jsonPayloads.parse(intent.commandJson(), ReworkGateCommand.class);
+            result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), initial.comment(), initial.instruction(),
+                initial.keepChanges(), initial.sessionPolicy(), initial.reviewedArtifactVersionIds(), initial.reviewCommentsIncluded()),
+                    intent.execution(), intent.instruction());
+        }
+        // A completed receipt returned above never schedules execution. Benchmark retains its existing dispatcher.
+        if (!(intent.execution().actorType() == ActorType.SYSTEM
+                && BenchGatePolicyService.SYSTEM_USERNAME.equals(intent.execution().actorId()))) {
+            runWorkflowLockService.afterUnlock(() -> events.publishEvent(new GateReviewFinalizationService.Finalized(result.run().getId())));
+        }
+        return result;
+    }
+
+    private GateFinalizationIntent readIntent(GateInstanceEntity gate) {
+        Object raw = jsonPayloads.parseMap(gate.getPayloadJson()).get(GateFinalizationIntent.PAYLOAD_KEY);
+        return raw == null ? null : jsonPayloads.parse(jsonPayloads.toJson(raw), GateFinalizationIntent.class);
+    }
+
+    private GateDecisionExecution directExecution(RunEntity run, User user) {
+        if (benchGatePolicyService.isSystemDecision(run, user)) {
+            return new GateDecisionExecution(ActorType.SYSTEM, BenchGatePolicyService.SYSTEM_USERNAME,
+                    null, null, null, null);
+        }
+        return GateDecisionExecution.human(identityPort.resolveActorId(user));
+    }
+
+    private void requireCurrentExecution(GateContext ctx) {
+        gateDecisionPolicyService.requireCurrentExecution(ctx.run(), ctx.gate(),
+                loadGateExecution(ctx.gate().getNodeExecutionId()));
+    }
+
     // --- template helpers ---
 
     private GateContext loadGateContext(UUID gateId, User user, Consumer<GateInstanceEntity> stateValidator) {
@@ -269,7 +500,17 @@ public class GateDecisionService {
         stateValidator.accept(gate);
         FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
         NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
-        gateDecisionPolicyService.enforceGateRole(node, user);
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
+            if (benchGatePolicyService.isSystemDecision(run, user)) {
+                approvalContract.requireRun(run);
+                approvalContract.requireGate(gate);
+                GateReviewPolicyService.requireApprovalContext(gate, run);
+            } else {
+                gateReviewPolicyService.requireAssigneeAction(gate, run, user);
+            }
+        } else {
+            gateReviewPolicyService.requireInputAction(gate, run, node, user);
+        }
         return new GateContext(gate, run, flowModel, node);
     }
 

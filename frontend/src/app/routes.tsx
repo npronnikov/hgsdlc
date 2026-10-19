@@ -2,15 +2,12 @@ import { lazy, type ComponentType } from 'react';
 import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import {
   RequireAuth,
-  RequireRole,
-  RequireAnyRole,
+  RequirePermission,
   RequireProductLaunch,
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
   RequireProjectSettings,
-  CATALOG_EDITOR_ROLES,
-  CATALOG_VIEWER_ROLES,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
@@ -122,33 +119,33 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flows"
           element={
-            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+            <RequirePermission permission="catalog_view">
               <FlowsPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="flows/create"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="catalog_edit">
               <FlowEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="flows/:flowId"
           element={
-            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+            <RequirePermission permission="catalog_view">
               <FlowEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="flow-editor"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="catalog_edit">
               <FlowEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route path="rules/*" element={<Navigate to="/overview" replace />} />
@@ -156,73 +153,73 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="skills"
           element={
-            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+            <RequirePermission permission="catalog_view">
               <SkillsPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="skills/create"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="catalog_edit">
               <SkillEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="skills/:skillId"
           element={
-            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+            <RequirePermission permission="catalog_view">
               <SkillEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="skill-editor"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="catalog_edit">
               <SkillEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="subagents"
           element={
-            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+            <RequirePermission permission="catalog_view">
               <SubagentsPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="subagents/create"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="catalog_edit">
               <SubagentEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="subagents/:subagentId"
           element={
-            <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+            <RequirePermission permission="catalog_view">
               <SubagentEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="subagent-editor"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="catalog_edit">
               <SubagentEditorPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="requests"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="publication_view">
               <RequestsPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
@@ -271,17 +268,17 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="flow-debug"
           element={
-            <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+            <RequirePermission permission="flow_debug">
               <FlowDebuggerPage />
-            </RequireAnyRole>
+            </RequirePermission>
           }
         />
         <Route
           path="users"
           element={
-            <RequireRole role="ADMIN">
+            <RequirePermission permission="users_manage">
               <UsersPage />
-            </RequireRole>
+            </RequirePermission>
           }
         />
         <Route

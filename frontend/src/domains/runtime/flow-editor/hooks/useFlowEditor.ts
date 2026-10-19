@@ -14,7 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
-import { useAuth } from '@shared/index';
+import { useAuth, hasPermission } from '@shared/index';
 import { useThemeMode, getMonacoThemeName } from '@shared/index';
 import { fetchRuntimeSettings } from '@shared/api/lookups';
 
@@ -37,6 +37,8 @@ import { useFlowCatalog } from './useFlowCatalog';
 import { useFlowVersions } from './useFlowVersions';
 import { useFlowNodes } from './useFlowNodes';
 import { useFlowYaml, type ImportFlowYamlOptions } from './useFlowYaml';
+import { useFlowValidation } from './useFlowValidation';
+import type { FlowValidationResponse } from '../api/flowApi';
 import { useFlowPublication } from './useFlowPublication';
 
 export interface UseFlowEditorArgs {
@@ -46,6 +48,7 @@ export interface UseFlowEditorArgs {
 
 export interface UseFlowEditorResult {
   // core state
+  draftIdentity: string;
   flowMeta: FlowMetadata;
   setFlowMeta: (updater: (prev: FlowMetadata) => FlowMetadata) => void;
   isEditing: boolean;
@@ -142,6 +145,11 @@ export interface UseFlowEditorResult {
   // validation
   validationIssues: ValidationIssue[];
   validationErrors: string[];
+  validationLoading: boolean;
+  validationError: string | null;
+  retryValidation: () => void;
+  setValidationDraft: (yaml: string) => void;
+  normalizedAssignments: FlowValidationResponse['normalized_assignments'];
   isReadOnly: boolean;
   // meta handlers
   updateFlowMeta: (updates: Partial<FlowMetadata>) => void;
@@ -159,9 +167,8 @@ import {
 } from '@domains/catalog/lib';
 
 export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseFlowEditorResult {
-  const { user } = useAuth();
-  const roles = (user?.roles ?? []) as string[];
-  const canManageCatalog = roles.includes('ADMIN') || roles.includes('FLOW_CONFIGURATOR');
+  const { user, token } = useAuth();
+  const canManageCatalog = hasPermission(user, 'catalog_edit');
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const navigate = useNavigate();
@@ -173,7 +180,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const [graphDirection, setGraphDirection] = useState<EdgeDirection>('TB');
   const [retryableNodeErrorCodes, setRetryableNodeErrorCodes] = useState<string[]>([]);
   const loadRequestRef = useRef(0);
-  const editorOwner = `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const actorId = typeof user?.id === 'string' ? user.id : user?.username || '';
+  const editorOwner = JSON.stringify([token || '', actorId, isCreateMode ? 'create' : 'route', flowId ?? '']);
   const editorOwnerRef = useRef(editorOwner);
   const editorMountedRef = useRef(true);
   editorOwnerRef.current = editorOwner;
@@ -244,6 +252,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- versions slice ----
   const versionsSlice = useFlowVersions({
+    editorOwner,
     flowId,
     isCreateMode,
     canManageCatalog,
@@ -272,8 +281,22 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     setSelectedNodeId: nodesSlice.setSelectedNodeId,
   });
 
+  const graphYaml = useMemo(() => yamlSlice.buildFlowYaml(), [nodesSlice.nodes, flowMeta, versionsSlice.flowVersion]);
+  const sourceRef = useRef({ graph: graphYaml, raw: rawFlowYaml, yaml: rawFlowYaml || graphYaml });
+  if (sourceRef.current.raw !== rawFlowYaml) {
+    sourceRef.current = { graph: graphYaml, raw: rawFlowYaml, yaml: rawFlowYaml || graphYaml };
+  } else if (sourceRef.current.graph !== graphYaml) {
+    sourceRef.current = { graph: graphYaml, raw: rawFlowYaml, yaml: graphYaml };
+  }
+  const sourceIdentity = JSON.stringify([editorOwner, versionsSlice.flowVersion, sourceRef.current.yaml]);
+  const [validationDraft, setValidationDraftState] = useState<{ source: string; yaml: string } | null>(null);
+  const validationYaml = validationDraft?.source === sourceIdentity ? validationDraft.yaml : sourceRef.current.yaml;
+  const serverValidation = useFlowValidation({ owner: `${editorOwner}\u0000${user?.username ?? ''}`, version: versionsSlice.flowVersion, yaml: validationYaml });
+  const setValidationDraft = (yaml: string) => setValidationDraftState({ source: sourceIdentity, yaml });
+
   // ---- publication slice ----
   const publicationSlice = useFlowPublication({
+    editorOwner,
     flowId,
     isCreateMode,
     canManageCatalog,
@@ -291,11 +314,12 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     setRawFlowYaml,
     loadFlowVersions: versionsSlice.loadFlowVersions,
     canDeleteDraft: versionsSlice.canDeleteDraft,
+    validateBeforeSave: serverValidation.ensureValid,
   });
 
 
   // ---- validation (derived) ----
-  const validationIssues = useMemo(
+  const localValidationIssues = useMemo(
     () => validateFlowIssues(
       nodesSlice.nodes,
       flowMeta,
@@ -315,6 +339,10 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       t,
     ],
   );
+  const validationIssues = useMemo(() => [
+    ...localValidationIssues,
+    ...serverValidation.errors.map(message => ({ message, nodeId: /Node ([^: ]+)/i.exec(message)?.[1] })),
+  ], [localValidationIssues, serverValidation.errors]);
   const validationErrors = useMemo(
     () => validationIssues.map((issue) => issue.message),
     [validationIssues],
@@ -391,7 +419,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       versionsSlice.setCurrentStatus('draft');
       versionsSlice.setResourceVersion(0);
       versionsSlice.setVersionOptions(() => []);
-      setIsEditing(canManageCatalog);
+      setIsEditing(true);
       return;
     }
     if (!flowId) {
@@ -410,7 +438,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     void loadFlow(flowId);
     void versionsSlice.loadFlowVersions(flowId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flowId, isCreateMode, canManageCatalog]);
+  }, [editorOwner]);
 
   // ---- cancelEdit: отмена правок, возврат к сохранённой/опубликованной версии.
   // Порт 1:1 из frontend/src/hooks/useFlowEditor.js:701-725.
@@ -457,6 +485,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   };
 
   return {
+    draftIdentity: editorOwner,
     flowMeta,
     setFlowMeta,
     isEditing,
@@ -509,7 +538,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     showExecutionContextEditor: nodesSlice.showExecutionContextEditor,
     nodeIdDraft: nodesSlice.nodeIdDraft,
     setNodeIdDraft: nodesSlice.setNodeIdDraft,
-    canEditNodeId: versionsSlice.currentStatus === 'draft' && isEditing,
+    canEditNodeId: canManageCatalog && versionsSlice.currentStatus === 'draft' && isEditing,
     contextMenu: nodesSlice.contextMenu,
     setContextMenu: nodesSlice.setContextMenu,
     pendingConnection: nodesSlice.pendingConnection,
@@ -546,6 +575,11 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     deleteCurrentDraft: publicationSlice.deleteCurrentDraft,
     validationIssues,
     validationErrors,
+    validationLoading: serverValidation.loading,
+    validationError: serverValidation.error,
+    retryValidation: serverValidation.retry,
+    setValidationDraft,
+    normalizedAssignments: serverValidation.normalizedAssignments,
     isReadOnly,
     updateFlowMeta,
     handleFlowIdChange,

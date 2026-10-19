@@ -29,8 +29,12 @@ public class FlowYamlParser {
             throw new ValidationException("flow_yaml is required");
         }
         JsonNode root = readTree(flowYaml);
+        if (root == null || !root.isObject()) {
+            throw new ValidationException("flow_yaml must contain a flow object");
+        }
         normalizeVersion(root);
         normalizeNodeTypes(root);
+        validateAndNormalizeAssignments(root);
         schemaValidator.validate(root, "schemas/flow.schema.json");
         validateNodes(root);
         return toModel(root);
@@ -105,6 +109,64 @@ public class FlowYamlParser {
                 ((ObjectNode) node).put("type", nodeKind);
             }
         }
+    }
+
+    private void validateAndNormalizeAssignments(JsonNode root) {
+        if (root == null || !root.path("nodes").isArray()) {
+            return;
+        }
+        for (JsonNode node : root.path("nodes")) {
+            String kind = text(node.get("node_kind"));
+            if (kind == null || kind.isBlank()) {
+                kind = text(node.get("type"));
+            }
+            String id = node.path("id").asText();
+            if (NodeKind.HUMAN_INPUT.equals(normalize(kind)) && node.has("allowed_roles")) {
+                JsonNode raw = node.get("allowed_roles");
+                if (!raw.isArray()) throw assignmentError(id, "allowed_roles", raw);
+                var values = new java.util.ArrayList<String>();
+                for (JsonNode role : raw) {
+                    if (!role.isTextual()) throw assignmentError(id, "allowed_roles", raw);
+                    values.add(role.asText());
+                }
+                var normalized = yamlMapper.createArrayNode();
+                FlowValidator.normalizeInputRoles(id, values).forEach(normalized::add);
+                ((ObjectNode) node).set("allowed_roles", normalized);
+            }
+            if (!NodeKind.HUMAN_APPROVAL.equals(normalize(kind))) continue;
+            if (node.has("allowedRoles")) {
+                throw assignmentError(id, "allowedRoles", node.get("allowedRoles"));
+            }
+            if (node.has("allowed_roles")) {
+                throw assignmentError(id, "allowed_roles", node.get("allowed_roles"));
+            }
+            if (node.has("assignee")) {
+                JsonNode role = node.get("assignee");
+                if (!role.isTextual()) {
+                    throw assignmentError(id, "assignee", role);
+                }
+                ((ObjectNode) node).put("assignee", FlowValidator.normalizeApprovalRole(id, "assignee", role.asText()));
+            }
+            if (node.has("reviewers")) {
+                JsonNode reviewers = node.get("reviewers");
+                if (!reviewers.isArray() || reviewers.isEmpty()) {
+                    throw assignmentError(id, "reviewers", reviewers);
+                }
+                var values = new java.util.ArrayList<String>();
+                for (JsonNode role : reviewers) {
+                    if (!role.isTextual()) throw assignmentError(id, "reviewers", reviewers);
+                    values.add(role.asText());
+                }
+                String assignee = node.has("assignee") ? node.get("assignee").asText() : null;
+                var normalized = yamlMapper.createArrayNode();
+                FlowValidator.normalizeApprovalReviewers(id, assignee, values).forEach(normalized::add);
+                ((ObjectNode) node).set("reviewers", normalized);
+            }
+        }
+    }
+
+    private ValidationException assignmentError(String id, String field, JsonNode value) {
+        return new ValidationException("Node " + id + ": invalid " + field + " value=" + value);
     }
 
     private String resolveSchema(String type) {

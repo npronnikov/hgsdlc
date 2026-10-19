@@ -56,3 +56,8 @@ export {
   type ChangeStatusMeta,
   type DbmlToMermaidResult,
 } from './model';
+
+export type { CodeRevisionContext, CodeSelectionContext, CodeDiffContext } from './model/types';
+export { matchesSelection } from './model/selectionContext';
+
+export type { InlineCodeThread } from './ui/InlineCodeThreads';

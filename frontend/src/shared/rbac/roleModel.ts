@@ -1,137 +1,76 @@
-import type { AuthUser, Role } from '@shared/auth/AuthContext';
-
-/**
- * Ролевая модель — перенос frontend/src/auth/roleModel.js (контракт без изменений).
- */
-
-export const GLOBAL_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR'];
-export const TEAM_ROLES: Role[] = ['PRODUCT_OWNER', 'TEAM_MEMBER'];
-
-/**
- * Списки ролей на возможность — единственный источник правды: предикаты ниже выводятся
- * из них, guard'ы берут их же для сообщения об отказе, routes.tsx — для RequireAnyRole.
- * Раньше списки дублировались в guards/routes отдельно от предикатов и разъезжались с ними:
- * пункт меню показывался, а карточка выкидывала на /overview.
- */
-export const CATALOG_EDITOR_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR'];
-export const CATALOG_VIEWER_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER'];
-export const PRODUCT_LAUNCH_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER'];
-export const RUN_CONSOLE_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER'];
-export const RUN_LIST_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER'];
-export const BENCHMARK_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR'];
-export const PROJECT_SETTINGS_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'TEAM_MEMBER'];
+import type { AuthUser, PermissionKey } from '@shared/auth/types';
 
 export type MaybeUser = AuthUser | null | undefined;
+export type PermissionHaver = { permissions?: unknown; roles?: string[] } | null | undefined;
 
-/**
- * Partial-user: разрешительные функции принимают либо полного пользователя,
- * либо только { roles } (как в v1 buildNavItems, который передавал userRoles).
- * Делает RBAC-функции пригодными для проверки прав вне контекста AuthProvider.
- */
-export type RoleHaver = { roles?: Role[] } | null | undefined;
-
-function rolesOf(user: RoleHaver): Role[] {
-  return Array.isArray(user?.roles) ? user!.roles : [];
+/** Only an explicit boolean true in the server projection grants an action. */
+export function hasPermission(user: PermissionHaver, key: PermissionKey): boolean {
+  const permissions = user?.permissions;
+  return permissions !== null && typeof permissions === 'object' && !Array.isArray(permissions)
+    && Object.prototype.hasOwnProperty.call(permissions, key)
+    && (permissions as Record<string, unknown>)[key] === true;
 }
 
-export function getUserRoles(user: RoleHaver): Role[] {
-  return user?.roles ?? [];
+export function canManageCatalog(user: PermissionHaver): boolean {
+  return hasPermission(user, 'catalog_edit');
 }
 
-export function hasRole(user: RoleHaver, role: Role): boolean {
-  return rolesOf(user).includes(role);
+export function canViewPublicationQueue(user: PermissionHaver): boolean {
+  return hasPermission(user, 'publication_view');
 }
 
-export function hasAnyRole(user: RoleHaver, roles: Role[]): boolean {
-  return roles.some((r) => hasRole(user, r));
+export function canEditSettings(user: PermissionHaver): boolean {
+  return hasPermission(user, 'settings_edit');
 }
 
-export function isAdmin(user: RoleHaver): boolean {
-  return hasRole(user, 'ADMIN');
+export function canManageUsers(user: PermissionHaver): boolean {
+  return hasPermission(user, 'users_manage');
 }
 
-export function isFlowConfigurator(user: RoleHaver): boolean {
-  return hasRole(user, 'FLOW_CONFIGURATOR');
+export function canUseProductLaunch(user: PermissionHaver): boolean {
+  return hasPermission(user, 'product_launch');
 }
 
-export function isPlatformOperator(user: RoleHaver): boolean {
-  return isAdmin(user) || isFlowConfigurator(user);
+export function canUseRunList(user: PermissionHaver): boolean {
+  return hasPermission(user, 'run_list');
 }
 
-export function isProductOwner(user: RoleHaver): boolean {
-  return hasRole(user, 'PRODUCT_OWNER');
+export function canUseRunConsole(user: PermissionHaver): boolean {
+  return hasPermission(user, 'run_console');
 }
 
-export function isTeamMember(user: RoleHaver): boolean {
-  return hasRole(user, 'TEAM_MEMBER');
+export function canUseBenchmark(user: PermissionHaver): boolean {
+  return hasPermission(user, 'benchmark');
 }
 
-export function canManageCatalog(user: RoleHaver): boolean {
-  return isPlatformOperator(user);
+export function canCreateProject(user: PermissionHaver): boolean {
+  return hasPermission(user, 'project_create');
 }
 
-export function canViewPublicationQueue(user: RoleHaver): boolean {
-  return isPlatformOperator(user);
+export function canEditProjectSettings(user: PermissionHaver): boolean {
+  return hasPermission(user, 'project_settings_edit');
 }
 
-export function canEditSettings(user: RoleHaver): boolean {
-  return isPlatformOperator(user);
+export function canEditCatalog(user: PermissionHaver): boolean {
+  return hasPermission(user, 'catalog_edit');
 }
 
-export function canManageUsers(user: RoleHaver): boolean {
-  return isAdmin(user);
+export function canViewCatalog(user: PermissionHaver): boolean {
+  return hasPermission(user, 'catalog_view');
 }
 
-export function canUseProductLaunch(user: RoleHaver): boolean {
-  return hasAnyRole(user, PRODUCT_LAUNCH_ROLES);
+export function canEditMcpSettings(user: PermissionHaver): boolean {
+  return hasPermission(user, 'mcp_settings_edit');
 }
 
-export function canUseRunList(user: RoleHaver): boolean {
-  return hasAnyRole(user, RUN_LIST_ROLES);
+export function canAssignProjectTeam(user: PermissionHaver): boolean {
+  return hasPermission(user, 'project_team_assign');
 }
 
-export function canUseRunConsole(user: RoleHaver): boolean {
-  return hasAnyRole(user, RUN_CONSOLE_ROLES);
+export function canViewCrossTeam(user: PermissionHaver): boolean {
+  return hasPermission(user, 'cross_team_view');
 }
 
-export function canUseBenchmark(user: RoleHaver): boolean {
-  return hasAnyRole(user, BENCHMARK_ROLES);
-}
-
-export function canCreateProject(user: RoleHaver): boolean {
-  return isPlatformOperator(user) || isProductOwner(user) || isTeamMember(user);
-}
-
-/**
- * PRODUCT_OWNER исключён жёстко, даже если у него есть TEAM_MEMBER, — поэтому одного
- * списка PROJECT_SETTINGS_ROLES для сообщения об отказе мало (см. projectSettingsDenialRoles).
- */
-export function canEditProjectSettings(user: RoleHaver): boolean {
-  if (isProductOwner(user)) return false;
-  return hasAnyRole(user, PROJECT_SETTINGS_ROLES);
-}
-
-/**
- * Роли для экрана отказа в настройках проекта. Пользователю с PRODUCT_OWNER бессмысленно
- * показывать TEAM_MEMBER, который у него уже есть: правило исключает PRODUCT_OWNER целиком.
- */
-export function projectSettingsDenialRoles(user: RoleHaver): Role[] {
-  return isProductOwner(user) ? [] : PROJECT_SETTINGS_ROLES;
-}
-
-/**
- * Доступ к каталогу (flows/skills/subagents). Вынесено из inline-констант
- * CATALOG_EDITOR_ROLES / CATALOG_VIEWER_ROLES (frontend/src/App.jsx:51-52).
- */
-export function canEditCatalog(user: RoleHaver): boolean {
-  return hasAnyRole(user, CATALOG_EDITOR_ROLES);
-}
-
-/**
- * Просмотр каталога. TEAM_MEMBER включён намеренно: он запускает флоу и должен иметь
- * возможность посмотреть, что именно запускает. Редактировать по-прежнему может только
- * платформенный оператор (canEditCatalog).
- */
-export function canViewCatalog(user: RoleHaver): boolean {
-  return hasAnyRole(user, CATALOG_VIEWER_ROLES);
+export function canDebugFlow(user: PermissionHaver): boolean {
+  return hasPermission(user, 'flow_debug');
 }

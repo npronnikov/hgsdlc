@@ -223,7 +223,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricWaitingGates'),
         value: formatNumber(overview.metrics.waiting_gates),
         trend: t('overview.awaitingDecision', { count: waitingDecision }),
-        onClick: () => navigate('/gates-inbox?status=awaiting_decision'),
+        onClick: () => navigate('/gates-inbox?kind=human_approval'),
       },
       {
         key: 'failed-runs',
@@ -239,7 +239,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricMedianGateWait'),
         value: formatMinutesCompact(Number(overview.metrics.median_gate_wait_minutes || 0)),
         trend: t('overview.oldestDecisionWaits', { duration: formatMinutesCompact(Number(overview.metrics.oldest_awaiting_decision_gate_minutes || 0)) }),
-        onClick: () => navigate('/gates-inbox?status=awaiting_decision'),
+        onClick: () => navigate('/gates-inbox?kind=human_approval'),
       },
       {
         key: 'published-flows',
@@ -308,7 +308,7 @@ export function OverviewPage(): JSX.Element {
           <Card
             className="overview-detail-card"
             title={t('overview.urgentGates')}
-            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox?status=awaiting_decision')}>{t('overview.openInbox')}</Button>}
+            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox?kind=human_approval')}>{t('overview.openInbox')}</Button>}
             loading={loading}
             size="small"
           >

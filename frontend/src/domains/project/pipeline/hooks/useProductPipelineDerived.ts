@@ -3,12 +3,12 @@
  * текущий узел/шаг, gate-статусы, statusText, elapsed, человеко-гейт-флаги.
  *
  * Вынесено из useProductPipeline, чтобы разрядить god-хук (05-decision §2.1/R1).
- * Чистые мемо от входных данных — без эффектов и таймеров; поведение 1:1 с исходником.
+ * Selected-gate actions come from the backend and remain bound to the actor and request epoch.
  */
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isPlatformOperator } from '@shared/index';
-import type { RoleHaver } from '@shared/rbac/roleModel';
+import type { AuthUser, RoleDescriptor } from '@shared/auth/types';
+import { loadInputGatePermissions, loadGateReview } from '@domains/runtime/gate';
 import type { PipelineProject, RunNode, RunRecord } from '../api';
 import {
   HUMAN_GATE_KINDS,
@@ -24,7 +24,9 @@ export interface ProductPipelineDerivedInput {
   flowNodeOrder: string[];
   projects: PipelineProject[];
   elapsedNowMs: number;
-  user: RoleHaver;
+  user: AuthUser | null | undefined;
+  roleDescriptors?: RoleDescriptor[];
+  actorSession?: string;
 }
 
 export interface ProductPipelineDerivedResult {
@@ -40,13 +42,19 @@ export interface ProductPipelineDerivedResult {
   showsInlineGatePanel: boolean;
   nonProductOwnerGateStatusText: string | null;
   statusText: string;
+  canSubmitInput: boolean;
+  canApproveGate: boolean;
+  gatePermissionsError: Error | null;
+  gatePermissionsLoading: boolean;
+  gateDraftIdentity: string;
+  reloadGatePermissions: () => void;
 }
 
 export function useProductPipelineDerived(
   input: ProductPipelineDerivedInput,
 ): ProductPipelineDerivedResult {
   const { t } = useTranslation();
-  const { activeRun, runNodes, flowNodeTitlesById, flowNodeOrder, projects, elapsedNowMs, user } =
+  const { activeRun, runNodes, flowNodeTitlesById, flowNodeOrder, projects, elapsedNowMs, user, roleDescriptors, actorSession } =
     input;
 
   const isFlowFinished = useMemo(
@@ -141,27 +149,70 @@ export function useProductPipelineDerived(
   const hasHumanGate = Boolean(currentGate && HUMAN_GATE_KINDS.includes(currentGate.gate_kind || ''));
 
   const hasHumanInputGate = hasHumanGate && currentGate?.gate_kind === 'human_input';
-  const currentGateAssigneeRole = String(currentGate?.assignee_role || 'TEAM_MEMBER');
-  const userRoles = Array.isArray(user?.roles) ? (user?.roles as string[]) : [];
-  const gateAssigneeRoleRaw = String(currentGate?.assignee_role || '').trim();
-  const canActOnCurrentGate =
-    hasHumanGate &&
-    (Boolean(isPlatformOperator(user)) || !gateAssigneeRoleRaw || userRoles.includes(gateAssigneeRoleRaw));
-  const showsInlineHumanInputPanel = hasHumanInputGate && canActOnCurrentGate;
-  const showsInlineGatePanel = hasHumanGate && canActOnCurrentGate;
-  const nonProductOwnerGateStatusText =
-    hasHumanGate && !canActOnCurrentGate
-      ? t('pipeline.waitingForGate', {
-          role:
-            currentGateAssigneeRole === 'TEAM_MEMBER'
-              ? t('pipeline.roleTeamMember')
-              : currentGateAssigneeRole,
-          action:
-            currentGate?.gate_kind === 'human_input'
-              ? t('pipeline.gateActionInput')
-              : t('pipeline.gateActionApproval'),
-        })
-      : null;
+  const actorId = typeof user?.id === 'string' ? user.id : user?.username || '';
+  const runId = activeRun?.run_id || activeRun?.id;
+  const selectedId = currentGate?.gate_id;
+  const gateKind = currentGate?.gate_kind;
+  const gateVersion = currentGate?.resource_version;
+  const gateDraftIdentity = JSON.stringify([actorSession || '', actorId, runId, selectedId, gateKind]);
+  const [permissionRevision, setPermissionRevision] = useState(0);
+  const context = JSON.stringify([gateDraftIdentity, gateVersion, permissionRevision]);
+  const reloadGatePermissions = useCallback(() => setPermissionRevision((value) => value + 1), []);
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  const epoch = useRef(0);
+  const [read, setRead] = useState<{ context: string; draftIdentity: string; canView: boolean; canSubmit: boolean; canApprove: boolean;
+    loading: boolean; error: Error | null } | null>(null);
+  useEffect(() => {
+    const request = ++epoch.current;
+    const abort = new AbortController();
+    if (!hasHumanGate || !selectedId) { setRead(null); return; }
+    setRead((previous) => ({ context, draftIdentity: gateDraftIdentity, canView: previous?.draftIdentity === gateDraftIdentity && previous.canView,
+      canSubmit: false, canApprove: false, loading: true, error: null }));
+    const load = async () => {
+      try {
+        let canView: boolean; let canSubmit = false; let canApprove = false;
+        if (hasHumanInputGate) {
+          const result = await loadInputGatePermissions(selectedId, abort.signal);
+          if (result.gate_id !== selectedId || result.run_id !== runId
+              || result.gate_kind !== 'human_input') throw new Error(t('gate.loadGateFailed'));
+          canView = result.permissions?.can_view_code === true;
+          canSubmit = String(result.gate_version) === String(gateVersion)
+            && result.permissions?.can_submit === true;
+        } else {
+          const result = await loadGateReview(selectedId, abort.signal);
+          if (result.gate_id !== selectedId || result.run_id !== runId) throw new Error(t('gate.loadGateFailed'));
+          canView = true;
+          canApprove = String(result.gate_version) === String(gateVersion)
+            && result.permissions?.can_approve === true;
+        }
+        if (!abort.signal.aborted && request === epoch.current && contextRef.current === context) {
+          setRead({ context, draftIdentity: gateDraftIdentity, canView, canSubmit, canApprove, loading: false, error: null });
+        }
+      } catch (error) {
+        if (!abort.signal.aborted && request === epoch.current && contextRef.current === context) {
+          setRead((previous) => ({ context, draftIdentity: gateDraftIdentity, canView: previous?.draftIdentity === gateDraftIdentity && previous.canView,
+            canSubmit: false, canApprove: false, loading: false, error: error as Error }));
+        }
+      }
+    };
+    void load();
+    return () => { ++epoch.current; abort.abort(); };
+  }, [context, gateDraftIdentity, selectedId, runId, gateVersion, hasHumanGate, hasHumanInputGate, permissionRevision, t]);
+  const currentRead = read?.draftIdentity === gateDraftIdentity ? read : null;
+  const currentPermissions = currentRead?.context === context && !currentRead.loading && !currentRead.error;
+  const canSubmitInput = hasHumanInputGate && currentPermissions && currentRead.canSubmit === true;
+  const canApproveGate = !hasHumanInputGate && currentPermissions && currentRead.canApprove === true;
+  const showsInlineHumanInputPanel = hasHumanInputGate && currentRead?.canView === true;
+  const showsInlineGatePanel = hasHumanGate && currentRead?.canView === true;
+  const gatePermissionsError = currentRead?.context === context ? currentRead.error : null;
+  const gatePermissionsLoading = hasHumanGate && (!currentPermissions && !gatePermissionsError);
+  const gateRole = String(currentGate?.assignee_role || '').trim();
+  const nonProductOwnerGateStatusText = hasHumanGate && !canSubmitInput && !canApproveGate
+    ? t('pipeline.waitingForGate', {
+      role: roleDescriptors?.find((role) => role.id === gateRole)?.label || gateRole,
+      action: t(hasHumanInputGate ? 'pipeline.gateActionInput' : 'pipeline.gateActionApproval'),
+    }) : null;
 
   const statusText = useMemo(() => {
     if (!activeRun) {
@@ -192,5 +243,11 @@ export function useProductPipelineDerived(
     showsInlineGatePanel,
     nonProductOwnerGateStatusText,
     statusText,
+    canSubmitInput,
+    canApproveGate,
+    gatePermissionsError,
+    gatePermissionsLoading,
+    gateDraftIdentity,
+    reloadGatePermissions,
   };
 }

@@ -1,12 +1,17 @@
 {
   "data" : {
+    "base_sha" : "<hex>",
+    "file_path" : "README.md",
     "gate_id" : "<uuid>",
+    "head_sha" : "<hex>",
     "is_binary" : false,
     "is_deleted" : false,
+    "is_working_tree" : true,
     "modified_content" : "# Runtime integration test\nsnapshot line\n",
     "original_content" : "# Runtime integration test\n",
     "patch" : "diff --git a/README.md b/README.md\nindex <hex>..<hex> 100644\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Runtime integration test\n+snapshot line\n",
     "path" : "README.md",
+    "repository_alias" : "main",
     "run_id" : "<uuid>",
     "too_large" : false
   },

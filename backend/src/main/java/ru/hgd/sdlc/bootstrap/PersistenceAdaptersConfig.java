@@ -48,6 +48,9 @@ import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.webhook.*;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
@@ -231,6 +234,28 @@ public class PersistenceAdaptersConfig {
             RunScheduleJpaRepository runScheduleRepository
     ) {
         return new RunScheduleRepositoryImpl(runScheduleRepository);
+    }
+
+    @Bean
+    public GateReviewCycleRepository gateReviewCycleRepository(
+            GateReviewCycleJpaRepository repository
+    ) {
+        return new GateReviewCycleRepositoryImpl(repository);
+    }
+
+    @Bean
+    public GateReviewSlotRepository gateReviewSlotRepository(
+            GateReviewSlotJpaRepository repository
+    ) {
+        return new GateReviewSlotRepositoryImpl(repository);
+    }
+
+    @Bean
+    public GateReviewCommentRepository gateReviewCommentRepository(
+            GateReviewCommentJpaRepository repository,
+            ru.hgd.sdlc.adapters.persistence.execution.GateReviewReplyJpaRepository replies
+    ) {
+        return new GateReviewCommentRepositoryImpl(repository, replies);
     }
 
     @Bean

@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -145,6 +147,57 @@ class UserManagementControllerTest {
                 .andExpect(jsonPath("$.data.team_role").value("TEAM_MEMBER"))
                 .andExpect(jsonPath("$.data.team_id").value(DEFAULT_TEAM_ID))
                 .andExpect(jsonPath("$.data.roles[0]").value("TEAM_MEMBER"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PRODUCT_OWNER", "TEAM_MEMBER", "DEV", "QA", "SA"})
+    void createAndUpdatePreserveExactTeamRole(String role) throws Exception {
+        String token = loginAs("admin", "admin");
+        String username = "team-" + UUID.randomUUID().toString().substring(0, 10);
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", username, "display_name", "Team user", "password", "password123",
+                                "team_role", role, "team_id", DEFAULT_TEAM_ID))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.team_role").value(role))
+                .andExpect(jsonPath("$.data.roles.length()").value(1))
+                .andExpect(jsonPath("$.data.roles[0]").value(role))
+                .andReturn();
+        UUID updateTargetId = createUser(token, "change-" + UUID.randomUUID().toString().substring(0, 8));
+        mockMvc.perform(patch("/api/admin/users/{userId}", updateTargetId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("team_role", role, "team_id", DEFAULT_TEAM_ID))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_role").value(role))
+                .andExpect(jsonPath("$.data.roles[0]").value(role));
+        String teamToken = loginAs(username, "password123");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roles.length()").value(1))
+                .andExpect(jsonPath("$.data.roles[0]").value(role));
+    }
+
+    @Test
+    void invalidTeamRoleAssignmentPreservesExistingUser() throws Exception {
+        String token = loginAs("admin", "admin");
+        UUID userId = createUser(token, "invalid-" + UUID.randomUUID().toString().substring(0, 8));
+        for (Map<String, Object> assignment : List.<Map<String, Object>>of(
+                Map.of("roles", List.of("PRODUCT_OWNER", "TEAM_MEMBER"), "team_id", DEFAULT_TEAM_ID),
+                Map.of("roles", List.of("DEV", "QA"), "team_id", DEFAULT_TEAM_ID),
+                Map.of("team_role", "DEV"),
+                Map.of("roles", List.of("TEAM_MEMBER")),
+                Map.of("global_role", "ADMIN", "team_role", "QA", "team_id", DEFAULT_TEAM_ID))) {
+            mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(assignment)))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.data[?(@.id == '" + userId + "')].global_role").value("FLOW_CONFIGURATOR"));
     }
 
     @Test

@@ -1,3 +1,4 @@
+import { reviewFixture } from '../../gate/testing/reviewFixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { HumanGatePanel } from './HumanGatePanel';
@@ -32,7 +33,7 @@ function mockApprovalGate(): void {
     run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
     current_gate: {
       gate_id: 'gate-1', run_id: 'run-1', node_id: 'review', gate_kind: 'human_approval',
-      status: 'awaiting_decision', assignee_role: 'PRODUCT_OWNER', resource_version: 2,
+      status: 'awaiting_assignee_decision', assignee_role: 'PRODUCT_OWNER', resource_version: 2,
       payload: { user_instructions: 'Review.', human_input_artifacts: [] },
     },
   };
@@ -43,7 +44,9 @@ function mockApprovalGate(): void {
     focus_file_path: 'src/a.js', review_base_head_sha: 'b', review_head_sha: 'h',
   };
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
-    if (path === '/runs/run-1') return run;
+    if (path === '/runtime/gates/gate-1/review-comments') return [];
+    if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runs/run-1') return run;
     if (path === '/gates/gate-1/changes') return changes;
     if (path.startsWith('/gates/gate-1/diff')) return { original_content: 'x', modified_content: 'y', patch: 'p' };
     if (path === '/gates/gate-1/request-rework' && opts?.method === 'POST') {
@@ -69,15 +72,15 @@ describe('HumanGatePanel — rework requests (behavior to preserve)', () => {
     mockApprovalGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
-    fireEvent.click(screen.getByRole('button', { name: /^rework$/i }));
-    const textareas = await screen.findAllByRole('textbox');
-    const ta = textareas[0];
-    if (!ta) throw new Error('expected at least one textarea');
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^send for rework$/i }));
+    const ta = await screen.findByTestId('gate-rework-instruction');
     fireEvent.change(ta, { target: { value: 'please fix imports' } });
-    fireEvent.click(screen.getByRole('button', { name: /request rework/i }));
+    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
     await waitFor(() => expect(lastRework.value).toBeTruthy());
-    const rework = lastRework.value as { instruction: string; keep_changes: boolean };
-    expect(rework.instruction).toContain('please fix imports');
+    const rework = lastRework.value as { instruction: string; keep_changes: boolean; review_comments_included: boolean };
+    expect(rework.instruction).toBe('please fix imports');
     expect(rework.keep_changes).toBe(true);
+    expect(rework.review_comments_included).toBe(true);
   });
 });

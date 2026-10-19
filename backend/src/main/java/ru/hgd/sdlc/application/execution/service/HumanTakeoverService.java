@@ -1,5 +1,16 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -12,10 +23,12 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
-import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
@@ -36,23 +49,12 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 @Service
 public class HumanTakeoverService {
     private static final Logger log = LoggerFactory.getLogger(HumanTakeoverService.class);
 
+    private final HumanApprovalContract approvalContract;
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -70,6 +72,7 @@ public class HumanTakeoverService {
     private final ClockPort clockPort;
     private final RunWorkflowLockService runWorkflowLockService;
     private final BenchGatePolicyService benchGatePolicyService;
+    private final GateReviewPolicyService gateReviewPolicyService;
 
     public HumanTakeoverService(
             ExecutionRunRepository runRepository,
@@ -88,8 +91,11 @@ public class HumanTakeoverService {
             IdentityPort identityPort,
             ClockPort clockPort,
             RunWorkflowLockService runWorkflowLockService,
-            BenchGatePolicyService benchGatePolicyService
+            BenchGatePolicyService benchGatePolicyService,
+            GateReviewPolicyService gateReviewPolicyService,
+            HumanApprovalContract approvalContract
     ) {
+        this.approvalContract = approvalContract;
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -107,6 +113,7 @@ public class HumanTakeoverService {
         this.clockPort = clockPort;
         this.runWorkflowLockService = runWorkflowLockService;
         this.benchGatePolicyService = benchGatePolicyService;
+        this.gateReviewPolicyService = gateReviewPolicyService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -290,7 +297,7 @@ public class HumanTakeoverService {
                 "takeover_remote_head_sha", remoteHeadSha,
                 "takeover_completed_repositories", repositoryCompletionPayloads(repositoryCompletions),
                 "completion_mode", completionMode,
-                "gate_status_after", approveGate ? "approved" : "awaiting_decision",
+                "gate_status_after", approveGate ? "approved" : approvalContract.takeoverOrigin(ctx.gate().getPayloadJson()).name().toLowerCase(java.util.Locale.ROOT),
                 "run_status_after", approveGate ? "running" : "waiting_gate",
                 "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                 "comment", TextUtil.trimToNull(command.comment())
@@ -395,7 +402,7 @@ public class HumanTakeoverService {
         }
         FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
         NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
-        gateDecisionPolicyService.enforceGateRole(node, user);
+        gateReviewPolicyService.requireTakeoverAction(gate, run, user);
         NodeExecutionEntity execution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
         return new GateContext(gate, run, node, execution);

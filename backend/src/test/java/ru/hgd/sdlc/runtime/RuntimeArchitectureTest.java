@@ -55,7 +55,8 @@ class RuntimeArchitectureTest {
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
                         && ("ExecutionCommandUseCase".equals(simpleName)
-                        || "ExecutionQueryUseCase".equals(simpleName))) {
+                        || "ExecutionQueryUseCase".equals(simpleName)
+                        || "ExecutionGateReviewUseCase".equals(simpleName))) {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.result")) {

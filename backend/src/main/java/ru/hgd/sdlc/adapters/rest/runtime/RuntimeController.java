@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -46,6 +47,26 @@ public class RuntimeController {
     private final AuthorizationService authorizationService;
     private final ObjectMapper objectMapper;
     private final ServerMetricSamplerService serverMetricSamplerService;
+    private final ExecutionGateReviewUseCase gateReviews;
+
+    @GetMapping("/runtime/gates/{gateId}/permissions")
+    public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
+            @AuthenticationPrincipal User user) {
+        var result = executionQueryUseCase.findInputGatePermissions(gateId, user);
+        return new InputGatePermissionsResponse(result.gateId(), result.runId(),
+                result.gateKind().name().toLowerCase(java.util.Locale.ROOT),
+                result.phase().name().toLowerCase(java.util.Locale.ROOT), result.gateVersion(),
+                new InputGatePermissionsResponse.Permissions(result.permissions().canViewCode(),
+                        result.permissions().canSubmit(), result.permissions().canRework()));
+    }
+
+    public record InputGatePermissionsResponse(@JsonProperty("gate_id") UUID gateId,
+            @JsonProperty("run_id") UUID runId, @JsonProperty("gate_kind") String gateKind,
+            @JsonProperty("phase") String phase, @JsonProperty("gate_version") long gateVersion,
+            Permissions permissions) {
+        public record Permissions(@JsonProperty("can_view_code") boolean canViewCode,
+                @JsonProperty("can_submit") boolean canSubmit, @JsonProperty("can_rework") boolean canRework) {}
+    }
 
     @PostMapping("/runs/model-preflight")
     public RunModelPreflightResponse preflightRunModels(
@@ -402,36 +423,40 @@ public class RuntimeController {
         return mapper.toGateActionResponse(result, "on_submit");
     }
 
-    @PostMapping("/gates/{gateId}/approve")
+    @PostMapping({"/gates/{gateId}/approve", "/runtime/gates/{gateId}/approve"})
     public GateActionResponse approveGate(
             @PathVariable UUID gateId,
             @RequestBody GateApproveRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String key,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
-        GateActionResult result = executionCommandUseCase.approveGate(
-                gateId,
-                mapper.toApproveGateCommand(request),
-                user
-        );
-        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        boolean approval = requireDecisionAccess(gateId, user);
+        GateActionResult result = approval
+                ? executionCommandUseCase.approveGate(gateId, mapper.toApproveGateCommand(request), GateReviewController.requireUuid(key), user)
+                : executionCommandUseCase.approveGate(gateId, mapper.toApproveGateCommand(request), user);
+        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
         return mapper.toGateActionResponse(result, "on_approve");
     }
 
-    @PostMapping("/gates/{gateId}/request-rework")
+    @PostMapping({"/gates/{gateId}/request-rework", "/runtime/gates/{gateId}/request-rework"})
     public GateActionResponse requestRework(
             @PathVariable UUID gateId,
             @RequestBody GateReworkRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String key,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
-        GateActionResult result = executionCommandUseCase.requestRework(
-                gateId,
-                mapper.toReworkGateCommand(request),
-                user
-        );
-        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        boolean approval = requireDecisionAccess(gateId, user);
+        GateActionResult result = approval
+                ? executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), GateReviewController.requireUuid(key), user)
+                : executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), user);
+        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
         return mapper.toGateActionResponse(result, "on_rework");
+    }
+
+    private boolean requireDecisionAccess(UUID gateId, User user) {
+        boolean approval = gateReviews.requireDecisionAccess(gateId, user);
+        if (!approval) authorizationService.requireGateRespond(gateId, user);
+        return approval;
     }
 
     @PostMapping("/gates/{gateId}/takeover/start")
@@ -522,7 +547,7 @@ public class RuntimeController {
             @RequestBody GateAskRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
+        requireAssistantMutationAccess(gateId, user);
         GateAskResult result = executionCommandUseCase.askGate(
                 gateId,
                 request.question(),
@@ -538,7 +563,7 @@ public class RuntimeController {
             @RequestBody GateAskRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
+        requireAssistantMutationAccess(gateId, user);
         return outputStream -> executionCommandUseCase.streamGateAsk(
                 gateId,
                 request.question(),
@@ -555,6 +580,11 @@ public class RuntimeController {
                     }
                 }
         );
+    }
+
+    private void requireAssistantMutationAccess(UUID gateId, User user) {
+        gateReviews.requireAssistantMutationAccess(gateId, user);
+        authorizationService.requireGateRespond(gateId, user);
     }
 
     @GetMapping("/runs/{runId}/audit")
@@ -1370,8 +1400,14 @@ public class RuntimeController {
             @JsonProperty("instruction") String instruction,
             @JsonProperty("keep_changes") Boolean keepChanges,
             @JsonProperty("session_policy") String sessionPolicy,
-            @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds
-    ) {}
+            @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds,
+            @JsonProperty("review_comments_included") Boolean reviewCommentsIncluded
+    ) {
+        public GateReworkRequest(Long expectedGateVersion, String comment, String instruction, Boolean keepChanges,
+                String sessionPolicy, List<UUID> reviewedArtifactVersionIds) {
+            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null);
+        }
+    }
 
     public record GateTakeoverStartRequest(
             @JsonProperty("expected_gate_version") Long expectedGateVersion,
@@ -1484,7 +1520,12 @@ public class RuntimeController {
             @JsonProperty("modified_content") String modifiedContent,
             @JsonProperty("is_binary") boolean binary,
             @JsonProperty("too_large") boolean tooLarge,
-            @JsonProperty("is_deleted") boolean deleted
+            @JsonProperty("is_deleted") boolean deleted,
+            @JsonProperty("repository_alias") String repositoryAlias,
+            @JsonProperty("file_path") String filePath,
+            @JsonProperty("base_sha") String baseSha,
+            @JsonProperty("head_sha") String headSha,
+            @JsonProperty("is_working_tree") boolean workingTree
     ) {}
 
     public record RunTreeResponse(

@@ -9,11 +9,12 @@
  */
 
 import { useEffect, useMemo } from 'react';
-import { Form, Input, Modal, Select, Switch } from 'antd';
+import { Alert, Button, Form, Input, Modal, Select, Switch } from 'antd';
 import { UserOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import { GLOBAL_ROLES, TEAM_ROLES } from '@shared/index';
+import { useAuth, hasPermission } from '@shared/index';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import type { AdminUser } from '../hooks';
 import {
   type UserFormValues,
@@ -47,6 +48,9 @@ export function UserFormSection({
 }: UserFormSectionProps): JSX.Element {
   const { t } = useTranslation();
   const [form] = Form.useForm<UserFormValues>();
+  const { user, roleCatalog, roleCatalogLoading, roleCatalogError, reloadRoleCatalog } = useAuth();
+  const canInteract = usePermissionVisibility();
+  const canSubmit = canInteract && !!roleCatalog && hasPermission(user, 'users_manage');
 
   // Parent прокидывает editingUser; при каждом открытии синхронизируем form-store,
   // потому что экземпляр Form.useForm переживает destroyOnHidden у Modal.
@@ -92,19 +96,23 @@ export function UserFormSection({
     <Modal
       title={editingUser ? t('users.editUser') : t('users.newUser')}
       open={open}
-      onOk={() => form.submit()}
+      onOk={() => { if (canSubmit) form.submit(); }}
       confirmLoading={submitting}
+      okButtonProps={{ disabled: !canSubmit }}
       onCancel={onClose}
       okText={editingUser ? t('common.save') : t('common.create')}
       cancelText={t('common.cancel')}
       destroyOnHidden
     >
+      {!roleCatalog && <Alert type={roleCatalogError ? 'error' : 'info'} showIcon
+        message={roleCatalogError || t('auth.roleCatalogLoading')}
+        action={<Button loading={roleCatalogLoading} onClick={() => void reloadRoleCatalog()}>{t('common.retry')}</Button>} />}
       <Form
         form={form}
         layout="vertical"
         initialValues={initialValues}
         onFinish={(values) => {
-          onSubmit(values as UserFormValues);
+          if (canSubmit) onSubmit(values as UserFormValues);
         }}
       >
         {!editingUser && (
@@ -155,11 +163,13 @@ export function UserFormSection({
               <>
                 <Form.Item
                   label={t('users.teamRoleLabel')}
+                  extra={t('users.teamRoleHelp')}
                   name="team_role"
                   rules={[{ required: true, message: t('users.selectTeamRole') }]}
                 >
                   <Select
-                    options={roleOptions(TEAM_ROLES)}
+                    disabled={!roleCatalog}
+                    options={roleOptions(roleCatalog?.assignments.team_roles || [], roleCatalog)}
                     placeholder={t('users.selectTeamRole')}
                     data-testid={TESTIDS.admin.teamRoleSelect}
                   />
@@ -182,7 +192,7 @@ export function UserFormSection({
                 name="global_role"
                 rules={[{ required: true, message: t('users.selectGlobalRole') }]}
               >
-                <Select options={roleOptions(GLOBAL_ROLES)} placeholder={t('users.selectGlobalRole')} />
+                <Select disabled={!roleCatalog} options={roleOptions(roleCatalog?.assignments.global_roles || [], roleCatalog)} placeholder={t('users.selectGlobalRole')} />
               </Form.Item>
             );
           }}
@@ -219,11 +229,12 @@ export function PasswordFormSection({
 }: PasswordFormSectionProps): JSX.Element {
   const { t } = useTranslation();
   const [pwdForm] = Form.useForm<PasswordFormValues>();
+  const canInteract = usePermissionVisibility();
   return (
     <Modal
       title={t('users.changePasswordTitle', { username: target?.username || '' })}
       open={open}
-      onOk={() => pwdForm.submit()}
+      onOk={() => { if (canInteract) pwdForm.submit(); }}
       confirmLoading={submitting}
       onCancel={onClose}
       okText={t('users.change')}
@@ -234,7 +245,7 @@ export function PasswordFormSection({
         form={pwdForm}
         layout="vertical"
         onFinish={(values) => {
-          onSubmit(values as PasswordFormValues);
+          if (canInteract) onSubmit(values as PasswordFormValues);
         }}
       >
         <Form.Item

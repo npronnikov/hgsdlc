@@ -12,7 +12,9 @@ export interface GateRow {
 
 const OPEN_GATE_STATUSES = [
   'awaiting_input',
-  'awaiting_decision',
+  'awaiting_assignee_decision',
+  'review_in_progress',
+  'awaiting_final_assignee_decision',
   'takeover_in_progress',
   'failed_validation',
 ];

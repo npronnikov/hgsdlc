@@ -1,0 +1,38 @@
+{
+  "command": "cd backend && ./gradlew test",
+  "exit_code": 0,
+  "duration_seconds": 252,
+  "suites": 286,
+  "tests": 2425,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 6,
+  "log": "logs/final-fix-backend-full.log",
+  "all_junit_xml": "final-fix-backend-full-junit-xml.tgz",
+  "skipped_cases": [
+    {
+      "class": "ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleRepositoryImplTest",
+      "test": "findReturnsNewestLimitedSamplesInAscOrder()"
+    },
+    {
+      "class": "ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncherTest",
+      "test": "windowsHandshakeUsesGitBashWithSystem32FirstInPath()"
+    },
+    {
+      "class": "ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapPostgresConcurrencyTest",
+      "test": "postgresRowLockSerializesConcurrentBootstrap()"
+    },
+    {
+      "class": "ru.hgd.sdlc.runtime.application.service.GitReviewServiceRunScopeDiffTest",
+      "test": "buildGateDiffFailsClosedWhenSecureDirectoryTraversalIsUnavailable()"
+    },
+    {
+      "class": "ru.hgd.sdlc.runtime.infrastructure.fs.DefaultWorkspaceAdapterTest",
+      "test": "secureReadFailsClosedWhenNativeOpenAtIsUnavailable()"
+    },
+    {
+      "class": "ru.hgd.sdlc.runtime.infrastructure.process.DefaultProcessExecutionAdapterTest",
+      "test": "windowsBashCommandWithPositionalArgumentsPreservesBashSemantics()"
+    }
+  ]
+}

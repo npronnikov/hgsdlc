@@ -1,0 +1,56 @@
+[WebServer] (node:28) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:47) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 e2e/ui-tests/gate-role-review.spec.ts:94:1 › initial review final and closed gate display persisted permissions and history (26.8s)
+  ✓  2 e2e/ui-tests/gate-role-review.spec.ts:136:1 › losing QA reads claimed slot without actions (5.0s)
+  ✘  3 e2e/ui-tests/gate-role-review.spec.ts:150:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save (31.7s)
+
+
+  1) e2e/ui-tests/gate-role-review.spec.ts:150:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+
+    Test timeout of 30000ms exceeded.
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('.monaco-diff-editor')
+    Expected: visible
+    Received: hidden
+
+    Call log:
+      - Expect "toBeVisible" with timeout 30000ms
+      - waiting for locator('.monaco-diff-editor')
+        42 × locator resolved to <div class="monaco-diff-editor side-by-side">…</div>
+           - unexpected value "hidden"
+
+
+      79 | async function screenshot(page: Page, name: string, withDiff = false) {
+      80 |   if (withDiff) {
+    > 81 |     await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 30000 });
+         |                                                       ^
+      82 |     await expect.poll(() => page.evaluate(() => {
+      83 |       const editors = (window as any).monaco?.editor.getEditors() ?? [];
+      84 |       return ['const total = 1;\n', 'const total = 2;\n'].every(content => editors.some((editor: any) =>
+        at screenshot (/home/ivano/projects/hgsdlc/e2e/ui-tests/gate-role-review.spec.ts:81:55)
+        at /home/ivano/projects/hgsdlc/e2e/ui-tests/gate-role-review.spec.ts:211:9
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    e2e/ui-tests/gate-role-review.spec.ts:150:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+  2 passed (1.2m)

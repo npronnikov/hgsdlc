@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -108,13 +109,13 @@ public class SeedUserInitializer implements ApplicationRunner {
                 Role singleRole = parseRole(source.getRole(), "auth.seed-users[" + username + "].role");
                 legacyRoles = Set.of(singleRole);
             }
-            globalRole = resolveGlobalRole(legacyRoles);
+            globalRole = RoleAssignments.globalRole(legacyRoles);
             teamRole = resolveTeamRole(legacyRoles);
         }
         validateRoleModel(username, globalRole, teamRole);
         Team team = teamRole == null ? null : resolveDefaultTeam();
-        Set<Role> roles = toLegacyRoles(globalRole, teamRole);
-        Role primaryRole = resolvePrimaryRole(roles);
+        Set<Role> roles = RoleAssignments.legacyRoles(globalRole, teamRole);
+        Role primaryRole = RoleAssignments.primaryRole(roles);
         return new SeedUser(username, displayName, globalRole, teamRole, team == null ? null : team.getId(), primaryRole, roles, password);
     }
 
@@ -137,23 +138,11 @@ public class SeedUserInitializer implements ApplicationRunner {
             throw new ValidationException(fieldPath + " is required");
         }
         try {
-            String normalized = roleName.trim().toUpperCase(Locale.ROOT);
-            if ("TECH_APPROVER".equals(normalized)) {
-                normalized = Role.TEAM_MEMBER.name();
-            }
+            String normalized = RoleAssignments.normalizeName(roleName);
             return Role.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
             throw new ValidationException("Unknown role in " + fieldPath + ": " + roleName);
         }
-    }
-
-    private Role resolvePrimaryRole(Set<Role> roles) {
-        if (roles.contains(Role.ADMIN)) {
-            return Role.ADMIN;
-        }
-        return roles.stream()
-                .min((left, right) -> left.name().compareTo(right.name()))
-                .orElse(Role.FLOW_CONFIGURATOR);
     }
 
     private GlobalRole parseGlobalRole(String rawRole) {
@@ -171,10 +160,7 @@ public class SeedUserInitializer implements ApplicationRunner {
         if (rawRole == null || rawRole.isBlank()) {
             return null;
         }
-        String normalized = rawRole.trim().toUpperCase(Locale.ROOT);
-        if ("TECH_APPROVER".equals(normalized)) {
-            normalized = TeamRole.TEAM_MEMBER.name();
-        }
+        String normalized = RoleAssignments.normalizeName(rawRole);
         try {
             return TeamRole.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
@@ -182,41 +168,12 @@ public class SeedUserInitializer implements ApplicationRunner {
         }
     }
 
-    private GlobalRole resolveGlobalRole(Set<Role> roles) {
-        if (roles.contains(Role.ADMIN)) {
-            return GlobalRole.ADMIN;
-        }
-        if (roles.contains(Role.FLOW_CONFIGURATOR)) {
-            return GlobalRole.FLOW_CONFIGURATOR;
-        }
-        return null;
-    }
-
     private TeamRole resolveTeamRole(Set<Role> roles) {
-        if (roles.contains(Role.PRODUCT_OWNER)) {
-            return TeamRole.PRODUCT_OWNER;
+        Set<TeamRole> teamRoles = RoleAssignments.teamRoles(roles);
+        if (teamRoles.size() > 1) {
+            throw new ValidationException("Exactly one seed team role is allowed");
         }
-        if (roles.contains(Role.TEAM_MEMBER) || roles.contains(Role.TECH_APPROVER)) {
-            return TeamRole.TEAM_MEMBER;
-        }
-        return null;
-    }
-
-    private Set<Role> toLegacyRoles(GlobalRole globalRole, TeamRole teamRole) {
-        LinkedHashSet<Role> roles = new LinkedHashSet<>();
-        if (globalRole == GlobalRole.ADMIN) {
-            roles.add(Role.ADMIN);
-        }
-        if (globalRole == GlobalRole.FLOW_CONFIGURATOR) {
-            roles.add(Role.FLOW_CONFIGURATOR);
-        }
-        if (teamRole == TeamRole.PRODUCT_OWNER) {
-            roles.add(Role.PRODUCT_OWNER);
-        }
-        if (teamRole == TeamRole.TEAM_MEMBER) {
-            roles.add(Role.TEAM_MEMBER);
-        }
-        return roles;
+        return teamRoles.stream().findFirst().orElse(null);
     }
 
     private void validateRoleModel(String username, GlobalRole globalRole, TeamRole teamRole) {

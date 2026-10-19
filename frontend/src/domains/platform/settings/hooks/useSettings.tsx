@@ -7,8 +7,9 @@
  * чтобы избежать глобал-объектов.
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useState } from 'react';
-import { Modal, Typography, type FormInstance } from 'antd';
+import { Typography, type FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { message, isFormValidationError } from '@shared/index';
 import {
@@ -76,6 +77,7 @@ export interface UseSettingsResult {
 }
 
 export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
+  const modal = usePermissionModal(!isReadOnlySettings);
   const { t } = useTranslation();
   const [formInstance, setFormInstance] = useState<FormInstance<SettingsFormValues> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -266,7 +268,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
             .slice(0, 20)
             .map((e) => `- ${e.path}: ${e.message}`)
             .join('\n');
-          Modal.warning({
+          modal.warning({
             title: t('settingsPage.catalogRepairCompletedWithErrors'),
             width: 880,
             content: (
@@ -292,7 +294,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         setSaving(false);
       }
     },
-    [isReadOnlySettings, t],
+    [isReadOnlySettings, modal, t],
   );
 
   const openProviderModal = useCallback((provider: ScmProviderConfig | null) => {

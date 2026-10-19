@@ -1,0 +1,54 @@
+[WebServer] (node:28) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:46) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 e2e/ui-tests/gate-role-review.spec.ts:84:1 › initial review final and closed gate display persisted permissions and history (14.5s)
+  ✓  2 e2e/ui-tests/gate-role-review.spec.ts:117:1 › losing QA reads claimed slot without actions (3.9s)
+  ✘  3 e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save (10.9s)
+
+
+  1) e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+
+    Error: expect(locator).toBeEnabled() failed
+
+    Locator:  getByRole('dialog').getByRole('button', { name: 'Save comment' })
+    Expected: enabled
+    Received: disabled
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toBeEnabled" with timeout 5000ms
+      - waiting for getByRole('dialog').getByRole('button', { name: 'Save comment' })
+        14 × locator resolved to <button disabled type="button" class="ant-btn css-dev-only-do-not-override-15qkhga ant-btn-primary ant-btn-color-primary ant-btn-variant-solid">…</button>
+           - unexpected value "disabled"
+
+
+      168 |   model.state.slots[0].version = '6'; model.state.permissions.reviewer_slot_version = '6';
+      169 |   await dialog.getByRole('button', { name: 'Refresh review' }).click();
+    > 170 |   await expect(dialog.getByRole('button', { name: 'Save comment' })).toBeEnabled();
+          |                                                                      ^
+      171 |   expect(model.requests).toHaveLength(1);
+      172 |   await screenshot(page, 'modal-recovered-before-save-mock-api');
+      173 |   model.failPost = false;
+        at /home/ivano/projects/hgsdlc/e2e/ui-tests/gate-role-review.spec.ts:170:70
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+  2 passed (32.1s)

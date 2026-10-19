@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Segmented, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import DiffViewer from './DiffViewer';
+import type { InlineCodeThread } from './InlineCodeThreads';
+import { revisionContext } from '../model/selectionContext';
 import FilePreview, { previewKindForPath } from './FilePreview';
 import FormArtifactEditor from './FormArtifactEditor';
-import type { CodeContextMenuContext, CodeDecoration, DataSourceAdapter, DiffResult, FileData } from '../model/types';
+import type { CodeContextMenuContext, CodeDecoration, CodeDiffContext, CodeSelectionContext, DataSourceAdapter, DiffResult, FileData } from '../model/types';
 
 const { Text } = Typography;
 const PATH_ELLIPSIS = '...';
@@ -134,13 +136,14 @@ interface ReworkContextMenuProps {
   reworkMenu: ReworkMenuState;
   contextMenu?: (ctx: CodeContextMenuContext) => void;
   onClose: () => void;
+  label?: string;
 }
 
 /**
  * "Request Rework" popup + click-outside backdrop — вынесено из JSX Source/Diff веток (DRY),
  * т.к. обе вкладки теперь предоставляют идентичное контекстное меню поверх DiffViewer.
  */
-function ReworkContextMenu({ reworkMenu, contextMenu, onClose }: ReworkContextMenuProps): JSX.Element | null {
+function ReworkContextMenu({ reworkMenu, contextMenu, onClose, label }: ReworkContextMenuProps): JSX.Element | null {
   const { t } = useTranslation();
   if (!reworkMenu.open || !contextMenu) return null;
   return (
@@ -167,7 +170,7 @@ function ReworkContextMenu({ reworkMenu, contextMenu, onClose }: ReworkContextMe
             if (reworkMenu.ctx) contextMenu(reworkMenu.ctx);
           }}
         >
-          {t('gate.requestReworkTitle')}
+          {label || t('gate.requestReworkTitle')}
         </Button>
       </div>
       <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1400 }} />
@@ -201,7 +204,11 @@ export interface FileEditorPaneProps {
   hasChanges?: boolean;
   forms?: boolean;
   decorations?: CodeDecoration[];
+  inlineThreads?: InlineCodeThread[];
   contextMenu?: (ctx: CodeContextMenuContext) => void;
+  contextMenuLabel?: string;
+  onVisibleDiffContext?: (context: CodeDiffContext | null) => void;
+  jumpTo?: CodeSelectionContext | null;
   isActionFile?: boolean;
   fileEditable?: boolean;
 }
@@ -233,7 +240,11 @@ export default function FileEditorPane({
   hasChanges = true,
   forms = false,
   decorations,
+  inlineThreads,
   contextMenu,
+  contextMenuLabel,
+  onVisibleDiffContext,
+  jumpTo,
   isActionFile = false,
   fileEditable = true,
 }: FileEditorPaneProps): JSX.Element {
@@ -356,6 +367,29 @@ export default function FileEditorPane({
     };
   }, [selectedPath, activeTab, diffMode, showEditActions, canDiff]);
 
+  const metadata = useMemo(() => revisionContext(viewData), [viewData]);
+  const handledJump = useRef<CodeSelectionContext | null>(null);
+  useEffect(() => {
+    // An accepted discussion click is explicit navigation, even to the already open file.
+    // Consume it once after loading so polling never overrides a later manual tab selection.
+    if (!jumpTo || handledJump.current === jumpTo || viewLoading || !canDiff
+        || metadata?.repositoryAlias !== jumpTo.repositoryAlias || metadata.filePath !== jumpTo.filePath) return;
+    handledJump.current = jumpTo;
+    setActiveTab('diff');
+  }, [jumpTo, metadata, viewLoading, canDiff]);
+  const visibleContext = useMemo<CodeDiffContext | null>(() => {
+    if (!metadata || !selectedPath || viewLoading || viewError || isFormRecord || activeTab === 'preview'
+        || (activeTab === 'diff' && (diffMode === 'patch' || (!viewData?.patch && !isDirty
+          && (viewData?.original_content ?? '') === (viewData?.modified_content ?? '')))) || viewData?.is_binary || viewData?.too_large || viewData?.deleted) return null;
+    return { ...metadata, originalContent: viewData?.original_content ?? '',
+      modifiedContent: isDirty ? editedContent ?? '' : viewData?.content ?? viewData?.modified_content ?? '',
+      visibleSides: activeTab === 'source' ? ['HEAD'] : ['BASE', 'HEAD'] };
+  }, [metadata, selectedPath, viewLoading, viewError, isFormRecord, activeTab, diffMode, viewData, isDirty, editedContent]);
+  useEffect(() => {
+    onVisibleDiffContext?.(visibleContext);
+    return () => onVisibleDiffContext?.(null);
+  }, [onVisibleDiffContext, visibleContext]);
+
   const tabOptions: Array<{ label: string; value: ActiveTab }> = [];
   if (canDiff) tabOptions.push({ label: t('code.tabDiff'), value: 'diff' });
   tabOptions.push({ label: t('code.tabSource'), value: 'source' });
@@ -473,6 +507,9 @@ export default function FileEditorPane({
               tooLarge={!!viewData?.too_large}
               deleted={!!viewData?.deleted}
               decorations={decorations}
+              inlineThreads={inlineThreads}
+              revisionContext={metadata}
+              jumpTo={jumpTo}
               onContextMenu={
                 contextMenu
                   ? (ctx) => {
@@ -488,6 +525,7 @@ export default function FileEditorPane({
             />
             <ReworkContextMenu
               reworkMenu={reworkMenu}
+              label={contextMenuLabel}
               contextMenu={contextMenu}
               onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
             />
@@ -515,6 +553,9 @@ export default function FileEditorPane({
               tooLarge={!!viewData?.too_large}
               deleted={!!viewData?.deleted}
               decorations={decorations}
+              inlineThreads={inlineThreads}
+              revisionContext={metadata}
+              jumpTo={jumpTo}
               onContextMenu={
                 contextMenu
                   ? (ctx) => {
@@ -530,6 +571,7 @@ export default function FileEditorPane({
             />
             <ReworkContextMenu
               reworkMenu={reworkMenu}
+              label={contextMenuLabel}
               contextMenu={contextMenu}
               onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
             />

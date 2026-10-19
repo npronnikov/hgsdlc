@@ -1,0 +1,33 @@
+{
+  "scope": "Preview the saved assignee and reviewer roles before the initial decision",
+  "data_source": "Existing gate.payload.reviewers from the launch snapshot; persisted slots after review start",
+  "backend_changes": false,
+  "live_writes": false,
+  "focused_frontend": { "passed": 42, "duration_seconds": 6.72 },
+  "frontend_full": {
+    "command": "npm test -- --maxWorkers=2 --minWorkers=2",
+    "passed": 1768, "skipped": 4, "failed": 0, "duration_seconds": 139.63
+  },
+  "browser": {
+    "environment": "Real Chromium and React with deterministic HTTP fixtures",
+    "filter": "initial review|approval review choice wording",
+    "passed": 5, "duration_seconds": 36.2,
+    "coverage": ["initial saved route", "active/final/closed states", "ru/en", "1440/390px"]
+  },
+  "checks": {
+    "frontend_typecheck": "passed", "e2e_typecheck": "passed",
+    "production_build": "passed; existing chunk-size advisory",
+    "product_docs_build_and_test": "passed", "openspec_strict": "passed", "diff_check": "passed"
+  },
+  "first_full_run": {
+    "result": "Four 5s test timeouts and one DOM cleanup exception while the unrestricted suite ran alongside build and other checks",
+    "timeouts": [
+      "AnalyticsPage: allows clearing the initial team and keeps all teams after refresh and tab changes",
+      "McpServersSection: renders selected coding agent preview through the backend renderer",
+      "McpServersSection: submits constructor values as structured MCP config",
+      "GatePanel.comments: comment409 retains draft and refreshes selected state/list, with deliberate refresh before save"
+    ],
+    "exception": "HumanGatePanel.characterization: NotFoundError during DOM cleanup",
+    "resolution": "Complete rerun with two workers passed; no test logic or timeout changes"
+  }
+}

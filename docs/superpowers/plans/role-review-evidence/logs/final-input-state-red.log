@@ -1,0 +1,58 @@
+
+> human-guided-sdlc-frontend@0.0.1 test
+> vitest run src/domains/runtime/gate/hooks/useGateRun.selected.test.tsx src/domains/runtime/gate/hooks/useGate.test.ts
+
+
+ RUN  v2.1.9 /home/ivano/projects/hgsdlc/frontend
+
+ ❯ src/domains/runtime/gate/hooks/useGate.test.ts (14 tests | 1 failed) 304ms
+   × useGate > keeps failed-validation input on refresh and submits corrected content only on user action 87ms
+     → expected undefined to be 'failed_validation' // Object.is equality
+ ❯ src/domains/runtime/gate/hooks/useGateRun.selected.test.tsx (12 tests | 1 failed) 504ms
+   × keeps current failed-validation input editable for correction without resolving 66ms
+     → expected undefined to be 'failed_validation' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/domains/runtime/gate/hooks/useGate.test.ts > useGate > keeps failed-validation input on refresh and submits corrected content only on user action
+AssertionError: expected undefined to be 'failed_validation' // Object.is equality
+
+- Expected:
+"failed_validation"
+
++ Received:
+undefined
+
+ ❯ src/domains/runtime/gate/hooks/useGate.test.ts:78:41
+     76|     mockApi({ ...inputGate, status: 'failed_validation' });
+     77|     await act(async () => { await result.current.refresh(); });
+     78|     expect(result.current.gate?.status).toBe('failed_validation');
+       |                                         ^
+     79|     expect(result.current.isInput).toBe(true);
+     80|     expect(result.current.canRework).toBe(true);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/domains/runtime/gate/hooks/useGateRun.selected.test.tsx > keeps current failed-validation input editable for correction without resolving
+AssertionError: expected undefined to be 'failed_validation' // Object.is equality
+
+- Expected:
+"failed_validation"
+
++ Received:
+undefined
+
+ ❯ src/domains/runtime/gate/hooks/useGateRun.selected.test.tsx:21:39
+     19|   const { result } = renderHook(() => useGateRun({ runId: 'run', gateI…
+     20|   await waitFor(() => expect(result.current.loading).toBe(false));
+     21|   expect(result.current.gate?.status).toBe('failed_validation');
+       |                                       ^
+     22|   expect(result.current.isInput).toBe(true);
+     23|   expect(result.current.canUseRework).toBe(true);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 24 passed (26)
+   Start at  14:21:02
+   Duration  3.13s (transform 644ms, setup 408ms, collect 3.77s, tests 808ms, environment 415ms, prepare 82ms)

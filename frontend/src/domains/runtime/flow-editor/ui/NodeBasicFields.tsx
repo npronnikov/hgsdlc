@@ -9,19 +9,13 @@
  * Из NodeEditPanel.jsx (lines 187-502, частично).
  */
 
-import { Input, Select, Typography } from 'antd';
+import { Alert, Button, Input, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
+import { useAuth } from '@shared/index';
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 
 const { Text } = Typography;
-
-const ROLE_OPTIONS = [
-  { value: 'ADMIN', labelKey: 'flowEditor.roleAdmin' },
-  { value: 'FLOW_CONFIGURATOR', labelKey: 'flowEditor.roleFlowConfigurator' },
-  { value: 'PRODUCT_OWNER', labelKey: 'flowEditor.roleProductOwner' },
-  { value: 'TEAM_MEMBER', labelKey: 'flowEditor.roleTeamMember' },
-];
 
 const requiredLabel = (label: string): string => `${label} *`;
 
@@ -39,10 +33,31 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
   } = editor;
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
-  const roleOptions = ROLE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }));
+  const { roleCatalog, roleCatalogLoading, roleCatalogError, reloadRoleCatalog } = useAuth();
+  const metadataUnavailable = !roleCatalog || roleCatalogLoading || Boolean(roleCatalogError);
+  const optionsFor = (ids: string[] = []) => ids.map(id => ({ value: id, label: roleCatalog?.roles.find(role => role.id === id)?.label ?? id }));
+  const normalized = editor.normalizedAssignments?.[selectedNode?.id ?? ''];
+  const assignee = typeof data.assignee === 'string'
+    ? (normalized?.assignee ?? data.assignee)
+    : (data.assignee === undefined ? roleCatalog?.defaults.approval_assignee : undefined);
+  const reviewers = Array.isArray(data.reviewers) && data.reviewers.every(role => typeof role === 'string')
+    ? (normalized?.reviewers ?? data.reviewers as string[]) : undefined;
+  const allowedRoles = Array.isArray(data.allowedRoles) && data.allowedRoles.every(role => typeof role === 'string')
+    ? (normalized?.allowed_roles ?? data.allowedRoles as string[])
+    : (data.allowedRoles === undefined ? roleCatalog?.defaults.human_input_roles : undefined);
+  const invalidValue = (value: unknown, valid: boolean) => value !== undefined && !valid
+    ? <Text type="danger">{JSON.stringify(value)}</Text> : null;
+
 
   return (
     <>
+      {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && metadataUnavailable && (
+        <div data-inspector-tab-section="general">
+          <Alert type={roleCatalogError ? 'error' : 'info'}
+            message={roleCatalogError ?? t('flowEditor.loadingRoles', { defaultValue: 'Loading roles…' })}
+            action={roleCatalogError ? <Button size="small" onClick={() => void reloadRoleCatalog()}>{t('common.retry', { defaultValue: 'Retry' })}</Button> : undefined} />
+        </div>
+      )}
       <div data-inspector-tab-section="general">
         <Text className="muted">{requiredLabel(t('flowEditor.fieldNodeId'))}</Text>
         <div className="field-control">
@@ -109,9 +124,11 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
                 skillRefs: value === 'ai' ? ((data.skillRefs as string[]) || []) : [],
                 subagentRefs: value === 'ai' ? ((data.subagentRefs as string[]) || []) : [],
                 mcpRefs: value === 'ai' ? ((data.mcpRefs as string[]) || []) : [],
-                allowedRoles: value === 'human_input' || value === 'human_approval'
+                allowedRoles: value === 'human_input'
                   ? ((data.allowedRoles as string[]) || [])
-                  : [],
+                  : undefined,
+                assignee: value === 'human_approval' ? data.assignee as string | undefined : undefined,
+                reviewers: value === 'human_approval' ? data.reviewers as string[] | undefined : undefined,
                 onSubmit: value === 'human_input' ? ((data.onSubmit as string) || '') : '',
                 onApprove: value === 'human_approval' ? ((data.onApprove as string) || '') : '',
               });
@@ -126,22 +143,61 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
           />
         </div>
       </div>
-      {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && (
+      {selectedNodeKind === 'human_input' && (
         <div data-inspector-tab-section="general">
           <Text className="muted">{t('flowEditor.fieldApproveInputRole')}</Text>
           <div className="field-control">
             <Select
-              value={(data.allowedRoles as string[] | undefined)?.[0] || undefined}
-              options={roleOptions}
-              disabled={isReadOnly}
+              mode="multiple"
+              value={allowedRoles}
+              options={optionsFor(roleCatalog?.assignments.human_input_roles)}
+              disabled={isReadOnly || metadataUnavailable}
               allowClear
               placeholder={t('flowEditor.phUserRolePassGate')}
               title={t('flowEditor.tipUserRolePassGate')}
-              onChange={(value: string) => updateSelectedNode({ allowedRoles: value ? [value] : [] })}
+              onChange={(allowedRoles: string[]) => updateSelectedNode({ allowedRoles })}
             />
           </div>
-          <Text type="secondary" style={{ marginTop: 4, display: 'block', fontSize: 12, textAlign: 'right' }}>{t('flowEditor.techApproverDefault')}</Text>
+          {invalidValue(data.allowedRoles, Array.isArray(data.allowedRoles) && data.allowedRoles.every(role => typeof role === 'string'))}
         </div>
+      )}
+
+      {selectedNodeKind === 'human_approval' && (
+        <>
+          <div data-inspector-tab-section="general">
+            <Text className="muted">{t('flowEditor.fieldAssigneeRole')}</Text>
+            <div className="field-control">
+              <Select
+                value={assignee}
+                options={optionsFor(roleCatalog?.assignments.approval_assignees)}
+                disabled={isReadOnly || metadataUnavailable}
+                onChange={(assignee: string) => {
+                  if (roleCatalog?.constraints.reviewers_exclude_assignee && Array.isArray(data.reviewers)) {
+                    const nextReviewers = (reviewers ?? data.reviewers).filter(role => role !== assignee);
+                    updateSelectedNode({ assignee, reviewers: nextReviewers.length ? nextReviewers : undefined });
+                  } else {
+                    updateSelectedNode({ assignee });
+                  }
+                }}
+              />
+            </div>
+            {invalidValue(data.assignee, typeof data.assignee === 'string')}
+          </div>
+          <div data-inspector-tab-section="general">
+            <Text className="muted">{t('flowEditor.fieldReviewerRoles')}</Text>
+            <div className="field-control">
+              <Select
+                mode="multiple"
+                value={reviewers}
+                options={optionsFor(roleCatalog?.assignments.approval_reviewers.filter(id => !roleCatalog.constraints.reviewers_exclude_assignee || id !== assignee))}
+                disabled={isReadOnly || metadataUnavailable}
+                allowClear
+                onChange={(reviewers: string[]) => updateSelectedNode({ reviewers: reviewers.length ? reviewers : undefined })}
+              />
+            </div>
+            {invalidValue(data.reviewers, Array.isArray(data.reviewers) && data.reviewers.every(role => typeof role === 'string'))}
+          </div>
+        </>
       )}
 
       {selectedNodeKind === 'ai' && (

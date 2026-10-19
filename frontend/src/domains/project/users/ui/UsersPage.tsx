@@ -14,12 +14,13 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Card, Empty, Select, Space, Table, Tag } from 'antd';
+import { Alert, Button, Card, Empty, Select, Space, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '@shared/auth/AuthContext';
 import { HeaderActionsPortal } from '@app/shell';
 import { TESTIDS, isFormValidationError } from '@shared/index';
-import { useUsersPage, roleOptions, TEAM_ROLES, GLOBAL_ROLES } from '../hooks';
+import { useUsersPage, roleOptions } from '../hooks';
 import type { AdminTeam, AdminUser } from '../hooks';
 import { TeamsListSection } from './TeamsListSection';
 import { buildUserColumns, type UserAction } from './UsersListSection';
@@ -28,6 +29,7 @@ import { TeamFormSection } from './TeamFormSection';
 
 export function UsersPage(): JSX.Element {
   const { t } = useTranslation();
+  const { roleCatalog, roleCatalogLoading, roleCatalogError, reloadRoleCatalog } = useAuth();
   const page = useUsersPage();
   const {
     loading,
@@ -145,12 +147,13 @@ export function UsersPage(): JSX.Element {
   }, []);
 
   const userColumns = useMemo(
-    () => buildUserColumns(handleUserAction, isSelf, t),
-    [handleUserAction, isSelf, t],
+    () => buildUserColumns(handleUserAction, isSelf, t, roleCatalog),
+    [handleUserAction, isSelf, t, roleCatalog],
   );
 
   return (
     <div className="cards-page users-page">
+      {!roleCatalog && <Alert type={roleCatalogError ? 'error' : 'info'} showIcon message={roleCatalogError || t('auth.roleCatalogLoading')} action={<Button loading={roleCatalogLoading} onClick={() => void reloadRoleCatalog()}>{t('common.retry')}</Button>} />}
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space size={12}>
@@ -186,6 +189,7 @@ export function UsersPage(): JSX.Element {
               type="primary"
               icon={<PlusOutlined />}
               onClick={openCreateUser}
+              disabled={!roleCatalog}
               data-testid={TESTIDS.admin.newUser}
             >
               {t('users.newUser')}
@@ -258,7 +262,7 @@ export function UsersPage(): JSX.Element {
                             onChange={setTeamRoleFilter}
                             options={[
                               { value: 'all', label: t('users.allRoles') },
-                              ...roleOptions(TEAM_ROLES),
+                              ...roleOptions(roleCatalog?.assignments.team_roles || [], roleCatalog),
                             ]}
                             style={{ width: 140 }}
                           />
@@ -343,21 +347,12 @@ export function UsersPage(): JSX.Element {
                         <span className="users-summary-stat-label">{t('users.statAccounts')}</span>
                         <span className="users-summary-stat-value">{globalUsers.length}</span>
                       </div>
-                      <div className="users-summary-stat">
-                        <span className="users-summary-stat-label">{t('users.statAdmins')}</span>
-                        <span className="users-summary-stat-value">
-                          {globalUsers.filter((u) => u.global_role === 'ADMIN').length}
-                        </span>
-                      </div>
-                      <div className="users-summary-stat">
-                        <span className="users-summary-stat-label">{t('users.statConfigurators')}</span>
-                        <span className="users-summary-stat-value">
-                          {
-                            globalUsers.filter((u) => u.global_role === 'FLOW_CONFIGURATOR')
-                              .length
-                          }
-                        </span>
-                      </div>
+                      {Array.from(new Set(roleCatalog?.roles.filter((role) => role.scope === 'global').map((role) => role.category) || [])).map((category) => (
+                        <div className="users-summary-stat" key={category}>
+                          <span className="users-summary-stat-label">{roleCatalog?.roles.filter((role) => role.scope === 'global' && role.category === category).map((role) => role.label).join(', ')}</span>
+                          <span className="users-summary-stat-value">{globalUsers.filter((account) => roleCatalog?.roles.find((role) => role.id === account.global_role)?.category === category).length}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </Card>
@@ -373,7 +368,7 @@ export function UsersPage(): JSX.Element {
                           onChange={setGlobalRoleFilter}
                           options={[
                             { value: 'all', label: t('users.allRoles') },
-                            ...roleOptions(GLOBAL_ROLES),
+                            ...roleOptions(roleCatalog?.assignments.global_roles || [], roleCatalog),
                           ]}
                           style={{ width: 160 }}
                         />

@@ -248,3 +248,13 @@ describe('createGateCodeDataSource', () => {
     expect(atob(body.artifacts[0].content_base64)).toBe('EDITED\n');
   });
 });
+
+it('preserves concrete repository/path/revisions for diff and Source, without fabricated artifact context', async () => {
+  const metadata = { repository_alias: 'backend', file_path: 'src/a.ts', base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), is_working_tree: true };
+  vi.mocked(apiRequest).mockResolvedValue({ ...metadata, original_content: 'old', modified_content: 'new' });
+  const source = createGateCodeDataSource('gate-1');
+  expect(await source.loadDiff('backend/src/a.ts')).toMatchObject(metadata);
+  expect(await source.loadFile('backend/src/a.ts')).toMatchObject({ ...metadata, content: 'new', original_content: 'old' });
+  vi.mocked(apiRequest).mockResolvedValue({ original_content: '', modified_content: 'artifact' });
+  expect((await source.loadDiff('.hgsdlc/report.md')).repository_alias).toBeUndefined();
+});

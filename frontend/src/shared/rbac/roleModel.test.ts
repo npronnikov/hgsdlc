@@ -1,71 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import type { Role } from '@shared/auth/AuthContext';
-import {
-  canCreateProject,
-  canEditCatalog,
-  canEditProjectSettings,
-  canEditSettings,
-  canUseProductLaunch,
-  canUseRunConsole,
-  canUseRunList,
-  canViewCatalog,
-  projectSettingsDenialRoles,
-  CATALOG_EDITOR_ROLES,
-  CATALOG_VIEWER_ROLES,
-  PRODUCT_LAUNCH_ROLES,
-  RUN_CONSOLE_ROLES,
-  RUN_LIST_ROLES,
-} from './roleModel';
+import * as model from './roleModel';
 
-const roles = (r: Role[]): { roles: Role[] } => ({ roles: r });
-
-describe('canCreateProject', () => {
-  it('allows team members to create projects', () => {
-    expect(canCreateProject(roles(['TEAM_MEMBER']))).toBe(true);
+describe('server capabilities', () => {
+  it.each([
+    ['canCreateProject', 'project_create'], ['canManageUsers', 'users_manage'],
+    ['canUseBenchmark', 'benchmark'], ['canEditCatalog', 'catalog_edit'],
+    ['canEditProjectSettings', 'project_settings_edit'], ['canEditSettings', 'settings_edit'],
+    ['canUseProductLaunch', 'product_launch'], ['canUseRunConsole', 'run_console'],
+    ['canUseRunList', 'run_list'], ['canViewCatalog', 'catalog_view'],
+    ['canViewPublicationQueue', 'publication_view'], ['canEditMcpSettings', 'mcp_settings_edit'],
+    ['canAssignProjectTeam', 'project_team_assign'], ['canViewCrossTeam', 'cross_team_view'],
+    ['canDebugFlow', 'flow_debug'],
+  ] as const)('%s follows %s independently of roles', (helper, key) => {
+    expect(model[helper]({ roles: ['CLIENT_UNKNOWN_ROLE'], permissions: { [key]: true } })).toBe(true);
+    expect(model[helper]({ roles: ['ADMIN'], permissions: { [key]: false } })).toBe(false);
+    expect(model[helper]({ roles: ['ADMIN'] })).toBe(false);
+  });
+  it.each([undefined, null, [], 'true', true, 1, {}, { catalog_edit: 'true' }, { catalog_edit: 1 }, { catalog_edit: {} }])('fails closed for malformed metadata %j', (permissions) => {
+    expect(model.hasPermission({ roles: ['ADMIN'], permissions }, 'catalog_edit')).toBe(false);
+  });
+  it('does not grant inherited permission values', () => {
+    expect(model.hasPermission({ permissions: Object.create({ catalog_edit: true }) }, 'catalog_edit')).toBe(false);
   });
 });
-
-describe('canUseRunList', () => {
-  it('allows product owners to open the runs list', () => {
-    expect(canUseRunList(roles(['PRODUCT_OWNER']))).toBe(true);
-  });
-});
-
-describe('canEditSettings', () => {
-  it('allows flow configurators to edit settings', () => {
-    expect(canEditSettings(roles(['FLOW_CONFIGURATOR']))).toBe(true);
-  });
-});
-
-describe('capability role lists stay in sync with predicates', () => {
-  // Списки используются guard'ами для сообщения об отказе и routes.tsx для RequireAnyRole.
-  // Если предикат разъедется со списком, пользователь увидит неверный перечень ролей.
-  const ALL_ROLES: Role[] = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TEAM_MEMBER'];
-
-  it.each<[string, Role[], (u: { roles: Role[] }) => boolean]>([
-    ['CATALOG_EDITOR_ROLES', CATALOG_EDITOR_ROLES, canEditCatalog],
-    ['CATALOG_VIEWER_ROLES', CATALOG_VIEWER_ROLES, canViewCatalog],
-    ['PRODUCT_LAUNCH_ROLES', PRODUCT_LAUNCH_ROLES, canUseProductLaunch],
-    ['RUN_CONSOLE_ROLES', RUN_CONSOLE_ROLES, canUseRunConsole],
-    ['RUN_LIST_ROLES', RUN_LIST_ROLES, canUseRunList],
-  ])('%s matches its predicate for every single role', (_, roles, predicate) => {
-    ALL_ROLES.forEach((role) => {
-      expect(predicate({ roles: [role] })).toBe(roles.includes(role));
-    });
-  });
-});
-
-describe('projectSettingsDenialRoles', () => {
-  it('names the roles that would grant access', () => {
-    expect(projectSettingsDenialRoles({ roles: ['PRODUCT_OWNER' as Role] })).toEqual([]);
-  });
-
-  it('does not name TEAM_MEMBER to a product owner who already has it', () => {
-    // canEditProjectSettings исключает PRODUCT_OWNER целиком, даже с TEAM_MEMBER:
-    // показывать роль, которая у пользователя уже есть, — дезинформация.
-    const po: { roles: Role[] } = { roles: ['PRODUCT_OWNER', 'TEAM_MEMBER'] };
-    expect(canEditProjectSettings(po)).toBe(false);
-    expect(projectSettingsDenialRoles(po)).toEqual([]);
-  });
-});
-

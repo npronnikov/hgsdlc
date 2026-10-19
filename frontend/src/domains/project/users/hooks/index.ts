@@ -12,9 +12,6 @@ export {
 export {
   useUsersPage,
   roleOptions,
-  GLOBAL_ROLES,
-  TEAM_ROLES,
-  ROLE_COLORS,
   type UseUsersPageState,
   type TeamStats,
 } from './useUsersPage';

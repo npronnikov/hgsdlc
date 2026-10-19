@@ -14,10 +14,12 @@
  * Использует useCatalogList (URL sync, runtime-agent default, debounced load, load-more).
  */
 
-import { useCallback, useState } from 'react';
-import { Button, Modal } from 'antd';
+import { useCallback, useRef, useState } from 'react';
+import { Button } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useAuth, canManageCatalog as canManageCatalogRbac } from '@shared/index';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCatalogList } from '../hooks/useCatalogList';
 import type { CatalogItem, CatalogResourceKind } from '../model/types';
 import { CatalogToolbar } from './CatalogToolbar';
@@ -51,6 +53,10 @@ export function CatalogListPage(props: CatalogListPageProps): JSX.Element {
   const { t } = useTranslation();
   const { user } = useAuth();
   const canManage = canManageCatalogRbac(user);
+  const visible = usePermissionVisibility();
+  const canMutate = useRef(false);
+  canMutate.current = visible && canManage;
+  const modal = usePermissionModal(canManage);
 
   const list = useCatalogList(kind);
   const {
@@ -70,30 +76,32 @@ export function CatalogListPage(props: CatalogListPageProps): JSX.Element {
   const [deprecating, setDeprecating] = useState(false);
 
   const onDeprecate = useCallback((item: CatalogItem) => {
-    setDeprecateTarget(item);
+    if (canMutate.current) setDeprecateTarget(item);
   }, []);
 
   const openRemoveDraftConfirm = useCallback(
     (item: CatalogItem) => {
-      Modal.confirm({
+      if (!canMutate.current) return;
+      modal.confirm({
         title: t(REMOVE_TITLE_KEY[kind]),
         content: t(REMOVE_CONTENT_KEY[kind], { id: item.id, version: item.version ?? '' }),
         okText: t('common.remove'),
         okButtonProps: { danger: true },
         cancelText: t('common.cancel'),
         onOk: async () => {
+          if (!canMutate.current) return Promise.reject();
           // Сообщение об ошибке показывает сам hook (removeDraft); здесь — только триггер.
           await removeDraftMutation({ id: item.id, version: item.version });
         },
       });
     },
-    [kind, removeDraftMutation, t],
+    [kind, modal, removeDraftMutation, t],
   );
 
   const cardContext = { canManageCatalog: canManage, onDeprecate, onRemoveDraft: openRemoveDraftConfirm };
 
   const requestDeprecation = async (): Promise<void> => {
-    if (!deprecateTarget) return;
+    if (!canMutate.current || !deprecateTarget) return;
     setDeprecating(true);
     try {
       const ok = await deprecateMutation(deprecateTarget.id);

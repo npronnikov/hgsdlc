@@ -28,7 +28,6 @@
       "multirepository" : false,
       "nodes" : [ {
         "allowed_actions" : null,
-        "allowed_roles" : null,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -74,7 +73,7 @@
         "user_instructions" : null
       }, {
         "allowed_actions" : null,
-        "allowed_roles" : [ "FLOW_CONFIGURATOR" ],
+        "assignee" : "TEAM_MEMBER",
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -114,7 +113,6 @@
         "user_instructions" : null
       }, {
         "allowed_actions" : null,
-        "allowed_roles" : null,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,

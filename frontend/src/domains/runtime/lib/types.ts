@@ -120,6 +120,8 @@ export interface FlowNodeData {
   subagentRefs?: string[];
   mcpRefs?: string[];
   allowedRoles?: string[];
+  assignee?: string;
+  reviewers?: string[];
   responseSchema?: string;
   retryPolicy?: RetryPolicy | null;
   routingType?: AiRoutingType;

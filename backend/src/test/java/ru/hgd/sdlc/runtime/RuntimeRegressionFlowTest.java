@@ -55,6 +55,66 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         project = createProject(repoUrl);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "require_po_gates_only, DEV, PRODUCT_OWNER, true",
+            "require_po_gates_only, PRODUCT_OWNER, QA, false",
+            "require_po_gates_only, TEAM_MEMBER, QA, true",
+            "skip_all_gates, PRODUCT_OWNER, QA, true",
+            "require_all_gates, DEV, QA, false"
+    })
+    void approvalModesUseEffectiveAssigneeWithoutReviewCycle(String mode, String assignee, String reviewer,
+                                                            boolean skipped) throws Exception {
+        String flowId = "mode-review";
+        var flow = createPublishedFlow(flowId, """
+                id: mode-review
+                version: "1.0"
+                canonical_name: mode-review@1.0
+                title: Mode Review
+                description: Mode integration
+                status: published
+                start_node_id: review
+                nodes:
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    assignee: %s
+                    reviewers: [%s]
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                """.formatted(assignee, reviewer), "review");
+        var result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "project_id", project.getId(), "flow_canonical_name", flow.getCanonicalName(),
+                                "feature_request", "mode", "launch_source", "run_console",
+                                "publish_mode", "local", "ai_session_mode", "isolated_attempt_sessions", "gate_mode", mode))))
+                .andExpect(status().isCreated()).andReturn();
+        UUID runId = UUID.fromString(parseJson(readBody(result)).path("data").path("run_id").asText());
+        waitForRunStatus(runId, Duration.ofSeconds(10), skipped ? RunStatus.COMPLETED : RunStatus.WAITING_GATE);
+        var gates = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId);
+        Assertions.assertEquals(skipped ? 0 : 1, gates.size());
+        if (!skipped) {
+            Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gates.getFirst().getStatus());
+            Assertions.assertEquals(assignee, gates.getFirst().getAssigneeRole());
+        }
+        Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM gate_review_cycles c JOIN gate_instances g ON g.id=c.gate_id WHERE g.run_id=?",
+                Integer.class, runId));
+        Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM gate_review_slots s JOIN gate_review_cycles c ON c.id=s.review_cycle_id JOIN gate_instances g ON g.id=c.gate_id WHERE g.run_id=?",
+                Integer.class, runId));
+    }
+
     @Test
     void aiSuccessFlowCompletes() throws Exception {
         var flow = createPublishedFlow("ai-success-flow", aiFlowYaml("ai-success-flow", "Write short summary", false), "ai-start");
@@ -483,7 +543,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity firstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity firstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String reworkBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", firstGate.getResourceVersion(),
@@ -495,12 +555,13 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         ));
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", firstGate.getId())
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
                 .andExpect(status().isOk());
 
         GateInstanceEntity secondGate = waitForDifferentGate(runId, firstGate.getId(), Duration.ofSeconds(10));
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, secondGate.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, secondGate.getStatus());
 
         String approveBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", secondGate.getResourceVersion(),
@@ -509,6 +570,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         ));
         mockMvc.perform(post("/api/gates/{gateId}/approve", secondGate.getId())
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
                 .andExpect(status().isOk());
@@ -533,7 +595,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         NodeExecutionEntity targetExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-change")
@@ -554,6 +616,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", gate.getId())
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
                 .andExpect(status().isBadRequest())
@@ -564,7 +627,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("waiting_gate"))
                 .andExpect(jsonPath("$.data.current_gate.gate_id").value(gate.getId().toString()))
-                .andExpect(jsonPath("$.data.current_gate.status").value("awaiting_decision"));
+                .andExpect(jsonPath("$.data.current_gate.status").value("awaiting_assignee_decision"));
     }
 
     @Test
@@ -1249,8 +1312,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal

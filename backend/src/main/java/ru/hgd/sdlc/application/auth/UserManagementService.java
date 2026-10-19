@@ -13,17 +13,16 @@ import ru.hgd.sdlc.application.auth.port.in.UserManagementCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.UserResult;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.team.Team;
 
 import java.time.Instant;
 import java.util.HashSet;
@@ -192,11 +191,9 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             if (requestedRoles.isEmpty()) {
                 throw new ValidationException("At least one role is required");
             }
-            globalRole = resolveGlobalRole(requestedRoles);
+            globalRole = RoleAssignments.globalRole(requestedRoles);
             teamRole = resolveTeamRole(requestedRoles);
-            if (teamRole != null) {
-                teamId = teamId != null ? teamId : resolveDefaultTeam().getId();
-            } else {
+            if (teamRole == null) {
                 teamId = null;
             }
         } else if (requestedGlobalRole != null || requestedTeamRole != null || requestedTeamId != null) {
@@ -225,48 +222,17 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             throw new NotFoundException("Team not found: " + teamId);
         }
 
-        LinkedHashSet<Role> legacyRoles = new LinkedHashSet<>();
-        if (globalRole == GlobalRole.ADMIN) {
-            legacyRoles.add(Role.ADMIN);
-        }
-        if (globalRole == GlobalRole.FLOW_CONFIGURATOR) {
-            legacyRoles.add(Role.FLOW_CONFIGURATOR);
-        }
-        if (teamRole == TeamRole.PRODUCT_OWNER) {
-            legacyRoles.add(Role.PRODUCT_OWNER);
-        }
-        if (teamRole == TeamRole.TEAM_MEMBER) {
-            legacyRoles.add(Role.TEAM_MEMBER);
-        }
-        Role primaryRole = legacyRoles.contains(Role.ADMIN)
-                ? Role.ADMIN
-                : legacyRoles.stream().findFirst().orElse(Role.FLOW_CONFIGURATOR);
+        Set<Role> legacyRoles = RoleAssignments.legacyRoles(globalRole, teamRole);
+        Role primaryRole = RoleAssignments.primaryRole(legacyRoles);
         return new RoleAssignment(globalRole, teamRole, teamId, legacyRoles, primaryRole);
     }
 
-    private GlobalRole resolveGlobalRole(Set<Role> roles) {
-        if (roles.contains(Role.ADMIN)) {
-            return GlobalRole.ADMIN;
-        }
-        if (roles.contains(Role.FLOW_CONFIGURATOR)) {
-            return GlobalRole.FLOW_CONFIGURATOR;
-        }
-        return null;
-    }
-
     private TeamRole resolveTeamRole(Set<Role> roles) {
-        if (roles.contains(Role.PRODUCT_OWNER)) {
-            return TeamRole.PRODUCT_OWNER;
+        Set<TeamRole> teamRoles = RoleAssignments.teamRoles(roles);
+        if (teamRoles.size() > 1) {
+            throw new ValidationException("Exactly one team role is allowed");
         }
-        if (roles.contains(Role.TEAM_MEMBER) || roles.contains(Role.TECH_APPROVER)) {
-            return TeamRole.TEAM_MEMBER;
-        }
-        return null;
-    }
-
-    private Team resolveDefaultTeam() {
-        return teamRepository.findDefaultTeam()
-                .orElseThrow(() -> new NotFoundException("Default team not found"));
+        return teamRoles.stream().findFirst().orElse(null);
     }
 
     private record RoleAssignment(

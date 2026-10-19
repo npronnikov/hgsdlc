@@ -3,7 +3,7 @@
     "completion_mode" : null,
     "gate_id" : "<uuid>",
     "next_run_status" : "running",
-    "resource_version" : 1,
+    "resource_version" : 2,
     "status" : "approved",
     "transition" : "on_approve"
   },

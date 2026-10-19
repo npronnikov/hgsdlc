@@ -149,3 +149,19 @@ describe('RunListView cleared runs', () => {
     expect(await screen.findAllByTestId('run-cleared-icon')).toHaveLength(1);
   });
 });
+
+describe('RunListView approval phases', () => {
+  afterEach(() => { document.body.innerHTML = ''; });
+  it('shows all current approval phases with an actionable status tone', async () => {
+    mockListApi([
+      { run_id: 'r1', status: 'waiting_gate', current_gate: { status: 'awaiting_assignee_decision' } },
+      { run_id: 'r2', status: 'waiting_gate', current_gate: { status: 'review_in_progress' } },
+      { run_id: 'r3', status: 'waiting_gate', current_gate: { status: 'awaiting_final_assignee_decision' } },
+    ]);
+    renderView();
+    for (const label of ['Awaiting Assignee Decision', 'Review In Progress', 'Awaiting Final Assignee Decision']) {
+      const tag = await screen.findByText(label);
+      expect(tag).toHaveClass('status-chip-warn');
+    }
+  });
+});

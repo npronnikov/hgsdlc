@@ -193,3 +193,9 @@ databaseChangeLog:
       file: db/changelog/101-benchmark-v2.sql
   - include:
       file: db/changelog/102-auth-bootstrap.sql
+  - include:
+      file: db/changelog/103-gate-role-review.sql
+  - include:
+      file: db/changelog/104-gate-discussion-replies.sql
+  - include:
+      file: db/changelog/105-gate-general-discussions.sql

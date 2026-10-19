@@ -1,0 +1,5 @@
+
+> human-guided-sdlc-frontend@0.0.1 typecheck
+> tsc --noEmit
+
+src/domains/runtime/gate/ui/GatePanel.review.test.tsx(30,30): error TS2353: Object literal may only specify known properties, and 'reviewers' does not exist in type 'Partial<GateReview>'.

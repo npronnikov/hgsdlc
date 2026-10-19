@@ -5,10 +5,10 @@
  * Порт дословный из state-блока pages/Projects.jsx.
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { canCreateProject, useAuth, isAdmin, isFlowConfigurator, message } from '@shared/index';
+import { canCreateProject, useAuth, canAssignProjectTeam, message } from '@shared/index';
 import {
   type Project,
   type Team,
@@ -123,9 +123,10 @@ export interface ProjectsState {
 }
 
 export function useProjects(): ProjectsState {
+  const modal = usePermissionModal();
   const { t } = useTranslation();
   const { user } = useAuth();
-  const canAssignTeam = Boolean(isAdmin(user) || isFlowConfigurator(user));
+  const canAssignTeam = canAssignProjectTeam(user);
   const canCreate = Boolean(canCreateProject(user));
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -214,7 +215,7 @@ export function useProjects(): ProjectsState {
 
   const archive = useCallback(
     async (project: Project) => {
-      Modal.confirm({
+      modal.confirm({
         title: t('projects.markInactiveTitle', { name: project.name }),
         content: t('projects.markInactiveContent'),
         okText: t('projects.markInactive'),
@@ -235,7 +236,7 @@ export function useProjects(): ProjectsState {
         },
       });
     },
-    [t],
+    [modal, t],
   );
 
   return {

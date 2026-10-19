@@ -14,6 +14,6 @@ public class HumanApprovalNodeExecutor implements NodeExecutorPort {
     }
     @Override
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        return stepService.skipOrOpenGate(run, node, execution, GateKind.HUMAN_APPROVAL, GateStatus.AWAITING_DECISION);
+        return stepService.skipOrOpenGate(run, node, execution, GateKind.HUMAN_APPROVAL, GateStatus.AWAITING_ASSIGNEE_DECISION);
     }
 }

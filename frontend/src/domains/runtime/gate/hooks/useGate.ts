@@ -9,33 +9,62 @@
  *   - actions: POST-мутации с submitting
  */
 
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
+import { useAuth } from '@shared/index';
 import { createGateCodeDataSource } from '@domains/runtime/code';
+import { isReviewClosed } from '../model/reviewTypes';
 import { artifactEditablePath } from '../model/gateUtils';
 import { useGateRun } from './useGateRun';
 import { useGateBuffer } from './useGateBuffer';
+import { useGateReview } from './useGateReview';
 import { useGateActions } from './useGateActions';
+import { useGateReviewComments } from './useGateReviewComments';
+import { useReworkComments } from './useReworkComments';
+import { composeCommentReworkInstruction } from '../model/reworkComments';
+import type { UseGateReviewCommentsResult } from './useGateReviewComments';
 
 export interface UseGateArgs {
   runId?: string | null;
   gateId?: string | null;
   onResolved?: () => void | Promise<void>;
+  onRefreshComments?: () => Promise<void>;
 }
 
-export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
+export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGateArgs) {
+  const { user, token } = useAuth();
+  const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
   const run = useGateRun({ runId, gateId, onResolved });
+  const commentsRef = useRef<UseGateReviewCommentsResult | null>(null);
+  const refreshComments = useCallback(async (clearConflict = false) => {
+    const updated = clearConflict ? await commentsRef.current?.refresh() : await commentsRef.current?.reload();
+    if (updated) await onRefreshComments?.();
+    return updated ?? false;
+  }, [onRefreshComments]);
+  const review = useGateReview({ gateId, actorId, enabled: run.isApproval, onResolved, onRefreshComments: refreshComments });
+  const comments = useGateReviewComments({ gateId, actorId, enabled: run.isApproval, review: review.state,
+    canSend: review.canSend, onSaved: review.refresh, onRefresh: async () => !!(await review.refresh({ requireComments: true })), onConflict: review.handleConflict });
+  commentsRef.current = comments;
+  const gate = run.isApproval && run.gate && review.state
+    ? { ...run.gate, status: review.state.phase.toLowerCase(), resource_version: review.state.gate_version }
+    : run.gate;
+
+  const closed = isReviewClosed(review.state?.phase);
+  const isTakeoverInProgress = run.isApproval
+    ? review.state?.phase === 'TAKEOVER_IN_PROGRESS'
+    : run.isTakeoverInProgress;
 
   const buffer = useGateBuffer({
-    gate: run.gate,
+    gate,
     run: run.run,
     changes: run.changes,
     runScopeChanges: run.runScopeChanges,
     isInput: run.isInput,
     isApproval: run.isApproval,
+    persistedCommentCount: comments.comments.length,
     canUseRework: run.canUseRework,
     editablePaths: run.editablePaths,
     requiredPaths: run.requiredPaths,
-    isTakeoverInProgress: run.isTakeoverInProgress,
+    isTakeoverInProgress,
     takeoverReviewHeadSha: run.takeoverReview.headSha,
     selectedPath: run.selectedPath,
     focusFilePath: run.focusFilePath,
@@ -44,18 +73,31 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     isIsolatedAttemptSessionMode: run.isIsolatedAttemptSessionMode,
   });
 
+  const reworkComments = useReworkComments({ gateId, actorId, comments: comments.comments, reviewerSlots: review.state?.slots });
+  const reworkInstructionPreview = run.isApproval
+    ? composeCommentReworkInstruction(buffer.reworkInstruction, reworkComments.comments, reworkComments.selectedIds,
+      reworkComments.reasons, reworkComments.selectedReasonIds)
+    : buffer.reworkInstruction;
+  const canSubmitRework = run.isApproval
+    ? !!reworkInstructionPreview.trim()
+    : buffer.canSubmitRework && (!run.isInput || run.canUseRework);
+
+  const refresh = async () => { await review.refresh(); await run.refresh(); };
+
   const actions = useGateActions({
+    approvalReview: run.isApproval ? review : undefined,
     gateId,
-    gateExpectedVersion: run.gate?.resource_version,
+    gateExpectedVersion: gate?.resource_version,
     approveComment: buffer.approveComment,
-    reworkComment: buffer.reworkComment,
-    reworkInstruction: buffer.reworkInstruction,
+    reworkComment: run.isApproval ? '' : buffer.reworkComment,
+    reworkInstruction: reworkInstructionPreview,
+    reviewCommentsIncluded: run.isApproval ? true : undefined,
     effectiveKeepChanges: buffer.effectiveKeepChanges,
     effectiveSessionPolicy: buffer.effectiveSessionPolicy,
     reworkDiscardBlocked: buffer.reworkDiscardBlocked,
     reworkDiscardBlockedReason: buffer.reworkDiscardBlockedReason,
-    canSubmitRework: buffer.canSubmitRework,
-    reworkRequests: buffer.reworkRequests,
+    canSubmitRework,
+    inputReworkRequests: run.isInput ? buffer.reworkRequests : undefined,
     editableArtifacts: run.editableArtifacts,
     bufferContentForArtifact: buffer.bufferContentForArtifact,
     isArtifactChanged: buffer.isArtifactChanged,
@@ -63,7 +105,7 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     takeoverExpectedRemoteHeadSha: buffer.takeoverExpectedRemoteHeadSha,
     takeoverStartMode: buffer.takeoverStartMode,
     setTakeoverPanelMode: buffer.setTakeoverPanelMode,
-    refresh: run.refresh,
+    refresh,
     onResolved,
   });
 
@@ -72,7 +114,7 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
   const gateDataSource = useMemo(
     () =>
       createGateCodeDataSource(gateId || '', {
-        reviewHeadSha: run.isTakeoverInProgress ? run.takeoverReview.headSha : undefined,
+        reviewHeadSha: isTakeoverInProgress ? run.takeoverReview.headSha : undefined,
         runId: runId || undefined,
         artifacts: run.editableArtifacts
           .map((artifact) => ({
@@ -84,7 +126,7 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     [
       gateId,
       run.editableArtifacts,
-      run.isTakeoverInProgress,
+      isTakeoverInProgress,
       run.takeoverReview.headSha,
       runId,
     ],
@@ -93,7 +135,7 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
   return {
     // данные
     run: run.run,
-    gate: run.gate,
+    gate,
     changes: run.changes,
     runScopeChanges: run.runScopeChanges,
     summary: run.summary,
@@ -105,10 +147,32 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     // производные
     isInput: run.isInput,
     isApproval: run.isApproval,
-    canUseRework: run.canUseRework,
-    isTakeoverInProgress: run.isTakeoverInProgress,
-    canStartTakeover: run.canStartTakeover,
-    canContinueTakeover: run.canContinueTakeover,
+    canUseRework: (run.isInput && run.canUseRework) || (!closed && run.isApproval && review.permissions?.can_rework === true),
+    isTakeoverInProgress,
+    canSubmitInput: run.canSubmitInput,
+    canViewCode: run.canViewCode,
+    inputCodeReady: run.inputCodeReady,
+    inputPermissions: run.inputPermissions,
+    inputPermissionsError: run.inputPermissionsError,
+    canApprove: !closed && run.isApproval && review.permissions?.can_approve === true,
+    canRework: (run.isInput && run.canUseRework) || (!closed && run.isApproval && review.permissions?.can_rework === true),
+    canStartReview: review.state?.phase === 'AWAITING_ASSIGNEE_DECISION' && run.isApproval && review.permissions?.can_start_review === true && !review.state?.cycle,
+    canStartTakeover: !closed && run.isApproval && review.permissions?.can_takeover === true && !isTakeoverInProgress,
+    review,
+    comments,
+    reworkComments,
+    reworkInstructionPreview,
+    startReviewApprove: () => review.start('APPROVE', buffer.approveComment),
+    startReviewRework: () => canSubmitRework && !buffer.reworkDiscardBlocked
+      ? review.start('REWORK', '', {
+        instruction: reworkInstructionPreview,
+        review_comments_included: true,
+        keep_changes: buffer.effectiveKeepChanges,
+        session_policy: buffer.effectiveSessionPolicy,
+        reviewed_artifact_version_ids: [],
+      })
+      : Promise.resolve(false),
+    canContinueTakeover: isTakeoverInProgress && review.permissions?.can_takeover === true,
     isGateWaitingForAnotherRole: run.isGateWaitingForAnotherRole,
     gateRoleWarningText: run.gateRoleWarningText,
     gateAssigneeRoleLabel: run.gateAssigneeRoleLabel,
@@ -121,7 +185,7 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     effectiveKeepChanges: buffer.effectiveKeepChanges,
     reworkMode: buffer.reworkMode,
     effectiveSessionPolicy: buffer.effectiveSessionPolicy,
-    canSubmitRework: buffer.canSubmitRework,
+    canSubmitRework,
     showSessionPolicySelector: buffer.showSessionPolicySelector,
     isIsolatedAttemptSessionMode: run.isIsolatedAttemptSessionMode,
     isSharedRunSessionMode: run.isSharedRunSessionMode,
@@ -145,21 +209,18 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     handleViewedChange: run.handleViewedChange,
     handleBufferChange: buffer.handleBufferChange,
     // действия
-    refresh: run.refresh,
+    refresh,
     approve: actions.approve,
-    requestRework: actions.requestRework,
-    submitInput: actions.submitInput,
-    startTakeover: actions.startTakeover,
-    continueTakeover: actions.continueTakeover,
-    // rework-стейт
-    reworkRequests: buffer.reworkRequests,
-    addReworkRequest: buffer.addReworkRequest,
-    removeReworkRequest: buffer.removeReworkRequest,
-    requestDraft: buffer.requestDraft,
-    setRequestDraft: buffer.setRequestDraft,
-    addRequestModalOpen: buffer.addRequestModalOpen,
-    setAddRequestModalOpen: buffer.setAddRequestModalOpen,
-    openAddRequestFromContext: buffer.openAddRequestFromContext,
+    requestRework: () => run.isInput && !run.canUseRework ? Promise.resolve(false) : actions.requestRework(),
+    submitInput: () => run.canSubmitInput ? actions.submitInput() : Promise.resolve(),
+    startTakeover: (mode?: Parameters<typeof actions.startTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.startTakeover(mode) : Promise.resolve({ status: 'failed' as const }),
+    continueTakeover: (options: Parameters<typeof actions.continueTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.continueTakeover(options) : Promise.resolve(false),
+    // The existing local request contract belongs exclusively to human_input.
+    inputRework: run.isInput ? {
+      requests: buffer.reworkRequests, add: buffer.addReworkRequest, remove: buffer.removeReworkRequest,
+      draft: buffer.requestDraft, setDraft: buffer.setRequestDraft, open: buffer.addRequestModalOpen,
+      setOpen: buffer.setAddRequestModalOpen, openFromContext: buffer.openAddRequestFromContext,
+    } : null,
     // формы
     approveComment: buffer.approveComment,
     setApproveComment: buffer.setApproveComment,
@@ -179,7 +240,7 @@ export function useGate({ runId, gateId, onResolved }: UseGateArgs) {
     takeoverPanelMode: buffer.takeoverPanelMode,
     setTakeoverPanelMode: buffer.setTakeoverPanelMode,
     // submitting
-    submitting: actions.submitting,
+    submitting: actions.submitting ?? review.submitting,
     // action-panel
     activeActionPanel: buffer.activeActionPanel,
     setActiveActionPanel: buffer.setActiveActionPanel,

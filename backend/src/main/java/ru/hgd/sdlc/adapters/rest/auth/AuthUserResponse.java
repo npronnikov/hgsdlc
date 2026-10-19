@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.auth;
 
+import java.util.Map;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,6 +13,11 @@ public class AuthUserResponse {
     private UUID teamId;
     private String teamName;
     private List<String> roles;
+    private Map<String, Boolean> permissions;
+
+    public Map<String, Boolean> getPermissions() { return permissions; }
+
+    public void setPermissions(Map<String, Boolean> permissions) { this.permissions = permissions; }
 
     public AuthUserResponse() {
     }

@@ -4,6 +4,10 @@ import { Modal } from 'antd';
 import { HumanGatePanel } from './HumanGatePanel';
 import { apiRequest } from '@shared/api/request';
 import { i18n, message } from '@shared/index';
+import { activeReviewFixture, reviewFixture } from '../../gate/testing/reviewFixtures';
+import type { GateReview } from '../../gate/model/reviewTypes';
+import { MemoryRouter } from 'react-router-dom';
+import { RequirePermission } from '@shared/rbac/guards';
 
 // Характеризация пробелов, отмеченных ревью Фазы 4: approve / ask-chat / takeover
 // (start + continue + no-new-commits conflict + empty-diff) / rework keep-vs-discard +
@@ -15,7 +19,7 @@ if (!window.HTMLElement.prototype.scrollIntoView) {
   window.HTMLElement.prototype.scrollIntoView = (): void => {};
 }
 
-const authState = { user: { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] }, loading: false };
+const authState = { token: 'session', user: { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] } as { roles: string[]; permissions?: Record<string, boolean> }, loading: false };
 
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
@@ -41,20 +45,6 @@ vi.mock('@shared/ui/HumanFormViewer', () => ({
 // проверяем переданные пропы (title/okText/onOk), вызывая onOk напрямую, как сделал бы клик
 // пользователя по "Continue anyway".
 
-// noUncheckedIndexedAccess делает `arr[i]` типом `T | undefined`; helper жёстко проверяет,
-// что кнопка найдена, и сужает тип до HTMLElement для fireEvent.click.
-function clickLast(buttons: HTMLElement[]): void {
-  const btn = buttons[buttons.length - 1];
-  if (!btn) throw new Error('expected at least one button');
-  fireEvent.click(btn);
-}
-
-function firstTextareaChange(textareas: HTMLElement[], value: string): void {
-  const ta = textareas[0];
-  if (!ta) throw new Error('expected at least one textarea');
-  fireEvent.change(ta, { target: { value } });
-}
-
 type GateOverrides = Record<string, unknown>;
 type RunOverrides = Record<string, unknown>;
 type ChangesOverrides = Record<string, unknown>;
@@ -62,7 +52,7 @@ type ChangesOverrides = Record<string, unknown>;
 function baseGate(overrides: GateOverrides = {}): Record<string, unknown> {
   return {
     gate_id: 'gate-1', run_id: 'run-1', node_id: 'review', gate_kind: 'human_approval',
-    status: 'awaiting_decision', assignee_role: 'PRODUCT_OWNER', resource_version: 3,
+    status: 'awaiting_assignee_decision', assignee_role: 'PRODUCT_OWNER', resource_version: 3,
     payload: { user_instructions: 'Review.', human_input_artifacts: [] },
     ...overrides,
   };
@@ -94,6 +84,7 @@ interface MockState {
 }
 
 interface MockOptions {
+  review?: GateReview;
   gate?: ReturnType<typeof baseGate>;
   run?: ReturnType<typeof baseRun>;
   changes?: ReturnType<typeof baseChanges>;
@@ -108,19 +99,29 @@ function mockGateApi(options: MockOptions = {}): MockState {
   const run = options.run ?? baseRun();
   const changes = options.changes ?? baseChanges();
   const extra = options.extra ?? {};
+  let review = options.review ?? reviewFixture({ phase: String(gate.status).toUpperCase() as GateReview['phase'] });
   const state: MockState = { calls: [] };
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
     state.calls.push([String(path), opts]);
     if (path === '/runs/run-1') return { ...run, current_gate: gate };
+    if (path === '/runtime/gates/gate-1/review-comments') return [];
+    if (path === '/runtime/gates/gate-1/review') return review;
+    if (path === '/runtime/gates/gate-1/start-review') {
+      const body = JSON.parse(String(opts?.body));
+      review = activeReviewFixture({ initial_verdict: body.initial_verdict, initial_decision_payload: body.rework ?? { comment: body.comment }, permissions: { ...review.permissions, can_approve: false, can_rework: false, can_start_review: false, can_takeover: false, can_review_decide: false } });
+      return review;
+    }
     if (path === '/gates/gate-1/changes') return changes;
     if (path.startsWith('/gates/gate-1/diff')) return { original_content: 'x', modified_content: 'y', patch: 'p' };
     if (path === '/gates/gate-1/approve' && opts?.method === 'POST') {
       state.approve = JSON.parse(opts.body as string);
-      return {};
+      review = { ...review, phase: 'APPROVED' };
+      return { status: 'approved' };
     }
     if (path === '/gates/gate-1/request-rework' && opts?.method === 'POST') {
       state.rework = JSON.parse(opts.body as string);
-      return {};
+      review = { ...review, phase: 'REWORK_REQUESTED' };
+      return { status: 'rework_requested' };
     }
     if (path === '/gates/gate-1/takeover/start' && opts?.method === 'POST') {
       const body = JSON.parse(opts.body as string) as NonNullable<MockState['takeoverStart']>;
@@ -135,13 +136,22 @@ function mockGateApi(options: MockOptions = {}): MockState {
       const body = JSON.parse(opts.body as string);
       state.takeoverContinueCalls.push(body);
       if (extra.continueBehavior) {
-        return extra.continueBehavior(body as never, state);
+        const result = await extra.continueBehavior(body as never, state);
+        if ((result as { status?: string })?.status) return result;
       }
-      return {};
+      const approved = body.completion_mode === 'approve_and_continue';
+      review = { ...review, phase: approved ? 'APPROVED' : 'AWAITING_ASSIGNEE_DECISION' };
+      return { status: approved ? 'approved' : 'awaiting_assignee_decision' };
     }
     throw new Error(`Unexpected API path: ${String(path)}`);
   });
   return state;
+}
+
+async function openGateMenuItem(label: string | RegExp) {
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('gate.review.actions') }));
+  const menuLabel = label === 'Rework' || String(label) === '/^rework$/i' ? 'Send for rework' : label;
+  fireEvent.click(await screen.findByText(menuLabel));
 }
 
 describe('HumanGatePanel — approve (characterization)', () => {
@@ -159,15 +169,13 @@ describe('HumanGatePanel — approve (characterization)', () => {
     await screen.findByText('src/a.js');
 
     // Открыть Approve drawer (rail-кнопка "Approve").
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await openGateMenuItem('Approve');
 
     // Ввести комментарий.
-    const textarea = await screen.findByRole('textbox');
+    const textarea = await screen.findByTestId('gate-approve-comment');
     fireEvent.change(textarea, { target: { value: 'Looks good' } });
 
-    // Подтвердить в футере drawer'а — тоже кнопка "Approve" (вторая по счёту в DOM).
-    const approveButtons = screen.getAllByRole('button', { name: 'Approve' });
-    clickLast(approveButtons);
+    fireEvent.click(screen.getByTestId('gate-approve-confirm'));
 
     await waitFor(() => expect(state.approve).toBeTruthy());
     expect(state.approve).toEqual({
@@ -176,6 +184,7 @@ describe('HumanGatePanel — approve (characterization)', () => {
       reviewed_artifact_version_ids: [],
     });
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
+    expect(state.calls.some(([path, opts]) => path.endsWith('/review-comments') && (opts as { method?: string })?.method === 'POST')).toBe(false);
   });
 });
 
@@ -199,7 +208,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
   it('canStartTakeover (awaiting_decision + waiting_gate): Human Takeover -> Start takeover шлёт POST /takeover/start', async () => {
     const state = mockGateApi({
-      gate: baseGate({ status: 'awaiting_decision' }),
+      gate: baseGate({ status: 'awaiting_assignee_decision' }),
       run: baseRun({ status: 'waiting_gate' }),
     });
     const onTakeoverStarted = vi.fn();
@@ -212,10 +221,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     );
     await screen.findByText('src/a.js');
 
-    expect(screen.getByRole('button', { name: 'Human Takeover' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^End Takeover$/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Human Takeover' }));
+    await openGateMenuItem('Human Takeover');
     expect(await screen.findByText('Browser Editor')).toBeInTheDocument();
     expect(screen.getByText('External IDE')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Browser Editor'));
@@ -228,7 +237,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
   it('ошибка запуска Browser Editor не публикует событие takeover started', async () => {
     const state = mockGateApi({
-      gate: baseGate({ status: 'awaiting_decision' }),
+      gate: baseGate({ status: 'awaiting_assignee_decision' }),
       run: baseRun({ status: 'waiting_gate' }),
       extra: {
         startBehavior: () => {
@@ -246,7 +255,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     );
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Human Takeover' }));
+    await openGateMenuItem('Human Takeover');
     fireEvent.click(await screen.findByText('Browser Editor'));
     fireEvent.click(await screen.findByRole('button', { name: 'Start takeover' }));
 
@@ -267,11 +276,11 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await screen.findByText('src/a.js');
 
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^End Takeover$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions' })).toBeInTheDocument();
     // Pull Diff доступен во время takeover.
     expect(screen.getByRole('button', { name: /Pull Diff/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
+    await openGateMenuItem(/^End Takeover$/i);
     fireEvent.click(await screen.findByText('End and approve'));
     expect(await screen.findByText('End takeover and approve')).toBeInTheDocument();
     expect(screen.getByText('Flow will continue')).toBeInTheDocument();
@@ -319,7 +328,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
+    await openGateMenuItem(/^End Takeover$/i);
     fireEvent.click(await screen.findByText('End and approve'));
     fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
 
@@ -368,7 +377,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await screen.findByText('src/a.js');
 
     // Пункт "End without approval" в выпадашке End Takeover открывает ту же панель.
-    fireEvent.click(screen.getByTestId('gate-takeover-end'));
+    await openGateMenuItem(i18n.t('gate.endTakeover'));
     fireEvent.click(await screen.findByText('End without approval'));
     expect(await screen.findByText('End takeover without approval')).toBeInTheDocument();
     expect(screen.getByText('Gate will remain open')).toBeInTheDocument();
@@ -435,7 +444,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await screen.findByText('src/a.js');
     const runLoadsBefore = state.calls.filter(([path]) => path === '/runs/run-1').length;
 
-    fireEvent.click(screen.getByTestId('gate-takeover-end'));
+    await openGateMenuItem(i18n.t('gate.endTakeover'));
     fireEvent.click(await screen.findByText('End without approval'));
     fireEvent.click(await screen.findByRole('button', { name: 'Return to review' }));
 
@@ -462,7 +471,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await screen.findByText('src/a.js');
     const runLoadsBefore = state.calls.filter(([path]) => path === '/runs/run-1').length;
 
-    fireEvent.click(screen.getByRole('button', { name: /^End Takeover$/i }));
+    await openGateMenuItem(/^End Takeover$/i);
     fireEvent.click(await screen.findByText('End and approve'));
     fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
 
@@ -492,7 +501,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByTestId('gate-takeover-end'));
+    await openGateMenuItem(i18n.t('gate.endTakeover'));
     fireEvent.click(await screen.findByText('End without approval'));
     fireEvent.change(screen.getByLabelText('Expected remote HEAD SHA'), {
       target: { value: 'dddddddddddddddddddddddddddddddddddddddd' },
@@ -542,7 +551,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByTestId('gate-takeover-end'));
+    await openGateMenuItem(i18n.t('gate.endTakeover'));
     fireEvent.click(await screen.findByText('Завершить без одобрения'));
     expect(await screen.findByText('Завершить перехват без одобрения')).toBeInTheDocument();
     expect(screen.getByText('Гейт останется открытым')).toBeInTheDocument();
@@ -620,7 +629,31 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
   });
   afterEach(() => { vi.clearAllMocks(); });
 
-  it('Discard: переключение Switch на "Discard" шлёт keep_changes: false и session_policy: new_session', async () => {
+  it('keeps gate select portals inside the retained permission boundary and preserves the instruction on restore', async () => {
+    mockGateApi({ run: baseRun({ ai_session_mode: 'isolated_attempt_sessions' }) });
+    authState.user.permissions = { run_list: true };
+    const View = () => <MemoryRouter><RequirePermission permission="run_list"><HumanGatePanel runId="run-1" gateId="gate-1" /></RequirePermission></MemoryRouter>;
+    const { rerender, container } = render(<View />);
+    await screen.findByText('src/a.js');
+    await openGateMenuItem(/^rework$/i);
+    fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'Retained gate instruction' } });
+    fireEvent.mouseDown(await screen.findByRole('combobox'));
+    const dropdown = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>('.ant-select-dropdown');
+      expect(element).toBeVisible();
+      return element!;
+    });
+    expect(container).toContainElement(dropdown);
+    authState.user.permissions = {};
+    rerender(<View />);
+    expect(dropdown).not.toBeVisible();
+    expect(screen.getByTestId('gate-rework-instruction')).not.toBeVisible();
+    authState.user.permissions = { run_list: true };
+    rerender(<View />);
+    expect(screen.getByTestId('gate-rework-instruction')).toHaveValue('Retained gate instruction');
+  });
+
+  it('Discard: clearing Keep changes sends keep_changes: false and session_policy: new_session', async () => {
     const state = mockGateApi({
       gate: baseGate({
         payload: {
@@ -633,16 +666,14 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByRole('button', { name: /^rework$/i }));
-    // Свитч по умолчанию — keep changes (checked).
-    const switchEl = await screen.findByRole('switch');
+    await openGateMenuItem(/^rework$/i);
+    const switchEl = await screen.findByRole('checkbox', { name: 'Keep changes' });
     expect(switchEl).toBeChecked();
     fireEvent.click(switchEl);
     expect(switchEl).not.toBeChecked();
 
-    const textareas = screen.getAllByRole('textbox');
-    firstTextareaChange(textareas, 'discard and redo');
-    fireEvent.click(screen.getByRole('button', { name: /request rework/i }));
+    fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'discard and redo' } });
+    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
 
     await waitFor(() => expect(state.rework).toBeTruthy());
     expect(state.rework?.keep_changes).toBe(false);
@@ -657,14 +688,13 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByRole('button', { name: /^rework$/i }));
+    await openGateMenuItem(/^rework$/i);
     // Селектор session policy виден (keep changes по умолчанию true + isolated mode).
     const combo = await screen.findByRole('combobox');
     expect(combo).toBeInTheDocument();
 
-    const textareas = screen.getAllByRole('textbox');
-    firstTextareaChange(textareas, 'please tweak');
-    fireEvent.click(screen.getByRole('button', { name: /request rework/i }));
+    fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'please tweak' } });
+    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
 
     await waitFor(() => expect(state.rework).toBeTruthy());
     expect(state.rework?.keep_changes).toBe(true);
@@ -678,17 +708,61 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
 
-    fireEvent.click(screen.getByRole('button', { name: /^rework$/i }));
+    await openGateMenuItem(/^rework$/i);
     // Селектор не рендерится для shared_run_session — фиксированная политика.
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.getByText('Session mode is fixed at run level.')).toBeInTheDocument();
 
-    const textareas = screen.getAllByRole('textbox');
-    firstTextareaChange(textareas, 'please tweak again');
-    fireEvent.click(screen.getByRole('button', { name: /request rework/i }));
+    fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'please tweak again' } });
+    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
 
     await waitFor(() => expect(state.rework).toBeTruthy());
     expect(state.rework?.keep_changes).toBe(true);
     expect(state.rework?.session_policy).toBe('resume_previous_session');
   });
+});
+
+
+describe('HumanGatePanel optional role review', () => {
+  beforeEach(async () => { await i18n.changeLanguage('en'); vi.mocked(apiRequest).mockReset(); });
+  it.each(['approve', 'rework'] as const)('keeps direct %s and optionally starts one review in its own action panel', async (action) => {
+    const review = reviewFixture(); review.permissions.can_start_review = true;
+    const state = mockGateApi({ review });
+    const onResolved = vi.fn();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
+    await screen.findByText('src/a.js');
+    await openGateMenuItem(action === 'approve' ? 'Approve' : 'Rework');
+    if (action === 'rework') fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Send for review' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approval participants' }));
+    await screen.findByRole('img', { name: 'QA: Pending' });
+    expect(onResolved).not.toHaveBeenCalled();
+    const start = state.calls.find(([path]) => path.endsWith('/start-review'));
+    expect(JSON.parse(String((start?.[1] as { body: string }).body))).toMatchObject({ initial_verdict: action.toUpperCase() });
+    expect(screen.queryByRole('button', { name: /send for review/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Human Takeover' })).toBeNull();
+  });
+  it('does not offer optional start without configured reviewer permission', async () => {
+    mockGateApi();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await openGateMenuItem('Approve');
+    expect(screen.queryByRole('button', { name: /send for review/i })).toBeNull();
+  });
+});
+
+
+it('does not resolve takeover from requested completion mode without an actual final receipt', async () => {
+  await i18n.changeLanguage('en');
+  vi.mocked(apiRequest).mockReset();
+  mockGateApi({ gate: baseGate({ status: 'takeover_in_progress' }),
+    run: baseRun({ status: 'human_takeover' }),
+    extra: { continueBehavior: () => ({ status: 'takeover_in_progress' }) } });
+  const onResolved = vi.fn();
+  render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
+  await openGateMenuItem(/^End Takeover$/i);
+  fireEvent.click(await screen.findByText('End and approve'));
+  fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
+  await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([p]) => p.endsWith('/takeover/continue'))).toBe(true));
+  await waitFor(() => expect(screen.queryByText('End takeover and approve')).toBeNull());
+  expect(onResolved).not.toHaveBeenCalled();
 });

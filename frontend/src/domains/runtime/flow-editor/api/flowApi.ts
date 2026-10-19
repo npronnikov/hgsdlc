@@ -252,3 +252,17 @@ export function flowResponseToMetaPatch(
 export async function withdrawFlowPublication(flowId: string, version: string): Promise<void> {
   await apiRequest(`/publications/flows/${flowId}/versions/${version}/withdraw`, { method: 'POST' });
 }
+
+export interface FlowValidationResponse {
+  valid: boolean;
+  errors: string[];
+  normalized_assignments: Record<string, { assignee?: string; reviewers?: string[]; allowed_roles?: string[] }>;
+}
+
+/** Read-only server validation; content errors are returned with HTTP 200. */
+export async function validateFlowYaml(flowYaml: string): Promise<FlowValidationResponse> {
+  return apiRequest<FlowValidationResponse>('/flows/validate', {
+    method: 'POST',
+    body: JSON.stringify({ flow_yaml: flowYaml }),
+  });
+}

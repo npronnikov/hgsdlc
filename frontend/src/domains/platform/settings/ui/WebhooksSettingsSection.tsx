@@ -4,6 +4,7 @@
  * API-вызовы инкапсулированы в useWebhooks (lint rule: ui → hooks → api).
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useState } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -28,6 +29,7 @@ interface WebhooksSettingsSectionProps {
 }
 
 export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionProps): JSX.Element {
+  const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
   const {
     settings,
@@ -98,7 +100,7 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
   };
 
   const deleteOutbound = (record: OutboundWebhook): void => {
-    Modal.confirm({
+    modal.confirm({
       title: t('settingsPage.deleteOutgoingHookTitle'),
       content: t('settingsPage.deleteOutgoingHookContent', { name: record.name }),
       okText: t('common.delete'),
@@ -108,7 +110,7 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
   };
 
   const deleteInbound = (record: InboundWebhook): void => {
-    Modal.confirm({
+    modal.confirm({
       title: t('settingsPage.deleteIncomingHookTitle'),
       content: t('settingsPage.deleteIncomingHookContent', { name: record.name }),
       okText: t('common.delete'),

@@ -15,7 +15,7 @@ After [your first run](first-project.md), try the workflow on your own task: cho
 
 `PRODUCT_OWNER` launches the experimental product owner interface for their team. `ADMIN`, `FLOW_CONFIGURATOR`, and `TEAM_MEMBER` with project access use the technical launch form. The agent performs AI steps, while a person responds to Gates within their permissions.
 
-The product owner interface uses `require_po_gates_only` and branch publication (`branch`). It waits for responses only at Gates with `PRODUCT_OWNER` in `allowed_roles`; other Gates, including those without a role list, are skipped. Check the required approval settings before launch. If every Gate needs review, an authorized user launches through the technical form with `require_all_gates`.
+The product owner interface uses `require_po_gates_only` and branch publication (`branch`). It waits at approval gates with effective `assignee: PRODUCT_OWNER` and at human input gates with PRODUCT_OWNER in `allowed_roles`; other gates are skipped. PO only in reviewers does not retain an approval gate. Check the required approval settings before launch. If every Gate needs review, an authorized user launches through the technical form with `require_all_gates`.
 
 ## Follow the workflow
 

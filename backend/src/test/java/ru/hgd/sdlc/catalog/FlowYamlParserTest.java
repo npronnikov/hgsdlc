@@ -246,8 +246,7 @@ class FlowYamlParserTest {
                       transition: done
                     on_rework:
                       transition: done
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: done
                     title: Terminal

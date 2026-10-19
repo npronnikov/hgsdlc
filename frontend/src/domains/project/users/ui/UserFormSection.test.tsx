@@ -1,7 +1,24 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserFormSection } from './UserFormSection';
+
+import type { RoleCatalog } from '@shared/auth/types';
+const auth = vi.hoisted(() => ({
+  user: { username: 'admin', roles: ['ADMIN'], permissions: { users_manage: true } },
+  roleCatalog: null as RoleCatalog | null,
+  roleCatalogLoading: false,
+  roleCatalogError: null as string | null,
+  reloadRoleCatalog: vi.fn(),
+}));
+vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'), useAuth: () => auth }));
+const serverCatalog: RoleCatalog = {
+  roles: ['TEAM_MEMBER', 'DEV', 'QA', 'SA', 'FUTURE_SERVER_ROLE'].map((id) => ({ id, scope: 'team', label: id === 'FUTURE_SERVER_ROLE' ? 'Future server role' : id, category: 'member' })),
+  assignments: { global_roles: [], team_roles: ['TEAM_MEMBER', 'DEV', 'QA', 'SA', 'FUTURE_SERVER_ROLE'], approval_assignees: ['DEV'], approval_reviewers: ['QA'], human_input_roles: ['SA'] },
+  defaults: { approval_assignee: 'DEV', human_input_roles: ['SA'] },
+  constraints: { reviewers_exclude_assignee: true },
+};
+beforeEach(() => { auth.roleCatalog = serverCatalog; auth.roleCatalogError = null; auth.reloadRoleCatalog.mockReset(); });
 
 const teamOptions = [{ value: 'team-1', label: 'Core team' }];
 
@@ -36,4 +53,86 @@ describe('UserFormSection', () => {
     expect(screen.getByLabelText('Display name')).toHaveValue('');
     expect(screen.getByLabelText('Password')).toHaveValue('');
   });
+});
+
+describe('exact team role assignments', () => {
+  it.each(['DEV', 'QA', 'SA'])('creates a user with one %s role and one team', async (role) => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <UserFormSection
+        editingUser={null}
+        open
+        submitting={false}
+        teamOptions={teamOptions}
+        defaultAccountType="team"
+        defaultTeamId="team-1"
+        isSelf={() => false}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Alice' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret1' } });
+    await user.click(screen.getByLabelText('Team role'));
+    await user.click(await screen.findByText(role, { selector: '.ant-select-item-option-content' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ team_role: role, team_id: 'team-1' }));
+    });
+    expect(onSubmit.mock.calls[0]?.[0]?.global_role).toBeUndefined();
+  });
+
+  it.each(['DEV', 'QA', 'SA'])('changes an existing team user to %s', async (role) => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <UserFormSection
+        editingUser={{
+          id: 'user-1', username: 'alice', display_name: 'Alice',
+          team_role: 'TEAM_MEMBER', team_id: 'team-1', enabled: true,
+        }}
+        open
+        submitting={false}
+        teamOptions={teamOptions}
+        isSelf={() => false}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByLabelText('Team role'));
+    await user.click(await screen.findByText(role, { selector: '.ant-select-item-option-content' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ team_role: role, team_id: 'team-1' }));
+    });
+  });
+});
+
+it('uses server-defined labels for client-unknown role choices', async () => {
+  const user = userEvent.setup();
+  render(<UserFormSection editingUser={null} open submitting={false} teamOptions={teamOptions} defaultAccountType="team" defaultTeamId="team-1" isSelf={() => false} onSubmit={vi.fn()} onClose={vi.fn()} />);
+  await user.click(screen.getByLabelText('Team role'));
+  expect(await screen.findByText('Future server role', { selector: '.ant-select-item-option-content' })).toBeInTheDocument();
+});
+it('preserves draft fields during catalog failure and offers retry', async () => {
+  const props = { editingUser: null, open: true, submitting: false, teamOptions, defaultAccountType: 'team' as const, isSelf: () => false, onSubmit: vi.fn(), onClose: vi.fn() };
+  const { rerender } = render(<UserFormSection {...props} />);
+  fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Unsaved name' } });
+  auth.roleCatalog = null;
+  auth.roleCatalogError = 'Role service unavailable';
+  rerender(<UserFormSection {...props} />);
+  expect(screen.getByLabelText('Display name')).toHaveValue('Unsaved name');
+  expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(auth.reloadRoleCatalog).toHaveBeenCalled();
+});
+it('retains a historical role absent from catalog while editing other fields', async () => {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  render(<UserFormSection editingUser={{ id: 'old-user', username: 'historical', display_name: 'Historical', team_role: 'HISTORICAL_ROLE', team_id: 'team-1', enabled: true }} open submitting={false} teamOptions={teamOptions} isSelf={() => false} onSubmit={onSubmit} onClose={vi.fn()} />);
+  expect(screen.getByText('HISTORICAL_ROLE', { selector: '.ant-select-selection-item' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Updated' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ team_role: 'HISTORICAL_ROLE', display_name: 'Updated' })));
 });

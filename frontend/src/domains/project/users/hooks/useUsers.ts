@@ -5,8 +5,8 @@
  * Порт дословный из state-блока pages/Users.jsx (user-часть).
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback } from 'react';
-import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
@@ -56,6 +56,7 @@ export interface UseUsersApi {
 }
 
 export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
+  const modal = usePermissionModal();
   const { t } = useTranslation();
   const load = useCallback(async (): Promise<AdminUser[]> => {
     return listUsers();
@@ -107,7 +108,7 @@ export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
 
   const confirmDelete = useCallback(
     async (user: AdminUser) => {
-      Modal.confirm({
+      modal.confirm({
         title: t('users.deleteUserTitle', { username: user.username }),
         content: t('users.deleteUserContent'),
         okText: t('common.delete'),
@@ -124,7 +125,7 @@ export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
         },
       });
     },
-    [reload, t],
+    [modal, reload, t],
   );
 
   return { load, submit, changePassword, confirmDelete };

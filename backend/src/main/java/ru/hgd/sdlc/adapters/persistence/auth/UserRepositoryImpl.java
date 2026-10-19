@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.List;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 @Transactional
@@ -22,8 +23,16 @@ public class UserRepositoryImpl implements UserRepository {
         return repository.findById(id);
     }
     @Override
+    public List<User> findAllById(Collection<UUID> ids) {
+        return repository.findAllById(ids);
+    }
+    @Override
     public List<User> findAllByOrderByCreatedAtAsc() {
         return repository.findAllByOrderByCreatedAtAsc();
+    }
+    @Override
+    public List<User> findByTeamIdAndEnabledTrueOrderByCreatedAtAsc(UUID teamId) {
+        return repository.findByTeamIdAndEnabledTrueOrderByCreatedAtAsc(teamId);
     }
     @Override
     public boolean existsAny() {

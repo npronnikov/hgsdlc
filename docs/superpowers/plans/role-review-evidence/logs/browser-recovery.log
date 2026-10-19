@@ -1,0 +1,50 @@
+[WebServer] (node:28) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:47) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save (7.9s)
+
+
+  1) e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByText('Preserve this selected code and draft', { exact: true })
+    Expected: visible
+    Error: strict mode violation: getByText('Preserve this selected code and draft', { exact: true }) resolved to 2 elements:
+        1) <div class="ant-typography css-dev-only-do-not-override-15qkhga">Preserve this selected code and draft</div> aka getByLabel('Review comments').getByText('Preserve this selected code')
+        2) <textarea rows="5" disabled aria-label="Review comment" class="ant-input css-dev-only-do-not-override-15qkhga ant-input-outlined ant-input-disabled">Preserve this selected code and draft</textarea> aka getByLabel('Review comment', { exact: true })
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByText('Preserve this selected code and draft', { exact: true })
+
+
+      182 |   await dialog.getByRole('button', { name: 'Save comment' }).click();
+      183 |   await expect(dialog).toHaveCount(0);
+    > 184 |   await expect(page.getByText('Preserve this selected code and draft', { exact: true })).toBeVisible();
+          |                                                                                          ^
+      185 |   expect(model.requests).toHaveLength(2);
+      186 |   expect(model.requests[1]).toMatchObject({ ...original, expected_slot_version: '6',
+      187 |     client_request_id: expect.any(String) });
+        at /home/ivano/projects/hgsdlc/e2e/ui-tests/gate-role-review.spec.ts:184:90
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../tmp/hgsdlc-role-review-playwright/gate-role-review-real-Mona-f676b-ures-before-deliberate-Save/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    e2e/ui-tests/gate-role-review.spec.ts:131:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save

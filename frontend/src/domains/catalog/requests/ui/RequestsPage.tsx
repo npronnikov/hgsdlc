@@ -3,7 +3,7 @@
  * Порт дословный из frontend/src/pages/Requests.jsx.
  *
  * Структура DOM / className / тексты сохранены 1:1. State — в useRequests; здесь только рендер.
- * Guard RequireAnyRole(['ADMIN','FLOW_CONFIGURATOR']) уже сработал в routes.tsx (указано в задаче);
+ * Route access uses the server publication capability.
  * но мы дублируем проверку canModerate для случая прямого захода — Alert type="warning".
  */
 

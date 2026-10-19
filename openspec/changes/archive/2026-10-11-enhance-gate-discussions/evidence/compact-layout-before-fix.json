@@ -1,0 +1,393 @@
+[
+  {
+    "tag": "DIV",
+    "class": "gate-discussion-composer",
+    "rect": {
+      "x": 117,
+      "y": 443.921875,
+      "width": 229,
+      "height": 161
+    },
+    "clientHeight": 159,
+    "scrollHeight": 159,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "161px",
+    "display": "flex",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "SECTION",
+    "class": "",
+    "rect": {
+      "x": 117,
+      "y": 409.921875,
+      "width": 229,
+      "height": 1208.4375
+    },
+    "clientHeight": 1208,
+    "scrollHeight": 1208,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "1208.44px",
+    "display": "block",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "ASIDE",
+    "class": "gate-discussions-pane",
+    "rect": {
+      "x": 104,
+      "y": 397.921875,
+      "width": 254,
+      "height": 238
+    },
+    "clientHeight": 238,
+    "scrollHeight": 1232,
+    "overflow": "auto",
+    "minHeight": "0px",
+    "height": "238px",
+    "display": "block",
+    "flex": "0 0 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-card-body",
+    "rect": {
+      "x": 104,
+      "y": 397.921875,
+      "width": 254,
+      "height": 238
+    },
+    "clientHeight": 238,
+    "scrollHeight": 238,
+    "overflow": "hidden",
+    "minHeight": "0px",
+    "height": "238px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-card ant-card-bordered human-gate-main-card gate-auxiliary-narrow css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 103,
+      "y": 396.921875,
+      "width": 256,
+      "height": 240
+    },
+    "clientHeight": 238,
+    "scrollHeight": 238,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "240px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-col human-gate-main-col ant-col-xs-24 ant-col-lg-24 css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 95,
+      "y": 396.921875,
+      "width": 272,
+      "height": 240
+    },
+    "clientHeight": 240,
+    "scrollHeight": 240,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "240px",
+    "display": "flex",
+    "flex": "0 0 100%"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-row human-gate-main-row css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 95,
+      "y": 396.921875,
+      "width": 272,
+      "height": 240
+    },
+    "clientHeight": 240,
+    "scrollHeight": 240,
+    "overflow": "visible",
+    "minHeight": "240px",
+    "height": "240px",
+    "display": "flex",
+    "flex": "1 1 0px"
+  },
+  {
+    "tag": "DIV",
+    "class": "human-approval-gate-compact",
+    "rect": {
+      "x": 91,
+      "y": 366.328125,
+      "width": 280,
+      "height": 282.8125
+    },
+    "clientHeight": 283,
+    "scrollHeight": 525,
+    "overflow": "hidden",
+    "minHeight": "0px",
+    "height": "282.812px",
+    "display": "flex",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "",
+    "rect": {
+      "x": 91,
+      "y": 366.328125,
+      "width": 280,
+      "height": 282.8125
+    },
+    "clientHeight": 283,
+    "scrollHeight": 283,
+    "overflow": "hidden",
+    "minHeight": "0px",
+    "height": "282.812px",
+    "display": "flex",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "",
+    "rect": {
+      "x": 91,
+      "y": 366.328125,
+      "width": 280,
+      "height": 282.8125
+    },
+    "clientHeight": 283,
+    "scrollHeight": 283,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "282.812px",
+    "display": "block",
+    "flex": "1 1 0%"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-card-body",
+    "rect": {
+      "x": 91,
+      "y": 291.140625,
+      "width": 280,
+      "height": 358
+    },
+    "clientHeight": 358,
+    "scrollHeight": 358,
+    "overflow": "hidden",
+    "minHeight": "0px",
+    "height": "358px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-card ant-card-bordered flow-debugger-center-card css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 90,
+      "y": 290.140625,
+      "width": 282,
+      "height": 360
+    },
+    "clientHeight": 358,
+    "scrollHeight": 358,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "360px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "flow-debugger-graph-shell",
+    "rect": {
+      "x": 90,
+      "y": 290.140625,
+      "width": 282,
+      "height": 360
+    },
+    "clientHeight": 360,
+    "scrollHeight": 360,
+    "overflow": "visible",
+    "minHeight": "360px",
+    "height": "360px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "flow-debugger-center-column flow-debugger-center-column--resizable",
+    "rect": {
+      "x": 90,
+      "y": 290.140625,
+      "width": 282,
+      "height": 53.859375
+    },
+    "clientHeight": 54,
+    "scrollHeight": 692,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "53.8594px",
+    "display": "flex",
+    "flex": "1 1 0%"
+  },
+  {
+    "tag": "DIV",
+    "class": "flow-debugger-body run-console-debug-body",
+    "rect": {
+      "x": 90,
+      "y": 74,
+      "width": 282,
+      "height": 908
+    },
+    "clientHeight": 908,
+    "scrollHeight": 1532,
+    "overflow": "auto",
+    "minHeight": "0px",
+    "height": "908px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "flow-debugger-page run-console-debug-page",
+    "rect": {
+      "x": 90,
+      "y": 74,
+      "width": 282,
+      "height": 908
+    },
+    "clientHeight": 908,
+    "scrollHeight": 908,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "908px",
+    "display": "flex",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "MAIN",
+    "class": "ant-layout-content hg-content css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 72,
+      "y": 56,
+      "width": 318,
+      "height": 944
+    },
+    "clientHeight": 944,
+    "scrollHeight": 944,
+    "overflow": "auto",
+    "minHeight": "0px",
+    "height": "944px",
+    "display": "block",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-layout css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 72,
+      "y": 0,
+      "width": 318,
+      "height": 1000
+    },
+    "clientHeight": 1000,
+    "scrollHeight": 1000,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "1000px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "ant-layout ant-layout-has-sider hg-layout css-dev-only-do-not-override-15qkhga",
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 1000
+    },
+    "clientHeight": 1000,
+    "scrollHeight": 1000,
+    "overflow": "visible",
+    "minHeight": "1000px",
+    "height": "1000px",
+    "display": "flex",
+    "flex": "1 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "css-dev-only-do-not-override-15qkhga ant-app",
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 1000
+    },
+    "clientHeight": 1000,
+    "scrollHeight": 1000,
+    "overflow": "visible",
+    "minHeight": "0px",
+    "height": "1000px",
+    "display": "block",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "DIV",
+    "class": "",
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 1000
+    },
+    "clientHeight": 1000,
+    "scrollHeight": 1000,
+    "overflow": "visible",
+    "minHeight": "1000px",
+    "height": "1000px",
+    "display": "block",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "BODY",
+    "class": "monaco-enable-motion underline-links",
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 1000
+    },
+    "clientHeight": 1000,
+    "scrollHeight": 1000,
+    "overflow": "visible",
+    "minHeight": "1000px",
+    "height": "1000px",
+    "display": "block",
+    "flex": "0 1 auto"
+  },
+  {
+    "tag": "HTML",
+    "class": "",
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 390,
+      "height": 1000
+    },
+    "clientHeight": 1000,
+    "scrollHeight": 1000,
+    "overflow": "visible",
+    "minHeight": "1000px",
+    "height": "1000px",
+    "display": "block",
+    "flex": "0 1 auto"
+  }
+]

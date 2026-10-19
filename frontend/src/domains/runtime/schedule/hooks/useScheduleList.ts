@@ -8,10 +8,12 @@
  * Машиная граница ui→api: хук ходит только через api/schedulesApi.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message, isFormValidationError } from '@shared/index';
 import type { FormInstance } from 'antd';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import {
   buildRepositoryLaunchPayload,
   normalizeCodingAgent,
@@ -102,6 +104,10 @@ export interface UseScheduleListResult {
 
 export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResult {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
+  const permissionVisible = useRef(visible);
+  permissionVisible.current = visible;
+  const modal = usePermissionModal();
   const {
     form,
     flowById,
@@ -269,6 +275,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
 
   // ───────── runAction ─────────
   const runAction = async (action: string, row: ScheduleRecord): Promise<void> => {
+    if (!permissionVisible.current) return;
     try {
       if (action === 'edit') {
         openEditDialog(row);
@@ -285,18 +292,15 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         message.success(t('schedule.runTriggered'));
       } else if (action === 'delete') {
         const confirmed = await new Promise<boolean>((resolve) => {
-          import('antd').then(({ Modal }) => {
-            Modal.confirm({
-              title: t('schedule.deleteConfirmTitle'),
-              content: t('schedule.deleteConfirmContent'),
-              okText: t('common.delete'),
-              okButtonProps: { danger: true },
-              onOk: () => resolve(true),
-              onCancel: () => resolve(false),
-            });
+          modal.confirm({
+            title: t('schedule.deleteConfirmTitle'),
+            content: t('schedule.deleteConfirmContent'),
+            okText: t('common.delete'),
+            okButtonProps: { danger: true },
+            onOk: () => resolve(true), onCancel: () => resolve(false),
           });
         });
-        if (!confirmed) return;
+        if (!confirmed || !permissionVisible.current) return;
         await deleteSchedule(row.id);
         message.success(t('schedule.scheduleDeleted'));
         await loadData();

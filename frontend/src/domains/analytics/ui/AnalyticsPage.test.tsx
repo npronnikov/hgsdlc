@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsPage } from './AnalyticsPage';
 import { getAnalyticsOptions, getTeamAnalytics, getMemberRuns, getAnalyticsAutonomy } from '../api/analyticsApi';
 
-const auth = vi.hoisted(() => ({ user: { username: 'admin', roles: ['ADMIN'], teamId: undefined as string | undefined } }));
+const auth = vi.hoisted(() => ({ user: { username: 'admin', roles: ['ADMIN'], permissions: { cross_team_view: true }, teamId: undefined as string | undefined } }));
 vi.mock('@shared/index', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@shared/index')>()), useAuth: () => auth,
 }));
@@ -36,6 +36,7 @@ describe('AnalyticsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     auth.user.roles = ['ADMIN'];
+    auth.user.permissions = { cross_team_view: true };
     auth.user.teamId = undefined;
     vi.mocked(getAnalyticsOptions).mockResolvedValue({
       teams: [{ id: 't1', name: 'Platform' }], projects: [{ id: 'p1', name: 'API', team_id: 't1' }],
@@ -114,6 +115,19 @@ describe('AnalyticsPage', () => {
     expect(await screen.findByText('development@1')).toBeInTheDocument();
     expect(getMemberRuns).toHaveBeenCalledWith(expect.objectContaining({ teamId: 't1', projectId: 'p1', period: '7d' }), 'anna');
     expect(screen.getByLabelText('Location')).toHaveTextContent('team_id=t1&project_id=p1&period=7d');
+  });
+
+  it.each([
+    ['CLIENT_UNKNOWN_ROLE', true], ['ADMIN', false],
+  ])('uses explicit cross-team capability for %s with permission %s', async (role, allowed) => {
+    auth.user.roles = [String(role)];
+    auth.user.permissions = { cross_team_view: Boolean(allowed) };
+    auth.user.teamId = 'another-team';
+    mount('/analytics?team_id=t1&project_id=p1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Anna' }));
+    await screen.findByText('development@1');
+    if (allowed) expect(screen.getByRole('link', { name: 'r1' })).toBeInTheDocument();
+    else expect(screen.queryByRole('link', { name: 'r1' })).not.toBeInTheDocument();
   });
 
   it('shows totals, combined success, interventions and timing without units in table cells', async () => {

@@ -1,0 +1,12 @@
+[WebServer] (node:28) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:46) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 e2e/ui-tests/gate-role-review.spec.ts:84:1 › initial review final and closed gate display persisted permissions and history (13.9s)
+  ✓  2 e2e/ui-tests/gate-role-review.spec.ts:126:1 › losing QA reads claimed slot without actions (3.6s)
+  ✓  3 e2e/ui-tests/gate-role-review.spec.ts:140:1 › real Monaco selection and masked modal recover 409 through both GET failures before deliberate Save (9.1s)
+
+  3 passed (27.6s)

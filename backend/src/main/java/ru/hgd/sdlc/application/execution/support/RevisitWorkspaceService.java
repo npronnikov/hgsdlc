@@ -92,6 +92,45 @@ public class RevisitWorkspaceService {
         return prepareRollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
     }
 
+    /** Freeze the checkpoint identity before the gate reservation commits; this only reads Git. */
+    public RevisitCheckpoint freezeRevisit(RunEntity run, String targetNodeId, boolean keepChanges) {
+        var target = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
+                .orElseThrow(() -> new ValidationException("Revisit target execution is missing"));
+        var checkpoints = new ArrayList<RepositoryCheckpoint>();
+        if (!keepChanges) {
+            String primarySha = TextUtil.trimToNull(target.getPreAttemptSha());
+            if (primarySha == null) throw new ValidationException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing");
+            var repositories = repositoriesForRun(run);
+            for (var repository : repositories) {
+                String ref = checkpointRefFor(run, target, repository, target.getCheckpointRef());
+                String requested = repository == repositories.getFirst() ? primarySha : ref;
+                Path logs = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                        .resolve(".runtime/revisit-reset").resolve(repository.alias());
+                var resolved = runGitCommand(run.getId(), List.of("git", "rev-parse", "--verify", requested + "^{commit}"),
+                        repository.root(), logs.resolve("freeze.stdout.log"), logs.resolve("freeze.stderr.log"));
+                ensureCommandSuccess("resolve checkpoint", primarySha, targetNodeId, resolved);
+                checkpoints.add(new RepositoryCheckpoint(repository.alias(), resolved.stdout().trim(), ref, repository.root().toString()));
+            }
+        }
+        return new RevisitCheckpoint(target.getId(), target.getResourceVersion(), targetNodeId,
+                target.getPreAttemptSha(), target.getCheckpointRef(), List.copyOf(checkpoints));
+    }
+
+    /** Durable gate path: verify frozen DB/checkpoint input and leave all audits to the final transition transaction. */
+    public PreparedRevisit prepareRevisit(RunEntity run, UUID sourceNodeExecutionId, String targetNodeId,
+            boolean keepChanges, RevisitCheckpoint frozen) {
+        if (frozen == null) return prepareRevisit(run, sourceNodeExecutionId, targetNodeId, keepChanges);
+        var target = nodeExecutionRepository.findById(frozen.executionId())
+                .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.ConflictException("Frozen checkpoint execution is missing"));
+        if (!run.getId().equals(target.getRunId()) || !targetNodeId.equals(frozen.targetNodeId())
+                || !targetNodeId.equals(target.getNodeId()) || target.getResourceVersion() != frozen.version()
+                || !java.util.Objects.equals(target.getPreAttemptSha(), frozen.preAttemptSha())
+                || !java.util.Objects.equals(target.getCheckpointRef(), frozen.checkpointRef())) {
+            throw new ru.hgd.sdlc.domain.shared.ConflictException("Frozen revisit checkpoint changed");
+        }
+        return prepareRollbackToExecution(run, target, sourceNodeExecutionId, targetNodeId, keepChanges, frozen);
+    }
+
     public RevisitWorkspaceResult rollbackFailedExecution(RunEntity run, UUID failedExecutionId) {
         NodeExecutionEntity failedExecution = nodeExecutionRepository.findById(failedExecutionId)
                 .orElseThrow(() -> new ValidationException("Failed execution not found: " + failedExecutionId));
@@ -162,6 +201,11 @@ public class RevisitWorkspaceService {
             String targetNodeId,
             boolean keepChanges
     ) {
+        return prepareRollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges, null);
+    }
+
+    private PreparedRevisit prepareRollbackToExecution(RunEntity run, NodeExecutionEntity targetExecution,
+            UUID sourceNodeExecutionId, String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen) {
         if (keepChanges) {
             return new PreparedRevisit(null, null, List.of(), List.of());
         }
@@ -178,7 +222,7 @@ public class RevisitWorkspaceService {
                 .resolve("revisit-reset");
 
         List<java.util.Map<String, Object>> restoredRepositories = restoreRepositoriesFromCheckpoint(
-                run, targetExecution, preAttemptSha, checkpointRef, operationRoot, targetNodeId);
+                run, targetExecution, preAttemptSha, checkpointRef, operationRoot, targetNodeId, frozen);
 
         List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
                 run.getId(),
@@ -194,7 +238,7 @@ public class RevisitWorkspaceService {
                 invalidatedNodeIds.add(downstreamExecution.getNodeId());
             }
         }
-        appendRestoreAudit(run, targetExecution.getId(), targetNodeId, restoredRepositories);
+        if (frozen == null) appendRestoreAudit(run, targetExecution.getId(), targetNodeId, restoredRepositories);
 
         return new PreparedRevisit(
                 preAttemptSha,
@@ -212,6 +256,13 @@ public class RevisitWorkspaceService {
             Path operationRoot,
             String targetNodeId
     ) {
+        return restoreRepositoriesFromCheckpoint(run, targetExecution, primaryPreAttemptSha, primaryCheckpointRef,
+                operationRoot, targetNodeId, null);
+    }
+
+    private List<java.util.Map<String, Object>> restoreRepositoriesFromCheckpoint(RunEntity run,
+            NodeExecutionEntity targetExecution, String primaryPreAttemptSha, String primaryCheckpointRef,
+            Path operationRoot, String targetNodeId, RevisitCheckpoint frozen) {
         List<java.util.Map<String, Object>> result = new ArrayList<>();
         List<RunRepositoryWorkspace> runRepositories = repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : runRepositories) {
@@ -221,6 +272,12 @@ public class RevisitWorkspaceService {
             String restoreTarget = repository.alias().equals(runRepositories.getFirst().alias())
                     ? primaryPreAttemptSha
                     : checkpointRef;
+            if (frozen != null) {
+                var expected = frozen.repositories().stream().filter(item -> item.alias().equals(repository.alias())).findFirst()
+                        .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.ConflictException("Frozen repository checkpoint is missing"));
+                if (!expected.projectRoot().equals(repository.root().toString())) throw new ru.hgd.sdlc.domain.shared.ConflictException("Revisit repository moved");
+                restoreTarget = expected.commitSha();
+            }
             cleanUntrackedProjectFiles(
                     run,
                     restoreTarget,
@@ -229,7 +286,18 @@ public class RevisitWorkspaceService {
                     repositoryOperationRoot,
                     "revisit_pre_restore_clean"
             );
-            restoreWorkspaceFromCheckpoint(run, restoreTarget, repository.root(), repositoryOperationRoot, targetNodeId);
+            boolean restored = false;
+            if (frozen != null) {
+                var diff = runGitCommand(run.getId(), List.of("git", "diff", "--quiet", restoreTarget, "--", "."),
+                        repository.root(), repositoryOperationRoot.resolve("reconcile.stdout.log"), repositoryOperationRoot.resolve("reconcile.stderr.log"));
+                if (diff.exitCode() > 1) ensureCommandSuccess("reconcile checkpoint", restoreTarget, targetNodeId, diff);
+                var indexDiff = runGitCommand(run.getId(), List.of("git", "diff", "--cached", "--quiet", restoreTarget, "--", "."),
+                        repository.root(), repositoryOperationRoot.resolve("reconcile-index.stdout.log"), repositoryOperationRoot.resolve("reconcile-index.stderr.log"));
+                if (indexDiff.exitCode() > 1) ensureCommandSuccess("reconcile checkpoint index", restoreTarget, targetNodeId, indexDiff);
+                restored = diff.exitCode() == 0 && indexDiff.exitCode() == 0;
+            }
+            if (!restored) restoreWorkspaceFromCheckpoint(run, restoreTarget, repository.root(), repositoryOperationRoot, targetNodeId);
+            else ensureStillOnWorkBranch(run, restoreTarget, repository.root(), repositoryOperationRoot, targetNodeId);
             cleanUntrackedProjectFiles(
                     run,
                     restoreTarget,
@@ -513,6 +581,12 @@ public class RevisitWorkspaceService {
                         "stderr", TextUtil.truncate(result.stderr(), 4000)
                 )
         );
+    }
+
+    public record RepositoryCheckpoint(String alias, String commitSha, String checkpointRef, String projectRoot) {}
+    public record RevisitCheckpoint(UUID executionId, long version, String targetNodeId,
+            String preAttemptSha, String checkpointRef, List<RepositoryCheckpoint> repositories) {
+        public RevisitCheckpoint { repositories = List.copyOf(repositories); }
     }
 
     public record RevisitWorkspaceResult(

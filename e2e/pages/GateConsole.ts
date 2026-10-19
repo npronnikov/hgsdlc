@@ -9,6 +9,7 @@ export class GateConsole {
   }
 
   async approve(comment?: string): Promise<void> {
+    await this.page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await this.page.getByTestId(TESTIDS.gate.approveOpen).click();
     const drawer = this.page.getByTestId(TESTIDS.gate.actionDrawer);
     await drawer.waitFor({ state: 'visible' });
@@ -19,6 +20,7 @@ export class GateConsole {
   }
 
   async takeOver(): Promise<void> {
+    await this.page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await this.page.getByTestId(TESTIDS.gate.takeoverStart).click();
     await this.page.getByRole('menuitem', { name: 'Browser Editor' }).click();
     const confirm = this.page.getByTestId(TESTIDS.gate.takeoverConfirm);

@@ -8,6 +8,12 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
@@ -16,12 +22,19 @@ import ru.hgd.sdlc.application.execution.exception.RunModelException;
 
 import java.util.List;
 import java.util.Map;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.SocketException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 
 class GlobalExceptionHandlerTest {
 
@@ -75,6 +88,60 @@ class GlobalExceptionHandlerTest {
                         && event.getFormattedMessage().contains("request_failed error_code=internal_error handler=global_exception")
                         && event.getThrowableProxy() != null
         ));
+    }
+
+    @Test
+    void disconnectedClientExceptionsDoNotProduceAnErrorBodyOrErrorLog() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        ListAppender<ILoggingEvent> appender = attachAppender(GlobalExceptionHandler.class);
+        try {
+            for (Exception failure : List.of(
+                    new IOException("Broken pipe"),
+                    new SocketException("Connection reset by peer"),
+                    new EOFException(),
+                    new IllegalStateException("SSE write failed", new IOException("Broken pipe")),
+                    new org.apache.catalina.connector.ClientAbortException("Client disconnected"))) {
+                ResponseEntity<ApiError> response = handler.handleUnhandled(failure);
+                assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode(), failure.toString());
+                assertNull(response.getBody());
+            }
+            assertFalse(appender.list.stream().anyMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN)));
+        } finally {
+            ((Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class)).detachAppender(appender);
+        }
+    }
+
+    @Test
+    void serverIOExceptionStillProducesAnInternalError() {
+        ResponseEntity<ApiError> response = new GlobalExceptionHandler()
+                .handleUnhandled(new IOException("Failed to read server artifact"));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertEquals("internal_error", response.getBody().error().code());
+    }
+
+    @Test
+    void brokenPipeOnAnEstablishedSseResponseDoesNotAttemptJsonConversion() throws Exception {
+        StreamProbe controller = new StreamProbe();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(), new ApiResponseBodyAdvice()).build();
+        var opened = mvc.perform(get("/api/test/stream")).andExpect(request().asyncStarted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)).andReturn();
+        controller.emitter.completeWithError(new IOException("Broken pipe"));
+        mvc.perform(asyncDispatch(opened))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(content().string(":connected\n\n"));
+    }
+
+    @RestController
+    static class StreamProbe {
+        private SseEmitter emitter;
+
+        @GetMapping(value = "/api/test/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+        public SseEmitter stream() throws IOException {
+            emitter = new SseEmitter(0L);
+            emitter.send(SseEmitter.event().comment("connected"));
+            return emitter;
+        }
     }
 
     @Test

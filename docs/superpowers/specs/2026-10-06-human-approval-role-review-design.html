@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Human approval: ролевое ревью и сохраняемые комментарии</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07101d;
+      --surface: #0f1b2d;
+      --surface-2: #15243a;
+      --surface-3: #1b2e49;
+      --ink: #e7eef9;
+      --muted: #a8b7ca;
+      --line: #2a405e;
+      --accent: #82b4ff;
+      --good: #68d391;
+      --warn: #f6c66a;
+      --bad: #ff8c8c;
+      --code: #b9d5ff;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 10% 0, #15365f 0, transparent 38%),
+        radial-gradient(circle at 90% 8%, #283457 0, transparent 32%),
+        var(--bg);
+      font: 16px/1.68 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      width: min(1180px, calc(100% - 32px));
+      margin: 32px auto;
+      padding: 48px 54px 56px;
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      box-shadow: 0 36px 100px #0008;
+    }
+    h1, h2, h3 { line-height: 1.25; }
+    h1 { margin: 14px 0 20px; max-width: 900px; font-size: clamp(32px, 4vw, 52px); letter-spacing: -1.6px; }
+    h2 { margin: 0 0 18px; font-size: 27px; letter-spacing: -.45px; }
+    h3 { margin: 26px 0 10px; font-size: 19px; }
+    p { margin: 10px 0; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    code {
+      padding: 2px 6px;
+      color: var(--code);
+      background: #172943;
+      border: 1px solid #284466;
+      border-radius: 5px;
+      font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    pre {
+      overflow: auto;
+      margin: 18px 0;
+      padding: 22px 24px;
+      color: #cbe0ff;
+      background: #081322;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      line-height: 1.55;
+    }
+    pre code { padding: 0; background: none; border: 0; color: inherit; }
+    ul, ol { padding-left: 24px; }
+    li { margin: 7px 0; }
+    section { margin-top: 44px; padding-top: 38px; border-top: 1px solid var(--line); scroll-margin-top: 30px; }
+    nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+    nav a { padding: 6px 11px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; text-decoration: none; font-size: 13px; }
+    nav a:hover { border-color: var(--accent); }
+    .meta { color: var(--muted); font-size: 14px; }
+    .lead { max-width: 940px; color: #cedaeb; font-size: 18px; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 28px 0; }
+    .card { padding: 20px; background: linear-gradient(145deg, var(--surface-3), var(--surface-2)); border: 1px solid #385474; border-radius: 13px; }
+    .card .label { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+    .card strong { display: block; margin: 7px 0; font-size: 23px; color: #d5e5ff; }
+    .card p { margin: 0; font-size: 14px; }
+    .note { margin: 20px 0; padding: 17px 20px; background: #162a43; border: 1px solid #395b85; border-left: 4px solid var(--accent); border-radius: 9px; }
+    .warning { background: #302719; border-color: #705d38; border-left-color: var(--warn); }
+    .danger { background: #321e25; border-color: #70404a; border-left-color: var(--bad); }
+    .good { background: #142b25; border-color: #315f4f; border-left-color: var(--good); }
+    .table-wrap { overflow-x: auto; margin: 18px 0; border: 1px solid var(--line); border-radius: 12px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 14px 17px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { color: #dce9fb; background: #1b2d46; font-size: 14px; }
+    td { background: #111f33; }
+    tr:last-child td { border-bottom: 0; }
+    .flow { display: grid; gap: 12px; margin: 20px 0; }
+    .flow-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .step { padding: 18px 20px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; }
+    .step strong { display: block; margin-bottom: 5px; color: #c8ddff; }
+    .arrow { text-align: center; color: var(--muted); font-size: 22px; line-height: 1; }
+    .status { display: inline-block; padding: 2px 8px; border: 1px solid #48668c; border-radius: 999px; color: #cfe1ff; background: #1a304d; font-size: 12px; white-space: nowrap; }
+    .verdict-approve { color: var(--good); }
+    .verdict-rework { color: var(--bad); }
+    .small { color: var(--muted); font-size: 14px; }
+    footer { margin-top: 42px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+
+    @media (max-width: 780px) {
+      main { width: 100%; margin: 0; padding: 28px 18px 40px; border-radius: 0; }
+      .cards, .flow-row { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @media print {
+      :root { color-scheme: light; --bg: white; --surface: white; --surface-2: white; --surface-3: #f2f5f9; --ink: #18243a; --muted: #52637b; --line: #c8d1dd; --accent: #245cca; --code: #245cca; }
+      body { background: white; font-size: 10.5pt; }
+      main { width: 100%; margin: 0; padding: 0; border: 0; box-shadow: none; }
+      nav { display: none; }
+      section { break-before: auto; }
+      h2, h3 { break-after: avoid; }
+      .card, .step, tr, pre, .note { break-inside: avoid; }
+      td, th, .card, .step, .note { background: white; color: var(--ink); }
+      pre { color: var(--ink); background: #f4f6f9; }
+      code { color: #245cca; background: #eef2f7; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="meta">HG SDLC · 6 октября 2026 · согласованная спецификация</div>
+    <h1>Human approval: ролевое ревью и сохраняемые комментарии</h1>
+    <p class="lead">Новый режим сохраняет быстрое решение assignee, но при необходимости добавляет один параллельный цикл ревью по ролевым слотам. Первый пользователь нужной роли, который комментирует или принимает решение, необратимо занимает слот. При единогласии gate закрывается автоматически; при расхождении окончательное решение возвращается assignee.</p>
+
+    <div class="cards">
+      <article class="card">
+        <div class="label">Assignee</div>
+        <strong>Роль, а не пользователь</strong>
+        <p>Может завершить gate без ревью либо отправить предварительный Approve/Rework на проверку.</p>
+      </article>
+      <article class="card">
+        <div class="label">Reviewers</div>
+        <strong>Один слот на роль</strong>
+        <p>Слоты выполняются параллельно и необратимо закрепляются за первым участником роли.</p>
+      </article>
+      <article class="card">
+        <div class="label">Комментарии</div>
+        <strong>Сохраняются сразу</strong>
+        <p>Inline-комментарии живут на backend и доступны после перезагрузки и закрытия run.</p>
+      </article>
+    </div>
+
+    <div class="note warning"><strong>Обратной совместимости нет.</strong> Старые flow с <code>allowed_roles</code>, старые gate и старые клиентские inline rework-запросы не мигрируются и не читаются новым сценарием. Flow необходимо обновить и опубликовать заново.</div>
+
+    <nav aria-label="Разделы">
+      <a href="#scope">Цели и границы</a>
+      <a href="#roles">Роли</a>
+      <a href="#yaml">YAML</a>
+      <a href="#lifecycle">Состояния</a>
+      <a href="#slots">Ролевые слоты</a>
+      <a href="#verdicts">Вердикты</a>
+      <a href="#comments">Комментарии</a>
+      <a href="#storage">Хранение</a>
+      <a href="#api">API</a>
+      <a href="#authorization">Права</a>
+      <a href="#ui">Интерфейс</a>
+      <a href="#migration">Миграция</a>
+      <a href="#checks">Проверки</a>
+      <a href="#acceptance">Критерии приёмки</a>
+    </nav>
+  </header>
+
+  <section id="scope">
+    <h2>1. Цели и границы</h2>
+    <h3>Цели</h3>
+    <ul>
+      <li>Сохранить простой сценарий, в котором одна роль assignee сразу принимает Approve или Rework.</li>
+      <li>Разрешить assignee добровольно передать своё предварительное решение на ревью ролям из <code>reviewers</code>.</li>
+      <li>Гарантировать ровно одного фактического ревьюера на каждую настроенную роль.</li>
+      <li>Разрешить разным ролям выполнять ревью параллельно без взаимной блокировки.</li>
+      <li>Сохранять комментарии к коду сразу и поднимать их в любой момент, включая закрытый gate и завершённый run.</li>
+      <li>Переиспользовать существующую оркестрацию Approve/Rework для окончательного перехода, не дублируя правила коммита и rework.</li>
+    </ul>
+
+    <h3>Не входит в первую версию</h3>
+    <ul>
+      <li>Справочник специализаций или массив специализаций пользователя.</li>
+      <li>Несколько reviewer-слотов одной роли.</li>
+      <li>Освобождение, отмена захвата или переназначение reviewer-слота, в том числе оператором.</li>
+      <li>Повторный цикл ревью после возврата к assignee.</li>
+      <li>Редактирование и удаление inline-комментариев, ответы, треды и статусы «Решено».</li>
+      <li>Reviewer takeover и любые reviewer-действия, кроме комментариев, Approve и Rework.</li>
+      <li>Миграция или runtime-поддержка старых flow и старых запусков.</li>
+    </ul>
+  </section>
+
+  <section id="roles">
+    <h2>2. Ролевая модель</h2>
+    <p>Специализации не вводятся. Расширяется существующий enum командных ролей. У пользователя остаётся ровно одна командная роль.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Группа</th><th>Роли</th><th>Правило</th></tr></thead>
+      <tbody>
+        <tr><td>Глобальные роли</td><td><code>ADMIN</code>, <code>FLOW_CONFIGURATOR</code></td><td>Сохраняют текущие операторские возможности и могут действовать вместо assignee.</td></tr>
+        <tr><td>Командные роли</td><td><code>PRODUCT_OWNER</code>, <code>TEAM_MEMBER</code>, <code>DEV</code>, <code>QA</code>, <code>SA</code></td><td>Взаимоисключающие: у командного пользователя одна роль и одна команда.</td></tr>
+      </tbody>
+    </table></div>
+
+    <ul>
+      <li><code>PRODUCT_OWNER</code> не преобразуется в <code>TEAM_MEMBER</code> и работает как обычная роль assignee.</li>
+      <li><code>DEV</code>, <code>QA</code> и <code>SA</code> добавляются штатным расширением текущей ролевой модели и форм управления пользователями.</li>
+      <li>Изменение роли пользователя выполняется существующим путём в админке. Отдельного управления reviewer-слотами в админке нет.</li>
+      <li>Роль проверяется при захвате reviewer-слота. Дальнейшая принадлежность слоту определяется сохранённым <code>reviewer_user_id</code> по штатному механизму идентификации пользователя.</li>
+    </ul>
+  </section>
+
+  <section id="yaml">
+    <h2>3. Контракт flow.yaml</h2>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Поле</th><th>Тип</th><th>Обязательность</th><th>Смысл</th></tr></thead>
+      <tbody>
+        <tr><td><code>assignee</code></td><td>Одна командная роль</td><td>Нет</td><td>Роль, принимающая начальное и при необходимости окончательное решение. При отсутствии используется <code>TEAM_MEMBER</code>.</td></tr>
+        <tr><td><code>reviewers</code></td><td>Непустой массив уникальных командных ролей</td><td>Нет</td><td>По одному обязательному слоту на каждую роль, если assignee выбрал отправку на ревью.</td></tr>
+      </tbody>
+    </table></div>
+
+    <pre><code>- id: approve-solution
+  title: Согласование решения
+  type: human_approval
+  execution_context: []
+
+  assignee: product_owner
+  reviewers:
+    - dev
+    - qa
+
+  on_approve:
+    transition: implementation
+  on_rework:
+    transition: revise-solution</code></pre>
+
+    <h3>Нормализация и валидация</h3>
+    <ul>
+      <li>Коды ролей читаются без учёта регистра и нормализуются к enum: например, <code>qa</code> → <code>QA</code>.</li>
+      <li><code>assignee: null</code>, пустая строка и неизвестная роль отклоняются. Отсутствие поля допустимо и означает <code>TEAM_MEMBER</code>.</li>
+      <li>Указанный <code>reviewers</code> должен быть непустым массивом без <code>null</code>, пустых элементов, неизвестных и повторяющихся ролей.</li>
+      <li>Эффективная роль assignee не может присутствовать в <code>reviewers</code>.</li>
+      <li><code>allowed_roles</code> у <code>human_approval</code> отклоняется явной ошибкой валидации; молчаливого игнорирования нет.</li>
+      <li>Ошибки содержат идентификатор ноды, имя поля и недопустимое значение.</li>
+    </ul>
+
+    <div class="note good"><strong>Простой режим.</strong> Если <code>reviewers</code> отсутствует, gate предлагает assignee только обычные Approve и Rework. Если <code>assignee</code> также отсутствует, эти действия доступны роли <code>TEAM_MEMBER</code> и платформенным операторам.</div>
+  </section>
+
+  <section id="lifecycle">
+    <h2>4. Жизненный цикл human approval</h2>
+
+    <div class="flow" aria-label="Схема состояний human approval">
+      <div class="step"><strong><span class="status">AWAITING_ASSIGNEE_DECISION</span></strong>Gate ждёт роль assignee. Доступны прямые Approve/Rework и, если настроены reviewers, два действия отправки на ревью.</div>
+      <div class="flow-row">
+        <div class="step"><strong>Прямое решение</strong>Approve выполняет <code>on_approve</code>, Rework выполняет <code>on_rework</code>. Цикл ревью не создаётся.</div>
+        <div class="step"><strong>Предварительное решение</strong>«Approve и отправить на ревью» либо «Rework и отправить на ревью» сохраняет выбор и создаёт ролевые слоты.</div>
+      </div>
+      <div class="arrow">↓</div>
+      <div class="step"><strong><span class="status">REVIEW_IN_PROGRESS</span></strong>Все ролевые слоты открыты одновременно. Комментарий захватывает слот; Approve/Rework захватывает и завершает его.</div>
+      <div class="flow-row">
+        <div class="step"><strong>Полное совпадение</strong>Все reviewer-вердикты совпали с предварительным решением assignee — gate автоматически закрывается общим вердиктом.</div>
+        <div class="step"><strong>Есть несовпадение</strong>Хотя бы один reviewer-вердикт отличается — gate возвращается assignee.</div>
+      </div>
+      <div class="arrow">↓</div>
+      <div class="step"><strong><span class="status">AWAITING_FINAL_ASSIGNEE_DECISION</span></strong>Assignee или платформенный оператор выбирает окончательный Approve/Rework. Повторной отправки на ревью нет.</div>
+    </div>
+
+    <h3>Действия assignee</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Действие</th><th>Когда доступно</th><th>Результат</th></tr></thead>
+      <tbody>
+        <tr><td>Approve</td><td>Начальная или финальная фаза</td><td>Немедленный <code>on_approve</code>.</td></tr>
+        <tr><td>Rework</td><td>Начальная или финальная фаза</td><td>Немедленный <code>on_rework</code> с сохранёнными комментариями в инструкции.</td></tr>
+        <tr><td>Approve и отправить на ревью</td><td>Только начальная фаза и только при наличии <code>reviewers</code></td><td>Создаёт цикл с предварительным вердиктом <code>APPROVE</code>.</td></tr>
+        <tr><td>Rework и отправить на ревью</td><td>Только начальная фаза и только при наличии <code>reviewers</code></td><td>Создаёт цикл с предварительным вердиктом <code>REWORK</code> и сохраняет параметры rework.</td></tr>
+      </tbody>
+    </table></div>
+
+    <p><code>assignee</code> — роль, а не закреплённый человек. Начальное и итоговое решение могут принять разные пользователи этой роли. Для каждого действия сохраняются actor id, snapshot логина и время.</p>
+  </section>
+
+  <section id="slots">
+    <h2>5. Ролевые reviewer-слоты</h2>
+    <p>При отправке на ревью система создаёт ровно один слот для каждой роли из snapshot поля <code>reviewers</code>. Изменение flow после запуска не меняет созданные слоты.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Состояние слота</th><th>Владелец</th><th>Разрешённые действия</th></tr></thead>
+      <tbody>
+        <tr><td><code>PENDING</code></td><td>Нет</td><td>Любой пользователь требуемой роли может первым оставить комментарий либо сразу выбрать Approve/Rework.</td></tr>
+        <tr><td><code>IN_PROGRESS</code></td><td>Один пользователь</td><td>Только владелец добавляет комментарии и принимает финальное решение.</td></tr>
+        <tr><td><code>APPROVED</code></td><td>Один пользователь</td><td>Только чтение.</td></tr>
+        <tr><td><code>REWORK_REQUESTED</code></td><td>Один пользователь</td><td>Только чтение.</td></tr>
+      </tbody>
+    </table></div>
+
+    <ul>
+      <li>Комментарий на свободном слоте и создание самого комментария выполняются одной транзакцией.</li>
+      <li>Reviewer-решение на свободном слоте одной транзакцией захватывает и завершает слот.</li>
+      <li>Уникальность <code>(review_cycle_id, reviewer_role)</code> и условное обновление свободного слота защищают от двойного захвата.</li>
+      <li>При гонке двух пользователей одной роли ровно один побеждает; второй получает <code>409 Conflict</code> и обновляет экран.</li>
+      <li>Разные роли не блокируют друг друга и могут комментировать и завершать ревью параллельно.</li>
+      <li>Слот нельзя освободить, передать, отменить или переназначить — ни владельцу, ни assignee, ни платформенному оператору.</li>
+      <li>Пользователи той же роли после захвата не могут ни комментировать, ни голосовать.</li>
+      <li>Финальный вердикт reviewer неизменяем.</li>
+    </ul>
+  </section>
+
+  <section id="verdicts">
+    <h2>6. Агрегация вердиктов</h2>
+    <p>Агрегация запускается после каждого финального reviewer-решения. До завершения всех слотов gate остаётся в <code>REVIEW_IN_PROGRESS</code>.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Предварительный вердикт assignee</th><th>Вердикты всех reviewers</th><th>Результат</th></tr></thead>
+      <tbody>
+        <tr><td class="verdict-approve">APPROVE</td><td>Все APPROVE</td><td>Автоматически выполнить <code>on_approve</code>.</td></tr>
+        <tr><td class="verdict-rework">REWORK</td><td>Все REWORK</td><td>Автоматически выполнить <code>on_rework</code>.</td></tr>
+        <tr><td class="verdict-approve">APPROVE</td><td>Хотя бы один REWORK</td><td>Вернуть assignee для окончательного решения.</td></tr>
+        <tr><td class="verdict-rework">REWORK</td><td>Хотя бы один APPROVE</td><td>Вернуть assignee для окончательного решения.</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="note"><strong>Важно:</strong> единогласие только между reviewers недостаточно. Автоматическое закрытие происходит лишь тогда, когда каждый reviewer выбрал тот же вердикт, который assignee сохранил при отправке на ревью.</div>
+
+    <h3>Атомарность</h3>
+    <ul>
+      <li>Финальное reviewer-решение, проверка полноты слотов и выбор следующей фазы выполняются под блокировкой текущего review cycle.</li>
+      <li>Закрывающий переход использует run workflow lock и существующую оркестрацию Approve/Rework.</li>
+      <li>Повторный запрос с тем же idempotency key возвращает ранее полученный результат; запрос с устаревшей версией получает <code>409</code>.</li>
+      <li>Переход <code>on_approve</code> или <code>on_rework</code> применяется не более одного раза.</li>
+    </ul>
+  </section>
+
+  <section id="comments">
+    <h2>7. Inline-комментарии к коду</h2>
+
+    <h3>Текущее состояние</h3>
+    <p>Существующий UI хранит inline rework-запросы только в локальном массиве <code>ReworkRequest[]</code>. При нажатии Rework путь, диапазон, выделенный текст и инструкция склеиваются функцией <code>composeReworkInstruction</code> в один текст <code>rework_instruction</code>. Backend получает только итоговую строку и сохраняет её в payload gate, audit event и <code>step_summary_json</code>. До финального Rework данные теряются при перезагрузке и не являются самостоятельными комментариями.</p>
+
+    <h3>Целевое поведение</h3>
+    <ul>
+      <li>Каждый комментарий сохраняется на backend немедленно.</li>
+      <li>Комментарии загружаются при открытии gate и доступны после его закрытия и после завершения run.</li>
+      <li>Assignee может комментировать в <code>AWAITING_ASSIGNEE_DECISION</code>, <code>REVIEW_IN_PROGRESS</code> и <code>AWAITING_FINAL_ASSIGNEE_DECISION</code>.</li>
+      <li>Reviewer может комментировать только в <code>REVIEW_IN_PROGRESS</code>, если слот свободен либо уже принадлежит ему.</li>
+      <li>Первый reviewer-комментарий атомарно занимает соответствующий слот.</li>
+      <li>После финального reviewer-решения автор больше не может добавлять комментарии.</li>
+      <li>После закрытия gate комментарии доступны только для чтения всем пользователям с доступом к run.</li>
+      <li>Изменение, переименование или удаление файла не уничтожает исторический комментарий: сохраняются SHA, путь и snapshot фрагмента.</li>
+    </ul>
+
+    <h3>Формирование rework instruction</h3>
+    <p>Если окончательный результат — Rework, backend формирует инструкцию детерминированно из:</p>
+    <ol>
+      <li>общей инструкции, введённой assignee для окончательного Rework или сохранённой при «Rework и отправить на ревью»;</li>
+      <li>всех inline-комментариев текущего gate в стабильном порядке <code>created_at, id</code>;</li>
+      <li>контекста каждого комментария: repository alias, путь, сторона diff, диапазон и сохранённый фрагмент.</li>
+    </ol>
+    <p>При Approve комментарии остаются в истории, но не передаются в переход. Клиент больше не является источником истины и не собирает <code>rework_instruction</code> из локального массива.</p>
+  </section>
+
+  <section id="storage">
+    <h2>8. Модель хранения</h2>
+
+    <h3><code>gate_review_cycles</code></h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Поле</th><th>Назначение</th></tr></thead>
+      <tbody>
+        <tr><td><code>id</code></td><td>UUID цикла.</td></tr>
+        <tr><td><code>gate_id</code></td><td>Уникальная ссылка на gate: в первой версии не более одного цикла на gate.</td></tr>
+        <tr><td><code>initial_verdict</code></td><td><code>APPROVE</code> или <code>REWORK</code>.</td></tr>
+        <tr><td><code>initial_decision_payload_json</code></td><td>Комментарий assignee и параметры rework, необходимые для возможного автоматического закрытия.</td></tr>
+        <tr><td><code>initiated_by_user_id</code>, <code>initiated_by_username</code></td><td>Автор отправки на ревью и snapshot логина.</td></tr>
+        <tr><td><code>status</code></td><td><code>IN_PROGRESS</code>, <code>COMPLETED_UNANIMOUS</code> или <code>RETURNED_TO_ASSIGNEE</code>.</td></tr>
+        <tr><td><code>started_at</code>, <code>completed_at</code></td><td>Временные метки.</td></tr>
+        <tr><td><code>resource_version</code></td><td>Оптимистическая блокировка агрегации.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3><code>gate_review_slots</code></h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Поле</th><th>Назначение</th></tr></thead>
+      <tbody>
+        <tr><td><code>id</code>, <code>review_cycle_id</code></td><td>Идентификатор и владелец цикла.</td></tr>
+        <tr><td><code>reviewer_role</code></td><td>Snapshot требуемой командной роли.</td></tr>
+        <tr><td><code>reviewer_user_id</code>, <code>reviewer_username</code></td><td>Владелец слота и snapshot логина; до захвата <code>null</code>.</td></tr>
+        <tr><td><code>status</code></td><td><code>PENDING</code>, <code>IN_PROGRESS</code>, <code>APPROVED</code>, <code>REWORK_REQUESTED</code>.</td></tr>
+        <tr><td><code>decision_comment</code></td><td>Необязательный общий комментарий к финальному вердикту.</td></tr>
+        <tr><td><code>claimed_at</code>, <code>decided_at</code></td><td>Временные метки.</td></tr>
+        <tr><td><code>resource_version</code></td><td>Оптимистическая блокировка слота.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Обязательное ограничение: <code>unique(review_cycle_id, reviewer_role)</code>.</p>
+
+    <h3><code>gate_review_comments</code></h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Группа</th><th>Поля</th></tr></thead>
+      <tbody>
+        <tr><td>Связь</td><td><code>id</code>, <code>gate_id</code>, nullable <code>review_cycle_id</code></td></tr>
+        <tr><td>Автор</td><td><code>author_user_id</code>, <code>author_username</code>, <code>author_role</code></td></tr>
+        <tr><td>Файл</td><td><code>repository_alias</code>, <code>file_path</code>, <code>diff_side</code></td></tr>
+        <tr><td>Версия</td><td><code>base_sha</code>, <code>head_sha</code></td></tr>
+        <tr><td>Диапазон</td><td><code>start_line</code>, <code>start_column</code>, <code>end_line</code>, <code>end_column</code></td></tr>
+        <tr><td>Содержимое</td><td><code>selected_text</code>, <code>body</code></td></tr>
+        <tr><td>Аудит</td><td><code>created_at</code>, <code>client_request_id</code></td></tr>
+      </tbody>
+    </table></div>
+    <p>Для стабильной выборки создаётся индекс <code>(gate_id, created_at, id)</code>, а <code>client_request_id</code> обеспечивает идемпотентность повторной отправки комментария.</p>
+
+    <h3>Изменения <code>gate_instances</code></h3>
+    <p>Для <code>human_approval</code> используются явные открытые статусы <code>AWAITING_ASSIGNEE_DECISION</code>, <code>REVIEW_IN_PROGRESS</code> и <code>AWAITING_FINAL_ASSIGNEE_DECISION</code>. Закрытые <code>APPROVED</code> и <code>REWORK_REQUESTED</code> сохраняют текущий смысл. Эффективная роль assignee сохраняется в <code>assignee_role</code>, включая fallback <code>TEAM_MEMBER</code>.</p>
+  </section>
+
+  <section id="api">
+    <h2>9. API-контракт</h2>
+    <p>Названия используют существующий runtime-префикс. Точные DTO должны сохранять snake_case текущего REST API.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>Метод</th><th>Endpoint</th><th>Назначение</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET</code></td><td><code>/api/runtime/gates/{gateId}/review</code></td><td>Фаза, предварительный вердикт, слоты, права текущего пользователя и summary комментариев.</td></tr>
+        <tr><td><code>POST</code></td><td><code>/api/runtime/gates/{gateId}/start-review</code></td><td>Сохранить предварительный Approve/Rework и создать слоты.</td></tr>
+        <tr><td><code>POST</code></td><td><code>/api/runtime/gates/{gateId}/review-decision</code></td><td>Захватить при необходимости слот и сохранить финальный reviewer-вердикт.</td></tr>
+        <tr><td><code>GET</code></td><td><code>/api/runtime/gates/{gateId}/review-comments</code></td><td>Стабильно поднимать сохранённые комментарии, включая закрытый gate.</td></tr>
+        <tr><td><code>POST</code></td><td><code>/api/runtime/gates/{gateId}/review-comments</code></td><td>Сохранить inline-комментарий; для reviewer при необходимости захватить слот.</td></tr>
+        <tr><td><code>POST</code></td><td><code>/api/runtime/gates/{gateId}/approve</code></td><td>Прямое либо финальное решение assignee.</td></tr>
+        <tr><td><code>POST</code></td><td><code>/api/runtime/gates/{gateId}/request-rework</code></td><td>Прямое либо финальное решение assignee.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>Отправка на ревью</h3>
+    <pre><code>POST /api/runtime/gates/{gateId}/start-review
+{
+  "expected_gate_version": 7,
+  "initial_verdict": "APPROVE",
+  "comment": "Основной сценарий готов",
+  "rework": null,
+  "client_request_id": "f866cd9f-..."
+}</code></pre>
+    <p>Для <code>initial_verdict: REWORK</code> объект <code>rework</code> содержит текущие параметры инструкции, keep/discard и session policy. Они сохраняются до завершения review cycle.</p>
+
+    <h3>Reviewer-решение</h3>
+    <pre><code>POST /api/runtime/gates/{gateId}/review-decision
+{
+  "expected_cycle_version": 3,
+  "reviewer_role": "QA",
+  "verdict": "REWORK",
+  "comment": "Нужна проверка таймаута",
+  "client_request_id": "d4c5d120-..."
+}</code></pre>
+
+    <h3>Inline-комментарий</h3>
+    <pre><code>POST /api/runtime/gates/{gateId}/review-comments
+{
+  "expected_slot_version": 0,
+  "reviewer_role": "QA",
+  "repository_alias": "backend",
+  "file_path": "src/main/java/example/PaymentService.java",
+  "diff_side": "HEAD",
+  "base_sha": "abc123",
+  "head_sha": "def456",
+  "range": {
+    "start_line": 42,
+    "start_column": 5,
+    "end_line": 44,
+    "end_column": 36
+  },
+  "selected_text": "return submitPayment(request);",
+  "body": "Как обрабатывается таймаут после отправки?",
+  "client_request_id": "8dc2f9aa-..."
+}</code></pre>
+
+    <h3>Ошибки</h3>
+    <ul>
+      <li><code>400</code> — некорректный verdict, роль, диапазон или обязательное поле.</li>
+      <li><code>403</code> — пользователь не assignee/operator, не имеет нужной reviewer-роли или пытается действовать в чужом слоте.</li>
+      <li><code>404</code> — gate или review cycle не найден.</li>
+      <li><code>409</code> — неверная фаза, устаревшая версия, слот уже занят или решение уже финализировано.</li>
+    </ul>
+  </section>
+
+  <section id="authorization">
+    <h2>10. Авторизация</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Действие</th><th>Кто может</th></tr></thead>
+      <tbody>
+        <tr><td>Прямой Approve/Rework</td><td>Пользователь эффективной роли assignee, <code>ADMIN</code> или <code>FLOW_CONFIGURATOR</code>.</td></tr>
+        <tr><td>Отправка на ревью</td><td>Пользователь эффективной роли assignee, <code>ADMIN</code> или <code>FLOW_CONFIGURATOR</code>.</td></tr>
+        <tr><td>Окончательный Approve/Rework</td><td>Пользователь эффективной роли assignee, <code>ADMIN</code> или <code>FLOW_CONFIGURATOR</code>.</td></tr>
+        <tr><td>Захват reviewer-слота</td><td>Только активный участник команды проекта с точной требуемой командной ролью.</td></tr>
+        <tr><td>Комментарий reviewer</td><td>Кандидат на свободный слот либо текущий владелец незавершённого слота.</td></tr>
+        <tr><td>Reviewer Approve/Rework</td><td>Кандидат на свободный слот либо текущий владелец незавершённого слота.</td></tr>
+        <tr><td>Чтение комментариев</td><td>Любой пользователь с правом просмотра соответствующего run.</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="note warning"><strong>Операторский override ограничен assignee-действиями.</strong> <code>ADMIN</code> и <code>FLOW_CONFIGURATOR</code> не занимают <code>DEV</code>/<code>QA</code>/<code>SA</code> слот без соответствующей командной роли, не освобождают и не переназначают слот.</div>
+  </section>
+
+  <section id="ui">
+    <h2>11. Интерфейс gate</h2>
+
+    <h3>Начальное решение</h3>
+    <ul>
+      <li>Без <code>reviewers</code>: только панели Approve и Rework.</li>
+      <li>С <code>reviewers</code>: в каждой панели дополнительно доступно действие «… и отправить на ревью».</li>
+      <li>Выбранный предварительный вердикт и параметры rework отправляются одной командой <code>start-review</code>.</li>
+    </ul>
+
+    <h3>Ревью</h3>
+    <ul>
+      <li>Показывается предварительный вердикт assignee и карточка каждого ролевого слота.</li>
+      <li>Слоты отображают роль, статус, владельца после захвата и финальный вердикт.</li>
+      <li>Отдельной кнопки «Начать ревью» нет.</li>
+      <li>Reviewer нужной роли выбирает код и оставляет комментарий либо сразу нажимает Approve/Rework.</li>
+      <li>Пользователь той же роли после захвата видит слот и комментарии read-only.</li>
+      <li>Assignee видит прогресс, но не закрывает gate до завершения всех слотов.</li>
+      <li>Takeover и другие reviewer-операции в фазе ревью недоступны.</li>
+    </ul>
+
+    <h3>Финальное решение и история</h3>
+    <ul>
+      <li>При расхождении показывается матрица предварительного и reviewer-вердиктов.</li>
+      <li>Assignee доступны только окончательные Approve/Rework.</li>
+      <li>После закрытия экран остаётся доступным для чтения и показывает все решения и inline-комментарии.</li>
+      <li>Комментарии загружаются с backend в стабильном порядке; перезагрузка страницы не меняет набор и порядок.</li>
+    </ul>
+  </section>
+
+  <section id="migration">
+    <h2>12. Рефакторинг и отсутствие обратной совместимости</h2>
+
+    <h3>Что заменить</h3>
+    <ol>
+      <li>Удалить использование <code>allowed_roles</code> для <code>human_approval</code>; добавить <code>assignee</code> и <code>reviewers</code> в модель, serializer, editor и валидатор flow.</li>
+      <li>Добавить роли <code>DEV</code>, <code>QA</code>, <code>SA</code> во все backend/frontend enum, формы, фильтры и авторизационные проверки.</li>
+      <li>Заменить локальный <code>ReworkRequest[]</code> и <code>composeReworkInstruction</code> на серверный CRUD только для создания и чтения неизменяемых inline-комментариев.</li>
+      <li>Сохранить существующие сервисы окончательного Approve/Rework как единственную точку применения переходов, commit и revisit.</li>
+      <li>Расширить gate query, inbox и UI новыми открытыми статусами.</li>
+    </ol>
+
+    <h3>Что не делать</h3>
+    <ul>
+      <li>Не преобразовывать <code>PRODUCT_OWNER</code> в <code>TEAM_MEMBER</code>.</li>
+      <li>Не добавлять таблицу специализаций и не хранить массив специализаций пользователя.</li>
+      <li>Не конвертировать старые <code>allowed_roles</code> в <code>assignee</code>.</li>
+      <li>Не извлекать старые inline rework-запросы из <code>rework_instruction</code>.</li>
+      <li>Не добавлять fallback-чтение старого payload gate или старого snapshot запуска.</li>
+      <li>Не гарантировать продолжение старых незавершённых запусков после развёртывания новой модели.</li>
+    </ul>
+
+    <div class="note danger"><strong>Операционное условие релиза:</strong> до включения новой версии владельцы flow вручную заменяют <code>allowed_roles</code> на <code>assignee</code> и публикуют новую версию. Старые активные запуски следует завершить или отменить до обновления; программная миграция не предусмотрена.</div>
+  </section>
+
+  <section id="checks">
+    <h2>13. Сценарии проверки</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Сценарий</th><th>Ожидаемое поведение</th></tr></thead>
+      <tbody>
+        <tr><td>Нет assignee</td><td>Gate сохраняет эффективный assignee <code>TEAM_MEMBER</code>.</td></tr>
+        <tr><td>Assignee — PRODUCT_OWNER</td><td>PO выполняет все начальные и финальные assignee-действия.</td></tr>
+        <tr><td>Нет reviewers</td><td>Доступны только прямые Approve/Rework, review cycle не создаётся.</td></tr>
+        <tr><td>Reviewers настроены, но ревью не выбрано</td><td>Assignee может сразу закрыть gate Approve/Rework.</td></tr>
+        <tr><td>Approve и отправить на ревью</td><td>Создаётся цикл с initial verdict APPROVE и по одному слоту на роль.</td></tr>
+        <tr><td>Rework и отправить на ревью</td><td>Создаётся цикл с initial verdict REWORK; параметры rework сохраняются.</td></tr>
+        <tr><td>Комментарий первым действием</td><td>Комментарий сохраняется и его автор занимает свободный слот своей роли.</td></tr>
+        <tr><td>Вердикт первым действием</td><td>Автор одной операцией занимает и завершает слот.</td></tr>
+        <tr><td>Два QA одновременно</td><td>Один занимает QA-слот, второй получает 409; двойного комментария или решения нет.</td></tr>
+        <tr><td>DEV и QA одновременно</td><td>Оба слота обрабатываются независимо и успешно.</td></tr>
+        <tr><td>Чужая роль</td><td>Пользователь не может комментировать или голосовать за слот другой роли.</td></tr>
+        <tr><td>Чужой пользователь той же роли</td><td>После захвата не может комментировать и голосовать.</td></tr>
+        <tr><td>Попытка освободить слот</td><td>Операция отсутствует в UI и API.</td></tr>
+        <tr><td>Все совпали с initial APPROVE</td><td>Gate один раз выполняет on_approve.</td></tr>
+        <tr><td>Все совпали с initial REWORK</td><td>Gate один раз выполняет on_rework с агрегированной инструкцией.</td></tr>
+        <tr><td>Reviewers единогласны между собой, но против assignee</td><td>Gate возвращается assignee, автоматически не закрывается.</td></tr>
+        <tr><td>Смешанные reviewer-вердикты</td><td>Gate возвращается assignee.</td></tr>
+        <tr><td>Финальное решение assignee</td><td>Доступны только Approve/Rework; второй цикл не запускается.</td></tr>
+        <tr><td>Операторский override</td><td>ADMIN/FLOW_CONFIGURATOR может выполнить assignee-действие, но не reviewer-действие.</td></tr>
+        <tr><td>Перезагрузка во время ревью</td><td>Слоты и комментарии восстанавливаются с backend без потерь.</td></tr>
+        <tr><td>Закрытый gate</td><td>Решения и комментарии доступны read-only пользователю с доступом к run.</td></tr>
+        <tr><td>Файл изменён или удалён</td><td>Исторический комментарий показывает сохранённые SHA, путь и фрагмент.</td></tr>
+        <tr><td>Повторный HTTP-запрос</td><td>Idempotency key не создаёт второй комментарий, цикл или переход.</td></tr>
+        <tr><td>allowed_roles в новом flow</td><td>Валидация отклоняет flow с точным указанием ноды и поля.</td></tr>
+        <tr><td>Старый run</td><td>Не мигрируется и не обрабатывается compatibility-логикой.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="acceptance">
+    <h2>14. Критерии приёмки</h2>
+    <ol>
+      <li>Пользователь может иметь одну из командных ролей <code>PRODUCT_OWNER</code>, <code>TEAM_MEMBER</code>, <code>DEV</code>, <code>QA</code>, <code>SA</code>; роли меняются существующей админкой.</li>
+      <li>Новый flow использует <code>assignee</code> и необязательный <code>reviewers</code>; <code>allowed_roles</code> для human approval отвергается.</li>
+      <li>При отсутствии <code>assignee</code> gate использует <code>TEAM_MEMBER</code>.</li>
+      <li>Даже при настроенных reviewers assignee может завершить gate без ревью.</li>
+      <li>Отправка на ревью сохраняет предварительный вердикт и создаёт один параллельный слот на роль.</li>
+      <li>Первое reviewer-действие необратимо и атомарно закрепляет слот за пользователем.</li>
+      <li>Полное совпадение всех reviewer-вердиктов с предварительным решением автоматически закрывает gate; любое несовпадение возвращает его assignee.</li>
+      <li>Inline-комментарии сохраняются сразу, восстанавливаются после перезагрузки и доступны у закрытого gate.</li>
+      <li>Окончательный Rework получает агрегированную сервером инструкцию из сохранённых комментариев.</li>
+      <li>ADMIN и FLOW_CONFIGURATOR могут выполнять assignee-действия, но не обходят правила reviewer-слотов.</li>
+      <li>Старые flow, payload и запуски не мигрируются и не поддерживаются новым сценарием.</li>
+      <li>Все сценарии из раздела 13 покрыты backend-тестами; сериализация, права и UI-состояния покрыты frontend-тестами.</li>
+    </ol>
+  </section>
+
+  <footer>HG SDLC · Human approval role review design · 2026-10-06</footer>
+</main>
+</body>
+</html>

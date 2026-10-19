@@ -59,6 +59,7 @@ public class RunCleanupTxService {
         // so deleteByIdIn below removes them at the DB level.
         auditEventRepository.deleteByRunIdIn(runIds);
         artifactVersionRepository.deleteByRunIdIn(runIds);
+        // Bounded review FKs cascade from gate to cycles/comments, and from cycle to slots/comments.
         gateInstanceRepository.deleteByRunIdIn(runIds);
         nodeExecutionRepository.deleteByRunIdIn(runIds);
         runRepositoryRepository.deleteByRunIdIn(runIds);

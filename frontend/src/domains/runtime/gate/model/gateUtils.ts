@@ -103,20 +103,10 @@ export function shortSha(value?: string | null): string {
   return String(value).slice(0, 10);
 }
 
-export function formatGateAssigneeRoleLabel(role?: string | null): string {
-  const normalized = String(role || '').trim();
-  if (normalized === 'TEAM_MEMBER') {
-    return 'Team Member';
-  }
-  if (normalized === 'PRODUCT_OWNER') {
-    return 'Product Owner';
-  }
-  return normalized
-    .toLowerCase()
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+export function formatGateAssigneeRoleLabel(role?: string | null,
+  descriptors?: Array<{ id: string; label: string }>): string {
+  const id = String(role || '').trim();
+  return descriptors?.find((descriptor) => descriptor.id === id)?.label || id;
 }
 
 export function isNoNewTakeoverCommitsConflict(error: unknown): boolean {
@@ -297,6 +287,7 @@ export function formatRange(range?: EditorRange | null): string {
   return `L${range.startLineNumber}:C${range.startColumn} - L${range.endLineNumber}:C${range.endColumn}`;
 }
 
+/** Local composition belongs exclusively to human_input; approval uses persisted server comments. */
 export function buildReworkInstruction(requests: ReworkRequest[]): string {
   return requests
     .map((request, index) => {

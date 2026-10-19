@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { PermissionPortalSurface } from '@shared/rbac/PermissionVisibility';
 
 /**
  * Перенос frontend/src/components/HeaderBreadcrumbChipsPortal.jsx: портал для breadcrumb
@@ -23,5 +24,5 @@ export function HeaderBreadcrumbChipsPortal({ children }: HeaderBreadcrumbChipsP
     return null;
   }
 
-  return createPortal(children, container);
+  return createPortal(<PermissionPortalSurface>{children}</PermissionPortalSurface>, container);
 }

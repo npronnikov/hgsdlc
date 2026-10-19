@@ -98,6 +98,255 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         this.nodeExecutionRepository = nodeExecutionRepository;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository reviewCycles;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository reviewSlots;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository reviewComments;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"direct", "automatic", "final"})
+    void reworkBuildsAllGateCommentsAndUsesOriginalOrExplicitPolicies(String mode) throws Exception {
+        var gate = newReviewGate("comment-rework-" + mode,
+                mode.equals("final") ? "shared_run_session" : "isolated_attempt_sessions");
+        persistInline(gate, null, "Before cycle", 1);
+        ru.hgd.sdlc.domain.execution.GateReviewCycleEntity cycle = null;
+        if (!mode.equals("direct")) {
+            cycle = completeReview(gate, mode.equals("automatic")
+                    ? ru.hgd.sdlc.domain.execution.GateReviewVerdict.REWORK
+                    : ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE);
+            var slot = reviewSlots.findByCycleId(cycle.getId()).getFirst();
+            slot.setDecisionComment("Reviewer verdict feedback");
+            reviewSlots.save(slot);
+            persistInline(gate, cycle.getId(), "During cycle", 2);
+        }
+        if (mode.equals("automatic")) {
+            gateDecisionService.applyReviewOutcome(gate.getId(), cycle.getId());
+        } else {
+            if (mode.equals("final")) {
+                cycle.setStatus(ru.hgd.sdlc.domain.execution.GateReviewCycleStatus.RETURNED_TO_ASSIGNEE);
+                reviewCycles.save(cycle);
+                gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+                gate.setStatus(GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION);
+                gate = gateInstanceRepository.save(gate);
+            }
+            gateDecisionService.requestRework(gate.getId(), new ReworkGateCommand(gate.getResourceVersion(),
+                    "Explicit comment", "Explicit instruction", false,
+                    mode.equals("final") ? "resume_previous_session" : "new_session", List.of()), techApprover);
+        }
+        var payload = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
+        String instruction = payload.path("instruction").asText();
+        Assertions.assertTrue(instruction.startsWith("Assignee instruction:\n" + (mode.equals("automatic") ? "Keep original instruction" : "Explicit instruction")));
+        Assertions.assertTrue(instruction.contains("Discussion context:"));
+        Assertions.assertTrue(instruction.contains("Before cycle"));
+        if (!mode.equals("direct")) {
+            Assertions.assertTrue(instruction.indexOf("Before cycle") < instruction.indexOf("During cycle"));
+            Assertions.assertTrue(instruction.contains("Reviewer verdict feedback"));
+        }
+        Assertions.assertTrue(instruction.contains("main"));
+        Assertions.assertTrue(instruction.contains("src/removed.ts"));
+        Assertions.assertTrue(instruction.contains("BASE"));
+        Assertions.assertTrue(instruction.contains("historical selection"));
+        Assertions.assertEquals(mode.equals("automatic") ? "keep" : "discard", payload.path("mode").asText());
+        Assertions.assertEquals(mode.equals("final") ? "resume_previous_session" : "new_session",
+                payload.path("session_policy_effective").asText());
+        Assertions.assertEquals(mode.equals("direct") ? 1 : 2, reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()).size());
+    }
+
+    @Test
+    void approveLeavesCommentsInHistoryWithoutAddingReworkInstruction() throws Exception {
+        var gate = newReviewGate("comment-approve");
+        persistInline(gate, null, "History only", 1);
+        gateDecisionService.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of()), techApprover);
+        Assertions.assertEquals(1, reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()).size());
+        var summary = objectMapper.readTree(nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStepSummaryJson());
+        Assertions.assertFalse(summary.toString().contains("History only"));
+        Assertions.assertFalse(summary.has("rework_instruction"));
+    }
+
+    private void persistInline(GateInstanceEntity gate, UUID cycleId, String body, int ordinal) {
+        reviewComments.save(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity.builder()
+                .id(new UUID(0, ordinal)).gateId(gate.getId()).reviewCycleId(cycleId)
+                .authorUserId(techApprover.getId()).authorUsername(techApprover.getUsername()).authorRole("TEAM_MEMBER")
+                .repositoryAlias("main").filePath("src/removed.ts").diffSide("BASE")
+                .baseSha("a".repeat(40)).headSha("b".repeat(40))
+                .startLine(2).startColumn(3).endLine(4).endColumn(7).selectedText("historical selection")
+                .body(body).createdAt(Instant.now().plusSeconds(ordinal)).clientRequestId(UUID.randomUUID()).build());
+    }
+
+    @Test
+    void directDecisionHasNoCycleAndNewSnapshotCarriesDefaultAssignment() throws Exception {
+        var gate = newReviewGate("direct-contract");
+        var run = runRepository.findById(gate.getRunId()).orElseThrow();
+        Assertions.assertEquals("role_review_v1", objectMapper.readTree(run.getLaunchParamsJson()).path("human_approval_contract").asText());
+        Assertions.assertEquals("TEAM_MEMBER", gate.getAssigneeRole());
+        Assertions.assertEquals("QA", objectMapper.readTree(gate.getPayloadJson()).path("reviewers").get(0).asText());
+        gateDecisionService.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), "Direct", List.of()), flowConfigurator);
+        Assertions.assertTrue(reviewCycles.findByGateId(gate.getId()).isEmpty());
+        Assertions.assertEquals("role_review_v1", objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson()).path("human_approval_contract").asText());
+    }
+
+    @Test
+    void republishedFlowCannotChangeSnapshotAssigneeOrReviewers() throws Exception {
+        var gate = newReviewGate("snapshot-republish");
+        var run = runRepository.findById(gate.getRunId()).orElseThrow();
+        var published = flowVersionRepository.findAll().stream()
+                .filter(flow -> flow.getCanonicalName().equals(run.getFlowCanonicalName())).findFirst().orElseThrow();
+        published.setFlowYaml(published.getFlowYaml().replace("reviewers: [QA]", "assignee: DEV\n    reviewers: [SA]"));
+        flowVersionRepository.save(published);
+        Assertions.assertEquals("TEAM_MEMBER", gate.getAssigneeRole());
+        Assertions.assertEquals("QA", objectMapper.readTree(gate.getPayloadJson()).path("reviewers").get(0).asText());
+        GateActionResult result = gateDecisionService.approveGate(gate.getId(),
+                new ApproveGateCommand(gate.getResourceVersion(), "Snapshot role", List.of()), techApprover);
+        Assertions.assertEquals(GateStatus.APPROVED, result.gate().getStatus());
+        var summary = objectMapper.readTree(nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStepSummaryJson());
+        Assertions.assertEquals("TEAM_MEMBER", summary.path("assignee_role").asText());
+        Assertions.assertEquals("QA", summary.path("reviewers").get(0).asText());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(ru.hgd.sdlc.domain.execution.GateReviewVerdict.class)
+    void persistedMatchingOutcomeUsesExistingTransitionWithSystemAudit(ru.hgd.sdlc.domain.execution.GateReviewVerdict verdict) throws Exception {
+        var gate = newReviewGate("system-" + verdict.name().toLowerCase());
+        var cycle = completeReview(gate, verdict);
+        gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        var currentGate = gate;
+        Assertions.assertThrows(ConflictException.class, () -> gateDecisionService.approveGate(currentGate.getId(),
+                new ApproveGateCommand(currentGate.getResourceVersion(), "Operator", List.of()), flowConfigurator));
+        Assertions.assertThrows(ConflictException.class, () -> gateDecisionService.startTakeover(currentGate.getId(),
+                new StartTakeoverCommand(currentGate.getResourceVersion(), "Takeover", "local"), flowConfigurator));
+        GateActionResult result = gateDecisionService.applyReviewOutcome(gate.getId(), cycle.getId());
+        Assertions.assertEquals(verdict == ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE
+                ? GateStatus.APPROVED : GateStatus.REWORK_REQUESTED, result.gate().getStatus());
+        String eventName = verdict == ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE ? "gate_approved" : "gate_rework_requested";
+        var audit = auditEventRepository.findByRunIdOrderBySequenceNoAsc(gate.getRunId()).stream()
+                .filter(event -> eventName.equals(event.getEventType())).findFirst().orElseThrow();
+        Assertions.assertEquals(ru.hgd.sdlc.domain.execution.ActorType.SYSTEM, audit.getActorType());
+        Assertions.assertEquals("gate-review-system", audit.getActorId());
+        var payload = objectMapper.readTree(audit.getPayloadJson());
+        Assertions.assertEquals(cycle.getInitiatedByUserId().toString(), payload.path("initial_actor_user_id").asText());
+        Assertions.assertEquals("deleted-original-assignee", payload.path("initial_actor_username").asText());
+        var replay = gateDecisionService.applyReviewOutcome(currentGate.getId(), cycle.getId());
+        Assertions.assertEquals(result.gate().getResourceVersion(), replay.gate().getResourceVersion());
+        Assertions.assertEquals(1, auditEventRepository.findByRunIdOrderBySequenceNoAsc(gate.getRunId()).stream()
+                .filter(event -> eventName.equals(event.getEventType())).count());
+    }
+
+    @Test
+    void finalPhaseAllowsDirectDecisionAndRetainsExistingCycle() throws Exception {
+        var gate = newReviewGate("final-contract");
+        var cycle = completeReview(gate, ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE);
+        cycle.setStatus(ru.hgd.sdlc.domain.execution.GateReviewCycleStatus.RETURNED_TO_ASSIGNEE);
+        reviewCycles.save(cycle);
+        gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        gate.setStatus(GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION);
+        gate = gateInstanceRepository.save(gate);
+        var result = gateDecisionService.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), "Final", List.of()), flowConfigurator);
+        Assertions.assertEquals(GateStatus.APPROVED, result.gate().getStatus());
+        Assertions.assertEquals(cycle.getId(), reviewCycles.findByGateId(gate.getId()).orElseThrow().getId());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = GateStatus.class,
+            names = {"AWAITING_ASSIGNEE_DECISION", "AWAITING_FINAL_ASSIGNEE_DECISION"})
+    void assigneeTakeoverServiceRoundTripPreservesOriginAndReviewHistory(GateStatus origin) throws Exception {
+        var gate = newReviewGate("takeover-origin-" + origin.name().toLowerCase());
+        UUID cycleId = null;
+        if (origin == GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION) {
+            var cycle = completeReview(gate, ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE);
+            cycle.setStatus(ru.hgd.sdlc.domain.execution.GateReviewCycleStatus.RETURNED_TO_ASSIGNEE);
+            reviewCycles.save(cycle);
+            cycleId = cycle.getId();
+            gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+            gate.setStatus(origin);
+            gate = gateInstanceRepository.save(gate);
+        }
+        var run = runRepository.findById(gate.getRunId()).orElseThrow();
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("main").resolve("takeover-session-test.txt"),
+                "First session snapshot\n", StandardCharsets.UTF_8);
+        var takeover = gateDecisionService.startTakeover(gate.getId(),
+                new StartTakeoverCommand(gate.getResourceVersion(), "Take over", "local"), techApprover);
+        Assertions.assertEquals(origin.name(), objectMapper.readTree(takeover.gate().getPayloadJson())
+                .path("takeover").path("origin_approval_phase").asText());
+        var firstPayload = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
+        Assertions.assertTrue(firstPayload.hasNonNull("takeover_snapshot_commit_sha"));
+        Assertions.assertEquals("Take over", firstPayload.path("takeover_comment").asText());
+        var returned = gateDecisionService.completeTakeover(gate.getId(), new CompleteTakeoverCommand(
+                takeover.gate().getResourceVersion(), "Back to gate", null, true, TakeoverCompletionMode.RETURN_TO_GATE), techApprover);
+        Assertions.assertEquals(origin, returned.gate().getStatus());
+        if (cycleId != null) {
+            Assertions.assertEquals(cycleId, reviewCycles.findByGateId(gate.getId()).orElseThrow().getId());
+            Assertions.assertEquals(1, reviewSlots.findByCycleId(cycleId).size());
+            Assertions.assertNotEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, returned.gate().getStatus());
+        }
+        var completedPayload = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
+        Assertions.assertTrue(completedPayload.hasNonNull("takeover_completed_at"));
+        Assertions.assertEquals("Back to gate", completedPayload.path("takeover_complete_comment").asText());
+        var nextTakeover = gateDecisionService.startTakeover(gate.getId(),
+                new StartTakeoverCommand(returned.gate().getResourceVersion(), "   ", "local"), techApprover);
+        var persistedSecondGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        var secondPayload = objectMapper.readTree(persistedSecondGate.getPayloadJson());
+        Assertions.assertNotEquals(firstPayload.path("takeover_session_id").asText(),
+                secondPayload.path("takeover_session_id").asText());
+        Assertions.assertAll("The new persisted takeover session must replace the completed session",
+                List.of("takeover_completed_by", "takeover_completed_at", "takeover_completion_mode",
+                        "takeover_completed_repositories", "takeover_remote_head_sha", "takeover_complete_comment",
+                        "takeover_snapshot_commit_sha", "takeover_comment", "takeover_repository_base_head_shas")
+                        .stream().map(field -> (org.junit.jupiter.api.function.Executable)
+                                () -> Assertions.assertFalse(secondPayload.has(field), field)));
+        Assertions.assertEquals("role_review_v1", secondPayload.path("human_approval_contract").asText());
+        Assertions.assertEquals("TEAM_MEMBER", secondPayload.path("assignee_role").asText());
+        Assertions.assertEquals("TEAM_MEMBER", persistedSecondGate.getAssigneeRole());
+        Assertions.assertEquals("QA", secondPayload.path("reviewers").get(0).asText());
+        Assertions.assertEquals(origin.name(), secondPayload.path("takeover").path("origin_approval_phase").asText());
+        Assertions.assertEquals(firstPayload.path("review_base_head_shas"), secondPayload.path("review_base_head_shas"));
+        if (cycleId != null) {
+            Assertions.assertEquals(cycleId, reviewCycles.findByGateId(gate.getId()).orElseThrow().getId());
+            Assertions.assertEquals(1, reviewSlots.findByCycleId(cycleId).size());
+        }
+        var approved = gateDecisionService.completeTakeover(gate.getId(), new CompleteTakeoverCommand(
+                nextTakeover.gate().getResourceVersion(), "Complete", null, true, TakeoverCompletionMode.APPROVE_AND_CONTINUE), techApprover);
+        Assertions.assertEquals(GateStatus.APPROVED, approved.gate().getStatus());
+        Assertions.assertEquals("role_review_v1", objectMapper.readTree(approved.gate().getPayloadJson()).path("human_approval_contract").asText());
+        if (cycleId != null) Assertions.assertEquals(cycleId, reviewCycles.findByGateId(gate.getId()).orElseThrow().getId());
+    }
+
+    private GateInstanceEntity newReviewGate(String name) throws Exception {
+        return newReviewGate(name, "isolated_attempt_sessions");
+    }
+
+    private GateInstanceEntity newReviewGate(String name, String sessionMode) throws Exception {
+        var flow = createPublishedFlow(name, humanApprovalFlowYaml(name, "NEW_REVIEW")
+                .replace("assignee: TEAM_MEMBER", "reviewers: [QA]"), "implement-change");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review contract", sessionMode);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        return waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
+    }
+
+    private ru.hgd.sdlc.domain.execution.GateReviewCycleEntity completeReview(GateInstanceEntity gate,
+            ru.hgd.sdlc.domain.execution.GateReviewVerdict verdict) throws Exception {
+        var cycle = reviewCycles.save(ru.hgd.sdlc.domain.execution.GateReviewCycleEntity.builder()
+                .id(UUID.randomUUID()).gateId(gate.getId()).initialVerdict(verdict)
+                .initialDecisionPayloadJson(objectMapper.writeValueAsString(verdict == ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE
+                        ? new ApproveGateCommand(gate.getResourceVersion(), "Initial approve", List.of())
+                        : new ReworkGateCommand(gate.getResourceVersion(), "Initial rework", "Keep original instruction", true, "new_session", List.of())))
+                .initiatedByUserId(UUID.randomUUID()).initiatedByUsername("deleted-original-assignee")
+                .status(ru.hgd.sdlc.domain.execution.GateReviewCycleStatus.COMPLETED_UNANIMOUS)
+                .startedAt(Instant.now()).completedAt(Instant.now()).build());
+        reviewSlots.save(ru.hgd.sdlc.domain.execution.GateReviewSlotEntity.builder().id(UUID.randomUUID())
+                .reviewCycleId(cycle.getId()).reviewerRole(ru.hgd.sdlc.domain.auth.TeamRole.QA)
+                .reviewerUserId(UUID.randomUUID()).reviewerUsername("qa")
+                .status(verdict == ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE
+                        ? ru.hgd.sdlc.domain.execution.GateReviewSlotStatus.APPROVED
+                        : ru.hgd.sdlc.domain.execution.GateReviewSlotStatus.REWORK_REQUESTED)
+                .claimedAt(Instant.now()).decidedAt(Instant.now()).build());
+        gate.setStatus(GateStatus.REVIEW_IN_PROGRESS);
+        gateInstanceRepository.save(gate);
+        return cycle;
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
@@ -110,7 +359,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 .id(UUID.randomUUID())
                 .username("flow-configurator")
                 .displayName("Flow Configurator")
-                .role(Role.FLOW_CONFIGURATOR)
+                .globalRole(ru.hgd.sdlc.domain.auth.GlobalRole.FLOW_CONFIGURATOR)
                 .roles(Set.of(Role.FLOW_CONFIGURATOR))
                 .passwordHash("test")
                 .enabled(true)
@@ -120,7 +369,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 .id(UUID.randomUUID())
                 .username("tech-approver")
                 .displayName("Tech Approver")
-                .role(Role.TECH_APPROVER)
+                .teamRole(ru.hgd.sdlc.domain.auth.TeamRole.TEAM_MEMBER)
+                .teamId(project.getTeamId())
                 .roles(Set.of(Role.TECH_APPROVER))
                 .passwordHash("test")
                 .enabled(true)
@@ -137,7 +387,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
             UUID runId = invocation.getArgument(0);
             observed.add(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
             observed.add(gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
-                    runId, List.of(GateStatus.AWAITING_INPUT, GateStatus.AWAITING_DECISION))
+                    runId, List.of(GateStatus.AWAITING_INPUT, GateStatus.AWAITING_ASSIGNEE_DECISION))
                     .orElseThrow().getStatus().name());
             hookReceived.countDown();
             return null;
@@ -152,7 +402,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertTrue(hookReceived.await(2, TimeUnit.SECONDS), "Gate waiting webhook was not received");
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_WAITING);
-        Assertions.assertEquals(List.of("WAITING_GATE", input ? "AWAITING_INPUT" : "AWAITING_DECISION"), observed);
+        Assertions.assertEquals(List.of("WAITING_GATE", input ? "AWAITING_INPUT" : "AWAITING_ASSIGNEE_DECISION"), observed);
     }
 
     @Test
@@ -291,7 +541,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(
                 gate.getResourceVersion() + 1,
@@ -315,7 +565,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ReworkGateCommand command = new ReworkGateCommand(
                 gate.getResourceVersion() + 1,
@@ -342,7 +592,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and then take over");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         GateActionResult result = gateDecisionService.startTakeover(
                 gate.getId(),
@@ -374,7 +624,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and then take over");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         gateDecisionService.startTakeover(
                 gate.getId(),
@@ -404,7 +654,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Preserve run artifacts after takeover");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         Path runArtifactPath = Path.of(run.getWorkspaceRoot())
                 .resolve(".hgsdlc")
@@ -483,7 +733,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
         String beforeRework = Files.readString(readmePath, StandardCharsets.UTF_8);
@@ -518,7 +768,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         NodeExecutionEntity targetExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-change")
@@ -544,7 +794,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(ex.getMessage().contains("PRE_ATTEMPT_SHA_NOT_FOUND"));
 
         GateInstanceEntity gateAfter = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfter.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateAfter.getStatus());
 
         NodeExecutionEntity gateExecutionAfter = nodeExecutionRepository
                 .findById(gate.getNodeExecutionId())
@@ -563,7 +813,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         NodeExecutionEntity targetExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-change")
@@ -603,7 +853,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
         String beforeRework = Files.readString(readmePath, StandardCharsets.UTF_8);
@@ -638,7 +888,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve commit subject");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         List<String> observed = observeDecision(runId, gate.getId());
@@ -665,7 +915,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve commit hgsdlc exclusion");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         // Normal changed file already exists (README.md, modified by the implement-change node).
         Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
@@ -714,7 +964,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve without file changes");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String headBefore = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "rev-parse", "--verify", "HEAD");
 
@@ -736,7 +986,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve with comment");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(
                 gate.getResourceVersion(),
@@ -760,7 +1010,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve with approver username");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
@@ -780,7 +1030,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve blank comment");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "   ", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
@@ -800,7 +1050,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve long comment");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String longComment = "X".repeat(1200);
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), longComment, List.of());
@@ -833,13 +1083,13 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Checkpoint invalidate");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity firstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity firstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         Assertions.assertEquals("review-one", firstGate.getNodeId());
 
         approveGateViaApi(firstGate.getId(), firstGate.getResourceVersion(), "Approve first gate");
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity secondGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity secondGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         Assertions.assertEquals("review-two", secondGate.getNodeId());
 
         NodeExecutionEntity firstSecondNodeExecution = nodeExecutionRepository
@@ -867,7 +1117,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         RunEntity returnedRun = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity returnedFirstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity returnedFirstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         Assertions.assertEquals("review-one", returnedFirstGate.getNodeId());
 
         GitCommandResult ancestryOutput = runGitAllowingFailure(
@@ -891,7 +1141,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         approveGateViaApi(returnedFirstGate.getId(), returnedFirstGate.getResourceVersion(), "Approve second pass");
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity returnedSecondGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity returnedSecondGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         Assertions.assertEquals("review-two", returnedSecondGate.getNodeId());
 
         NodeExecutionEntity secondSecondNodeExecution = nodeExecutionRepository
@@ -990,7 +1240,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Discard should ignore policy");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ReworkGateCommand command = new ReworkGateCommand(
                 gate.getResourceVersion(),
@@ -1023,7 +1273,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "shared_run_session"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ReworkGateCommand command = new ReworkGateCommand(
                 gate.getResourceVersion(),
@@ -1060,7 +1310,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "shared_run_session"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ReworkGateCommand command = new ReworkGateCommand(
                 gate.getResourceVersion(),
@@ -1089,7 +1339,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         String initialFeatureRequest = "Implement and review";
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), initialFeatureRequest);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String reworkInstruction = "Make exactly five clarification questions";
         ReworkGateCommand command = new ReworkGateCommand(
@@ -1110,7 +1360,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity updatedGate = gateInstanceRepository.findById(gate.getId())
                 .orElseThrow(() -> new IllegalStateException("Gate not found after rework"));
         JsonNode payload = objectMapper.readTree(updatedGate.getPayloadJson());
-        Assertions.assertEquals(reworkInstruction, payload.path("instruction").asText());
+        Assertions.assertTrue(payload.path("instruction").asText().contains(reworkInstruction));
+        Assertions.assertTrue(payload.path("instruction").asText().contains("Needs update"));
     }
 
     @Test
@@ -1123,7 +1374,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Policy is required");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ReworkGateCommand command = new ReworkGateCommand(
                 gate.getResourceVersion(),
@@ -1150,7 +1401,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "keep_changes is required");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ReworkGateCommand command = new ReworkGateCommand(
                 gate.getResourceVersion(),
@@ -1168,7 +1419,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void approveDefaultsToTechApproverAndAllowsPlatformOperatorWhenAllowedRolesMissing() throws Exception {
+    void approveDefaultsToTeamMemberAndAllowsPlatformOperatorWhenAssigneeMissing() throws Exception {
         String marker = "DEFAULT_APPROVER_" + UUID.randomUUID().toString().substring(0, 8);
         var flow = createPublishedFlow(
                 "gate-default-tech-approver-approval",
@@ -1178,7 +1429,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         Assertions.assertDoesNotThrow(() -> gateDecisionService.approveGate(gate.getId(), command, flowConfigurator));
@@ -1186,7 +1437,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Project secondProject = createProject(projectRepoUrl(project));
         UUID secondRunId = createRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Implement and review again");
         waitForRunStatus(secondRunId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity secondGate = waitForGateStatus(secondRunId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity secondGate = waitForGateStatus(secondRunId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         Assertions.assertDoesNotThrow(() -> gateDecisionService.approveGate(
                         secondGate.getId(),
                         new ApproveGateCommand(secondGate.getResourceVersion(), "Approve", List.of()),
@@ -1392,8 +1643,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal
@@ -1443,8 +1693,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: prepare-review
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal
@@ -1627,8 +1876,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       transition: apply-plan
                     on_rework:
                       transition: write-plan
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: apply-plan
                     title: Apply Plan
@@ -1754,8 +2002,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       transition: implement-two
                     on_rework:
                       transition: implement-one
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: implement-two
                     title: Implement Two
@@ -1786,8 +2033,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-one
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal
@@ -1807,6 +2053,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 )
         );
         mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content(body))
@@ -1831,6 +2078,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 )
         );
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", gateId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content(body))

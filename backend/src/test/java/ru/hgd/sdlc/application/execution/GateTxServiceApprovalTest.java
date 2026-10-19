@@ -44,7 +44,7 @@ class GateTxServiceApprovalTest {
             auditRepository,
             new JsonPayloads(new ObjectMapper()),
             Mockito.mock(AfterCommitHookDispatcher.class)
-    );
+    , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
 
     private RunEntity run;
     private GateInstanceEntity gate;
@@ -56,6 +56,7 @@ class GateTxServiceApprovalTest {
                 .id(runId)
                 .status(RunStatus.WAITING_GATE)
                 .currentNodeId("review")
+                .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}")
                 .build();
         gate = GateInstanceEntity.builder()
                 .id(gateId)
@@ -63,7 +64,9 @@ class GateTxServiceApprovalTest {
                 .nodeExecutionId(executionId)
                 .nodeId("review")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .assigneeRole("TEAM_MEMBER")
+                .payloadJson("{\"human_approval_contract\":\"role_review_v1\"}")
+                .status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .openedAt(Instant.now())
                 .resourceVersion(7L)
                 .build();
@@ -80,6 +83,13 @@ class GateTxServiceApprovalTest {
         when(executionRepository.findByIdAndRunId(executionId, runId))
                 .thenReturn(java.util.Optional.of(execution));
         when(auditRepository.save(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    void lowLevelReworkCannotCloseAnActiveReview() {
+        gate.setStatus(GateStatus.REVIEW_IN_PROGRESS);
+        assertThrows(ConflictException.class, () -> service.requestRework(runId, gateId, executionId,
+                "operator", "keep", "Comment", "Instruction", "new_session", "new_session", List.of()));
     }
 
     @Test
@@ -125,7 +135,7 @@ class GateTxServiceApprovalTest {
                 executionId,
                 "review",
                 expectedVersion,
-                GateStatus.AWAITING_DECISION,
+                GateStatus.AWAITING_ASSIGNEE_DECISION,
                 "approver",
                 "Approved",
                 List.of()

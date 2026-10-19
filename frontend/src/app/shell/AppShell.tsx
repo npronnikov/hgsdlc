@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
-import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
+import { Alert, Button, Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
 import {
   ApartmentOutlined,
   BarChartOutlined,
@@ -33,12 +33,12 @@ import {
   canViewCatalog,
   canViewPublicationQueue,
   getCurrentLocale,
-  getUserRoles,
   setLocale,
   useAuth,
   useThemeMode,
-  type Role,
+  type PermissionHaver,
 } from '@shared/index';
+import { hasCompletePermissions } from '@shared/auth/types';
 import { routeMeta } from './routeMeta';
 import { VersionModal } from './versionModal';
 
@@ -61,19 +61,19 @@ interface NavT {
   (key: string, options?: Record<string, unknown>): string;
 }
 
-export function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider)[] {
+export function buildNavItems(user: PermissionHaver, t: NavT): (NavItem | NavDivider)[] {
   const items: (NavItem | NavDivider)[] = [];
   const analytics = { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') };
-  if (canUseRunConsole({ roles: userRoles })) {
+  if (canUseRunConsole(user)) {
     items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
   }
-  if (canUseRunList({ roles: userRoles })) {
+  if (canUseRunList(user)) {
     items.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: t('nav.runs') });
   }
-  if (canUseRunConsole({ roles: userRoles })) {
+  if (canUseRunConsole(user)) {
     items.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
   }
-  if (canUseProductLaunch({ roles: userRoles })) {
+  if (canUseProductLaunch(user)) {
     items.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: t('nav.ideaToDev') });
   }
   if (items.length > 0) {
@@ -83,14 +83,14 @@ export function buildNavItems(userRoles: Role[], t: NavT): (NavItem | NavDivider
   items.push({ key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
   // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
   // кликает по видимому пункту и упирается в отказ по правам.
-  if (canViewCatalog({ roles: userRoles })) {
+  if (canViewCatalog(user)) {
     items.push(
       { key: '/flows', icon: <ApartmentOutlined />, label: t('nav.flows') },
       { key: '/skills', icon: <RobotOutlined />, label: t('nav.skills') },
       { key: '/subagents', icon: <UserSwitchOutlined />, label: t('nav.subagents') },
     );
   }
-  if (canViewPublicationQueue({ roles: userRoles })) {
+  if (canViewPublicationQueue(user)) {
     items.push({ key: '/requests', icon: <GithubOutlined />, label: t('nav.catalogRequests') });
   }
   return items;
@@ -113,7 +113,7 @@ function shortRunId(runId: string | null | undefined): string {
 export function AppShell(): JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser, permissionsLoading, permissionsError } = useAuth();
   const { isDark, toggleMode } = useThemeMode();
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
@@ -123,8 +123,7 @@ export function AppShell(): JSX.Element {
   const [entering, setEntering] = useState<boolean>(() => consumeJustLoggedIn());
   const [versionModalOpen, setVersionModalOpen] = useState(false);
 
-  const userRoles = getUserRoles(user);
-  const navItems = buildNavItems(userRoles, t);
+  const navItems = buildNavItems(user, t);
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const subagentIdFromPath = location.pathname.startsWith('/subagents/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
@@ -482,6 +481,8 @@ export function AppShell(): JSX.Element {
             </div>
           </Header>
           <Content className="hg-content">
+            {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
+              action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
             {/* Suspense ограничен областью контента: при ленивой загрузке страницы
                 сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
                 монтируются один раз (иначе boundary над AppShell перемонтировал

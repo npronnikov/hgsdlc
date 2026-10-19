@@ -69,7 +69,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "nodes", List.of(Map.of("id", "review-node"))
@@ -164,7 +166,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "nodes", List.of(Map.of("id", "review-node"))
@@ -262,7 +266,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "nodes", List.of(Map.of("id", "review-node"))
@@ -353,7 +359,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String editablePath = ".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md";
         String siblingProducedPath = ".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md";
@@ -475,7 +483,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "nodes", List.of(Map.of("id", "review-node"))
@@ -592,7 +602,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "coding_agent", "gigacode",
@@ -690,7 +702,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "nodes", List.of(Map.of("id", "review-node"))
@@ -804,7 +818,9 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
                 "nodes", List.of(Map.of("id", "review-node"))

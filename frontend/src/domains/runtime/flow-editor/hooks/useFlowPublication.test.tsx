@@ -583,3 +583,42 @@ describe('useFlowPublication save result ownership', () => {
     expect(secondDestroy).not.toHaveBeenCalled();
   });
 });
+
+describe('flow server validation before save', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    testState.shouldCheckOrganizationConflictOnPublish.mockReturnValue(false);
+  });
+  it.each([false, true])('prevents draft mutation and publishing after invalid validation (publish=%s)', async publish => {
+    const deps = buildDeps({ validateBeforeSave: vi.fn().mockResolvedValue(false) });
+    const { result } = renderHook(() => useFlowPublication(deps));
+    await act(async () => { expect(await result.current.saveFlow({ publish })).toBe(false); });
+    expect(deps.validateBeforeSave).toHaveBeenCalledWith('id: demo-flow\n');
+    expect(testState.saveFlowApi).not.toHaveBeenCalled();
+    expect(deps.setRawFlowYaml).not.toHaveBeenCalled();
+  });
+  it('does not write after ownership changes while server validation is pending', async () => {
+    const pending = deferred<boolean>();
+    const deps = buildDeps({ validateBeforeSave: vi.fn().mockReturnValue(pending.promise) });
+    const { result } = renderHook(() => useFlowPublication(deps));
+    let owns = true;
+    let completion!: Promise<boolean>;
+    act(() => { completion = result.current.saveFlow({ publish: false, shouldApplyResult: () => owns }); });
+    owns = false;
+    await act(async () => { pending.resolve(true); expect(await completion).toBe(false); });
+    expect(testState.saveFlowApi).not.toHaveBeenCalled();
+  });
+  it.each(['permission', 'actor', 'session'])('blocks a pending validated save after %s changes, even if restored', async change => {
+    const pending = deferred<boolean>();
+    const initial = buildDeps({ editorOwner: 'actor-a:session-a:flow-a', validateBeforeSave: vi.fn().mockReturnValue(pending.promise) });
+    const { result, rerender } = renderHook(deps => useFlowPublication(deps), { initialProps: initial });
+    let completion!: Promise<boolean>;
+    act(() => { completion = result.current.saveFlow({ publish: false }); });
+    await waitFor(() => expect(initial.validateBeforeSave).toHaveBeenCalled());
+    rerender({ ...initial, canManageCatalog: change !== 'permission', editorOwner: change === 'permission' ? initial.editorOwner : `other-${change}:flow-a` });
+    rerender(initial);
+    await act(async () => { pending.resolve(true); expect(await completion).toBe(false); });
+    expect(testState.saveFlowApi).not.toHaveBeenCalled();
+    expect(initial.setRawFlowYaml).not.toHaveBeenCalled();
+  });
+});

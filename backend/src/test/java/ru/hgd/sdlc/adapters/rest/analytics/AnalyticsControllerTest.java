@@ -204,6 +204,28 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(ru.hgd.sdlc.domain.auth.TeamRole.class)
+    void everyCanonicalTeamRoleCanReadAnalytics(ru.hgd.sdlc.domain.auth.TeamRole role) throws Exception {
+        String username = "analytics-" + role.name().toLowerCase(java.util.Locale.ROOT);
+        createTeamUser(username, "test", role, project.getTeamId());
+        String token = login(username, "test");
+        mockMvc.perform(get("/api/analytics/options").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/analytics/teams").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void disabledUserCannotReadAnalyticsWithExistingSession() throws Exception {
+        var user = createTeamUser("analytics-disabled", "test", ru.hgd.sdlc.domain.auth.TeamRole.TEAM_MEMBER, project.getTeamId());
+        String token = login(user.getUsername(), "test");
+        user.setEnabled(false);
+        userRepository.save(user);
+        mockMvc.perform(get("/api/analytics/options").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/analytics/options", "/api/analytics/teams", "/api/analytics/members/runs", "/api/analytics/projects/%s/autonomy"
     })

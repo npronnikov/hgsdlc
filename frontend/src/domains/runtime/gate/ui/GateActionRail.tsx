@@ -1,3 +1,5 @@
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import {
   Button,
@@ -6,6 +8,7 @@ import {
   Drawer,
   Input,
   Progress,
+  Popover,
   Space,
   Tag,
   Typography,
@@ -20,7 +23,11 @@ import type {
   TakeoverCompletionMode,
   TakeoverStartMode,
 } from '../model/types';
-import { ReworkRequestList, ReworkPolicyControls } from './GateReworkPanel';
+import { ReworkRequestList, ReworkPolicyControls, ReviewerReworkComments } from './GateReworkPanel';
+import { GateReworkComments } from './GateReworkComments';
+import { GateReviewIcon } from './GateReviewPrimitives';
+import type { ReworkCommentSelectionController } from '../hooks/useReworkComments';
+import type { CodeSelectionContext } from '@domains/runtime/code';
 
 const { Text } = Typography;
 
@@ -38,6 +45,13 @@ const TAKEOVER_COMPLETION_MODE_BY_MENU_KEY: Record<string, TakeoverCompletionMod
 // approve/rework Drawer — вынесено 1:1 из HumanGatePanel.jsx. Rail только рендерит кнопки и
 // вызывает колбэки/сеттеры открытия — сами drawer'ы takeover/chat остаются в GatePanel.
 export interface GateActionRailProps {
+  participants?: ReactNode;
+  canReviewDecide?: boolean;
+  onReviewApproveOpen?: () => void;
+  onReviewReworkOpen?: () => void;
+  reworkComments?: ReworkCommentSelectionController;
+  reworkInstructionPreview?: string;
+  onJumpToComment?: (context: CodeSelectionContext) => void;
   summary: {
     files_changed?: number;
     added_lines?: number;
@@ -48,7 +62,14 @@ export interface GateActionRailProps {
   totalFiles: number;
   isGateWaitingForAnotherRole: boolean;
   isApproval: boolean;
+  canApprove: boolean;
+  canRework: boolean;
+  canStartReview: boolean;
+  actionsDisabled: boolean;
+  onStartReviewApprove: () => void;
+  onStartReviewRework: () => void;
   isInput: boolean;
+  canSubmitInput?: boolean;
   canUseRework: boolean;
   isTakeoverInProgress: boolean;
   canStartTakeover: boolean;
@@ -71,8 +92,8 @@ export interface GateActionRailProps {
   onReworkCommentChange: (value: string) => void;
   reworkInstruction: string;
   onReworkInstructionChange: (value: string) => void;
-  reworkRequests: ReworkRequest[];
-  onRemoveReworkRequest: (id: string) => void;
+  reworkRequests?: ReworkRequest[];
+  onRemoveReworkRequest?: (id: string) => void;
   canSubmitRework: boolean;
   onRequestRework: () => void;
   keepChanges: boolean;
@@ -89,12 +110,20 @@ export interface GateActionRailProps {
 }
 
 export function GateActionRail({
+  participants,
+  canReviewDecide = false,
+  onReviewApproveOpen,
+  onReviewReworkOpen,
+  reworkComments,
+  reworkInstructionPreview,
+  onJumpToComment,
   summary,
   viewedCount,
   totalFiles,
   isGateWaitingForAnotherRole,
-  isApproval,
+  isApproval, canApprove, canRework, canStartReview, actionsDisabled, onStartReviewApprove, onStartReviewRework,
   isInput,
+  canSubmitInput,
   canUseRework,
   isTakeoverInProgress,
   canStartTakeover,
@@ -134,6 +163,44 @@ export function GateActionRail({
   getContainer,
 }: GateActionRailProps): JSX.Element {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
+  const actionLabel = (label: string, hint: string, testId?: string) => <span className="gate-review-action-copy" aria-label={label} data-testid={testId}>
+    <span>{label}</span><small>{hint}</small>
+  </span>;
+  const actionItems: MenuProps['items'] = [];
+  if (!isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
+    key: 'approve', disabled: actionsDisabled,
+    icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
+    label: actionLabel(t('common.approve'), t('gate.review.actionHints.approve'), canApprove ? TESTIDS.gate.approveOpen : undefined),
+  });
+  if (!isTakeoverInProgress && (canRework || canReviewDecide)) actionItems.push({
+    key: 'rework', disabled: actionsDisabled,
+    icon: <GateReviewIcon name="comment" className="gate-review-outline-icon is-rework" />,
+    label: actionLabel(t('gate.review.confirmRework'), t('gate.review.actionHints.rework'), canRework ? TESTIDS.gate.reworkOpen : undefined),
+  });
+  if ((canStartTakeover || canContinueTakeover) && actionItems.length) actionItems.push({ type: 'divider' });
+  if (canStartTakeover) actionItems.push({ key: 'takeover', icon: <GateReviewIcon name="takeover" />,
+    label: actionLabel(t('gate.humanTakeover'), t('gate.review.actionHints.takeover'), TESTIDS.gate.takeoverStart), children: [
+    { key: 'takeover:local', label: t(takeoverModeLabel('local')), disabled: actionsDisabled },
+    { key: 'takeover:ide', label: t(takeoverModeLabel('ide')), disabled: actionsDisabled },
+  ] });
+  if (canContinueTakeover) actionItems.push({ key: 'continue', icon: <GateReviewIcon name="takeover" />,
+    label: actionLabel(t('gate.endTakeover'), t('gate.review.actionHints.continue'), TESTIDS.gate.takeoverEnd), children: [
+    { key: 'continue:with_approval', label: t('gate.endTakeoverWithApproval'), disabled: actionsDisabled },
+    { key: 'continue:without_approval', label: t('gate.endTakeoverWithoutApproval'), disabled: actionsDisabled },
+  ] });
+  const onAction: MenuProps['onClick'] = ({ key }) => {
+    if (!visible || actionsDisabled) return;
+    if (key === 'approve') { if (canReviewDecide) onReviewApproveOpen?.(); else if (canApprove) onApproveOpen(); }
+    else if (key === 'rework') { if (canReviewDecide) onReviewReworkOpen?.(); else if (canRework) onReworkOpen(); }
+    else if (key.startsWith('takeover:') && canStartTakeover) {
+      const mode = TAKEOVER_START_MODE_BY_MENU_KEY[key.slice('takeover:'.length)];
+      if (mode) onTakeoverStart(mode);
+    } else if (key.startsWith('continue:') && canContinueTakeover) {
+      const mode = TAKEOVER_COMPLETION_MODE_BY_MENU_KEY[key.slice('continue:'.length)];
+      if (mode) onTakeoverEnd(mode);
+    }
+  };
   return (
     <>
       <Card className="human-approval-summary" data-testid={TESTIDS.gate.summaryCard}>
@@ -154,14 +221,28 @@ export function GateActionRail({
               </span>
             )}
           </Space>
-          {!isGateWaitingForAnotherRole && (
+          {isApproval ? <Space className="human-approval-summary-actions">
+            {isTakeoverInProgress && showPullDiff && <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>{t('gate.pullDiff')}</Button>}
+            {participants && <Popover trigger="click" placement="bottomRight" arrow={false}
+              align={{ overflow: { shiftX: true, adjustX: true, adjustY: true } }}
+              open={visible ? undefined : false} content={participants} overlayClassName="gate-participants-popover"
+              getPopupContainer={() => getContainer || document.body}>
+              <Button className="gate-review-people-button" aria-label={t('gate.review.participants')} icon={<GateReviewIcon name="user" />} />
+            </Popover>}
+            {(!isGateWaitingForAnotherRole || canReviewDecide) && actionItems.length > 0 && <Dropdown
+              overlayClassName="gate-review-actions-menu"
+              trigger={['click']} open={visible ? undefined : false} menu={{ items: actionItems, onClick: onAction, triggerSubMenuAction: 'click' }}
+              getPopupContainer={() => getContainer || document.body}>
+              <Button type="primary">{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
+            </Dropdown>}
+          </Space> : !isGateWaitingForAnotherRole && (
             <Space className="human-approval-summary-actions">
               {isTakeoverInProgress && showPullDiff && (
                 <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>
                   {t('gate.pullDiff')}
                 </Button>
               )}
-              {isApproval && !isTakeoverInProgress && (
+              {isApproval && canApprove && !isTakeoverInProgress && (
                 <Button
                   size="small"
                   type="primary"
@@ -171,7 +252,7 @@ export function GateActionRail({
                   {t('common.approve')}
                 </Button>
               )}
-              {isInput && (
+              {isInput && canSubmitInput === true && (
                 <Button
                   size="small"
                   data-testid={TESTIDS.gate.submitInput}
@@ -182,7 +263,7 @@ export function GateActionRail({
                   {t('gate.submitInput')}
                 </Button>
               )}
-              {canUseRework && !isTakeoverInProgress && (
+              {canRework && !isTakeoverInProgress && (
                 <Button
                   size="small"
                   type="default"
@@ -237,6 +318,8 @@ export function GateActionRail({
       </Card>
 
       <Drawer
+        rootClassName={isApproval ? 'gate-review-decision-drawer' : undefined}
+        rootStyle={{ display: visible ? undefined : 'none' }}
         data-testid={TESTIDS.gate.actionDrawer}
         title={
           activeActionPanel === 'approve'
@@ -244,14 +327,14 @@ export function GateActionRail({
             : t('gate.requestProjectRework')
         }
         placement="right"
-        width={460}
+        width={isApproval ? 610 : 460}
         getContainer={getContainer}
-        open={activeActionPanel !== null}
+        open={visible && (activeActionPanel === 'approve' ? canApprove : activeActionPanel === 'rework' && canRework)}
         onClose={onActionPanelClose}
       >
         <div className="human-gate-drawer-content">
           <div className="human-gate-drawer-body">
-            <div className="human-gate-drawer-hero">
+            {!isApproval && <div className="human-gate-drawer-hero">
               <Text className="human-gate-drawer-kicker">{t('gate.currentAction')}</Text>
               <Text className="human-gate-drawer-title">
                 {activeActionPanel === 'approve'
@@ -268,12 +351,15 @@ export function GateActionRail({
                   {t('gate.reworkDiscardAlert')}
                 </Text>
               )}
-            </div>
+            </div>}
 
             {activeActionPanel === 'approve' && (
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                <Text className="muted">{t('gate.comment')}</Text>
+                {isApproval && <p className="gate-review-decision-note">{t('gate.review.approveHint')}</p>}
+                <Text className={isApproval ? 'gate-review-field-title' : 'muted'}>{t(isApproval ? 'gate.review.approveComment' : 'gate.comment')}</Text>
                 <Input.TextArea
+                  aria-label={t(isApproval ? 'gate.review.approveComment' : 'gate.comment')}
+                  placeholder={isApproval ? t('gate.review.optionalComment') : undefined}
                   autoSize={{ minRows: 4, maxRows: 12 }}
                   data-testid={TESTIDS.gate.approveComment}
                   value={approveComment}
@@ -284,23 +370,28 @@ export function GateActionRail({
 
             {activeActionPanel === 'rework' && (
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                {canUseRework && (
+                {isInput && canUseRework && onRemoveReworkRequest && (
                   <>
                     <Text className="muted">{t('gate.reworkRequestsLabel')}</Text>
-                    <ReworkRequestList requests={reworkRequests} onRemove={onRemoveReworkRequest} />
+                    <ReworkRequestList requests={reworkRequests ?? []} onRemove={onRemoveReworkRequest} />
                   </>
                 )}
 
-                <Text className="muted">{t('gate.instruction')}</Text>
+                {isApproval && reworkComments && <ReviewerReworkComments selection={reworkComments} />}
+                {isApproval && reworkComments && <GateReworkComments selection={reworkComments} onJump={onJumpToComment} />}
+                <Text className={isApproval ? 'gate-review-field-title' : 'muted'}>{t(isApproval ? 'gate.review.reworkComments.additionalInstruction' : 'gate.instruction')}</Text>
                 <Input.TextArea
                   className="instruction-textarea"
-                  rows={4}
+                  aria-label={t(isApproval ? 'gate.review.reworkComments.additionalInstruction' : 'gate.instruction')}
+                  placeholder={isApproval ? t('gate.review.reworkComments.instructionPlaceholder') : undefined}
+                  rows={isApproval ? 3 : 4}
                   data-testid={TESTIDS.gate.reworkInstruction}
                   value={reworkInstruction}
                   onChange={(event) => onReworkInstructionChange(event.target.value)}
                 />
 
                 <ReworkPolicyControls
+                  variant={isApproval ? 'review' : undefined}
                   keepChanges={keepChanges}
                   onKeepChangesToggle={onKeepChangesToggle}
                   submitting={submitting}
@@ -314,36 +405,53 @@ export function GateActionRail({
                   isSharedRunSessionMode={isSharedRunSessionMode}
                 />
 
-                <Text className="muted">{t('gate.comment')}</Text>
+                {isApproval && <details className="gate-rework-instruction-preview">
+                  <summary>{t('gate.review.instructionPreview')}</summary>
+                  <pre>{reworkInstructionPreview || reworkInstruction}</pre>
+                </details>}
+
+                {!isApproval && <><Text className="muted">{t('gate.comment')}</Text>
                 <Input.TextArea
                   autoSize={{ minRows: 4, maxRows: 12 }}
                   value={reworkComment}
                   onChange={(event) => onReworkCommentChange(event.target.value)}
-                />
+                /></>}
               </Space>
             )}
           </div>
 
-          <div className="human-gate-drawer-footer">
+          <div className={`human-gate-drawer-footer${isApproval ? ' human-gate-decision-footer' : ''}`}>
+            {canStartReview && <Text className="muted human-gate-review-choice-hint">
+              {t('gate.review.choiceHint')}
+            </Text>}
+            {canStartReview && activeActionPanel === 'approve' && <Button
+              onClick={onStartReviewApprove} loading={submitting === 'start-review'} disabled={actionsDisabled}>
+              {t('gate.review.sendForReview')}
+            </Button>}
+            {canStartReview && activeActionPanel === 'rework' && <Button
+              onClick={onStartReviewRework} loading={submitting === 'start-review'} disabled={actionsDisabled || !canSubmitRework}>
+              {t('gate.review.sendForReview')}
+            </Button>}
             {activeActionPanel === 'approve' && (
               <Button
                 type="primary"
                 data-testid={TESTIDS.gate.approveConfirm}
                 onClick={onApprove}
                 loading={submitting === 'approve'}
+                disabled={actionsDisabled || !canApprove}
               >
-                {t('common.approve')}
+                {t(isApproval ? 'gate.review.confirmApprove' : 'common.approve')}
               </Button>
             )}
             {activeActionPanel === 'rework' && (
               <Button
-                type="default"
+                type={isApproval ? 'primary' : 'default'}
                 data-testid={TESTIDS.gate.reworkConfirm}
                 onClick={onRequestRework}
                 loading={submitting === 'rework'}
-                disabled={!canSubmitRework}
+                disabled={!canRework || !canSubmitRework || actionsDisabled}
               >
-                {t('gate.requestReworkBtn')}
+                {t(isApproval ? 'gate.review.confirmRework' : 'gate.requestReworkBtn')}
               </Button>
             )}
           </div>

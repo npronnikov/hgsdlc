@@ -2,24 +2,24 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
-import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
-
-import java.util.List;
-import java.util.UUID;
 
 @Service
 public class RevisitOrchestrationService {
@@ -142,6 +142,44 @@ public class RevisitOrchestrationService {
             long expectedNodeExecutionVersion,
             String expectedNodeKind
     ) {
+        revisitGateRework(run, nodeExecutionId, gateId, decision, actorId, reworkMode, sessionPolicyRequested,
+                reviewedArtifactVersionIds, stepSummaryJson, expectedGateVersion, expectedGateStatus, expectedGateKind,
+                expectedRunVersion, expectedNodeExecutionVersion, expectedNodeKind,
+                GateDecisionExecution.human(actorId));
+    }
+
+    public void revisitGateRework(
+            RunEntity run,
+            UUID nodeExecutionId,
+            UUID gateId,
+            RevisitDecision decision,
+            String actorId,
+            String reworkMode,
+            String sessionPolicyRequested,
+            List<UUID> reviewedArtifactVersionIds,
+            String stepSummaryJson,
+            long expectedGateVersion,
+            GateStatus expectedGateStatus,
+            GateKind expectedGateKind,
+            long expectedRunVersion,
+            long expectedNodeExecutionVersion,
+            String expectedNodeKind,
+            GateDecisionExecution actor
+    ) {
+        revisitGateRework(run, nodeExecutionId, gateId, decision, actorId, reworkMode, sessionPolicyRequested,
+                reviewedArtifactVersionIds, stepSummaryJson, expectedGateVersion, expectedGateStatus, expectedGateKind,
+                expectedRunVersion, expectedNodeExecutionVersion, expectedNodeKind, actor, null);
+    }
+
+    public RevisitWorkspaceService.RevisitCheckpoint freezeRework(RunEntity run, String targetNodeId, boolean keepChanges) {
+        return revisitWorkspaceService.freezeRevisit(run, targetNodeId, keepChanges);
+    }
+
+    public void revisitGateRework(RunEntity run, UUID nodeExecutionId, UUID gateId, RevisitDecision decision,
+            String actorId, String reworkMode, String sessionPolicyRequested, List<UUID> reviewedArtifactVersionIds,
+            String stepSummaryJson, long expectedGateVersion, GateStatus expectedGateStatus, GateKind expectedGateKind,
+            long expectedRunVersion, long expectedNodeExecutionVersion, String expectedNodeKind, GateDecisionExecution actor,
+            RevisitWorkspaceService.RevisitCheckpoint checkpoint) {
         String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
         if (targetNodeId == null) {
             throw new ValidationException("target_node_id is required for revisit");
@@ -156,7 +194,8 @@ public class RevisitOrchestrationService {
                 run,
                 nodeExecutionId,
                 targetNodeId,
-                decision.keepChanges()
+                decision.keepChanges(),
+                checkpoint
         );
         runStateTxService.commitGateReworkTransition(
                 new RunStateTxService.GateReworkTransitionCommand(
@@ -186,7 +225,7 @@ public class RevisitOrchestrationService {
                         expectedRunVersion,
                         expectedNodeExecutionVersion,
                         expectedNodeKind
-                )
+                ), actor
         );
     }
 

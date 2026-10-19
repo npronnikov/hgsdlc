@@ -8,8 +8,8 @@
  * на submit (loading), безусловно вызывает callbacks из useProductPipeline.
  */
 
-import { useState } from 'react';
-import { Button, Input, Space, Typography } from 'antd';
+import { useRef, useState } from 'react';
+import { Alert, Button, Input, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
   HumanFormViewer,
@@ -56,6 +56,12 @@ export interface RunStageProps {
   hasHumanGate: boolean;
   showsInlineHumanInputPanel: boolean;
   showsInlineGatePanel: boolean;
+  canSubmitInput?: boolean;
+  canApproveGate?: boolean;
+  gatePermissionsError?: Error | null;
+  gatePermissionsLoading?: boolean;
+  gateDraftIdentity?: string;
+  onReloadGatePermissions?: () => void;
   currentGate: CurrentGate | null | undefined;
   progressMessageIndex: number;
   isFlowFinished: boolean;
@@ -74,11 +80,23 @@ export function RunStage(props: RunStageProps): JSX.Element {
     showsInlineHumanInputPanel,
     showsInlineGatePanel,
     currentGate,
+    canSubmitInput,
+    canApproveGate,
+    gatePermissionsError,
+    gatePermissionsLoading,
+    gateDraftIdentity,
+    onReloadGatePermissions,
     progressMessageIndex,
     isFlowFinished,
     onGateDone,
   } = props;
   const gateActions = useGateActions();
+  const panelIdentity = gateDraftIdentity || JSON.stringify([activeRunId, currentGate?.gate_id, currentGate?.gate_kind]);
+  const retainedPanel = useRef({ identity: panelIdentity, granted: false });
+  if (retainedPanel.current.identity !== panelIdentity) {
+    retainedPanel.current = { identity: panelIdentity, granted: false };
+  }
+  if (showsInlineGatePanel) retainedPanel.current.granted = true;
 
   const stageMessages: string[] = [];
   for (let i = 0; i < STAGE_MESSAGE_KEY_COUNT; i += 1) {
@@ -114,12 +132,18 @@ export function RunStage(props: RunStageProps): JSX.Element {
         </div>
       )}
 
-      {showsInlineGatePanel && currentGate?.gate_kind === 'human_input' && (
-        <ProductOwnerInputGatePanel gate={currentGate} onDone={onGateDone} onSubmitInput={gateActions.submitInput} />
-      )}
-      {showsInlineGatePanel && currentGate?.gate_kind === 'human_approval' && (
-        <ProductOwnerApprovalGatePanel gate={currentGate} onDone={onGateDone} onApprove={gateActions.approve} />
-      )}
+      {hasHumanGate && gatePermissionsError && <Alert type="error" message={t('gate.loadGateFailed')}
+        description={gatePermissionsError.message}
+        action={<Button onClick={onReloadGatePermissions}>{t('common.refresh')}</Button>} />}
+      {hasHumanGate && retainedPanel.current.granted && <div
+        style={{ display: showsInlineGatePanel ? 'contents' : 'none' }} aria-hidden={!showsInlineGatePanel || undefined}>
+        {currentGate?.gate_kind === 'human_input' && (
+          <ProductOwnerInputGatePanel key={panelIdentity} permitted={showsInlineGatePanel && canSubmitInput === true && !gatePermissionsLoading && !gatePermissionsError} gate={currentGate} onDone={onGateDone} onSubmitInput={gateActions.submitInput} />
+        )}
+        {currentGate?.gate_kind === 'human_approval' && (
+          <ProductOwnerApprovalGatePanel key={panelIdentity} permitted={showsInlineGatePanel && canApproveGate === true && !gatePermissionsLoading && !gatePermissionsError} gate={currentGate} onDone={onGateDone} onApprove={gateActions.approve} />
+        )}
+      </div>}
     </div>
   );
 }
@@ -144,11 +168,13 @@ function renderStageSkeleton(title: string, dynamicText: string, t: (key: string
 }
 
 function ProductOwnerInputGatePanel({
+  permitted,
   gate,
   onDone,
   onSubmitInput,
 }: {
   gate: CurrentGate;
+  permitted: boolean;
   onDone: () => void;
   onSubmitInput: (
     gateId: string,
@@ -187,7 +213,7 @@ function ProductOwnerInputGatePanel({
     return null;
   })();
 
-  const canSubmit = allEdited && !formValidationError;
+  const canSubmit = permitted && allEdited && !formValidationError;
 
   const handleTextChange = (value: string) => {
     setEditedByPath((prev) => ({ ...prev, [currentPath]: value }));
@@ -235,7 +261,7 @@ function ProductOwnerInputGatePanel({
   if (artifacts.length === 0) {
     return (
       <div className="vp-inline-gate-panel">
-        <Button type="primary" loading={submitting} onClick={submitInput}>
+        <Button type="primary" disabled={!permitted} loading={submitting} onClick={submitInput}>
           {t('pipeline.submitInput')}
         </Button>
       </div>
@@ -263,9 +289,10 @@ function ProductOwnerInputGatePanel({
       )}
       <div className="vp-inline-gate-artifact-label">{currentPath}</div>
       {parsedForm ? (
-        <HumanFormViewer formJson={parsedForm} onChange={handleFormChange} />
+        <HumanFormViewer formJson={parsedForm} onChange={handleFormChange} readOnly={!permitted} />
       ) : (
         <Input.TextArea
+          readOnly={!permitted}
           value={currentValue}
           onChange={(e) => handleTextChange(e.target.value)}
           autoSize={{ minRows: 4, maxRows: 10 }}
@@ -296,11 +323,13 @@ function ProductOwnerInputGatePanel({
 }
 
 function ProductOwnerApprovalGatePanel({
+  permitted,
   gate,
   onDone,
   onApprove,
 }: {
   gate: CurrentGate;
+  permitted: boolean;
   onDone: () => void;
   onApprove: (
     gateId: string,
@@ -316,7 +345,7 @@ function ProductOwnerApprovalGatePanel({
   const [submitting, setSubmitting] = useState(false);
 
   const approve = async () => {
-    if (!gate || !gate.gate_id) return;
+    if (!gate || !gate.gate_id || !permitted) return;
     setSubmitting(true);
     try {
       await onApprove(gate.gate_id, {
@@ -339,6 +368,7 @@ function ProductOwnerApprovalGatePanel({
         <div className="vp-inline-gate-instructions">{gate.payload.user_instructions}</div>
       )}
       <Input.TextArea
+        readOnly={!permitted}
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         placeholder={t('pipeline.commentOptional')}
@@ -346,7 +376,7 @@ function ProductOwnerApprovalGatePanel({
         className="vp-inline-gate-textarea"
       />
       <div className="vp-inline-gate-actions">
-        <Button type="primary" loading={submitting} onClick={approve}>
+        <Button type="primary" disabled={!permitted} loading={submitting} onClick={approve}>
           {t('common.approve')}
         </Button>
       </div>

@@ -271,10 +271,7 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected User createTeamUser(String username, String password, TeamRole teamRole, UUID teamId) {
         Instant now = Instant.now();
-        Role legacyRole = switch (teamRole) {
-            case PRODUCT_OWNER -> Role.PRODUCT_OWNER;
-            case TEAM_MEMBER -> Role.TEAM_MEMBER;
-        };
+        Role legacyRole = Role.valueOf(teamRole.name());
         User user = User.builder()
                 .id(UUID.randomUUID())
                 .username(username)

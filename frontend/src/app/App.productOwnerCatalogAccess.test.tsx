@@ -33,6 +33,7 @@ vi.mock('@shared/auth/AuthContext', async () => {
       token: 'stub',
       login: vi.fn(),
       logout: vi.fn(),
+      refreshUser: vi.fn(),
     }),
   };
 });
@@ -82,8 +83,17 @@ vi.mock('@domains/platform', () => ({ SettingsPage: page('Settings page') }));
 // Импорт после vi.mock — иначе routes.tsx подтянет настоящие страницы.
 const { AppRoutes } = await import('./routes');
 
+const operatorPermissions = { catalog_view: true, catalog_edit: true, publication_view: true, run_console: true, run_list: true, product_launch: true, benchmark: true, project_settings_edit: true, flow_debug: true };
+const memberPermissions = { catalog_view: true, catalog_edit: false, run_console: true, run_list: true, product_launch: false, benchmark: false, project_settings_edit: true, flow_debug: false };
+// Captured server response fixtures, never the production frontend policy.
+const serverPermissions: Record<string, AuthUser['permissions']> = {
+  ADMIN: { ...operatorPermissions, users_manage: true },
+  FLOW_CONFIGURATOR: { ...operatorPermissions, users_manage: false },
+  PRODUCT_OWNER: { catalog_view: true, catalog_edit: false, product_launch: true, run_list: true, run_console: false, project_settings_edit: false },
+  TEAM_MEMBER: memberPermissions, DEV: memberPermissions, QA: memberPermissions, SA: memberPermissions,
+};
 function setUser(roles: Role[]): void {
-  authState.user = { username: 'alice', roles };
+  authState.user = { username: 'alice', roles, permissions: serverPermissions[roles[0] || ''] || {} };
   authState.loading = false;
 }
 
@@ -184,6 +194,24 @@ describe('Catalog access RBAC (v2 guards)', () => {
     });
   });
 
+  describe.each(['DEV', 'QA', 'SA'] as Role[])('%s technical team routes', (role) => {
+    it.each([
+      ['/flows', 'Flows list page'],
+      ['/run-launch', 'Run launch page'],
+      ['/schedule', 'Schedule page'],
+      ['/projects/project-1/settings', 'Project settings page'],
+    ])('allows %s', async (path, label) => {
+      setUser([role]);
+      renderAt(path);
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    });
+    it.each(['/product-pipeline', '/users', '/skills/create', '/benchmark'])('denies %s', (path) => {
+      setUser([role]);
+      const { container } = renderAt(path);
+      expectAccessDenied(container);
+    });
+  });
+
   describe('catalog list routes', () => {
     it.each<[string, string]>([
       ['/flows', 'Flows list page'],
@@ -255,6 +283,15 @@ describe('Catalog access RBAC (v2 guards)', () => {
     });
   });
 
+  it('accepts an unfamiliar role with server capabilities and denies familiar roles without them', async () => {
+    authState.user = { username: 'custom', roles: ['NEW_SERVER_ROLE'], permissions: { catalog_edit: true } };
+    const first = renderAt('/skills/create');
+    expect(await screen.findByText('Skill detail page')).toBeInTheDocument();
+    first.unmount();
+    authState.user = { username: 'admin', roles: ['ADMIN'], permissions: { catalog_edit: false } };
+    expectAccessDenied(renderAt('/skills/create').container);
+  });
+
   describe('RequireAuth', () => {
     it('redirects to /login when there is no user', async () => {
       setNoUser();
@@ -277,14 +314,14 @@ describe('Catalog access RBAC (v2 guards)', () => {
 
   describe('roleModel catalog helpers (parity with v1 CATALOG_*_ROLES)', () => {
     it('PRODUCT_OWNER can view but cannot edit catalog', async () => {
-      const po = { roles: ['PRODUCT_OWNER'] as Role[] };
+      const po = { roles: ['PRODUCT_OWNER'] as Role[], permissions: serverPermissions.PRODUCT_OWNER };
       expect(canViewCatalog(po)).toBe(true);
       expect(canEditCatalog(po)).toBe(false);
     });
 
     it('ADMIN/FLOW_CONFIGURATOR can both view and edit catalog', async () => {
-      const admin = { roles: ['ADMIN'] as Role[] };
-      const fc = { roles: ['FLOW_CONFIGURATOR'] as Role[] };
+      const admin = { roles: ['ADMIN'] as Role[], permissions: serverPermissions.ADMIN };
+      const fc = { roles: ['FLOW_CONFIGURATOR'] as Role[], permissions: serverPermissions.FLOW_CONFIGURATOR };
       expect(canViewCatalog(admin)).toBe(true);
       expect(canEditCatalog(admin)).toBe(true);
       expect(canViewCatalog(fc)).toBe(true);
@@ -292,7 +329,7 @@ describe('Catalog access RBAC (v2 guards)', () => {
     });
 
     it('TEAM_MEMBER can view but cannot edit catalog', async () => {
-      const tm = { roles: ['TEAM_MEMBER'] as Role[] };
+      const tm = { roles: ['TEAM_MEMBER'] as Role[], permissions: serverPermissions.TEAM_MEMBER };
       expect(canViewCatalog(tm)).toBe(true);
       expect(canEditCatalog(tm)).toBe(false);
     });

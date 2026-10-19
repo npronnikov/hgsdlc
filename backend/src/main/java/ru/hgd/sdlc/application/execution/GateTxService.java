@@ -1,20 +1,29 @@
 package ru.hgd.sdlc.application.execution;
 
+import jakarta.persistence.OptimisticLockException;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import jakarta.persistence.OptimisticLockException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
-import ru.hgd.sdlc.domain.webhook.WebhookEvent;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -23,24 +32,16 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.execution.AuditEvent;
-import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
-
-import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 @Service
 public class GateTxService {
     private static final Logger log = LoggerFactory.getLogger(GateTxService.class);
 
+    private final HumanApprovalContract approvalContract;
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
@@ -54,8 +55,10 @@ public class GateTxService {
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionAuditEventRepository auditEventRepository,
             JsonPayloads jsonPayloads,
-            AfterCommitHookDispatcher hookDispatcher
+            AfterCommitHookDispatcher hookDispatcher,
+            HumanApprovalContract approvalContract
     ) {
+        this.approvalContract = approvalContract;
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
@@ -74,6 +77,13 @@ public class GateTxService {
             String assigneeRole,
             String payloadJson
     ) {
+        if (gateKind == GateKind.HUMAN_APPROVAL) {
+            approvalContract.requireRun(getRun(runId));
+            approvalContract.requireGate(GateInstanceEntity.builder().payloadJson(payloadJson).assigneeRole(assigneeRole).build());
+            if (initialStatus != GateStatus.AWAITING_ASSIGNEE_DECISION) {
+                throw new ConflictException("New approval gates must open in the initial assignee phase");
+            }
+        }
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
         execution.setStatus(NodeExecutionStatus.WAITING_GATE);
         nodeExecutionRepository.save(execution);
@@ -123,7 +133,7 @@ public class GateTxService {
         payload.put("comment", comment);
         payload.put("validation_errors", validationErrors);
         gate.setStatus(GateStatus.FAILED_VALIDATION);
-        gate.setPayloadJson(jsonPayloads.toJson(payload));
+        gate.setPayloadJson(mergePayload(gate, payload));
         gateInstanceRepository.save(gate);
         appendAuditInternal(
                 runId,
@@ -147,7 +157,7 @@ public class GateTxService {
         try {
             gate.setStatus(GateStatus.APPROVED);
             gate.setClosedAt(Instant.now());
-            gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+            gate.setPayloadJson(mergePayload(gate, jsonPayloads.mapOf(
                     "comment", command.comment(),
                     "reviewed_artifact_version_ids", command.reviewedArtifactVersionIds() == null
                             ? List.of()
@@ -175,6 +185,12 @@ public class GateTxService {
         }
     }
 
+    private String mergePayload(GateInstanceEntity gate, Map<String, Object> updates) {
+        Map<String, Object> payload = new LinkedHashMap<>(jsonPayloads.parseMap(gate.getPayloadJson()));
+        payload.putAll(updates);
+        return jsonPayloads.toJson(payload);
+    }
+
     private void validateGateApprovalContext(
             GateApprovalCommand command,
             RunEntity run,
@@ -193,7 +209,7 @@ public class GateTxService {
         if (gate.getResourceVersion() != command.expectedGateVersion()) {
             throw new ConflictException("expected_gate_version mismatch");
         }
-        if (command.expectedGateStatus() != GateStatus.AWAITING_DECISION
+        if (!HumanApprovalContract.isAssigneePhase(command.expectedGateStatus())
                 || gate.getStatus() != command.expectedGateStatus()) {
             throw new ConflictException("Gate is not awaiting decision");
         }
@@ -218,6 +234,8 @@ public class GateTxService {
         if (execution.getStatus() != NodeExecutionStatus.WAITING_GATE) {
             throw new ConflictException("Node execution is not waiting at gate");
         }
+        approvalContract.requireRun(run);
+        approvalContract.requireGate(gate);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -251,11 +269,13 @@ public class GateTxService {
         if (gate.getResourceVersion() != expectedResourceVersion) {
             throw new ConflictException("expected_gate_version mismatch");
         }
-        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+        if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             throw new ConflictException("Gate is not awaiting decision");
         }
+        Map<String, Object> takeover = new LinkedHashMap<>(payload);
+        takeover.put("takeover", Map.of("origin_approval_phase", gate.getStatus().name()));
         gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
-        gate.setPayloadJson(jsonPayloads.toJson(payload));
+        gate.setPayloadJson(mergePayload(gate, takeover));
         gateInstanceRepository.save(gate);
         return gate;
     }
@@ -273,7 +293,7 @@ public class GateTxService {
         }
         gate.setStatus(GateStatus.APPROVED);
         gate.setClosedAt(Instant.now());
-        gate.setPayloadJson(jsonPayloads.toJson(payload));
+        gate.setPayloadJson(mergePayload(gate, payload));
         gateInstanceRepository.save(gate);
         return gate;
     }
@@ -292,9 +312,22 @@ public class GateTxService {
             List<UUID> reviewedArtifactVersionIds
     ) {
         GateInstanceEntity gate = getGate(gateId);
+        if (!Objects.equals(gate.getRunId(), runId) || !Objects.equals(gate.getNodeExecutionId(), nodeExecutionId)) {
+            throw new ConflictException("Gate does not belong to the decision context");
+        }
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
+            if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
+                throw new ConflictException("Direct rework is unavailable during review");
+            }
+            approvalContract.requireRun(getRun(runId));
+            approvalContract.requireGate(gate);
+        } else if (gate.getGateKind() != GateKind.HUMAN_INPUT
+                || (gate.getStatus() != GateStatus.AWAITING_INPUT && gate.getStatus() != GateStatus.FAILED_VALIDATION)) {
+            throw new ConflictException("Gate is not accepting rework");
+        }
         gate.setStatus(GateStatus.REWORK_REQUESTED);
         gate.setClosedAt(Instant.now());
-        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+        gate.setPayloadJson(mergePayload(gate, jsonPayloads.mapOf(
                 "mode", mode,
                 "comment", comment,
                 "instruction", instruction,

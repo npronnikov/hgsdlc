@@ -15,6 +15,9 @@ import java.util.List;
 import java.util.UUID;
 
 public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
+    ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult findInputGatePermissions(
+            UUID gateId, ru.hgd.sdlc.domain.auth.User user);
+
     List<RunRepositoryEntity> findRunRepositories(UUID runId);
 
     List<RunPrStateView> findRunPrStates(UUID runId);

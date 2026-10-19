@@ -7,6 +7,7 @@ import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag } from '@shared/index';
 import { formatDate, normalizeSearch } from '@domains/runtime/lib';
 import { useGatesInbox } from '../hooks';
+import { getGateDetailPath } from '@shared/lib/runRoutes';
 
 const { Title, Text } = Typography;
 
@@ -118,7 +119,8 @@ export function GatesInboxPage(): JSX.Element {
       total: base.length,
       approvals: base.filter((item) => item.gate_kind === 'human_approval').length,
       inputs: base.filter((item) => item.gate_kind === 'human_input').length,
-      awaitingDecision: base.filter((item) => item.status === 'awaiting_decision').length,
+      awaitingDecision: base.filter((item) => ['awaiting_assignee_decision', 'review_in_progress',
+        'awaiting_final_assignee_decision'].includes(item.status)).length,
       awaitingInput: base.filter((item) => item.status === 'awaiting_input').length,
     };
   }, [rows]);
@@ -287,8 +289,7 @@ export function GatesInboxPage(): JSX.Element {
           rowClassName={(record: any) => `gates-inbox-row gates-inbox-row-${record.gate_kind || 'unknown'}`}
           onRow={(record: any) => ({
             onClick: () => {
-              const gatePath = record.gate_kind === 'human_input' ? '/gate-input' : '/gate-approval';
-              navigate(`${gatePath}?runId=${record.run_id}&gateId=${record.gate_id}&gateKind=${record.gate_kind}`);
+              navigate(getGateDetailPath(record));
             },
             'data-testid': 'gates-inbox-row',
             style: { cursor: 'pointer' },

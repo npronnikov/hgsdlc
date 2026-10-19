@@ -97,6 +97,10 @@ class GitReviewServiceTakeoverHeadBindingTest {
         );
 
         Assertions.assertEquals("new", result.modifiedContent());
+        Assertions.assertEquals("main", result.repositoryAlias());
+        Assertions.assertEquals("README.md", result.filePath());
+        Assertions.assertEquals(BASE_SHA, result.baseSha());
+        Assertions.assertFalse(result.workingTree());
         Mockito.verify(fixture.runBranchSyncService).fetchBranch(
                 fixture.run, fixture.repository, "origin", "run/test"
         );
@@ -118,6 +122,10 @@ class GitReviewServiceTakeoverHeadBindingTest {
         );
 
         Assertions.assertEquals("new", result.modifiedContent());
+        Assertions.assertEquals("main", result.repositoryAlias());
+        Assertions.assertEquals("README.md", result.filePath());
+        Assertions.assertEquals(BASE_SHA, result.baseSha());
+        Assertions.assertFalse(result.workingTree());
         Mockito.verify(fixture.runBranchSyncService).fetchBranch(
                 fixture.run, fixture.repository, "origin", "run/test"
         );
@@ -138,7 +146,10 @@ class GitReviewServiceTakeoverHeadBindingTest {
         );
 
         Assertions.assertEquals("local", result.modifiedContent());
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService);
+        Assertions.assertEquals(BASE_SHA, result.baseSha());
+        Assertions.assertEquals(SERVER_SHA, result.headSha());
+        Assertions.assertTrue(result.workingTree());
+        Mockito.verify(fixture.runBranchSyncService, Mockito.never()).fetchBranch(Mockito.any(), Mockito.any(), Mockito.anyString(), Mockito.anyString());
     }
 
     @Test
@@ -156,6 +167,10 @@ class GitReviewServiceTakeoverHeadBindingTest {
         );
 
         Assertions.assertEquals("secondary", result.modifiedContent());
+        Assertions.assertEquals("front", result.repositoryAlias());
+        Assertions.assertEquals(SECONDARY_BASE_SHA, result.baseSha());
+        Assertions.assertEquals(SECONDARY_HEAD_SHA, result.headSha());
+        Assertions.assertFalse(result.workingTree());
         Mockito.verify(fixture.runBranchSyncService).fetchBranch(
                 fixture.run, fixture.secondaryRepository, "origin", "run/front"
         );
@@ -175,6 +190,7 @@ class GitReviewServiceTakeoverHeadBindingTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        Mockito.when(runBranchSyncService.resolveHead(Mockito.any(), Mockito.any())).thenReturn(SERVER_SHA);
         RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
         RunRepositoryWorkspaceService repositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         GitReviewService service = new GitReviewService(
@@ -187,7 +203,9 @@ class GitReviewServiceTakeoverHeadBindingTest {
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 repositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot("/tmp/run-" + runId)

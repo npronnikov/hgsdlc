@@ -120,6 +120,8 @@
       "node_execution_id" : "<uuid>",
       "payload" : {
         "comment" : "Looks good",
+        "decision_actor_id" : "test",
+        "decision_actor_type" : "HUMAN",
         "reviewed_artifact_version_ids" : [ ]
       },
       "run_id" : "<uuid>",
@@ -151,7 +153,7 @@
       "gate_id" : "<uuid>",
       "node_execution_id" : "<uuid>",
       "payload" : {
-        "assignee_role" : "FLOW_CONFIGURATOR",
+        "assignee_role" : "TEAM_MEMBER",
         "gate_kind" : "human_approval"
       },
       "run_id" : "<uuid>",

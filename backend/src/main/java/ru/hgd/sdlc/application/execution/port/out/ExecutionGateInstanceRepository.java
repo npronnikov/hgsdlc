@@ -13,6 +13,12 @@ public interface ExecutionGateInstanceRepository {
 
     Optional<GateInstanceEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
 
+    /** Shared lifecycle guard. Must be acquired in an outer transaction before slot access. */
+    Optional<GateInstanceEntity> findByIdForShare(UUID id);
+
+    /** Exclusive lifecycle guard. Lock order: gate, then cycle, then slot. */
+    Optional<GateInstanceEntity> findByIdForUpdate(UUID id);
+
     GateInstanceEntity save(GateInstanceEntity gate);
 
     Optional<GateInstanceEntity> findFirstByRunIdAndStatusInOrderByOpenedAtDesc(

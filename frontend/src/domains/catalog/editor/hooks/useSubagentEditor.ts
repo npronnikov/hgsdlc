@@ -12,10 +12,11 @@
  * Сетевые вызовы — через существующие api/subagentApi.ts (R5: apiRequest только там).
  */
 
-import { useCallback, useRef, useState } from 'react';
-import { Modal } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message, toRussianError } from '@shared/index';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
 import {
   fetchSubagentVersion,
@@ -133,6 +134,8 @@ class SubagentEditorMirror {
 export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorApi {
   const { subagentIdParam, isCreateRoute } = args;
   const { t } = useTranslation();
+  const permissionVisible = usePermissionVisibility();
+  const canMutateRef = useRef(false);
 
   // resource-specific state
   const [definitionContent, setDefinitionContent] = useState<string>(defaultDefinition('qwen'));
@@ -247,16 +250,17 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     ),
     confirmOrganizationReplace: (subagentIdValue, versionOptions) => (
       new Promise<boolean>((resolve) => {
+        if (!canMutateRef.current) { resolve(false); return; }
         if (!hasPublishedOrganizationConflict(versionOptions)) {
           resolve(true);
           return;
         }
-        Modal.confirm({
+        modal.confirm({
           title: t('catalog.replaceOrgSubagentTitle'),
           content: t('catalog.replaceOrgSubagentContent', { id: subagentIdValue }),
           okText: t('catalog.replace'),
           cancelText: t('common.cancel'),
-          onOk: () => resolve(true),
+          onOk: () => resolve(canMutateRef.current),
           onCancel: () => resolve(false),
         });
       })
@@ -268,6 +272,12 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     resourceIdParam: subagentIdParam,
     isCreateRoute,
   });
+  canMutateRef.current = permissionVisible && core.canManageCatalog;
+  const modal = usePermissionModal(core.canManageCatalog);
+  useEffect(() => {
+    canMutateRef.current = permissionVisible && core.canManageCatalog;
+    return () => { canMutateRef.current = false; };
+  }, [permissionVisible, core.canManageCatalog]);
 
   // === Sync mirror after each render =========================================
   const m = mirrorRef.current;
@@ -325,12 +335,13 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
   const withdrawPublication = useCallback(async (): Promise<void> => {
     const targetId = core.selectedResourceId;
     const version = core.versionNumber;
-    if (!targetId || !version) return;
-    Modal.confirm({
+    if (!targetId || !version || !canMutateRef.current) return;
+    modal.confirm({
       title: t('catalog.withdrawPublicationTitle'),
       content: t('catalog.withdrawPublicationContent', { id: targetId, version }),
       okText: t('catalog.withdrawPublication'), cancelText: t('common.cancel'),
       onOk: async () => {
+        if (!canMutateRef.current) return;
         try {
           await withdrawSubagentPublication(targetId, version);
           message.success(t('catalog.publicationWithdrawn'));
@@ -340,7 +351,7 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
         }
       },
     });
-  }, [core, t]);
+  }, [core, modal, t]);
 
   return {
     selectedSubagentId: core.selectedResourceId,

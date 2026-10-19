@@ -8,6 +8,9 @@ import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -383,6 +386,54 @@ public class FlowValidator {
         }
     }
 
+    static List<String> normalizeInputRoles(String id, List<String> roles) {
+        if (roles == null) return null;
+        try {
+            return roles.stream().map(role -> RoleAssignments.normalize(
+                    Role.valueOf(RoleAssignments.normalizeName(role))).name()).toList();
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw new ValidationException("Node " + id + ": invalid allowed_roles value=" + roles);
+        }
+    }
+
+    static String normalizeApprovalRole(String id, String field, String role) {
+        try {
+            return TeamRole.valueOf(role.trim().toUpperCase(Locale.ROOT)).name();
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            throw new ValidationException("Node " + id + ": invalid " + field + " value=" + role);
+        }
+    }
+
+    static List<String> normalizeApprovalReviewers(String id, String assignee, List<String> reviewers) {
+        if (reviewers == null) return null;
+        String effectiveAssignee = assignee == null ? RoleAssignments.DEFAULT_APPROVAL_ASSIGNEE.name() : assignee;
+        var normalized = new ArrayList<String>();
+        for (String role : reviewers) normalized.add(normalizeApprovalRole(id, "reviewers", role));
+        if (normalized.isEmpty() || new HashSet<>(normalized).size() != normalized.size()
+                || normalized.contains(effectiveAssignee)) {
+            throw new ValidationException("Node " + id + ": invalid reviewers value=" + reviewers);
+        }
+        return normalized;
+    }
+
+    private void validateApprovalAssignments(NodeModel node, List<String> errors) {
+        if (node.getAllowedRoles() != null) {
+            errors.add("Node " + node.getId() + ": invalid allowed_roles value=" + node.getAllowedRoles());
+        }
+        if (node.getAssignee() != null) {
+            try {
+                node.setAssignee(normalizeApprovalRole(node.getId(), "assignee", node.getAssignee()));
+            } catch (ValidationException ex) {
+                errors.add(ex.getMessage());
+            }
+        }
+        try {
+            node.setReviewers(normalizeApprovalReviewers(node.getId(), node.getAssignee(), node.getReviewers()));
+        } catch (ValidationException ex) {
+            errors.add(ex.getMessage());
+        }
+    }
+
     private void validateGate(
             NodeModel node,
             String nodeKind,
@@ -392,6 +443,11 @@ public class FlowValidator {
     ) {
         validateCustomGateHandlerTargets(node, nodesById, errors);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
+            try {
+                node.setAllowedRoles(normalizeInputRoles(node.getId(), node.getAllowedRoles()));
+            } catch (ValidationException exception) {
+                errors.add(exception.getMessage());
+            }
             String onSubmitTarget = node.getHandlerTransition(TransitionName.ON_SUBMIT);
             String onReworkTarget = node.getHandlerTransition(TransitionName.ON_REWORK);
             if (onSubmitTarget == null || onSubmitTarget.isBlank()) {
@@ -414,6 +470,7 @@ public class FlowValidator {
             return;
         }
         if (NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
+            validateApprovalAssignments(node, errors);
             String onApproveTarget = node.getHandlerTransition(TransitionName.ON_APPROVE);
             String onReworkTarget = node.getHandlerTransition(TransitionName.ON_REWORK);
             if (onApproveTarget == null || onApproveTarget.isBlank()) {
@@ -880,7 +937,7 @@ public class FlowValidator {
         }
     }
 
-    private String normalizeNodeKind(NodeModel node) {
+    String normalizeNodeKind(NodeModel node) {
         if (node == null) {
             return null;
         }

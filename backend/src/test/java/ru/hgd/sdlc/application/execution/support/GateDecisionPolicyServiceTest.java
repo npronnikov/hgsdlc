@@ -12,7 +12,13 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
@@ -27,6 +33,44 @@ class GateDecisionPolicyServiceTest {
     void setUp() {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         service = new GateDecisionPolicyService(new ObjectMapper(), nodeExecutionRepository);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = ru.hgd.sdlc.domain.execution.GateStatus.class,
+            names = {"AWAITING_ASSIGNEE_DECISION", "AWAITING_FINAL_ASSIGNEE_DECISION"})
+    void initialAndFinalPhasesAllowDecisionAndTakeover(ru.hgd.sdlc.domain.execution.GateStatus phase) {
+        var gate = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder()
+                .gateKind(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL).status(phase).resourceVersion(1L).build();
+        Assertions.assertDoesNotThrow(() -> service.validateApproveGateState(gate, 1L));
+        Assertions.assertDoesNotThrow(() -> service.validateReworkGateState(gate, 1L));
+        Assertions.assertDoesNotThrow(() -> service.validateStartTakeoverGateState(gate, 1L));
+    }
+
+    @Test
+    void approvalRoleUsesExactNewAssigneeAndRejectsLegacyRoles() {
+        var qa = User.builder().id(UUID.randomUUID()).enabled(true)
+                .teamRole(ru.hgd.sdlc.domain.auth.TeamRole.QA).build();
+        var node = NodeModel.builder().nodeKind("human_approval").assignee("QA").build();
+        Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, qa));
+        node.setAssignee("TEAM_MEMBER");
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ForbiddenException.class, () -> service.enforceGateRole(node, qa));
+        node.setAllowedRoles(List.of("QA"));
+        Assertions.assertThrows(ValidationException.class, () -> service.enforceGateRole(node, qa));
+    }
+
+    @Test
+    void activeReviewAndLegacyPhaseRejectDirectDecisions() {
+        for (var phase : List.of(ru.hgd.sdlc.domain.execution.GateStatus.REVIEW_IN_PROGRESS,
+                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_DECISION)) {
+            var gate = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder()
+                    .gateKind(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL).status(phase).resourceVersion(1L).build();
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> service.validateApproveGateState(gate, 1L));
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> service.validateReworkGateState(gate, 1L));
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> service.validateStartTakeoverGateState(gate, 1L));
+        }
     }
 
     @Test
@@ -105,5 +149,45 @@ class GateDecisionPolicyServiceTest {
                 .build();
 
         Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, flowConfigurator));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "valid", "run-status", "current-node", "gate-run", "execution-run", "execution-node", "execution-status", "approval-kind"
+    })
+    void currentExecutionRequiresTheSameWaitingRunNodeAndApprovalKind(String scenario) {
+        var run = RunEntity.builder().id(UUID.randomUUID())
+                .status(RunStatus.WAITING_GATE).currentNodeId("review").build();
+        var gate = GateInstanceEntity.builder().runId(run.getId()).nodeId("review")
+                .gateKind(GateKind.HUMAN_APPROVAL).build();
+        var execution = NodeExecutionEntity.builder().runId(run.getId()).nodeId("review")
+                .nodeKind("human_approval").status(NodeExecutionStatus.WAITING_GATE).build();
+        switch (scenario) {
+            case "run-status" -> run.setStatus(RunStatus.RUNNING);
+            case "current-node" -> run.setCurrentNodeId("other");
+            case "gate-run" -> gate.setRunId(UUID.randomUUID());
+            case "execution-run" -> execution.setRunId(UUID.randomUUID());
+            case "execution-node" -> execution.setNodeId("other");
+            case "execution-status" -> execution.setStatus(NodeExecutionStatus.SUCCEEDED);
+            case "approval-kind" -> execution.setNodeKind("human_input");
+            default -> { }
+        }
+        if ("valid".equals(scenario)) {
+            Assertions.assertDoesNotThrow(() -> service.requireCurrentExecution(run, gate, execution));
+        } else {
+            Assertions.assertThrows(ConflictException.class,
+                    () -> service.requireCurrentExecution(run, gate, execution));
+        }
+    }
+
+    @Test
+    void inputExecutionKeepsExistingKindBehavior() {
+        var run = RunEntity.builder().id(UUID.randomUUID())
+                .status(RunStatus.WAITING_GATE).currentNodeId("input").build();
+        var gate = GateInstanceEntity.builder().runId(run.getId()).nodeId("input")
+                .gateKind(GateKind.HUMAN_INPUT).build();
+        var execution = NodeExecutionEntity.builder().runId(run.getId()).nodeId("input")
+                .status(NodeExecutionStatus.WAITING_GATE).build();
+        Assertions.assertDoesNotThrow(() -> service.requireCurrentExecution(run, gate, execution));
     }
 }

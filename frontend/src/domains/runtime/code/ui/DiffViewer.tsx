@@ -8,7 +8,9 @@ import {
   getMonacoThemeName,
   useThemeMode,
 } from '@shared/index';
-import type { CodeContextMenuContext, CodeDecoration } from '../model/types';
+import type { CodeContextMenuContext, CodeDecoration, CodeRevisionContext, CodeSelectionContext } from '../model/types';
+import { matchesRevision } from '../model/selectionContext';
+import { useInlineCodeThreads, type InlineCodeThread } from './InlineCodeThreads';
 
 type EditorConstructionOptions = MonacoTypes.editor.IStandaloneEditorConstructionOptions;
 type DiffEditorConstructionOptions = MonacoTypes.editor.IDiffEditorConstructionOptions;
@@ -58,6 +60,9 @@ export interface DiffViewerProps {
   readOnly?: boolean;
   onChange?: (value: string | undefined) => void;
   decorations?: CodeDecoration[];
+  inlineThreads?: InlineCodeThread[];
+  revisionContext?: CodeRevisionContext;
+  jumpTo?: CodeSelectionContext | null;
   onContextMenu?: (ctx: CodeContextMenuContext) => void;
 }
 
@@ -78,17 +83,22 @@ export default function DiffViewer({
   readOnly = true,
   onChange,
   decorations,
+  inlineThreads,
+  revisionContext,
+  jumpTo,
   onContextMenu,
 }: DiffViewerProps): JSX.Element {
   const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const resolvedEmptyText = emptyText ?? t('code.selectFileToView');
-  // file-режим (Editor) держит редактор напрямую в editorRef; diff-режим (DiffEditor) держит
-  // ту же ссылку, но указывающую на МОДИФИЦИРОВАННУЮ панель (getModifiedEditor()) — так декорации
-  // и right-click-выделение применяются к правой (modified) стороне диффа, паритет с удалённым
-  // монолитом HumanGatePanel (modifiedEditorRef.current = editorInstance.getModifiedEditor()).
+  const diffEditorRef = useRef<MonacoTypes.editor.IStandaloneDiffEditor | null>(null);
   const editorRef = useRef<MonacoTypes.editor.IStandaloneCodeEditor | null>(null);
+  const sideEditors = useRef<Partial<Record<'BASE' | 'HEAD', MonacoTypes.editor.IStandaloneCodeEditor>>>({});
+  const subscriptions = useRef<MonacoTypes.IDisposable[]>([]);
+  const decorationIds = useRef<Record<'BASE' | 'HEAD', string[]>>({ BASE: [], HEAD: [] });
+  const live = useRef({ decorations, revisionContext, jumpTo, onContextMenu });
+  live.current = { decorations, revisionContext, jumpTo, onContextMenu };
   const viewStateOwnerRef = useRef<{
     saveViewState?: () => unknown;
     restoreViewState?: (state: unknown) => void;
@@ -103,7 +113,6 @@ export default function DiffViewer({
   const showsEditor = !binary && !tooLarge && !deleted &&
     (mode === 'file' ? content != null :
       diffMode !== 'patch' && (!!patch || (originalContent || '') !== (modifiedContent || '')));
-  const decorationIdsRef = useRef<string[]>([]);
 
   // @monaco-editor/react при изменении controlled value вызывает setValue. Перед
   // этим пассивным effect сохраняем view state, а сразу после него восстанавливаем
@@ -142,106 +151,116 @@ export default function DiffViewer({
     }
   }, [diffMode, mode, viewKey, viewVersion]);
 
-  // Общая логика применения декораций — переиспользуется file- и diff-режимом (DRY): единственная
-  // разница между режимами — ЧТО лежит в editorRef (сам Editor vs modified-панель DiffEditor).
-  const applyDecorations = useCallback(() => {
-    const editor = editorRef.current;
-    if (!editor || typeof editor.getModel !== 'function' || typeof editor.deltaDecorations !== 'function') {
-      return;
-    }
+  const matchesModel = (context: CodeSelectionContext, side: 'BASE' | 'HEAD', editor: MonacoTypes.editor.IStandaloneCodeEditor) => {
+    if (context.diffSide !== side || !matchesRevision(context, live.current.revisionContext)) return false;
     try {
       const model = editor.getModel();
-      if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) {
-        return;
+      if (!model || model.isDisposed?.()) return false;
+      const range = model.validateRange?.(context.range) ?? context.range;
+      if (range.startLineNumber !== context.range.startLineNumber || range.startColumn !== context.range.startColumn
+          || range.endLineNumber !== context.range.endLineNumber || range.endColumn !== context.range.endColumn) return false;
+      return model.getValueInRange(context.range) === context.selectedText;
+    } catch { return false; }
+  };
+  const { refreshThreads, removeThreadZones, threadPortals } = useInlineCodeThreads(
+    inlineThreads, showsEditor, sideEditors, matchesModel, (context, editor) => {
+      if (mode !== 'diff' || diffMode !== 'inline' || context.diffSide !== 'BASE') {
+        return { editor, afterLineNumber: context.range.endLineNumber };
       }
-      const list = Array.isArray(decorations) ? decorations : [];
-      const monacoDecorations = list.map((deco) => {
-        const startLine = Number.isInteger(deco?.startLineNumber) && (deco?.startLineNumber as number) > 0
-          ? (deco?.startLineNumber as number)
-          : 1;
-        return {
-          range: {
-            startLineNumber: startLine,
-            startColumn: 1,
-            endLineNumber: startLine,
-            endColumn: 1,
-          },
-          options: {
-            isWholeLine: true,
-            linesDecorationsClassName: 'human-gate-rework-marker-line',
-            glyphMarginClassName: 'human-gate-rework-marker-glyph',
-            glyphMarginHoverMessage: { value: deco?.message || '' },
-          },
-        };
-      });
-      decorationIdsRef.current = editor.deltaDecorations(decorationIdsRef.current, monacoDecorations);
-    } catch (_) {
-      // ignore Monaco transient dispose races during layout recalculation
-    }
-  }, [decorations]);
-
-  useEffect(() => {
-    applyDecorations();
-  }, [applyDecorations, content, originalContent, modifiedContent]);
-
-  // Размонтирование: сбрасываем editorRef (паритет onUnmount из v1, которого нет в
-  // @monaco-editor/react@4.6.0) и снимаем декорации с ещё-живого редактора.
-  useEffect(
-    () => () => {
-      const editor = editorRef.current;
-      if (editor && typeof editor.getModel === 'function' && typeof editor.deltaDecorations === 'function') {
-        try {
-          const model = editor.getModel();
-          if (model && !(typeof model.isDisposed === 'function' && model.isDisposed())) {
-            decorationIdsRef.current = editor.deltaDecorations(decorationIdsRef.current, []);
-          }
-        } catch (_) {
-          // ignore
+      // Inline Monaco hides its original editor. Validate on BASE, then place the
+      // discussion after the corresponding visible hunk in the modified editor.
+      // Original inline rows live inside one Monaco-owned zone; public view zones
+      // cannot split it. Show exact BASE text and line range at this hunk placement.
+      const changes = diffEditorRef.current?.getLineChanges?.();
+      const head = sideEditors.current.HEAD;
+      if (!changes || !head) return null;
+      const line = context.range.endLineNumber;
+      let offset = 0;
+      for (const change of changes) {
+        if (change.originalEndLineNumber === 0) {
+          if (line > change.originalStartLineNumber) offset += change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1;
+          continue;
         }
+        if (line < change.originalStartLineNumber) break;
+        if (line <= change.originalEndLineNumber) return { editor: head,
+          afterLineNumber: change.modifiedEndLineNumber || change.modifiedStartLineNumber, showOriginalContext: true };
+        offset = (change.modifiedEndLineNumber || change.modifiedStartLineNumber) - change.originalEndLineNumber;
       }
-      editorRef.current = null;
-      viewStateOwnerRef.current = null;
-      pendingViewStateRef.current = null;
-      decorationIdsRef.current = [];
+      return { editor: head, afterLineNumber: Math.max(0, line + offset), showOriginalContext: true };
     },
-    [],
   );
+  useEffect(() => { refreshThreads(); }, [refreshThreads, inlineThreads, revisionContext, mode, diffMode,
+    viewKey, showsEditor, content, originalContent, modifiedContent]);
+  const applyDecorations = useCallback(() => {
+    for (const side of ['BASE', 'HEAD'] as const) {
+      const editor = sideEditors.current[side];
+      if (!editor?.getModel || !editor.deltaDecorations) continue;
+      try {
+        const model = editor.getModel();
+        if (!model || model.isDisposed?.()) continue;
+        const list = (live.current.decorations ?? []).filter((deco) => deco.context
+          ? matchesModel(deco.context, side, editor) : side === 'HEAD');
+        decorationIds.current[side] = editor.deltaDecorations(decorationIds.current[side], list.map((deco) => ({
+          range: deco.context?.range ?? { startLineNumber: deco.startLineNumber || 1, startColumn: 1,
+            endLineNumber: deco.startLineNumber || 1, endColumn: 1 },
+          options: { isWholeLine: true, linesDecorationsClassName: 'human-gate-rework-marker-line',
+            glyphMarginClassName: 'human-gate-rework-marker-glyph', glyphMarginHoverMessage: { value: deco.message || '' } },
+        })));
+      } catch { /* Monaco can dispose a model during layout. */ }
+    }
+  }, []);
+  const applyJump = useCallback(() => {
+    const context = live.current.jumpTo;
+    const editor = context && sideEditors.current[context.diffSide];
+    if (context && editor && matchesModel(context, context.diffSide, editor)) {
+      editor.setSelection(context.range); editor.revealRangeInCenter(context.range); editor.focus();
+    }
+  }, []);
+  useEffect(() => { applyDecorations(); }, [applyDecorations, decorations, revisionContext, content, originalContent, modifiedContent]);
+  useEffect(() => { applyJump(); }, [applyJump, jumpTo]);
 
-  // Общий обработчик right-click — переиспользуется file- и diff-режимом. Читает выделение из
-  // editorRef.current (в diff-режиме это modified-панель), паритет с удалённым монолитом
-  // (openAddRequestModalFromSelection читал selection из modifiedEditorRef).
-  const handleEditorContextMenu = useCallback(
-    (event: React.MouseEvent) => {
-      if (!onContextMenu) return;
-      const editor = editorRef.current;
-      if (!editor || typeof editor.getSelection !== 'function') {
-        event.preventDefault();
-        onContextMenu({ selectedText: '', range: null, x: event.clientX, y: event.clientY });
-        return;
-      }
-      event.preventDefault();
-      const selection = editor.getSelection();
-      const model = typeof editor.getModel === 'function' ? editor.getModel() : null;
-      const hasSelection = !!selection && typeof selection.isEmpty === 'function' && !selection.isEmpty();
-      if (!hasSelection || !model) {
-        onContextMenu({ selectedText: '', range: null, x: event.clientX, y: event.clientY });
-        return;
-      }
-      const selectedText = model.getValueInRange?.(selection) || '';
-      onContextMenu({
-        selectedText,
-        range: {
-          startLineNumber: selection!.startLineNumber,
-          startColumn: selection!.startColumn,
-          endLineNumber: selection!.endLineNumber,
-          endColumn: selection!.endColumn,
-        },
-        x: event.clientX,
-        y: event.clientY,
-      });
-    },
-    [onContextMenu],
-  );
+  const emitContext = (editor: MonacoTypes.editor.IStandaloneCodeEditor | null, side: 'BASE' | 'HEAD', x: number, y: number) => {
+    const callback = live.current.onContextMenu;
+    if (!callback) return;
+    const selection = editor?.getSelection?.();
+    const model = editor?.getModel?.();
+    const range = selection && !selection.isEmpty() ? { startLineNumber: selection.startLineNumber,
+      startColumn: selection.startColumn, endLineNumber: selection.endLineNumber, endColumn: selection.endColumn } : null;
+    const selectedText = range && model ? model.getValueInRange(range) : '';
+    const metadata = live.current.revisionContext;
+    callback({ selectedText, range, x, y, ...(metadata && range && selectedText
+      ? { selectionContext: { ...metadata, diffSide: side, range, selectedText } } : {}) });
+  };
+  const bindSide = (editor: MonacoTypes.editor.IStandaloneCodeEditor | null, side: 'BASE' | 'HEAD') => {
+    if (!editor) return;
+    sideEditors.current[side] = editor;
+    const refresh = () => { applyDecorations(); refreshThreads(); applyJump(); };
+    if (editor.onDidChangeModel) subscriptions.current.push(editor.onDidChangeModel(() => { applyDecorations(); refreshThreads(true); applyJump(); }));
+    if (editor.onDidChangeModelContent) subscriptions.current.push(editor.onDidChangeModelContent(refresh));
+    if (typeof editor.onContextMenu === 'function') subscriptions.current.push(editor.onContextMenu((event) => {
+      if (!live.current.onContextMenu) return;
+      event.event.preventDefault();
+      emitContext(editor, side, event.event.posx, event.event.posy);
+    }));
+  };
+  const clearEditors = useCallback(() => {
+    removeThreadZones();
+    subscriptions.current.forEach((subscription) => subscription.dispose()); subscriptions.current = [];
+    for (const side of ['BASE', 'HEAD'] as const) {
+      const editor = sideEditors.current[side];
+      try { if (editor?.getModel?.() && !editor.getModel()?.isDisposed?.()) editor.deltaDecorations?.(decorationIds.current[side], []); }
+      catch { /* Transient disposed model. */ }
+    }
+    sideEditors.current = {}; decorationIds.current = { BASE: [], HEAD: [] };
+    diffEditorRef.current = null; editorRef.current = null; viewStateOwnerRef.current = null; pendingViewStateRef.current = null;
+  }, [removeThreadZones]);
+  useEffect(() => clearEditors, [clearEditors]);
+  useEffect(() => { if (!showsEditor) clearEditors(); }, [showsEditor, clearEditors]);
+  // Native wrapper fallback for viewers without Monaco's event port. Real diff events always identify their own side.
+  const handleEditorContextMenu = (event: React.MouseEvent) => {
+    if (typeof editorRef.current?.onContextMenu === 'function' || !onContextMenu) return;
+    event.preventDefault(); emitContext(editorRef.current, 'HEAD', event.clientX, event.clientY);
+  };
 
   if (binary) {
     return <Placeholder text={t('code.binaryNoPreview')} />;
@@ -276,12 +295,16 @@ export default function DiffViewer({
           value={content}
           onChange={onChange}
           onMount={(editorInstance) => {
+            clearEditors();
             editorRef.current = editorInstance;
+            bindSide(editorInstance, 'HEAD');
             viewStateOwnerRef.current = editorInstance as unknown as {
               saveViewState: () => unknown;
               restoreViewState: (state: unknown) => void;
             };
             applyDecorations();
+            applyJump();
+            refreshThreads();
           }}
           options={{
             ...READONLY_OPTIONS,
@@ -290,6 +313,7 @@ export default function DiffViewer({
             glyphMargin: hasGateCapabilities ? true : READONLY_OPTIONS.glyphMargin,
           } as EditorConstructionOptions}
         />
+        {threadPortals}
       </div>
     );
   }
@@ -309,9 +333,7 @@ export default function DiffViewer({
     return <Placeholder text={t('code.noChangesInFile')} />;
   }
 
-  // Паритет с удалённым монолитом (HumanGatePanel): декорации/right-click-меню на diff-вкладке
-  // вешаются на МОДИФИЦИРОВАННУЮ панель DiffEditor (getModifiedEditor()), а не на сам DiffEditor
-  // instance — Monaco's DiffEditor не поддерживает deltaDecorations/getSelection напрямую.
+  // Each Monaco side owns its selection, model, event subscription and decorations.
   return (
     <div
       style={{ height: '100%' }}
@@ -336,12 +358,19 @@ export default function DiffViewer({
         onMount={(diffEditorInstance) => {
           const inst = diffEditorInstance as MonacoTypes.editor.IStandaloneDiffEditor;
           const modifiedEditor = typeof inst?.getModifiedEditor === 'function' ? inst.getModifiedEditor() : null;
+          clearEditors();
+          diffEditorRef.current = inst;
+          if (inst.onDidUpdateDiff) subscriptions.current.push(inst.onDidUpdateDiff(() => refreshThreads()));
           editorRef.current = modifiedEditor;
+          bindSide(typeof inst.getOriginalEditor === 'function' ? inst.getOriginalEditor() : null, 'BASE');
+          bindSide(modifiedEditor, 'HEAD');
           viewStateOwnerRef.current = inst as unknown as {
             saveViewState: () => unknown;
             restoreViewState: (state: unknown) => void;
           };
           applyDecorations();
+          applyJump();
+          refreshThreads();
         }}
         options={{
           ...READONLY_OPTIONS,
@@ -352,6 +381,7 @@ export default function DiffViewer({
           glyphMargin: hasGateCapabilities ? true : READONLY_OPTIONS.glyphMargin,
         } as DiffEditorConstructionOptions}
       />
+      {threadPortals}
     </div>
   );
 }

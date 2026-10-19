@@ -70,7 +70,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(parseJson(createResponse).path("data").path("run_id").asText());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String runWaiting = readBody(mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
@@ -117,6 +117,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                 "reviewed_artifact_version_ids", List.of()
         ));
         String approveResponse = readBody(mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
@@ -223,8 +224,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal

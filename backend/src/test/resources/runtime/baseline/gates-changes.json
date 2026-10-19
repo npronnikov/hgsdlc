@@ -3,7 +3,7 @@
     "focus_file_path" : "README.md",
     "gate_id" : "<uuid>",
     "gate_kind" : "human_approval",
-    "gate_status" : "awaiting_decision",
+    "gate_status" : "awaiting_assignee_decision",
     "git_changes" : [ {
       "added" : 1,
       "is_binary" : false,

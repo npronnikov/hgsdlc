@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.application.authz;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -8,8 +8,14 @@ import static org.mockito.Mockito.when;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import ru.hgd.sdlc.domain.auth.*;
+import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -36,6 +42,87 @@ class AuthorizationServiceTest {
     private ExecutionRunScheduleRepository scheduleRepository;
     @Mock
     private TeamRepository teamRepository;
+
+    private AuthorizationService service() {
+        return new AuthorizationService(projectRepository, runRepository, auditEventRepository,
+                gateRepository, scheduleRepository, teamRepository);
+    }
+
+    @Test
+    void absentAndInactiveActorsHaveNoCapabilitiesAndCannotUseGuards() {
+        var authorization = service();
+        for (User actor : java.util.Arrays.asList(null,
+                User.builder().globalRole(GlobalRole.ADMIN).enabled(false).build())) {
+            assertTrue(authorization.permissions(actor).values().stream().noneMatch(Boolean.TRUE::equals));
+            assertThrows(ForbiddenException.class, () -> authorization.requireCatalogView(actor));
+            assertThrows(ForbiddenException.class, () -> authorization.requirePlatformOperator(actor, "operator"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PRODUCT_OWNER", "TEAM_MEMBER", "DEV", "QA", "SA"})
+    void teamCapabilitiesStayScopedAndDoNotGrantOperatorAccess(String role) {
+        TeamRole teamRole = TeamRole.valueOf(role);
+        UUID teamId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID scheduleId = UUID.randomUUID();
+        User actor = User.builder().teamRole(teamRole).teamId(teamId).enabled(true).build();
+        Project project = Project.builder().id(projectId).teamId(teamId).build();
+        RunEntity run = RunEntity.builder().id(runId).projectId(projectId).build();
+        RunScheduleEntity schedule = RunScheduleEntity.builder().id(scheduleId).projectId(projectId).build();
+        when(projectRepository.findByIdAndTeamId(projectId, teamId)).thenReturn(Optional.of(project));
+        when(runRepository.findByIdAndProjectTeamId(runId, teamId)).thenReturn(Optional.of(run));
+        when(scheduleRepository.findByIdAndProjectTeamId(scheduleId, teamId)).thenReturn(Optional.of(schedule));
+        AuthorizationService service = service();
+        var permissions = service.permissions(actor);
+        assertTrue(permissions.get("catalog_view"));
+        assertFalse(permissions.get("catalog_edit"));
+        assertFalse(permissions.get("users_manage"));
+        assertEquals(teamRole == TeamRole.PRODUCT_OWNER, permissions.get("product_launch"));
+        assertEquals(teamRole != TeamRole.PRODUCT_OWNER, permissions.get("run_console"));
+        assertEquals(teamRole != TeamRole.PRODUCT_OWNER, permissions.get("project_settings_edit"));
+        assertEquals(teamId, service.resolveProjectTeamIdForCreate(actor, teamId));
+        assertEquals(project, service.requireProjectView(projectId, actor));
+        assertEquals(run, service.requireRunView(runId, actor));
+        assertDoesNotThrow(() -> service.requireCatalogView(actor));
+        if (teamRole == TeamRole.PRODUCT_OWNER) {
+            assertEquals(project, service.requireLaunchFromProductUi(projectId, actor));
+            assertThrows(ForbiddenException.class, () -> service.requireLaunchFromRunConsole(projectId, actor));
+            assertThrows(ForbiddenException.class, () -> service.requireScheduleOperate(scheduleId, actor));
+            assertThrows(ForbiddenException.class, () -> service.requireProjectRulesEdit(projectId, actor));
+            assertThrows(ForbiddenException.class, () -> service.requireRunOperate(runId, actor));
+        } else {
+            assertThrows(ForbiddenException.class, () -> service.requireLaunchFromProductUi(projectId, actor));
+            assertEquals(project, service.requireLaunchFromRunConsole(projectId, actor));
+            assertEquals(project, service.requireProjectRulesEdit(projectId, actor));
+            assertEquals(project, service.requireProjectPublicationTemplateEdit(projectId, actor));
+            assertEquals(run, service.requireRunOperate(runId, actor));
+            assertEquals(schedule, service.requireScheduleOperate(scheduleId, actor));
+        }
+        assertThrows(ForbiddenException.class, () -> service.requireUsersManage(actor));
+        assertThrows(ForbiddenException.class, () -> service.requireCatalogEdit(actor));
+        assertThrows(ForbiddenException.class, () -> service.requirePlatformOperator(actor, "benchmark"));
+        assertThrows(ForbiddenException.class, () -> service.resolveProjectTeamIdForCreate(actor, UUID.randomUUID()));
+        assertThrows(NotFoundException.class, () -> service.requireProjectView(UUID.randomUUID(), actor));
+        assertThrows(NotFoundException.class, () -> service.requireRunView(UUID.randomUUID(), actor));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "FLOW_CONFIGURATOR"})
+    void globalOperatorsKeepExistingCrossTeamCapabilities(String role) {
+        User actor = User.builder().globalRole(GlobalRole.valueOf(role)).enabled(true).build();
+        UUID projectId = UUID.randomUUID();
+        Project project = Project.builder().id(projectId).teamId(UUID.randomUUID()).build();
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        AuthorizationService service = service();
+        assertEquals(project, service.requireLaunchFromProductUi(projectId, actor));
+        assertEquals(project, service.requireLaunchFromRunConsole(projectId, actor));
+        assertDoesNotThrow(() -> service.requireCatalogEdit(actor));
+        assertDoesNotThrow(() -> service.requirePlatformOperator(actor, "benchmark"));
+        if ("ADMIN".equals(role)) assertDoesNotThrow(() -> service.requireUsersManage(actor));
+        else assertThrows(ForbiddenException.class, () -> service.requireUsersManage(actor));
+    }
 
     @Test
     void resolveProjectTeamRefsBatchesProjectsAndTeams() {

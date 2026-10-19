@@ -199,9 +199,23 @@ nodes: []
     transition: terminal-done
   on_rework:
     transition: ai-implement
-  allowed_roles:
-    - FLOW_CONFIGURATOR
+  assignee: DEV
+  reviewers: [QA, SA]
 ```
+
+### Роли human_approval и breaking contract
+
+`assignee` — одна командная роль: `PRODUCT_OWNER`, `TEAM_MEMBER`, `DEV`, `QA` или `SA`. Если поле отсутствует, действует `TEAM_MEMBER`. Это роль, а не UUID/логин назначенного человека. У командного пользователя одна роль и одна команда; специализаций нет. `PRODUCT_OWNER` сохраняется.
+
+`reviewers` необязателен. Если поле указано, оно должно быть непустым массивом уникальных командных ролей без эффективной роли assignee. Регистр нормализуется до проверки дублей. `ADMIN` и `FLOW_CONFIGURATOR` нельзя задавать в этих полях: они имеют операторский override assignee в допустимой фазе, но не reviewer-слотов.
+
+`allowed_roles` у `human_approval` запрещён даже при `null` или `[]`. Исправляй YAML вручную и публикуй новую версию flow; старые flow/run/gate/snapshots и inline-запросы не конвертируются и не читаются через fallback. У `human_input` остаётся самостоятельный контракт с `allowed_roles` и прежней input validation.
+
+Assignee может выбрать прямой Approve/Rework либо, при наличии reviewers, Approve/Rework с отправкой на ревью. На один gate допускается один review cycle. Первый комментарий или вердикт атомарно закрепляет слот за пользователем; освобождения/переназначения и изменения финального вердикта нет. Агрегация ждёт все слоты и закрывает gate автоматически только если каждый вердикт совпадает с исходным. Иначе окончательный Approve/Rework выбирает assignee/operator. Во время review он может комментировать, но не закрывать gate и не включать takeover. Takeover доступен в initial/final фазах и возвращает в исходную фазу.
+
+Inline-комментарий сохраняется на сервере сразу при Save, независимо от последующего решения. Backend собирает итоговый Rework из общей инструкции и всех комментариев gate в порядке `created_at, id`, включая repository/path/side/range/snippet. Reviewer не задаёт keep/discard/session policy; эти параметры сохраняются с исходным Rework либо выбираются assignee при финальном Rework. Повторный проход по `on_rework` создаёт новый gate, прежняя история остаётся read-only.
+
+При `require_po_gates_only` approval ожидает человека только при эффективном `assignee: PRODUCT_OWNER`; PO лишь в reviewers не удерживает такой gate. Для human input режим по-прежнему проверяет `allowed_roles`. При `skip_all_gates` review cycle не создаётся. Ручной и плановый запуск сохраняют роли в snapshot без персонального назначения.
 
 ### max_loop_count — только для ai/command нод с циклическими handlers
 
@@ -532,8 +546,8 @@ nodes:
       transition: terminal-complete
     on_rework:
       transition: ai-implement
-    allowed_roles:
-      - FLOW_CONFIGURATOR
+    assignee: DEV
+    reviewers: [QA, SA]
 
   - id: terminal-complete
     title: Завершение

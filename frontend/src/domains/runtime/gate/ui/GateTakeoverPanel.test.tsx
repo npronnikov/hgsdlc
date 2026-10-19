@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { i18n } from '@shared/i18n/index';
 import { GateTakeoverPanel, GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { TAKEOVER_PANEL_CONFIG } from '../model/gateUtils';
+import { PermissionVisibilityContext } from '@shared/rbac/PermissionVisibility';
 
 const base = {
   panelConfig: TAKEOVER_PANEL_CONFIG.start,
@@ -37,6 +38,19 @@ describe('GateTakeoverEmptyDiff', () => {
 });
 
 describe('GateTakeoverPanel', () => {
+  it('hides a body-mounted takeover drawer and keeps its owned comment on access restore', () => {
+    const onSubmit = vi.fn();
+    const props = { ...base, comment: 'Unsaved takeover comment', onSubmit };
+    const { rerender } = render(<PermissionVisibilityContext.Provider value><GateTakeoverPanel {...props} /></PermissionVisibilityContext.Provider>);
+    const dialog = screen.getByRole('dialog');
+    const start = screen.getByRole('button', { name: /Start takeover/i });
+    rerender(<PermissionVisibilityContext.Provider value={false}><GateTakeoverPanel {...props} /></PermissionVisibilityContext.Provider>);
+    expect(dialog).not.toBeVisible();
+    fireEvent.click(start);
+    expect(onSubmit).not.toHaveBeenCalled();
+    rerender(<PermissionVisibilityContext.Provider value><GateTakeoverPanel {...props} /></PermissionVisibilityContext.Provider>);
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveValue('Unsaved takeover comment');
+  });
   it('start-режим показывает Start takeover и зовёт onSubmit', async () => {
     const onSubmit = vi.fn().mockResolvedValue(true);
     render(<GateTakeoverPanel {...base} onSubmit={onSubmit} />);

@@ -62,13 +62,13 @@ public class User {
 
     public Set<Role> getEffectiveRoles() {
         if (globalRole != null || teamRole != null) {
-            return Collections.unmodifiableSet(resolveRolesFromRoleModel());
+            return Collections.unmodifiableSet(RoleAssignments.legacyRoles(globalRole, teamRole));
         }
         if (roles != null && !roles.isEmpty()) {
-            return Collections.unmodifiableSet(normalizeLegacyRoles(roles));
+            return Collections.unmodifiableSet(RoleAssignments.normalize(roles));
         }
         if (role != null) {
-            return Set.of(normalizeLegacyRole(role));
+            return Set.of(RoleAssignments.normalize(role));
         }
         return Set.of();
     }
@@ -93,9 +93,9 @@ public class User {
         if (roleName == null || roleName.isBlank()) {
             return false;
         }
-        String normalized = normalizeRoleName(roleName);
+        String normalized = RoleAssignments.normalizeName(roleName);
         return getEffectiveRoles().stream()
-                .map((roleValue) -> normalizeRoleName(roleValue.name()))
+                .map((roleValue) -> RoleAssignments.normalizeName(roleValue.name()))
                 .anyMatch(normalized::equals);
     }
 
@@ -105,13 +105,13 @@ public class User {
         }
         Set<String> normalized = roleNames.stream()
                 .filter(value -> value != null && !value.isBlank())
-                .map(User::normalizeRoleName)
+                .map(RoleAssignments::normalizeName)
                 .collect(Collectors.toSet());
         if (normalized.isEmpty()) {
             return false;
         }
         return getEffectiveRoles().stream()
-                .map((roleValue) -> normalizeRoleName(roleValue.name()))
+                .map((roleValue) -> RoleAssignments.normalizeName(roleValue.name()))
                 .anyMatch(normalized::contains);
     }
 
@@ -135,45 +135,4 @@ public class User {
         return candidateTeamId != null && candidateTeamId.equals(teamId);
     }
 
-    private Set<Role> resolveRolesFromRoleModel() {
-        EnumSet<Role> resolved = EnumSet.noneOf(Role.class);
-        if (globalRole == GlobalRole.ADMIN) {
-            resolved.add(Role.ADMIN);
-        }
-        if (globalRole == GlobalRole.FLOW_CONFIGURATOR) {
-            resolved.add(Role.FLOW_CONFIGURATOR);
-        }
-        if (teamRole == TeamRole.PRODUCT_OWNER) {
-            resolved.add(Role.PRODUCT_OWNER);
-        }
-        if (teamRole == TeamRole.TEAM_MEMBER) {
-            resolved.add(Role.TEAM_MEMBER);
-        }
-        return resolved;
-    }
-
-    private static Set<Role> normalizeLegacyRoles(Collection<Role> source) {
-        EnumSet<Role> normalized = EnumSet.noneOf(Role.class);
-        for (Role value : source) {
-            if (value != null) {
-                normalized.add(normalizeLegacyRole(value));
-            }
-        }
-        return normalized;
-    }
-
-    private static Role normalizeLegacyRole(Role value) {
-        if (value == Role.TECH_APPROVER) {
-            return Role.TEAM_MEMBER;
-        }
-        return value;
-    }
-
-    private static String normalizeRoleName(String value) {
-        String normalized = value.trim().toUpperCase(Locale.ROOT);
-        if (Role.TECH_APPROVER.name().equals(normalized)) {
-            return Role.TEAM_MEMBER.name();
-        }
-        return normalized;
-    }
 }

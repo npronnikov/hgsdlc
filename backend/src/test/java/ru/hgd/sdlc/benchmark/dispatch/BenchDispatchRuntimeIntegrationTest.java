@@ -67,6 +67,47 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
     }
 
     @Test
+    void autoBenchmarkClosesActualInitialApprovalWithoutReviewCycle() throws Exception {
+        createPublishedFlow("bench-approval", """
+                id: bench-approval
+                version: "1.0"
+                canonical_name: bench-approval@1.0
+                title: Benchmark Approval
+                description: System approval integration
+                status: published
+                start_node_id: review
+                nodes:
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    assignee: DEV
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                """, "review");
+        jdbcTemplate.update("UPDATE benchmark_suites SET config_json=REPLACE(config_json, 'bench-cell-flow@1.0', 'bench-approval@1.0') WHERE id=?", suiteId);
+        dispatchJob.dispatchBenchCells();
+        var cell = suiteRepository.findCellById(cellAId).orElseThrow();
+        var gate = waitForGateStatus(cell.getRunId(), Duration.ofSeconds(30),
+                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION);
+        jdbcTemplate.update("UPDATE benchmark_suites SET gates='AUTO_APPROVE' WHERE id=?", suiteId);
+        dispatchJob.dispatchBenchCells();
+        Assertions.assertEquals(ru.hgd.sdlc.domain.execution.GateStatus.APPROVED,
+                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM gate_review_cycles WHERE gate_id=?", Integer.class, gate.getId()));
+        Assertions.assertEquals("SYSTEM", parseJson(gateInstanceRepository.findById(gate.getId()).orElseThrow()
+                .getPayloadJson()).path("decision_actor_type").asText());
+        waitForRunStatus(cell.getRunId(), Duration.ofSeconds(30), RunStatus.COMPLETED);
+    }
+
+    @Test
     void dispatchTickSubmitsCellsAsSystemBenchmarkRuns() {
         dispatchJob.dispatchBenchCells();
 

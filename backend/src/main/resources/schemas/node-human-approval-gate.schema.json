@@ -31,11 +31,19 @@
     },
     "review_artifacts": { "type": "array" },
     "allowed_actions": { "type": "array" },
-    "allowed_roles": { "type": "array" },
+    "assignee": { "$ref": "#/$defs/approval_role" },
+    "reviewers": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/approval_role" }
+    },
     "on_approve": { "$ref": "#/$defs/handler_config" },
     "on_rework": { "$ref": "#/$defs/handler_config" }
   },
+  "not": { "anyOf": [{ "required": ["allowed_roles"] }, { "required": ["allowedRoles"] }] },
   "$defs": {
+    "approval_role": {
+      "type": "string"
+    },
     "handler_config": {
       "type": "object",
       "required": ["transition"],

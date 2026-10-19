@@ -1,0 +1,20 @@
+
+> human-guided-sdlc-frontend@0.0.1 test
+> vitest run src/domains/runtime/gate/hooks/useGateRun.selected.test.tsx src/domains/runtime/gate/hooks/useGate.test.ts src/domains/runtime/gate/ui/GateReviewPanel.test.tsx src/domains/runtime/gate/hooks/useGateReview.test.tsx src/domains/runtime/gate/ui/GatePanel.review.test.tsx
+
+
+ RUN  v2.1.9 /home/ivano/projects/hgsdlc/frontend
+
+ ✓ src/domains/runtime/gate/ui/GateReviewPanel.test.tsx (13 tests) 813ms
+ ✓ src/domains/runtime/gate/hooks/useGate.test.ts (13 tests) 312ms
+ ✓ src/domains/runtime/gate/hooks/useGateRun.selected.test.tsx (11 tests) 483ms
+ ✓ src/domains/runtime/gate/ui/GatePanel.review.test.tsx (7 tests) 1524ms
+   ✓ GatePanel actor and phase permissions > initial gate without reviewers keeps direct Approve but offers no review action 456ms
+   ✓ GatePanel actor and phase permissions > 409 keeps approval draft and blocks fresh verdict until explicit refresh and deliberate submit 303ms
+ ✓ src/domains/runtime/gate/hooks/useGateReview.test.tsx (20 tests) 3260ms
+   ✓ useGateReview > periodic refresh updates remote state without resolving 2022ms
+
+ Test Files  5 passed (5)
+      Tests  64 passed (64)
+   Start at  14:03:46
+   Duration  6.46s (transform 1.51s, setup 1.27s, collect 11.51s, tests 6.39s, environment 1.22s, prepare 281ms)

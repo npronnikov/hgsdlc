@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { Modal } from 'antd';
+import { ConfigProvider, Modal } from 'antd';
+import { PermissionVisibilityContext } from '@shared/rbac/PermissionVisibility';
+import { PermissionModalProvider } from '@shared/rbac/PermissionModal';
 
 import { FlowEditorPage } from './FlowEditorPage';
 import type { EdgeDirection } from '../../lib';
@@ -250,6 +252,7 @@ describe('FlowEditorPage graph canvas', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     vi.clearAllMocks();
     document.body.innerHTML = '';
@@ -318,6 +321,20 @@ describe('FlowEditorPage graph canvas', () => {
     testState.editor = buildEditor('TB', { showYaml: true, importFlowYaml, buildFlowYaml: () => 'flow B draft' });
     rerender(<FlowEditorPage />);
     expect(testState.monacoProps.at(-1)?.value).toBe('flow B draft');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(importFlowYaml).not.toHaveBeenCalled();
+  });
+
+  it('discards private Monaco text and its pending import when the same flow changes actor ownership', () => {
+    vi.useFakeTimers();
+    const importFlowYaml = vi.fn();
+    testState.editor = buildEditor('TB', { draftIdentity: 'actor-a:session-a:demo-flow', showYaml: true, importFlowYaml });
+    const { rerender } = render(<FlowEditorPage />);
+    act(() => (testState.monacoProps.at(-1)?.onChange as (value: string) => void)('private actor A draft'));
+    testState.editor = buildEditor('TB', { draftIdentity: 'actor-b:session-b:demo-flow', showYaml: true,
+      importFlowYaml, buildFlowYaml: () => 'actor B snapshot' });
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe('actor B snapshot');
     act(() => vi.advanceTimersByTime(1000));
     expect(importFlowYaml).not.toHaveBeenCalled();
   });
@@ -981,6 +998,27 @@ describe('FlowEditorPage graph canvas', () => {
       await rollbackCompletion;
     });
     confirmSpy.mockRestore();
+  });
+
+  it('hides an open discard confirmation with the protected page and rejects its late action', async () => {
+    const cancelEdit = vi.fn().mockResolvedValue(true);
+    testState.editor = buildEditor('TB', { canManageCatalog: true, cancelEdit });
+    const view = (visible: boolean) => <PermissionVisibilityContext.Provider value={visible}>
+      <div id="protected-editor" style={{ display: visible ? undefined : 'none' }}>
+        <ConfigProvider getPopupContainer={() => document.getElementById('protected-editor')!}>
+          <PermissionModalProvider><ConfigProvider getPopupContainer={() => document.body}><FlowEditorPage /></ConfigProvider></PermissionModalProvider>
+        </ConfigProvider>
+      </div>
+    </PermissionVisibilityContext.Provider>;
+    const { rerender } = render(view(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog).toBeVisible());
+    const discard = within(dialog).getByRole('button', { name: 'Discard changes' });
+    rerender(view(false));
+    expect(dialog).not.toBeVisible();
+    fireEvent.click(discard);
+    expect(cancelEdit).not.toHaveBeenCalled();
   });
 
   it('destroys a route-owned discard dialog and makes its stale callback inert', async () => {

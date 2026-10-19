@@ -224,7 +224,7 @@ public class BenchDispatchJob {
                 failCellAndStopRun(cell, ERROR_GATE_AUTO_APPROVE_FAILED);
                 continue;
             }
-            if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            if (gate.getStatus() != GateStatus.AWAITING_ASSIGNEE_DECISION) {
                 continue;
             }
             try {
@@ -252,7 +252,7 @@ public class BenchDispatchJob {
 
     private boolean gateResolvedConcurrently(UUID gateId) {
         return gateInstanceRepository.findById(gateId)
-                .map(gate -> gate.getStatus() != GateStatus.AWAITING_DECISION)
+                .map(gate -> gate.getStatus() != GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .orElse(true);
     }
 

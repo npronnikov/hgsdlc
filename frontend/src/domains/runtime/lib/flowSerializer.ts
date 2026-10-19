@@ -19,6 +19,7 @@ import type {
   CustomHandler,
   AiRoutingType,
 } from './types';
+import { normalizeNodeKind } from './humanInputArtifacts';
 import { routeWorkflowGraph } from './workflow-layout/routeWorkflowEdges';
 
 export const DEFAULT_REWORK: ReworkHandler = {
@@ -469,8 +470,28 @@ function extractCustomHandlers(node: RawNode): CustomHandler[] {
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Assignments are opaque server data, including invalid imported values. */
+export function roleAssignmentsFromData(data: FlowNodeData): Record<string, unknown> {
+  const assignments: Record<string, unknown> = {};
+  for (const field of ['allowed_roles', 'allowedRoles', 'assignee', 'reviewers']) {
+    if (data.rawNode && Object.hasOwn(data.rawNode, field)) assignments[field] = data.rawNode[field];
+  }
+  for (const field of ['assignee', 'reviewers'] as const) {
+    if (Object.hasOwn(data, field)) {
+      if (data[field] === undefined) delete assignments[field];
+      else assignments[field] = data[field];
+    }
+  }
+  if (data.allowedRoles !== undefined) assignments.allowed_roles = data.allowedRoles;
+  return assignments;
+}
+
 export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
-  const kind = (node.node_kind ?? node.nodeKind ?? node.type ?? '') as string;
+  const kind = normalizeNodeKind(node);
+  const approvalAssignments = kind === 'human_approval' ? {
+    ...(Object.hasOwn(node, 'assignee') ? { assignee: node.assignee as string } : {}),
+    ...(Object.hasOwn(node, 'reviewers') ? { reviewers: node.reviewers as string[] } : {}),
+  } : {};
   const rawProducedArtifacts = (node.produced_artifacts ?? node.producedArtifacts ?? []) as ArtifactEntry[];
   const producedArtifacts: ArtifactEntry[] = rawProducedArtifacts.map((artifact) => ({
     ...artifact,
@@ -540,7 +561,10 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
     skillRefs: (node.skill_refs ?? node.skillRefs ?? []) as string[],
     subagentRefs: (node.subagent_refs ?? node.subagentRefs ?? []) as string[],
     mcpRefs: (node.mcp_refs ?? node.mcpRefs ?? []) as string[],
-    allowedRoles: (node.allowed_roles ?? node.allowedRoles ?? []) as string[],
+    allowedRoles: kind === 'human_input'
+      ? (Object.hasOwn(node, 'allowed_roles') ? node.allowed_roles : node.allowedRoles) as string[] | undefined
+      : undefined,
+    ...approvalAssignments,
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
     producedArtifacts,
     expectedMutations: rawMutations.map((mutation) => ({
@@ -580,13 +604,14 @@ export function parseFlowYaml(
   if (!flowYaml) {
     return [];
   }
+  let parsed: { nodes?: RawNode[] } | null;
   try {
-    const parsed = parseYaml(flowYaml) as { nodes?: RawNode[] } | null;
-    const rawNodes = Array.isArray(parsed?.nodes) ? parsed!.nodes : [];
-    return layoutNodes(rawNodes, startNodeId, direction);
+    parsed = parseYaml(flowYaml) as { nodes?: RawNode[] } | null;
   } catch {
     return [];
   }
+  const rawNodes = Array.isArray(parsed?.nodes) ? parsed!.nodes : [];
+  return layoutNodes(rawNodes, startNodeId, direction);
 }
 
 export function parseFlowYamlWithMeta(

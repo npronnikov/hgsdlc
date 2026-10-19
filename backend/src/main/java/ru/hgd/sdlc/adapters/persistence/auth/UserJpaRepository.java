@@ -11,6 +11,7 @@ import java.util.UUID;
 public interface UserJpaRepository extends JpaRepository<User, UUID> {
     Optional<User> findByUsername(String username);
     List<User> findAllByOrderByCreatedAtAsc();
+    List<User> findByTeamIdAndEnabledTrueOrderByCreatedAtAsc(UUID teamId);
     boolean existsByUsernameAndIdNot(String username, UUID id);
 
     @Query(value = "select exists(select 1 from users)", nativeQuery = true)

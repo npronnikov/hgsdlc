@@ -11,44 +11,14 @@ export {
   useAuth,
 } from '@shared/auth/AuthContext';
 
-export {
-  GLOBAL_ROLES,
-  TEAM_ROLES,
-  type MaybeUser,
-  getUserRoles,
-  hasRole,
-  hasAnyRole,
-  isAdmin,
-  isFlowConfigurator,
-  isPlatformOperator,
-  isProductOwner,
-  isTeamMember,
-  canManageCatalog,
-  canViewPublicationQueue,
-  canEditSettings,
-  canManageUsers,
-  canUseProductLaunch,
-  canUseRunList,
-  canUseRunConsole,
-  canUseBenchmark,
-  canCreateProject,
-  canEditProjectSettings,
-  canEditCatalog,
-  canViewCatalog,
-  projectSettingsDenialRoles,
-  CATALOG_EDITOR_ROLES,
-  CATALOG_VIEWER_ROLES,
-  PRODUCT_LAUNCH_ROLES,
-  RUN_CONSOLE_ROLES,
-  RUN_LIST_ROLES,
-  BENCHMARK_ROLES,
-  PROJECT_SETTINGS_ROLES,
+export { type MaybeUser, type PermissionHaver, hasPermission,
+  canManageCatalog, canViewPublicationQueue, canEditSettings, canManageUsers, canUseProductLaunch, canUseRunList, canUseRunConsole, canUseBenchmark, canCreateProject, canEditProjectSettings, canEditCatalog, canViewCatalog, canEditMcpSettings, canAssignProjectTeam, canViewCrossTeam, canDebugFlow
 } from '@shared/rbac/roleModel';
+export type { RoleCatalog, RoleDescriptor, PermissionKey } from '@shared/auth/types';
 
 export {
   RequireAuth,
-  RequireRole,
-  RequireAnyRole,
+  RequirePermission,
   RequireProductLaunch,
   RequireRunConsole,
   RequireRunList,

@@ -62,9 +62,10 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Refine proposal");
         RunEntity waitingGate = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", gate.getId())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -80,6 +81,7 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
         waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
         GateInstanceEntity secondGate = waitForDifferentGate(runId, gate.getId(), Duration.ofSeconds(15));
         mockMvc.perform(post("/api/gates/{gateId}/approve", secondGate.getId())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -169,8 +171,7 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
                       transition: terminal-done
                     on_rework:
                       transition: propose
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: terminal-done
                     title: Done

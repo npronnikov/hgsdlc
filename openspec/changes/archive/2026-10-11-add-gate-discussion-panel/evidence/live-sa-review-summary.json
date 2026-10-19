@@ -1,0 +1,86 @@
+{
+  "checked_at": "2026-10-11T12:18:46.308Z",
+  "environment": "Live SA account, read-only UI check; no comments or decisions sent",
+  "observations": [
+    {
+      "viewportWidth": 1440,
+      "summaryHeight": 93,
+      "row": {
+        "y": 182.203125,
+        "height": 23.59375
+      },
+      "buttons": [
+        {
+          "text": "Одобрить",
+          "x": 1225,
+          "y": 178,
+          "width": 84,
+          "height": 32
+        },
+        {
+          "text": "Доработка",
+          "x": 1315,
+          "y": 178,
+          "width": 90,
+          "height": 32
+        }
+      ],
+      "icons": [
+        {
+          "label": "DEV: Исходное решение: Одобрить",
+          "color": "rgb(5, 150, 105)"
+        },
+        {
+          "label": "QA: Ожидает",
+          "color": "rgb(107, 115, 132)"
+        },
+        {
+          "label": "SA: Ожидает",
+          "color": "rgb(107, 115, 132)"
+        }
+      ],
+      "modalDraftChecked": true,
+      "noVerdictSubmitted": true
+    },
+    {
+      "viewportWidth": 390,
+      "summaryHeight": 93,
+      "row": {
+        "y": 182.203125,
+        "height": 23.59375
+      },
+      "buttons": [
+        {
+          "text": "Одобрить",
+          "x": 175,
+          "y": 178,
+          "width": 84,
+          "height": 32
+        },
+        {
+          "text": "Доработка",
+          "x": 265,
+          "y": 178,
+          "width": 90,
+          "height": 32
+        }
+      ],
+      "icons": [
+        {
+          "label": "DEV: Исходное решение: Одобрить",
+          "color": "rgb(5, 150, 105)"
+        },
+        {
+          "label": "QA: Ожидает",
+          "color": "rgb(107, 115, 132)"
+        },
+        {
+          "label": "SA: Ожидает",
+          "color": "rgb(107, 115, 132)"
+        }
+      ],
+      "modalDraftChecked": true,
+      "noVerdictSubmitted": true
+    }
+  ]
+}

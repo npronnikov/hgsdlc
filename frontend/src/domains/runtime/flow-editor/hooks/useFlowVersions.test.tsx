@@ -66,6 +66,22 @@ describe('useFlowVersions request ownership', () => {
     vi.clearAllMocks();
   });
 
+  it.each(['actor', 'session'])('rejects a pending version snapshot after %s changes and returns', async change => {
+    const pending = deferred<Record<string, unknown>>();
+    testState.fetchFlowVersion.mockReturnValueOnce(pending.promise);
+    const initial = { editorOwner: 'actor-a:session-a:flow-a' };
+    const { result, rerender } = renderHook(props => useVersionsHarness('flow-a', props), { initialProps: initial });
+    let completion!: Promise<boolean>;
+    act(() => { completion = result.current.handleVersionSelect('1.0', { keepEditing: true }); });
+    rerender({ editorOwner: `other-${change}:flow-a` });
+    rerender(initial);
+    await act(async () => {
+      pending.resolve({ flow_id: 'flow-a', title: 'Stale private snapshot', version: '1.0', status: 'draft', resource_version: 2, flow_yaml: 'nodes: []\n' });
+      expect(await completion).toBe(false);
+    });
+    expect(testState.setRawFlowYaml).not.toHaveBeenCalled();
+  });
+
   it('lets a newer B selection win when the older A response resolves last', async () => {
     const versionA = deferred<Record<string, unknown>>();
     const versionB = deferred<Record<string, unknown>>();

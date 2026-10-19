@@ -291,7 +291,7 @@ class BenchDispatchJobTest {
         cell.setStatus(BenchCellStatus.RUNNING);
         cell.setRunId(RUN_ID);
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(RUN_ID)))
-                .thenReturn(List.of(gate(GateStatus.AWAITING_DECISION)));
+                .thenReturn(List.of(gate(GateStatus.AWAITING_ASSIGNEE_DECISION)));
 
         job.dispatchBenchCells();
 
@@ -307,11 +307,24 @@ class BenchDispatchJobTest {
         cell.setStatus(BenchCellStatus.RUNNING);
         cell.setRunId(RUN_ID);
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(RUN_ID)))
-                .thenReturn(List.of(gate(GateStatus.AWAITING_DECISION)));
+                .thenReturn(List.of(gate(GateStatus.AWAITING_ASSIGNEE_DECISION)));
 
         job.dispatchBenchCells();
 
         Mockito.verify(approveUseCase, Mockito.never()).approveGate(Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = GateStatus.class, names = {
+            "REVIEW_IN_PROGRESS", "AWAITING_FINAL_ASSIGNEE_DECISION", "APPROVED", "CANCELLED"})
+    void autoModeDoesNotBypassReviewOrReplayTerminalGates(GateStatus phase) {
+        cell.setStatus(BenchCellStatus.RUNNING);
+        cell.setRunId(RUN_ID);
+        Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(RUN_ID)))
+                .thenReturn(List.of(gate(phase)));
+        job.dispatchBenchCells();
+        Mockito.verify(approveUseCase, Mockito.never()).approveGate(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(approveUseCase, Mockito.never()).dispatchProcessRunStep(Mockito.any());
     }
 
     @Test

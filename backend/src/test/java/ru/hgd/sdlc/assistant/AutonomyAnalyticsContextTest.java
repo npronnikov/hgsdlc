@@ -23,7 +23,7 @@ class AutonomyAnalyticsContextTest {
         var projects = mock(ProjectRepository.class);
         when(projects.findById(projectId)).thenReturn(Optional.of(Project.builder().id(projectId).teamId(teamId).build()));
         var authorization = new AuthorizationService(projects, null, null, null, null, null);
-        var member = User.builder().id(UUID.randomUUID()).teamRole(TeamRole.TEAM_MEMBER).teamId(UUID.randomUUID()).build();
+        var member = User.builder().id(UUID.randomUUID()).teamRole(TeamRole.TEAM_MEMBER).teamId(UUID.randomUUID()).enabled(true).build();
         var query = mock(ProjectAutonomyQueryUseCase.class);
         when(query.getAutonomy(new GetProjectAutonomyQuery(projectId, "7d")))
                 .thenReturn(new ProjectAutonomyResult(projectId, null, null, List.of()));

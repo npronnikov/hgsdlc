@@ -337,3 +337,33 @@ nodes:
     expect(built.match(/on_clarify:/g)?.length).toBe(1);
   });
 });
+
+describe('supported node representations roundtrip', () => {
+  it.each([
+    'type: gate\n    gate_kind: human_approval',
+    'type: " GATE "\n    gate_kind: human_approval',
+    'type: human_approval\n    node_kind: " HUMAN-APPROVAL "',
+    'type: human_approval\n    node_kind: "Human Approval"',
+    'type: gate\n    node_kind: " "\n    gate_kind: human_approval',
+  ])('preserves approval scalar/list and handlers for %s', representation => {
+    const source = KITCHEN_SINK_YAML.replace('type: human_approval', `${representation}\n    assignee: product_owner\n    reviewers: [dev, qa]`);
+    const result = roundtrip(source);
+    const review = reparseNode(result, 'review');
+    expect(review.type).toBe('human_approval');
+    expect(review.assignee).toBe('product_owner');
+    expect(review.reviewers).toEqual(['dev', 'qa']);
+    expect(review.on_approve).toEqual({ transition: 'terminal-done' });
+    expect(review.on_rework).toEqual({ transition: 'clarify' });
+    expect(review).not.toHaveProperty('allowed_roles');
+  });
+
+  it('preserves human input roles and handlers through gate_kind alias', () => {
+    const source = KITCHEN_SINK_YAML.replace('type: human_input', 'type: gate\n    gate_kind: human_input\n    allowed_roles: [PRODUCT_OWNER]');
+    const result = roundtrip(source);
+    const input = reparseNode(result, 'clarify');
+    expect(input.type).toBe('human_input');
+    expect(input.allowed_roles).toEqual(['PRODUCT_OWNER']);
+    expect(input.on_submit).toEqual({ transition: 'review' });
+    expect(input.on_rework).toEqual({ transition: 'setup' });
+  });
+});

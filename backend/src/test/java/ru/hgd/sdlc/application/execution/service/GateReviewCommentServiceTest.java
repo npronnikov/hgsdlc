@@ -1,0 +1,585 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
+import ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand;
+import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand.SelectionRange;
+import ru.hgd.sdlc.application.execution.port.out.*;
+import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.domain.auth.*;
+import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.*;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(RuntimeIntegrationTestConfig.class)
+class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
+    @Autowired GateReviewCommentService service;
+    @Autowired GateReviewCycleRepository cycles;
+    @Autowired GateReviewSlotRepository slots;
+    @SpyBean GateReviewCommentRepository comments;
+    @Autowired RunRepositoryRepository repositories;
+    @Autowired PlatformTransactionManager transactionManager;
+    @Autowired IdempotencyRepository receipts;
+    @Autowired GitReviewService gitReview;
+    private GateInstanceEntity gate;
+    private RunEntity run;
+    private User assignee;
+    private User reviewer;
+    private UUID teamId;
+    private String sha;
+    private String otherSha;
+
+    @BeforeEach
+    void setup() throws Exception {
+        reset(comments);
+        resetRuntimeData();
+        configureRuntime(tempDir, null);
+        teamId = createTeam("comments").getId();
+        var project = createProject("file:///unused", teamId);
+        assignee = actor(TeamRole.DEV);
+        reviewer = actor(TeamRole.QA);
+        String marker = "{\"human_approval_contract\":\"role_review_v1\"}";
+        run = runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
+                .targetBranch("main").flowCanonicalName("comments@1.0")
+                .flowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"reviewers\":[\"QA\",\"SA\"]}]}")
+                .launchParamsJson(marker).status(RunStatus.WAITING_GATE).currentNodeId("approval")
+                .featureRequest("review").workspaceRoot(tempDir.toString()).createdBy("test")
+                .createdAt(Instant.now()).build());
+        gate = gateInstanceRepository.save(GateInstanceEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeExecutionId(UUID.randomUUID()).nodeId("approval").gateKind(GateKind.HUMAN_APPROVAL)
+                .assigneeRole("DEV").status(GateStatus.AWAITING_ASSIGNEE_DECISION)
+                .payloadJson(marker).openedAt(Instant.now()).build());
+        sha = initRepository("main", "base main");
+        otherSha = initRepository("frontend", "base frontend");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GateStatus.class, names = {"AWAITING_ASSIGNEE_DECISION", "REVIEW_IN_PROGRESS", "AWAITING_FINAL_ASSIGNEE_DECISION"})
+    void assigneeAndOperatorCommentInEveryOpenPhaseWithoutChangingGateOrCycle(GateStatus phase) {
+        var cycle = phase == GateStatus.AWAITING_ASSIGNEE_DECISION ? null : startReview();
+        setPhase(phase);
+        long version = gate.getResourceVersion();
+        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "main feedback");
+        var saved = service.create(gate.getId(), command, assignee);
+        assertEquals(assignee.getId(), saved.getAuthorUserId());
+        assertEquals(assignee.getUsername(), saved.getAuthorUsername());
+        assertEquals("DEV", saved.getAuthorRole());
+        assertNotNull(saved.getCreatedAt());
+        assertEquals(cycle == null ? null : cycle.getId(), saved.getReviewCycleId());
+        var operator = User.builder().id(UUID.randomUUID()).username("operator").globalRole(GlobalRole.ADMIN).enabled(true).build();
+        assertEquals("ADMIN", service.create(gate.getId(), command(null, null, UUID.randomUUID(), "BASE", "main", "operator feedback"), operator).getAuthorRole());
+        assertEquals(version, gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion());
+        if (cycle != null) {
+            assertEquals(0, cycles.findByGateId(gate.getId()).orElseThrow().getResourceVersion());
+            assertTrue(slots.findByCycleId(cycle.getId()).stream().allMatch(slot -> slot.getStatus() == GateReviewSlotStatus.PENDING));
+        }
+    }
+
+    @Test
+    void discussionNeverClaimsSlotsAndRemainsAvailableAfterPersonalVerdict() {
+        var cycle = startReview();
+        var first = service.create(gate.getId(), command(TeamRole.QA, 999L, UUID.randomUUID(), "BASE", "main", "first"), reviewer);
+        assertEquals(cycle.getId(), first.getReviewCycleId());
+        assertNull(slot(TeamRole.QA).getReviewerUserId());
+        assertEquals(0, slot(TeamRole.QA).getResourceVersion());
+        var owned = slot(TeamRole.QA);
+        owned.setReviewerUserId(reviewer.getId());
+        owned.setReviewerUsername(reviewer.getUsername());
+        owned.setStatus(GateReviewSlotStatus.APPROVED);
+        owned.setDecidedAt(Instant.now());
+        slots.save(owned);
+        reviewer.setUsername("renamed");
+        reviewer.setTeamRole(TeamRole.TEAM_MEMBER);
+        var second = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "after verdict"), reviewer);
+        assertEquals("TEAM_MEMBER", second.getAuthorRole());
+        assertEquals("renamed", second.getAuthorUsername());
+        assertEquals(2, service.list(gate.getId(), reviewer).size());
+        assertEquals(GateReviewSlotStatus.APPROVED, slot(TeamRole.QA).getStatus());
+    }
+
+    @Test
+    void configuredRolesAndOperatorsDiscussRegardlessOfRequestedRoleOrOtherOwner() {
+        startReview();
+        var command = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "feedback");
+        assertNotNull(service.create(gate.getId(), command, actor(TeamRole.SA)));
+        var foreign = actor(TeamRole.QA);
+        foreign.setTeamId(createTeam("foreign").getId());
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, foreign));
+        var operator = User.builder().id(UUID.randomUUID()).username("admin").globalRole(GlobalRole.ADMIN).enabled(true).build();
+        assertNotNull(service.create(gate.getId(), command(null, 123L, UUID.randomUUID(), "HEAD", "main", "operator"), operator));
+        assertNotNull(service.create(gate.getId(), command, reviewer));
+        assertNotNull(service.create(gate.getId(), command(TeamRole.QA, 1L, UUID.randomUUID(), "HEAD", "main", "other"), actor(TeamRole.QA)));
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, actor(TeamRole.TEAM_MEMBER)));
+        reviewer.setEnabled(false);
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, reviewer));
+    }
+
+    @Test
+    void closedGateRejectsNewDiscussionButReplaysCompletedRequestWithCurrentAccess() {
+        startReview();
+        var command = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "first");
+        var first = service.create(gate.getId(), command, reviewer);
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(), command(TeamRole.QA, 2L, command.clientRequestId(), "HEAD", "main", "first"), reviewer));
+        setPhase(GateStatus.APPROVED);
+        assertEquals(first.getId(), service.create(gate.getId(), command, reviewer).getId());
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "late"), assignee));
+        reviewer.setEnabled(false);
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, reviewer));
+        reviewer.setEnabled(true);
+        reviewer.setTeamId(createTeam("transferred").getId());
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, reviewer));
+    }
+
+    @Test
+    void completedCommentReplaysAfterRoleChangeButNewDiscussionRequiresConfiguredRole() {
+        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "saved");
+        var first = service.create(gate.getId(), command, reviewer);
+        reviewer.setTeamRole(TeamRole.TEAM_MEMBER);
+        assertEquals(first.getId(), service.create(gate.getId(), command, reviewer).getId());
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(),
+                command(null, null, UUID.randomUUID(), "HEAD", "main", "new"), reviewer));
+    }
+
+    @Test
+    void repliesUseSavedRootWithoutWorkspaceAndNeverClaimSlotsEvenAfterVerdict() throws Exception {
+        var root = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "saved root"), reviewer);
+        try (var paths = Files.walk(tempDir.resolve("main"))) {
+            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+        }
+        var request = new CreateGateReviewReplyCommand("reply without workspace", UUID.randomUUID());
+        var first = service.reply(gate.getId(), root.getId(), request, reviewer);
+        startReview();
+        assertNull(slot(TeamRole.QA).getReviewerUserId());
+        var owned = slot(TeamRole.QA);
+        owned.setReviewerUserId(reviewer.getId()); owned.setStatus(GateReviewSlotStatus.APPROVED);
+        owned.setReviewerUsername(reviewer.getUsername()); owned.setDecidedAt(Instant.now()); slots.save(owned);
+        var second = service.reply(gate.getId(), root.getId(), new CreateGateReviewReplyCommand("after verdict", UUID.randomUUID()), reviewer);
+        assertEquals(List.of(first.getId(), second.getId()), service.list(gate.getId(), reviewer).getFirst()
+                .getReplies().stream().map(GateReviewReplyEntity::getId).toList());
+        assertEquals(GateReviewSlotStatus.APPROVED, slot(TeamRole.QA).getStatus());
+        assertEquals(1, slot(TeamRole.QA).getResourceVersion());
+        reviewer.setTeamRole(TeamRole.TEAM_MEMBER);
+        assertEquals(first.getId(), service.reply(gate.getId(), root.getId(), request, reviewer).getId());
+        reviewer.setEnabled(false);
+        assertThrows(ForbiddenException.class, () -> service.reply(gate.getId(), root.getId(), request, reviewer));
+    }
+
+    @Test
+    void replyFailureRollsBackMessageAndReceipt() {
+        var root = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "root"), assignee);
+        var request = new CreateGateReviewReplyCommand("reply", UUID.randomUUID());
+        doThrow(new IllegalStateException("reply insert failure")).when(comments).saveReply(any());
+        assertThrows(IllegalStateException.class, () -> service.reply(gate.getId(), root.getId(), request, reviewer));
+        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+        assertTrue(service.list(gate.getId(), reviewer).getFirst().getReplies().isEmpty());
+        reset(comments);
+        assertNotNull(service.reply(gate.getId(), root.getId(), request, reviewer).getId());
+    }
+
+    @Test
+    void absentGateAndAbsentRunStayNotFoundWhileKnownForeignGateMutationIsForbidden() {
+        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "feedback");
+        assertThrows(NotFoundException.class, () -> service.create(UUID.randomUUID(), command, assignee));
+        var foreign = actor(TeamRole.DEV);
+        foreign.setTeamId(createTeam("foreign-read").getId());
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, foreign));
+        assertThrows(NotFoundException.class, () -> service.list(gate.getId(), foreign));
+        repositories.deleteByRunIdIn(List.of(run.getId()));
+        runRepository.deleteByIdIn(List.of(run.getId()));
+        assertThrows(NotFoundException.class, () -> service.create(gate.getId(), command, assignee));
+    }
+
+    @Test
+    void insertFailureRollsBackClaimAndReceipt() {
+        startReview();
+        var command = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "first");
+        doThrow(new IllegalStateException("insert failure")).when(comments).save(any());
+        assertThrows(IllegalStateException.class, () -> service.create(gate.getId(), command, reviewer));
+        assertEquals(GateReviewSlotStatus.PENDING, slot(TeamRole.QA).getStatus());
+        assertNull(slot(TeamRole.QA).getReviewerUserId());
+        assertEquals(0, slot(TeamRole.QA).getResourceVersion());
+        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+        reset(comments);
+        assertNotNull(service.create(gate.getId(), command, reviewer).getId());
+    }
+
+    @Test
+    void responseSerializationFailureRollsBackCommentAndMarker() {
+        startReview();
+        ObjectMapper failingMapper = new ObjectMapper() {
+            @Override public String writeValueAsString(Object value) throws JsonProcessingException {
+                if (value instanceof GateReviewCommentEntity) throw new JsonProcessingException("response failure") {};
+                return super.writeValueAsString(value);
+            }
+        };
+        failingMapper.findAndRegisterModules();
+        var boundary = new GateReviewRequestReceiptService(receipts, failingMapper, transactionManager);
+        var requestId = UUID.randomUUID();
+        assertThrows(ValidationException.class, () -> boundary.executeInTransaction(gate.getId(), "comment", reviewer.getId(),
+                requestId, "request", GateReviewCommentEntity.class, () -> {
+                    var current = slot(TeamRole.QA);
+                    return comments.save(GateReviewCommentEntity.builder().id(UUID.randomUUID()).gateId(gate.getId())
+                            .reviewCycleId(current.getReviewCycleId()).authorUserId(reviewer.getId()).authorUsername(reviewer.getUsername())
+                            .authorRole("QA").repositoryAlias("main").filePath("src/main.ts").diffSide("HEAD")
+                            .baseSha(sha).headSha(sha).startLine(1).startColumn(1).endLine(1).endColumn(8)
+                            .selectedText("snippet").body("feedback").createdAt(Instant.now()).clientRequestId(requestId).build());
+                }));
+        assertEquals(GateReviewSlotStatus.PENDING, slot(TeamRole.QA).getStatus());
+        assertTrue(service.list(gate.getId(), assignee).isEmpty());
+        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+    }
+
+    @Test
+    void invalidContextDoesNotClaimSlotAndActualShaMustBelongToSelectedRepository() {
+        startReview();
+        var valid = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "feedback");
+        for (var invalid : List.of(
+                command(TeamRole.QA, 0L, UUID.randomUUID(), "UNKNOWN", "main", "feedback"),
+                command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "absent", "feedback"),
+                command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "  "),
+                replace(valid, "../secret", sha, new SelectionRange(1, 1, 1, 3), "x"),
+                replace(valid, "/absolute", sha, new SelectionRange(1, 1, 1, 3), "x"),
+                replace(valid, "C:\\secret", sha, new SelectionRange(1, 1, 1, 3), "x"),
+                replace(valid, "src/main.ts", "HEAD", new SelectionRange(1, 1, 1, 3), "x"),
+                replace(valid, "src/main.ts", otherSha, new SelectionRange(1, 1, 1, 3), "x"),
+                replace(valid, "src/main.ts", sha, new SelectionRange(0, 1, 1, 3), "x"),
+                replace(valid, "src/main.ts", sha, new SelectionRange(2, 2, 1, 3), "x"),
+                replace(valid, "src/main.ts", sha, new SelectionRange(1, 3, 1, 2), "x"),
+                replace(valid, "src/main.ts", sha, new SelectionRange(1, 1, 1, 3), "")
+        )) {
+            assertThrows(ValidationException.class, () -> service.create(gate.getId(), invalid, reviewer), invalid.toString());
+        }
+        assertNull(slot(TeamRole.QA).getReviewerUserId());
+        assertTrue(service.list(gate.getId(), reviewer).isEmpty());
+    }
+
+    @Test
+    void historyAndReplayRetainUncommittedSnippetAfterFileAndWorkspaceRemoval() throws Exception {
+        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "feedback");
+        var original = service.create(gate.getId(), command, assignee);
+        var frontend = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "BASE", "frontend", "frontend feedback"), assignee);
+        assertEquals("src/main.ts", frontend.getFilePath());
+        assertEquals("frontend", frontend.getRepositoryAlias());
+        // There never was a src/main.ts file; the immutable selection is the submitted historical text.
+        try (var paths = Files.walk(tempDir.resolve("main"))) {
+            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+        }
+        setPhase(GateStatus.REWORK_REQUESTED);
+        run.setStatus(RunStatus.COMPLETED);
+        run.setCurrentNodeId("later");
+        run.setClearedAt(Instant.now());
+        runRepository.save(run);
+        assertEquals(original.getSelectedText(), service.list(gate.getId(), reviewer).getFirst().getSelectedText());
+        assertEquals(original.getId(), service.create(gate.getId(), command, assignee).getId());
+    }
+
+    @Test
+    void devAndQaCommentWithIndependentSlotVersionsAndNoCycleOrGateVersionChange() throws Exception {
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"reviewers\":[\"DEV\",\"QA\",\"SA\"]}]}");
+        runRepository.save(run);
+        gate.setAssigneeRole("TEAM_MEMBER");
+        gate = gateInstanceRepository.save(gate);
+        var cycle = startReview();
+        slots.save(GateReviewSlotEntity.builder().id(UUID.randomUUID()).reviewCycleId(cycle.getId())
+                .reviewerRole(TeamRole.DEV).status(GateReviewSlotStatus.PENDING).build());
+        long gateVersion = gate.getResourceVersion();
+        User dev = actor(TeamRole.DEV);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var actions = List.of(reviewer, dev).stream().map(actor -> executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                return service.create(gate.getId(), command(actor.getTeamRole(), 0L, UUID.randomUUID(), "HEAD", "main", "independent"), actor);
+            })).toList();
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            for (var action : actions) assertNotNull(action.get(20, TimeUnit.SECONDS).getId());
+        }
+        assertEquals(0, slot(TeamRole.DEV).getResourceVersion());
+        assertEquals(0, slot(TeamRole.QA).getResourceVersion());
+        assertEquals(0, slot(TeamRole.SA).getResourceVersion());
+        assertEquals(0, cycles.findByGateId(gate.getId()).orElseThrow().getResourceVersion());
+        assertEquals(gateVersion, gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion());
+        assertEquals(2, service.list(gate.getId(), dev).size());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GateStatus.class, names = {"APPROVED", "REWORK_REQUESTED", "CANCELLED", "TAKEOVER_IN_PROGRESS"})
+    void closedCancelledAndTakeoverGateRejectNewComments(GateStatus phase) {
+        setPhase(phase);
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(),
+                command(null, null, UUID.randomUUID(), "HEAD", "main", "late"), assignee));
+        assertTrue(comments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()).isEmpty());
+        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+    }
+
+    @Test
+    void twoQaUsersCanDiscussConcurrentlyWithoutClaimingSlot() throws Exception {
+        startReview();
+        User other = actor(TeamRole.QA);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var actions = List.of(reviewer, other).stream().map(actor -> executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                try {
+                    return service.create(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "race"), actor);
+                } catch (ConflictException expected) { return null; }
+            })).toList();
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            long winners = 0;
+            for (var action : actions) if (action.get(20, TimeUnit.SECONDS) != null) winners++;
+            assertEquals(2, winners);
+        }
+        var saved = service.list(gate.getId(), assignee);
+        assertEquals(2, saved.size());
+        assertNull(slot(TeamRole.QA).getReviewerUserId());
+        assertEquals(2, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+    }
+
+    @Test
+    void concurrentSameReceiptKeyReturnsOneImmutableResultOutsideFailedTransaction() throws Exception {
+        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "race replay");
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var actions = List.of(1, 2).stream().map(i -> executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                return service.create(gate.getId(), command, assignee);
+            })).toList();
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(actions.getFirst().get(20, TimeUnit.SECONDS).getId(), actions.getLast().get(20, TimeUnit.SECONDS).getId());
+        }
+        assertEquals(1, service.list(gate.getId(), assignee).size());
+        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+    }
+
+    @Test
+    void diffDistinguishesSamePathInTwoRepositoriesAndWorkingTreeFromHeadCommit() throws Exception {
+        Files.writeString(tempDir.resolve("main/README.md"), "uncommitted main");
+        Files.writeString(tempDir.resolve("frontend/README.md"), "uncommitted frontend");
+        var operator = User.builder().id(UUID.randomUUID()).username("admin").globalRole(GlobalRole.ADMIN).enabled(true).build();
+        var main = gitReview.buildGateDiff(gate.getId(), "main/README.md", null, operator);
+        var frontend = gitReview.buildGateDiff(gate.getId(), "frontend/README.md", null, operator);
+        assertEquals("main", main.repositoryAlias());
+        assertEquals("frontend", frontend.repositoryAlias());
+        assertEquals("README.md", main.filePath());
+        assertEquals(main.filePath(), frontend.filePath());
+        assertEquals(sha, main.baseSha());
+        assertEquals(sha, main.headSha());
+        assertEquals(otherSha, frontend.baseSha());
+        assertEquals(otherSha, frontend.headSha());
+        assertTrue(main.workingTree());
+        assertEquals("base main", main.originalContent());
+        assertEquals("uncommitted main", main.modifiedContent());
+        var mapper = new ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper(objectMapper);
+        var json = objectMapper.valueToTree(mapper.toGateDiffResponse(main));
+        assertEquals("main", json.path("repository_alias").asText());
+        assertEquals("README.md", json.path("file_path").asText());
+        assertEquals(sha, json.path("base_sha").asText());
+        assertEquals(sha, json.path("head_sha").asText());
+        assertTrue(json.path("is_working_tree").asBoolean());
+        assertEquals("base main", json.path("original_content").asText());
+        assertEquals("uncommitted main", json.path("modified_content").asText());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GateStatus.class, names = {"AWAITING_ASSIGNEE_DECISION", "REVIEW_IN_PROGRESS", "AWAITING_FINAL_ASSIGNEE_DECISION"})
+    void returnedGateDiffMetadataUsesSavedReviewBaselineInCurrentApprovalPhase(GateStatus phase) throws Exception {
+        setPhase(GateStatus.TAKEOVER_IN_PROGRESS);
+        Files.writeString(tempDir.resolve("main/README.md"), "takeover main commit");
+        git(tempDir.resolve("main"), "add", "README.md");
+        git(tempDir.resolve("main"), "commit", "-m", "takeover main");
+        String head = git(tempDir.resolve("main"), "rev-parse", "HEAD").trim();
+        Files.writeString(tempDir.resolve("frontend/README.md"), "takeover frontend commit");
+        git(tempDir.resolve("frontend"), "add", "README.md");
+        git(tempDir.resolve("frontend"), "commit", "-m", "takeover frontend");
+        String frontendHead = git(tempDir.resolve("frontend"), "rev-parse", "HEAD").trim();
+        assertEquals("", git(tempDir.resolve("main"), "status", "--porcelain"));
+        assertEquals("", git(tempDir.resolve("frontend"), "status", "--porcelain"));
+
+        // Persist the return boundary and its per-repository baseline before entering review on this same gate.
+        var updated = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(gate.getPayloadJson());
+        updated.put("takeover_completed_at", Instant.now().toString());
+        updated.put("takeover_completion_mode", "return_to_gate");
+        updated.put("review_base_head_sha", sha);
+        updated.putObject("review_base_head_shas").put("main", sha).put("frontend", otherSha);
+        gate.setPayloadJson(objectMapper.writeValueAsString(updated));
+        gate.setStatus(GateStatus.AWAITING_ASSIGNEE_DECISION);
+        gate = gateInstanceRepository.save(gate);
+        if (phase == GateStatus.REVIEW_IN_PROGRESS) {
+            // Group 6 owns the start-review service; this fixture persists the actual review cycle/phase.
+            startReview();
+        } else {
+            setPhase(phase);
+        }
+        var operator = User.builder().id(UUID.randomUUID()).username("admin").globalRole(GlobalRole.ADMIN).enabled(true).build();
+        var diff = gitReview.buildGateDiff(gate.getId(), "main/README.md", null, operator);
+        assertEquals(sha, diff.baseSha());
+        assertEquals(head, diff.headSha());
+        assertEquals("base main", diff.originalContent());
+        assertEquals("takeover main commit", diff.modifiedContent());
+        assertTrue(diff.workingTree());
+        var frontendDiff = gitReview.buildGateDiff(gate.getId(), "frontend/README.md", null, operator);
+        assertEquals(otherSha, frontendDiff.baseSha());
+        assertEquals(frontendHead, frontendDiff.headSha());
+        assertEquals("base frontend", frontendDiff.originalContent());
+        assertEquals("takeover frontend commit", frontendDiff.modifiedContent());
+        assertTrue(frontendDiff.workingTree());
+        var changes = gitReview.collectGateChanges(gate.getId(), operator);
+        assertEquals(2, changes.gitChanges().size());
+        assertEquals(java.util.Set.of("main", "frontend"), changes.gitChanges().stream()
+                .map(ru.hgd.sdlc.application.execution.result.GitChangeEntry::repoAlias)
+                .collect(java.util.stream.Collectors.toSet()));
+        assertTrue(changes.gitChanges().stream().allMatch(change -> change.path().equals("README.md")));
+    }
+
+    @Test
+    void receiptSerializesManagedEntityAfterMutationVersionWasFlushed() {
+        var key = UUID.randomUUID();
+        var originalVersion = gate.getResourceVersion();
+        var result = receiptBoundary().executeInTransaction(gate.getId(), "state", assignee.getId(), key,
+                "request", GateInstanceEntity.class, () -> {
+                    var current = gateInstanceRepository.findByIdForUpdate(gate.getId()).orElseThrow();
+                    current.setStatus(GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION);
+                    return gateInstanceRepository.save(current);
+                });
+        assertEquals(originalVersion + 1, result.getResourceVersion());
+        var replay = receiptBoundary().executeInTransaction(gate.getId(), "state", assignee.getId(), key,
+                "request", GateInstanceEntity.class, () -> { throw new AssertionError("Must replay"); });
+        assertEquals(result.getResourceVersion(), replay.getResourceVersion());
+    }
+
+    @Test
+    void receiptFlushCallbackFreezesGateCycleSlotVersionsBeforeScalarSnapshotAndReplay() {
+        var cycle = startReview();
+        long originalGateVersion = gate.getResourceVersion();
+        var key = UUID.randomUUID();
+        var result = receiptBoundary().executeInTransactionWithFlush(gate.getId(), "state", assignee.getId(), key,
+                "request", VersionSnapshot.class, flush -> {
+                    var currentGate = gateInstanceRepository.findByIdForUpdate(gate.getId()).orElseThrow();
+                    var currentCycle = cycles.findByIdForUpdate(cycle.getId()).orElseThrow();
+                    var currentSlot = slots.findByIdForUpdate(slot(TeamRole.QA).getId()).orElseThrow();
+                    currentSlot.setStatus(GateReviewSlotStatus.APPROVED);
+                    currentSlot.setReviewerUserId(reviewer.getId());
+                    currentSlot.setReviewerUsername(reviewer.getUsername());
+                    currentSlot.setClaimedAt(Instant.now());
+                    currentSlot.setDecidedAt(Instant.now());
+                    currentSlot = slots.save(currentSlot);
+                    currentCycle.setStatus(GateReviewCycleStatus.RETURNED_TO_ASSIGNEE);
+                    currentCycle = cycles.save(currentCycle);
+                    currentGate.setStatus(GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION);
+                    currentGate = gateInstanceRepository.save(currentGate);
+                    flush.run();
+                    return new VersionSnapshot(currentGate.getResourceVersion(), currentCycle.getResourceVersion(), currentSlot.getResourceVersion());
+                });
+        assertEquals(new VersionSnapshot(originalGateVersion + 1, 1, 1), result);
+        assertEquals(result, receiptBoundary().executeInTransactionWithFlush(gate.getId(), "state", assignee.getId(), key,
+                "request", VersionSnapshot.class, flush -> { throw new AssertionError("Must replay"); }));
+    }
+
+    private record VersionSnapshot(long gateVersion, long cycleVersion, long slotVersion) {}
+
+    private GateReviewRequestReceiptService receiptBoundary() {
+        return new GateReviewRequestReceiptService(receipts, objectMapper, transactionManager);
+    }
+
+    private User actor(TeamRole role) {
+        return User.builder().id(UUID.randomUUID()).username(role.name() + UUID.randomUUID()).enabled(true)
+                .teamId(teamId).teamRole(role).build();
+    }
+
+    private String initRepository(String alias, String text) throws Exception {
+        Path root = Files.createDirectories(tempDir.resolve(alias));
+        git(root, "init", "-b", "main");
+        git(root, "config", "user.name", "Review Test");
+        git(root, "config", "user.email", "review@example.com");
+        Files.writeString(root.resolve("README.md"), text);
+        git(root, "add", "README.md");
+        git(root, "commit", "-m", "base");
+        String commit = git(root, "rev-parse", "HEAD").trim();
+        repositories.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .alias(alias).repoUrl("file:///unused").targetBranch("main").workBranch("main")
+                .selectionOrder(alias.equals("main") ? 0 : 1)
+                .baseHeadSha(commit).createdAt(Instant.now()).updatedAt(Instant.now()).build()));
+        return commit;
+    }
+
+    private String git(Path root, String... args) throws Exception {
+        var command = new java.util.ArrayList<>(List.of("git", "-C", root.toString()));
+        command.addAll(List.of(args));
+        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor(), output);
+        return output;
+    }
+
+    private GateReviewCycleEntity startReview() {
+        var cycle = cycles.save(GateReviewCycleEntity.builder().id(UUID.randomUUID()).gateId(gate.getId())
+                .initialVerdict(GateReviewVerdict.REWORK).initialDecisionPayloadJson("{}")
+                .initiatedByUserId(assignee.getId()).initiatedByUsername(assignee.getUsername())
+                .status(GateReviewCycleStatus.IN_PROGRESS).startedAt(Instant.now()).build());
+        for (TeamRole role : List.of(TeamRole.QA, TeamRole.SA)) slots.save(GateReviewSlotEntity.builder()
+                .id(UUID.randomUUID()).reviewCycleId(cycle.getId()).reviewerRole(role).status(GateReviewSlotStatus.PENDING).build());
+        setPhase(GateStatus.REVIEW_IN_PROGRESS);
+        return cycle;
+    }
+
+    private GateReviewSlotEntity slot(TeamRole role) {
+        return slots.findByCycleId(cycles.findByGateId(gate.getId()).orElseThrow().getId()).stream()
+                .filter(slot -> slot.getReviewerRole() == role).findFirst().orElseThrow();
+    }
+
+    private void setPhase(GateStatus phase) {
+        gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        gate.setStatus(phase);
+        gate = gateInstanceRepository.save(gate);
+    }
+
+    private CreateGateReviewCommentCommand command(TeamRole role, Long version, UUID requestId, String side, String alias, String body) {
+        String commit = alias.equals("frontend") ? otherSha : sha;
+        return new CreateGateReviewCommentCommand(version, role, alias, "src/main.ts", side, commit, commit,
+                new SelectionRange(1, 1, 1, 8), "snippet", body, requestId);
+    }
+
+    private CreateGateReviewCommentCommand replace(CreateGateReviewCommentCommand c, String path, String headSha, SelectionRange range, String text) {
+        return new CreateGateReviewCommentCommand(c.expectedSlotVersion(), c.reviewerRole(), c.repositoryAlias(), path,
+                c.diffSide(), c.baseSha(), headSha, range, text, c.body(), UUID.randomUUID());
+    }
+}

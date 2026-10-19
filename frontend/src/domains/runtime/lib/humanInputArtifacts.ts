@@ -25,7 +25,16 @@ const normalizeText = (value: unknown): string => String(value ?? '')
 
 export function normalizeNodeKind(data: DataLike = {}): string {
   const record = (data ?? {}) as Record<string, unknown>;
-  return normalizeText(record.nodeKind ?? record.type);
+  const type = normalizeText(record.type);
+  let kind = normalizeText(record.node_kind ?? record.nodeKind);
+  // Backend expands legacy wrapper types before validating the effective kind.
+  if (!kind && type === 'gate') {
+    kind = normalizeText(record.gate_kind ?? record.gateKind);
+  }
+  if (!kind && type === 'executor') {
+    kind = normalizeText(record.executor_kind ?? record.executorKind);
+  }
+  return kind || type;
 }
 
 export function normalizeArtifactScope(scope: unknown): string | null {

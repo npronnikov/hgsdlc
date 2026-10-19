@@ -32,6 +32,8 @@ import {
   message,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { setFlowEditorLiveState } from '@domains/assistant';
 
 import { FlowDirectionToggle } from '../../flow-graph/FlowDirectionToggle';
@@ -165,6 +167,7 @@ function FlowNodeLibrary({ disabled, onAddNode }: FlowNodeLibraryProps): JSX.Ele
 
 export function FlowEditorPage(): JSX.Element {
   const { t } = useTranslation();
+  const permissionVisible = usePermissionVisibility();
   const { flowId } = useParams<{ flowId?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -209,6 +212,12 @@ export function FlowEditorPage(): JSX.Element {
     importFlowYaml,
     buildFlowYaml,
   } = editor;
+  const confirmationAuthority = permissionVisible && canManageCatalog && !isReadOnly;
+  const modal = usePermissionModal(confirmationAuthority);
+  const confirmationAuthorityRef = useRef({ allowed: confirmationAuthority, epoch: 0 });
+  if (confirmationAuthorityRef.current.allowed !== confirmationAuthority) {
+    confirmationAuthorityRef.current = { allowed: confirmationAuthority, epoch: confirmationAuthorityRef.current.epoch + 1 };
+  }
 
   const [yamlEditorValue, setYamlEditorValue] = useState<string>('');
   const [visiblePanels, setVisiblePanels] = useState<string[]>(PANEL_OPTIONS.map(({ key }) => key));
@@ -238,11 +247,12 @@ export function FlowEditorPage(): JSX.Element {
   const cancelConfirmationRequestRef = useRef(0);
   const teamPublishRequestRef = useRef(0);
   const pageMountedRef = useRef(true);
+  const saveContextIdentity = editor.draftIdentity ?? `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`;
   const saveRouteContextRef = useRef<{
     identity: string;
     token: SaveContextToken;
   }>({
-    identity: `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`,
+    identity: saveContextIdentity,
     token: {},
   });
   const saveContextRef = useRef<{
@@ -250,7 +260,7 @@ export function FlowEditorPage(): JSX.Element {
     isEditing: boolean;
     token: SaveContextToken;
   }>({
-    identity: `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`,
+    identity: saveContextIdentity,
     isEditing,
     token: {},
   });
@@ -264,7 +274,6 @@ export function FlowEditorPage(): JSX.Element {
     setIsEditing,
     contextToken: saveContextRef.current.token,
   });
-  const saveContextIdentity = `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`;
   useLayoutEffect(() => {
     if (saveRouteContextRef.current.identity !== saveContextIdentity) {
       cancelConfirmationRequestRef.current += 1;
@@ -275,6 +284,7 @@ export function FlowEditorPage(): JSX.Element {
         identity: saveContextIdentity,
         token: {},
       };
+      yamlEditorRef.current = null;
     }
     const context = saveContextRef.current;
     if (context.identity !== saveContextIdentity || context.isEditing !== isEditing) {
@@ -369,11 +379,13 @@ export function FlowEditorPage(): JSX.Element {
   }, []);
 
   const openDiscardConfirmation = useCallback((): void => {
+    if (!confirmationAuthorityRef.current.allowed) return;
+    const authorityEpoch = confirmationAuthorityRef.current.epoch;
     cancelConfirmationRequestRef.current += 1;
     const requestId = cancelConfirmationRequestRef.current;
     const routeToken = saveRouteContextRef.current.token;
     cancelConfirmationRef.current?.destroy?.();
-    cancelConfirmationRef.current = Modal.confirm({
+    cancelConfirmationRef.current = modal.confirm({
       title: t('flowEditor.modalCancelEditTitle'),
       content: isCreateMode
         ? t('flowEditor.modalCancelEditContentCreate')
@@ -384,17 +396,19 @@ export function FlowEditorPage(): JSX.Element {
       onOk: () => {
         if (
           cancelConfirmationRequestRef.current !== requestId
+          || !confirmationAuthorityRef.current.allowed
+          || confirmationAuthorityRef.current.epoch !== authorityEpoch
           || !pageMountedRef.current
           || saveRouteContextRef.current.token !== routeToken
         ) {
-          return false;
+          return;
         }
         cancelConfirmationRef.current = null;
         invalidatePendingDraftSave();
         return cancelEdit();
       },
     });
-  }, [cancelEdit, invalidatePendingDraftSave, isCreateMode, t]);
+  }, [cancelEdit, invalidatePendingDraftSave, isCreateMode, modal, t]);
 
   const publishTeamDraft = useCallback(async (): Promise<void> => {
     if (!pageMountedRef.current) {
@@ -600,6 +614,7 @@ export function FlowEditorPage(): JSX.Element {
     yamlDirtyRef.current = true;
     yamlAppliedFromEditorRef.current = false;
     setYamlEditorValue(nextValue);
+    editor.setValidationDraft?.(nextValue);
     scheduleYamlAutoApply(nextValue);
   };
 
@@ -1141,6 +1156,11 @@ export function FlowEditorPage(): JSX.Element {
                 YAML
               </button>
             </div>
+            {(editor.validationLoading || editor.validationError) && (
+              <Alert className="flow-validation-alert" showIcon type={editor.validationError ? 'error' : 'info'}
+                message={editor.validationError ?? t('flowEditor.validationLoading', { defaultValue: 'Validating flow…' })}
+                action={editor.validationError ? <Button size="small" onClick={editor.retryValidation}>{t('common.retry', { defaultValue: 'Retry' })}</Button> : undefined} />
+            )}
             {problemCount > 0 && (
               <Alert
                 className="flow-validation-alert"
@@ -1163,6 +1183,7 @@ export function FlowEditorPage(): JSX.Element {
             <div className="flow-canvas" ref={flowWrapperRef}>
               {showYaml ? (
                 <Editor
+                  key={saveContextIdentity}
                   height="100%"
                   language="yaml"
                   beforeMount={configureMonacoThemes}
@@ -1329,15 +1350,23 @@ export function FlowEditorPage(): JSX.Element {
                         danger
                         type="default"
                         onClick={() => {
+                          if (!confirmationAuthorityRef.current.allowed) return;
+                          const authorityEpoch = confirmationAuthorityRef.current.epoch;
+                          const routeToken = saveRouteContextRef.current.token;
                           const targetId = contextMenu.nodeId || selectedNodeId;
                           setContextMenu(null);
-                          Modal.confirm({
+                          modal.confirm({
                             title: t('flowEditor.modalDeleteNodeTitle'),
                             content: t('flowEditor.modalDeleteNodeContent', { nodeId: targetId }),
                             okText: t('common.delete'),
                             cancelText: t('common.cancel'),
                             okButtonProps: { danger: true },
-                            onOk: () => removeNodeById(targetId),
+                            onOk: () => {
+                              if (!pageMountedRef.current || !confirmationAuthorityRef.current.allowed
+                                  || confirmationAuthorityRef.current.epoch !== authorityEpoch
+                                  || saveRouteContextRef.current.token !== routeToken) return;
+                              removeNodeById(targetId);
+                            },
                           });
                         }}
                       >

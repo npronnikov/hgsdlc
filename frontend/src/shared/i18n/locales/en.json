@@ -581,7 +581,7 @@
     "loadVersionsFailed": "Failed to load Skill versions",
     "loadSkillFailed": "Failed to load Skill",
     "loadVersionFailed": "Failed to load selected version",
-    "cannotEditSkills": "Only ADMIN and FLOW_CONFIGURATOR can edit skills",
+    "cannotEditSkills": "You do not have permission to edit skills",
     "editingLocked": "Editing is locked after publication request",
     "skillIdRequired": "Skill ID is required",
     "nameRequired": "Name is required",
@@ -653,6 +653,8 @@
     "withdrawPublicationFailed": "Failed to withdraw the publication request"
   },
   "flowEditor": {
+    "loadingRoles": "Loading roles…",
+    "validationLoading": "Validating flow…",
     "libDescAi": "Run an AI instruction",
     "libDescCommand": "Execute a shell command",
     "libDescHumanInput": "Collect human input",
@@ -742,6 +744,8 @@
     "tipNodeDescription": "Description of the node purpose.",
     "fieldNodeType": "Node type",
     "tipNodeType": "Node type is set when node is created and cannot be changed.",
+    "fieldAssigneeRole": "Assignee role",
+    "fieldReviewerRoles": "Reviewer roles (optional)",
     "fieldApproveInputRole": "Approve/Input role",
     "phUserRolePassGate": "User role to pass gate",
     "tipUserRolePassGate": "User role to pass gate",
@@ -825,7 +829,7 @@
     "toastNeedPublishedFlow": "A published flow is required to create a new version",
     "toastNodeIdUsed": "Node ID is already used: {{id}}",
     "toastLayoutFailed": "Failed to arrange flow nodes",
-    "toastOnlyAdminCanEdit": "Only ADMIN and FLOW_CONFIGURATOR can edit flows",
+    "toastOnlyAdminCanEdit": "You do not have permission to edit flows",
     "toastEditingLocked": "Editing is locked after publication request",
     "toastFlowIdRequired": "Flow ID is required",
     "toastNameRequired": "Name is required",
@@ -1134,6 +1138,141 @@
     "tabEditDraft": "Edit Draft"
   },
   "gate": {
+    "review": {
+      "startedAt": "Started",
+      "completedAt": "Completed",
+      "showDiff": "Show diff",
+      "refresh": "Refresh review",
+      "reloadState": "Reload current state",
+      "retry": "Retry original request",
+      "conflict": "Review changed. Refresh before submitting a new decision. Your draft is preserved.",
+      "transportError": "The request outcome is unknown. Retry the original request to recover it.",
+      "loadFailed": "Unable to load or update review",
+      "closedHistory": "Closed review history",
+      "assignee": "Assignee role",
+      "gateVersion": "Gate version",
+      "initialVerdict": "Initial verdict",
+      "startedBy": "Started by",
+      "cycleStatus": "Review result",
+      "cycleVersion": "Cycle version",
+      "waitingAll": "Waiting for all reviewers. The assignee can comment and observe.",
+      "pendingApplication": "The agreed outcome is awaiting application.",
+      "unclaimed": "Unclaimed",
+      "slotVersion": "Slot version: {{version}}",
+      "claimedAt": "Claimed: {{time}}",
+      "decidedAt": "Decided: {{time}}",
+      "reviewerDecision": "Your final reviewer decision is immutable. Only confirming a decision claims this role slot.",
+      "decisionComment": "Decision comment",
+      "finalDecision": "Final decision",
+      "verdictLabel": "Verdict",
+      "actor": "Actor",
+      "actorType": "Actor type",
+      "decidedAtLabel": "Decision time",
+      "commentsAvailable": "You can add comments to the selected diff.",
+      "approveWithoutReview": "Approve without review",
+      "reworkWithoutReview": "Send for rework without review",
+      "confirmApprove": "Approve",
+      "confirmRework": "Send for rework",
+      "choiceHint": "Reviewers will check your decision. If they disagree, the final decision remains yours.",
+      "startApprove": "Approve and send for review",
+      "startRework": "Propose rework and send for review",
+      "phase": {
+        "AWAITING_ASSIGNEE_DECISION": "Assignee decision",
+        "REVIEW_IN_PROGRESS": "Review in progress",
+        "AWAITING_FINAL_ASSIGNEE_DECISION": "Final assignee decision",
+        "TAKEOVER_IN_PROGRESS": "Takeover in progress",
+        "APPROVED": "Approved",
+        "REWORK_REQUESTED": "Rework requested",
+        "CANCELLED": "Cancelled"
+      },
+      "slot": {
+        "PENDING": "Pending",
+        "IN_PROGRESS": "In progress",
+        "APPROVED": "Approved",
+        "REWORK_REQUESTED": "Rework requested"
+      },
+      "cycle": {
+        "IN_PROGRESS": "In progress",
+        "COMPLETED_UNANIMOUS": "Unanimous decision",
+        "RETURNED_TO_ASSIGNEE": "Returned to assignee"
+      },
+      "verdict": {
+        "APPROVE": "Approve",
+        "REWORK": "Rework"
+      },
+      "comments": {
+        "title": "Review comments",
+        "empty": "No saved comments",
+        "add": "Add review comment",
+        "save": "Save comment",
+        "body": "Review comment",
+        "historical": "Historical selection",
+        "showSelection": "Show selection",
+        "loadFailed": "Failed to load review comments",
+        "saveFailed": "Unable to confirm the comment was saved. Your draft is retained.",
+        "openFile": "Open file",
+        "selectedOnly": "Selected file only",
+        "reply": "Reply",
+        "sendReply": "Send reply",
+        "general": "General comment",
+        "generalPlaceholder": "Start a discussion about this gate…",
+        "sendGeneral": "Send comment",
+        "filesWithComments": "Only files with comments",
+        "thread": "Comments: {{count}}",
+        "thread_one": "{{count}} comment",
+        "thread_other": "{{count}} comments",
+        "commentKind": "comment",
+        "replyKind": "reply",
+        "replyAction": "Reply",
+        "replyPlaceholder": "Reply in thread…",
+        "showThread": "Show comments",
+        "hideThread": "Hide comments"
+      },
+      "actorTypes": {
+        "SYSTEM": "System",
+        "HUMAN": "Human",
+        "AGENT": "Agent"
+      },
+      "confirmDecision": "Confirm decision",
+      "immutableDecision": "This decision cannot be changed.",
+      "discussions": "Discussions",
+      "resizeDiscussions": "Resize discussions",
+      "actions": "Actions",
+      "participants": "Approval participants",
+      "people": {
+        "notStarted": "Review has not started yet",
+        "disagreement": "Review completed · decisions differ",
+        "assignee": "assignee",
+        "unassigned": "No user assigned"
+      },
+      "actionHints": {
+        "approve": "Check and confirm the decision",
+        "rework": "Build an instruction from comments",
+        "takeover": "Continue the work manually",
+        "continue": "Finish the manual work"
+      },
+      "approveHint": "Confirm approval of the changes. Your comment will be saved with the decision.",
+      "approveComment": "Approval comment",
+      "optionalComment": "Optional comment",
+      "sendForReview": "Send for review",
+      "instructionPreview": "Final instruction",
+      "reworkReasons": "Reasons for rework",
+      "reworkComments": {
+        "title": "Comments for rework",
+        "hint": "The first checkbox selects the entire thread. A dash means only some replies are selected.",
+        "selectAll": "Select all",
+        "expandAll": "Expand all threads",
+        "collapseAll": "Collapse all threads",
+        "expand": "Show replies ({{count}})",
+        "collapse": "Hide replies",
+        "include": "Include in instruction: {{body}}",
+        "empty": "No code comments available.",
+        "selected": "Selected: {{count}}",
+        "additionalInstruction": "Additional instruction",
+        "instructionPlaceholder": "Describe what else needs to be fixed"
+      }
+    },
+    "gateNotFound": "Selected gate was not found",
     "filesChanged_one": "{{count}} file changed",
     "filesChanged_other": "{{count}} files changed",
     "awaitingInput": "Awaiting input",
@@ -1326,6 +1465,7 @@
     "accountTypeGlobal": "Global",
     "accountTypeTeam": "Team",
     "teamRoleLabel": "Team role",
+    "teamRoleHelp": "Choose one team role from the server catalog. Available actions and gate assignments are checked by the backend.",
     "selectTeamRole": "Select a team role",
     "teamLabel": "Team",
     "selectTeam": "Select a team",
@@ -2341,7 +2481,8 @@
     "formTab": "Form",
     "jsonKindRequired": "JSON must have \"kind\": \"human-form\"",
     "invalidJson": "Invalid JSON: {{message}}",
-    "notHumanForm": "Content is not a valid human-form JSON."
+    "notHumanForm": "Content is not a valid human-form JSON.",
+    "files": "Files"
   },
   "publishMode": {
     "noPublication": "No publication",
@@ -2359,10 +2500,10 @@
     "plural": {
       "runs_one": "run",
       "runs_other": "runs",
-    "tasks_one": "task",
-    "tasks_other": "tasks",
-    "variants_one": "candidate",
-    "variants_other": "candidates"
+      "tasks_one": "task",
+      "tasks_other": "tasks",
+      "variants_one": "candidate",
+      "variants_other": "candidates"
     },
     "gates": {
       "auto": "auto",
@@ -2597,7 +2738,7 @@
       "tasksLoading": "Loading tasks…",
       "loadFlowsFailed": "Failed to load published flows",
       "holeFlows": "candidate flows",
-    "holeJudge": "judge",
+      "holeJudge": "judge",
       "tasksCapped": "More tasks than the experiment limit ({{max}}) — the first {{max}} are selected",
       "referenceChip": "reference",
       "referenceChipHint": "reference solution (mandatory reference/) — a checklist of covered requirements, not an implementation sample; only the judge sees it; click to view",
@@ -2616,5 +2757,11 @@
       "savedToast": "Tasks directory saved — tasks are being re-indexed",
       "saveFailed": "Failed to save tasks directory"
     }
+  },
+  "auth": {
+    "roleCatalogInvalid": "The server returned invalid role metadata.",
+    "roleCatalogLoading": "Loading role options…",
+    "roleCatalogError": "Failed to load role options.",
+    "permissionsUnavailable": "Authorization data is missing or invalid. Refresh to retry."
   }
 }

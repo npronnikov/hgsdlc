@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Modal } from 'antd';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -35,6 +35,7 @@ import type {
 const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing']);
 
 export interface UseFlowPublicationDeps {
+  editorOwner?: string;
   flowId: string | undefined;
   isCreateMode: boolean;
   canManageCatalog: boolean;
@@ -52,6 +53,7 @@ export interface UseFlowPublicationDeps {
   setRawFlowYaml: (value: string) => void;
   loadFlowVersions: (id: string, options?: { shouldApply?: () => boolean }) => Promise<void>;
   canDeleteDraft: boolean;
+  validateBeforeSave?: (yaml: string) => Promise<boolean>;
 }
 
 export interface UseFlowPublicationResult {
@@ -92,6 +94,7 @@ interface SaveFlowArgs {
 }
 
 export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublicationResult {
+  const confirmDialog = usePermissionModal(deps.canManageCatalog).confirm;
   const {
     flowId, isCreateMode, canManageCatalog, flowMeta, setFlowMeta,
     flowVersion, baseVersion, setFlowVersion, setBaseVersion,
@@ -104,7 +107,12 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   const { t } = useTranslation();
   const [publishDialogOpen, setPublishDialogOpen] = useState<boolean>(false);
   const [publishVariant, setPublishVariant] = useState<'minor' | 'major'>('minor');
-  const publicationOwner = `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const publicationOwner = deps.editorOwner ?? `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const authorityRef = useRef({ owner: publicationOwner, allowed: canManageCatalog, epoch: 0 });
+  if (authorityRef.current.owner !== publicationOwner || authorityRef.current.allowed !== canManageCatalog) {
+    authorityRef.current = { owner: publicationOwner, allowed: canManageCatalog, epoch: authorityRef.current.epoch + 1 };
+  }
+  const authorityEpoch = authorityRef.current.epoch;
   const publicationOwnerRef = useRef(publicationOwner);
   const publicationMountedRef = useRef(true);
   const publishRequestRef = useRef(0);
@@ -132,7 +140,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     setPublishDialogOpen(false);
     deleteConfirmationRef.current?.destroy?.();
     deleteConfirmationRef.current = null;
-  }, [publicationOwner]);
+  }, [publicationOwner, authorityEpoch]);
 
   const saveFlow = useCallback(async (opts: SaveFlowArgs): Promise<boolean> => {
     const {
@@ -149,6 +157,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     const requestLogicalFlowId = logicalFlowId;
     const ownsSave = (): boolean => (
       publicationMountedRef.current
+      && authorityRef.current.epoch === authorityEpoch
       && publicationOwnerRef.current === requestOwner
       && logicalFlowIdRef.current === requestLogicalFlowId
       && (shouldApplyResult?.() ?? true)
@@ -217,7 +226,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
             }
             resolve(value);
           };
-          const confirmation = Modal.confirm({
+          const confirmation = confirmDialog({
             title: t('flowEditor.modalReplaceOrgTitle'),
             content: buildOrganizationReplacementConfirmText('flow', normalizedFlowId),
             okText: t('flowEditor.modalPublishAnyway'),
@@ -279,6 +288,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     }
     const flowYaml = flowYamlOverride !== undefined ? flowYamlOverride : buildFlowYaml();
     try {
+      if (deps.validateBeforeSave && !await deps.validateBeforeSave(flowYaml)) return false;
       if (!ownsSave()) {
         return false;
       }
@@ -362,8 +372,8 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     baseVersion, flowVersion, buildFlowYaml, setFlowMeta, setFlowVersion,
     setCurrentStatus, currentStatus, setBaseVersion, setResourceVersion,
     setRawFlowYaml, loadFlowVersions, navigate, t,
-    publicationOwner,
-    logicalFlowId,
+    publicationOwner, authorityEpoch, confirmDialog,
+    logicalFlowId, deps.validateBeforeSave,
   ]);
 
   const updatePublishDialogOpen = useCallback((open: boolean): void => {
@@ -383,6 +393,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     const requestOwner = publicationOwner;
     const ownsPublish = (): boolean => (
       publicationMountedRef.current
+      && authorityRef.current.epoch === authorityEpoch
       && publicationOwnerRef.current === requestOwner
       && publishRequestRef.current === requestId
     );
@@ -395,7 +406,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     if (ok && ownsPublish()) {
       setPublishDialogOpen(false);
     }
-  }, [publicationOwner, saveFlow, publishVariant]);
+  }, [publicationOwner, authorityEpoch, saveFlow, publishVariant]);
 
   const deleteCurrentDraft = useCallback(async (): Promise<void> => {
     if (!deps.canDeleteDraft) {
@@ -405,11 +416,12 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     const requestOwner = publicationOwner;
     const ownsDelete = (): boolean => (
       publicationMountedRef.current
+      && authorityRef.current.epoch === authorityEpoch
       && publicationOwnerRef.current === requestOwner
       && deleteRequestRef.current === requestId
     );
     deleteConfirmationRef.current?.destroy?.();
-    deleteConfirmationRef.current = Modal.confirm({
+    deleteConfirmationRef.current = confirmDialog({
       title: t('flowEditor.modalDeleteDraftTitle'),
       content: t('flowEditor.modalDeleteDraftContent', { flowId: flowMeta.flowId, version: flowVersion }),
       okText: t('common.delete'),
@@ -435,7 +447,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
         }
       },
     });
-  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, publicationOwner, t]);
+  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, publicationOwner, authorityEpoch, confirmDialog, t]);
 
   return {
     publishDialogOpen,

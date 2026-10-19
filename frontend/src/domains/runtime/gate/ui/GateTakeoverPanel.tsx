@@ -1,3 +1,4 @@
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { useId } from 'react';
 import { Button, Drawer, Empty, Input, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
@@ -46,6 +47,7 @@ export function GateTakeoverPanel({
   getContainer,
 }: GateTakeoverPanelProps): JSX.Element {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
   const expectedRemoteHeadShaLabelId = useId();
   const expectedRemoteHeadShaHintId = useId();
   const commentLabelId = useId();
@@ -54,11 +56,12 @@ export function GateTakeoverPanel({
   const takeoverBranch = String(payload.takeover_branch || '');
   return (
     <Drawer
+      rootStyle={{ display: visible ? undefined : 'none' }}
       title={t(panelConfig?.drawerTitle || 'gate.humanTakeover')}
       placement="right"
       width={460}
       getContainer={getContainer}
-      open={panelConfig !== null}
+      open={visible && panelConfig !== null}
       onClose={onClose}
     >
       <div className="human-gate-drawer-content">
@@ -177,6 +180,7 @@ export function GateTakeoverPanel({
             type="primary"
             data-testid={TESTIDS.gate.takeoverConfirm}
             onClick={async () => {
+              if (!visible) return;
               const ok = await onSubmit();
               if (!ok) {
                 return;

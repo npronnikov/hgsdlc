@@ -1,5 +1,9 @@
 package ru.hgd.sdlc.adapters.rest.auth;
 
+import java.util.Locale;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import ru.hgd.sdlc.application.auth.result.RoleCatalogResult;
+import ru.hgd.sdlc.application.auth.RoleCatalogService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -15,10 +19,12 @@ import ru.hgd.sdlc.domain.auth.User;
 public class AuthController {
     private final AuthCommandUseCase authCommandUseCase;
     private final AuthRestMapper mapper;
+    private final RoleCatalogService roleCatalog;
 
-    public AuthController(AuthCommandUseCase authCommandUseCase, AuthRestMapper mapper) {
+    public AuthController(AuthCommandUseCase authCommandUseCase, AuthRestMapper mapper, RoleCatalogService roleCatalog) {
         this.authCommandUseCase = authCommandUseCase;
         this.mapper = mapper;
+        this.roleCatalog = roleCatalog;
     }
 
     @PostMapping("/login")
@@ -40,6 +46,13 @@ public class AuthController {
         }
         return mapper.toAuthUserResponse(user);
     }
+    @GetMapping("/role-catalog")
+    public RoleCatalogResult roleCatalog(
+            @AuthenticationPrincipal User user,
+            Locale locale) {
+        return roleCatalog.catalog(user, locale);
+    }
+
     private String resolveToken(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
         if (header == null || !header.startsWith("Bearer ")) {

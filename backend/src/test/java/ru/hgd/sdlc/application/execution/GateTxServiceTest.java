@@ -169,6 +169,6 @@ class GateTxServiceTest {
                 Mockito.mock(ExecutionAuditEventRepository.class),
                 jsonPayloads,
                 Mockito.mock(AfterCommitHookDispatcher.class)
-        );
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
 }

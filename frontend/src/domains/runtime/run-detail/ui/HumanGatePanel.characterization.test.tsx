@@ -1,3 +1,5 @@
+import { inputPermissionsFixture } from '../../gate/testing/inputPermissionsFixture';
+import { reviewFixture } from '../../gate/testing/reviewFixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { HumanGatePanel } from './HumanGatePanel';
@@ -70,7 +72,10 @@ function mockInputGate({ artifactContent = 'hello world\n' } = {}, store: LastSu
     focus_file_path: 'docs/spec.md', review_base_head_sha: 'base', review_head_sha: 'head',
   };
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
-    if (path === '/runs/run-1') return run;
+    if (path === '/runtime/gates/gate-1/review-comments') return [];
+    if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture();
+      if (path === '/runs/run-1') return run;
     if (path === '/gates/gate-1/changes') return changes;
     if (path.startsWith('/gates/gate-1/diff')) {
       return { original_content: 'hello\n', modified_content: artifactContent, patch: '@@ diff @@' };
@@ -206,6 +211,9 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       focus_file_path: artifactPath, review_base_head_sha: 'base', review_head_sha: 'head',
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture();
       if (path === '/runs/run-1') return run;
       if (path === '/gates/gate-1/changes') return changes;
       if (path.startsWith('/gates/gate-1/diff')) {
@@ -234,7 +242,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
       current_gate: {
         gate_id: 'gate-1', run_id: 'run-1', node_id: 'review', gate_kind: 'human_approval',
-        status: 'awaiting_decision', assignee_role: '', resource_version: 1,
+        status: 'awaiting_assignee_decision', assignee_role: '', resource_version: 1,
         payload: { user_instructions: 'Review the change.' },
       },
     };
@@ -248,6 +256,9 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       focus_file_path: 'src/app.js', review_base_head_sha: 'base', review_head_sha: 'head',
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture();
       if (path === '/runs/run-1') return run;
       if (path === '/gates/gate-1/changes') return changes;
       if (path.startsWith('/gates/gate-1/diff')) {
@@ -322,6 +333,9 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       review_head_sha: 'head',
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture();
       if (path === '/runs/run-1') return run;
       if (path === '/gates/gate-1/changes') return changes;
       if (String(path).startsWith('/gates/gate-1/diff?')) {
@@ -356,7 +370,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
       current_gate: {
         gate_id: 'gate-1', run_id: 'run-1', node_id: 'review', gate_kind: 'human_approval',
-        status: 'awaiting_decision', assignee_role: '', resource_version: 1,
+        status: 'awaiting_assignee_decision', assignee_role: '', resource_version: 1,
         payload: { user_instructions: 'Review the new file.' },
       },
     };
@@ -370,6 +384,9 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       focus_file_path: 'docs/new-spec.md', review_base_head_sha: 'base', review_head_sha: 'head',
     };
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runtime/gates/gate-1/review-comments') return [];
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture();
       if (path === '/runs/run-1') return run;
       if (path === '/gates/gate-1/changes') return changes;
       if (path.startsWith('/gates/gate-1/diff')) {

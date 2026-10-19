@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
@@ -14,6 +13,7 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
@@ -25,7 +25,6 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
@@ -34,7 +33,6 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -53,12 +51,12 @@ import java.util.stream.Collectors;
 public class GitReviewService {
     private static final long MAX_RUN_SCOPE_GATE_FILE_BYTES = 512_000L;
     private static final int BINARY_PROBE_BYTES = 8000;
-    private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
     private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ObjectMapper objectMapper;
+    private final GateDecisionPolicyService gatePolicy;
     private final RunWorkspacePaths runWorkspacePaths;
     private final RunBranchSyncService runBranchSyncService;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
@@ -77,38 +75,14 @@ public class GitReviewService {
             ExecutionArtifactVersionRepository artifactVersionRepository,
             RunGitReviewCore gitReviewCore,
             WorkspacePort workspacePort,
-            RunRepositoryWorkspaceService runRepositoryWorkspaceService
-    ) {
-        this(
-                runRepository,
-                gateInstanceRepository,
-                objectMapper,
-                runWorkspacePaths,
-                runBranchSyncService,
-                artifactVersionRepository,
-                gitReviewCore,
-                workspacePort,
-                runRepositoryWorkspaceService,
-                null
-        );
-    }
-
-    @Autowired
-    public GitReviewService(
-            ExecutionRunRepository runRepository,
-            ExecutionGateInstanceRepository gateInstanceRepository,
-            ObjectMapper objectMapper,
-            RunWorkspacePaths runWorkspacePaths,
-            RunBranchSyncService runBranchSyncService,
-            ExecutionArtifactVersionRepository artifactVersionRepository,
-            RunGitReviewCore gitReviewCore,
-            WorkspacePort workspacePort,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
-            RunScopeSnapshotService runScopeSnapshotService
+            RunScopeSnapshotService runScopeSnapshotService,
+            GateDecisionPolicyService gatePolicy
     ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.objectMapper = objectMapper;
+        this.gatePolicy = gatePolicy;
         this.runWorkspacePaths = runWorkspacePaths;
         this.runBranchSyncService = runBranchSyncService;
         this.artifactVersionRepository = artifactVersionRepository;
@@ -119,37 +93,13 @@ public class GitReviewService {
         this.runScopeSnapshotService = runScopeSnapshotService;
     }
 
-    public GitReviewService(
-            ExecutionRunRepository runRepository,
-            ExecutionGateInstanceRepository gateInstanceRepository,
-            ObjectMapper objectMapper,
-            RunWorkspacePaths runWorkspacePaths,
-            RunBranchSyncService runBranchSyncService,
-            ExecutionArtifactVersionRepository artifactVersionRepository,
-            RunGitReviewCore gitReviewCore,
-            WorkspacePort workspacePort
-    ) {
-        this(
-                runRepository,
-                gateInstanceRepository,
-                objectMapper,
-                runWorkspacePaths,
-                runBranchSyncService,
-                artifactVersionRepository,
-                gitReviewCore,
-                workspacePort,
-                null,
-                null
-        );
-    }
-
     @Transactional(readOnly = true)
     public GateChangesResult collectGateChanges(UUID gateId, User user) {
         GateInstanceEntity gate = getGateEntity(gateId);
         RunEntity run = getRunEntity(gate.getRunId());
-        FlowModel flowModel = parseFlowSnapshot(run);
-        NodeModel node = requireNode(flowModel, gate.getNodeId());
-        enforceGateRole(node, user);
+        FlowModel flowModel = gatePolicy.parseFlowSnapshot(run);
+        NodeModel node = gatePolicy.requireNode(flowModel, gate.getNodeId());
+        gatePolicy.enforceGateReadRole(node, user);
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return collectTakeoverGateChanges(gate, run);
         }
@@ -400,51 +350,41 @@ public class GitReviewService {
     public GateDiffResult buildGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
         GateInstanceEntity gate = getGateEntity(gateId);
         RunEntity run = getRunEntity(gate.getRunId());
-        FlowModel flowModel = parseFlowSnapshot(run);
-        NodeModel node = requireNode(flowModel, gate.getNodeId());
-        enforceGateRole(node, user);
+        FlowModel flowModel = gatePolicy.parseFlowSnapshot(run);
+        NodeModel node = gatePolicy.requireNode(flowModel, gate.getNodeId());
+        gatePolicy.enforceGateReadRole(node, user);
         if (isRunScopeReviewPath(path)) {
             return buildRunScopeGateFile(gate, run, path);
         }
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
         }
-        Optional<GateReviewMetadata> reviewMetadata = returnedGateReviewMetadata(gate, run);
-        if (reviewMetadata.isPresent()) {
-            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
-            RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
-                    run,
-                    repositoryPath.repository(),
-                    new RunGitReviewCore.WorkingTreeBase(reviewBaseHeadSha(
-                            reviewMetadata.get(),
-                            repositoryPath.repository()
-                    )),
-                    repositoryPath.repoRelativePath()
-            );
-            return new GateDiffResult(
-                    gate.getId(),
-                    run.getId(),
-                    fileDiff.path(),
-                    fileDiff.patch(),
-                    fileDiff.originalContent(),
-                    fileDiff.modifiedContent()
-            );
-        }
         RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
-        RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
-                run,
-                repositoryPath.repository(),
-                new RunGitReviewCore.WorkingTreeBase("HEAD"),
-                repositoryPath.repoRelativePath()
-        );
-        return new GateDiffResult(
-                gate.getId(),
-                run.getId(),
-                fileDiff.path(),
-                fileDiff.patch(),
-                fileDiff.originalContent(),
-                fileDiff.modifiedContent()
-        );
+        String headSha = actualHeadSha(run, repositoryPath.repository());
+        Optional<GateReviewMetadata> reviewMetadata = returnedGateReviewMetadata(gate, run);
+        String baseSha = reviewMetadata.map(metadata -> reviewBaseHeadSha(metadata, repositoryPath.repository()))
+                .orElse(headSha);
+        return repositoryDiff(gate, run, repositoryPath, baseSha, headSha, true);
+    }
+
+    private String actualHeadSha(RunEntity run, RunRepositoryWorkspace repository) {
+        String sha = runBranchSyncService.resolveHead(run, repository);
+        if (!isFullObjectId(sha)) throw new ValidationException("Repository HEAD is not a full commit SHA");
+        return sha;
+    }
+
+    /** BASE is originalContent; HEAD is modifiedContent, which may be the uncommitted working tree. */
+    private GateDiffResult repositoryDiff(GateInstanceEntity gate, RunEntity run, RepositoryPath repositoryPath,
+            String baseSha, String headSha, boolean workingTree) {
+        if (!isFullObjectId(baseSha) || !isFullObjectId(headSha)) {
+            throw new ValidationException("Review diff requires actual base/head commit SHA");
+        }
+        RunGitReviewCore.DiffBase base = workingTree ? new RunGitReviewCore.WorkingTreeBase(baseSha)
+                : new RunGitReviewCore.RangeBase(baseSha, headSha);
+        var fileDiff = gitReviewCore.buildFileDiff(run, repositoryPath.repository(), base, repositoryPath.repoRelativePath());
+        return new GateDiffResult(gate.getId(), run.getId(), fileDiff.path(), fileDiff.patch(),
+                fileDiff.originalContent(), fileDiff.modifiedContent(), false, false, false,
+                repositoryPath.repository().alias(), repositoryPath.repoRelativePath(), baseSha, headSha, workingTree);
     }
 
     private boolean isRunScopeReviewPath(String path) {
@@ -1004,85 +944,14 @@ public class GitReviewService {
 
     private GateDiffResult buildTakeoverGateDiff(GateInstanceEntity gate, RunEntity run, String path, String reviewHeadSha) {
         TakeoverMetadata metadata = parseTakeoverMetadata(gate);
-        RunGitReviewCore.FileDiff fileDiff;
+        RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
         if (metadata.localMode()) {
-            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
-            fileDiff = gitReviewCore.buildFileDiff(
-                    run,
-                    repositoryPath.repository(),
-                    new RunGitReviewCore.WorkingTreeBase(
-                            takeoverBaseHeadSha(metadata, repositoryPath.repository(), defaultRepositoryAlias(run))),
-                    repositoryPath.repoRelativePath()
-            );
-        } else {
-            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
-            TakeoverReviewState reviewState = resolveTakeoverReviewState(
-                    gate,
-                    run,
-                    repositoryPath.repository(),
-                    reviewHeadSha
-            );
-            fileDiff = gitReviewCore.buildFileDiff(
-                    run,
-                    repositoryPath.repository(),
-                    new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha()),
-                    repositoryPath.repoRelativePath()
-            );
+            return repositoryDiff(gate, run, repositoryPath,
+                    takeoverBaseHeadSha(metadata, repositoryPath.repository(), defaultRepositoryAlias(run)),
+                    actualHeadSha(run, repositoryPath.repository()), true);
         }
-        return new GateDiffResult(
-                gate.getId(),
-                run.getId(),
-                fileDiff.path(),
-                fileDiff.patch(),
-                fileDiff.originalContent(),
-                fileDiff.modifiedContent()
-        );
-    }
-
-    private FlowModel parseFlowSnapshot(RunEntity run) {
-        try {
-            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Invalid run flow_snapshot_json");
-        }
-    }
-
-    private NodeModel requireNode(FlowModel flowModel, String nodeId) {
-        if (flowModel.getNodes() == null) {
-            throw new ValidationException("Flow nodes are empty");
-        }
-        for (NodeModel node : flowModel.getNodes()) {
-            if (nodeId != null && nodeId.equals(node.getId())) {
-                return node;
-            }
-        }
-        throw new ValidationException("Node not found in flow: " + nodeId);
-    }
-
-    private void enforceGateRole(NodeModel node, User user) {
-        if (isPlatformOperator(user)) {
-            return;
-        }
-        List<String> allowedRoles = resolveAllowedRoles(node);
-        if (user == null || !user.hasAnyRoleName(allowedRoles)) {
-            throw new ForbiddenException("Actor role is not allowed for this gate");
-        }
-    }
-
-    private List<String> resolveAllowedRoles(NodeModel node) {
-        List<String> configured = node.getAllowedRoles() == null ? List.of() : node.getAllowedRoles();
-        List<String> normalized = configured.stream()
-                .filter((role) -> role != null && !role.isBlank())
-                .map(String::trim)
-                .toList();
-        if (normalized.isEmpty()) {
-            return DEFAULT_GATE_ALLOWED_ROLES;
-        }
-        return normalized;
-    }
-
-    private boolean isPlatformOperator(User user) {
-        return user != null && user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR);
+        TakeoverReviewState reviewState = resolveTakeoverReviewState(gate, run, repositoryPath.repository(), reviewHeadSha);
+        return repositoryDiff(gate, run, repositoryPath, reviewState.baseHeadSha(), reviewState.reviewHeadSha(), false);
     }
 
     private GateInstanceEntity getGateEntity(UUID gateId) {
@@ -1184,7 +1053,9 @@ public class GitReviewService {
     }
 
     private Optional<GateReviewMetadata> returnedGateReviewMetadata(GateInstanceEntity gate, RunEntity run) {
-        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION
+                && gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS
+                && !ru.hgd.sdlc.application.execution.support.HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             return Optional.empty();
         }
         Optional<JsonNode> candidatePayload = returnedGateCandidatePayload(gate);

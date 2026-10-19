@@ -20,12 +20,15 @@ import { apiRequest, message } from '@shared/index';
 import { emptyFlow } from '../model';
 import { useFlowEditor } from './useFlowEditor';
 
+const authState = vi.hoisted(() => ({ token: 'session-a', user: { username: 'editor', roles: ['ADMIN'], permissions: { catalog_edit: true } } }));
+beforeEach(() => { authState.token = 'session-a'; authState.user = { username: 'editor', roles: ['ADMIN'], permissions: { catalog_edit: true } }; });
+
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return {
     ...actual,
     apiRequest: vi.fn(),
-    useAuth: () => ({ user: { roles: ['ADMIN'] }, loading: false }),
+    useAuth: () => ({ user: authState.user, token: authState.token, loading: false }),
     useThemeMode: () => ({ isDark: false }),
   };
 });
@@ -115,6 +118,7 @@ describe('useFlowEditor', () => {
   beforeEach(() => {
     vi.mocked(apiRequest).mockReset();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills')) {
         return [];
       }
@@ -178,6 +182,7 @@ describe('useFlowEditor', () => {
       flow_yaml: version === '1.0' ? yamlA : yamlB,
     });
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path === '/flows/my-flow') return response('1.0');
       if (path === '/flows/my-flow/versions') return [response('1.0'), response('2.0')];
       if (path.startsWith('/flows/my-flow/versions/')) return response(path.split('/').at(-1)!);
@@ -215,6 +220,7 @@ describe('useFlowEditor', () => {
       flow_yaml: savedYaml, title: 'My Flow', start_node_id: 'ai-1',
     };
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path === '/flows/my-flow/versions') return [response];
       if (path.startsWith('/flows/my-flow')) return response;
       return [];
@@ -292,6 +298,7 @@ describe('useFlowEditor', () => {
     { label: 'explicit empty', includeVersion: true, version: '', expected: '' },
   ])('uses presence semantics for $label version on a full load', async ({ includeVersion, version, expected }) => {
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path === '/flows/version-presence/versions') return [];
       if (path === '/flows/version-presence') {
@@ -367,6 +374,7 @@ nodes:
 `;
     vi.mocked(apiRequest).mockReset();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills')) {
         return [];
       }
@@ -469,6 +477,7 @@ nodes:
 `;
     vi.mocked(apiRequest).mockReset();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills')) {
         return [];
       }
@@ -557,6 +566,7 @@ nodes:
 
   it('escapes YAML special characters so buildFlowYaml() output round-trips', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') {
         return [];
       }
@@ -633,6 +643,7 @@ nodes:
     const flowA = deferred<Record<string, unknown>>();
     const flowB = deferred<Record<string, unknown>>();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return flowA.promise;
@@ -671,6 +682,7 @@ nodes:
   it('does not apply a route load after switching into create mode', async () => {
     const flowA = deferred<Record<string, unknown>>();
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return flowA.promise;
@@ -702,6 +714,7 @@ nodes:
     const loads = [initial, older, newer];
     let loadIndex = 0;
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return loads[loadIndex++]?.promise;
@@ -747,6 +760,7 @@ nodes:
     const pending = deferred<Record<string, unknown>>();
     const errorSpy = vi.spyOn(message, 'errorFrom');
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
       if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
       if (path.endsWith('/versions')) return [];
       if (path === '/flows/flow-a') return pending.promise;
@@ -766,5 +780,132 @@ nodes:
 
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+describe('server validation in the editor lifecycle', () => {
+  const raw = `id: test-flow\ntitle: Test\nstart_node_id: review\nfailure_node_id: done\nnodes:\n  - id: review\n    type: human_approval\n    title: Review\n    assignee: FutureRole\n    allowed_roles: null\n    on_approve: {transition: done}\n    on_rework: {transition: done}\n  - id: done\n    type: terminal\n    title: Done`;
+  const approved = { valid: true, errors: [], normalized_assignments: { review: { assignee: 'ServerRole' } } };
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset().mockImplementation(async path => path === '/flows/validate' ? approved : []);
+  });
+  it('validates raw imports, shows node/field errors and does not discard legacy YAML', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path !== '/flows/validate') return [];
+      const yaml = JSON.parse(String(opts?.body)).flow_yaml as string;
+      return yaml.includes('allowed_roles') ? { valid: false, errors: ['Node review: invalid allowed_roles value=null'], normalized_assignments: {} } : approved;
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    act(() => { expect(result.current.importFlowYaml(raw, { silent: true })).toBe(true); });
+    await waitFor(() => expect(result.current.validationErrors).toContain('Node review: invalid allowed_roles value=null'));
+    expect(result.current.validationIssues).toContainEqual({ message: 'Node review: invalid allowed_roles value=null', nodeId: 'review' });
+    expect(result.current.rawFlowYaml).toBe(raw);
+    expect(parseYaml(result.current.buildFlowYaml()).nodes[0].allowed_roles).toBeNull();
+  });
+  it('imports camel-case legacy approval roles intact and presents the backend rejection', async () => {
+    const legacy = raw.replace('allowed_roles: null', 'allowedRoles: [TEAM_MEMBER]');
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path !== '/flows/validate') return [];
+      const submitted = JSON.parse(String(opts?.body)).flow_yaml as string;
+      return submitted.includes('allowedRoles:')
+        ? { valid: false, errors: ['Node review: human_approval allowedRoles is unsupported'], normalized_assignments: {} }
+        : approved;
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    act(() => { expect(result.current.importFlowYaml(legacy, { silent: true })).toBe(true); });
+    await waitFor(() => expect(result.current.validationErrors).toContain('Node review: human_approval allowedRoles is unsupported'));
+    expect(result.current.rawFlowYaml).toBe(legacy);
+    expect(parseYaml(result.current.buildFlowYaml()).nodes[0].allowedRoles).toEqual(['TEAM_MEMBER']);
+  });
+  it('validates graph edits and raw YAML revisions without applying stale normalization', async () => {
+    const pending = deferred<typeof approved>();
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+      if (path !== '/flows/validate') return [];
+      return JSON.parse(String(opts?.body)).flow_yaml.includes('FutureRole') ? pending.promise : approved;
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    act(() => { result.current.importFlowYaml(raw, { silent: true }); });
+    await flush();
+    act(() => { result.current.setValidationDraft('nodes: ['); });
+    await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path, opts]) => path === '/flows/validate' && JSON.parse(String(opts?.body)).flow_yaml === 'nodes: [')).toBe(true));
+    await act(async () => { pending.resolve({ ...approved, normalized_assignments: { review: { assignee: 'StaleRole' } } }); });
+    expect(result.current.normalizedAssignments.review?.assignee).toBe('ServerRole');
+    act(() => { result.current.setNodes(nodes => nodes.map(node => node.id === 'review' ? { ...node, data: { ...node.data, assignee: 'EditedRole' } } : node)); });
+    await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path, opts]) => path === '/flows/validate' && JSON.parse(String(opts?.body)).flow_yaml.includes('EditedRole'))).toBe(true));
+    expect(parseYaml(result.current.buildFlowYaml()).nodes[0].assignee).toBe('EditedRole');
+  });
+  it('retains raw drafts on forbidden validation and retries explicitly', async () => {
+    let fail = true;
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path !== '/flows/validate') return [];
+      if (fail) throw new Error('Forbidden');
+      return approved;
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    act(() => { result.current.importFlowYaml(raw, { silent: true }); });
+    await waitFor(() => expect(result.current.validationError).toBe('Forbidden'));
+    expect(result.current.rawFlowYaml).toBe(raw);
+    expect(result.current.normalizedAssignments).toEqual({});
+    fail = false;
+    act(() => result.current.retryValidation());
+    await waitFor(() => expect(result.current.validationError).toBeNull());
+    expect(result.current.normalizedAssignments.review?.assignee).toBe('ServerRole');
+    expect(result.current.rawFlowYaml).toBe(raw);
+  });
+});
+
+describe('catalog editor capability authority', () => {
+  it.each([true, false])('retains metadata, nodes and raw YAML when capability is revoked and restored (create: %s)', async (create) => {
+    vi.mocked(apiRequest).mockReset().mockImplementation(async path => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
+      if (path === '/flows/my-flow') return { flow_id: 'my-flow', title: 'Saved flow', version: '1.0', status: 'draft', resource_version: 7, flow_yaml: FLOW_YAML };
+      return [];
+    });
+    const { result, rerender } = renderHook(() => useFlowEditor({ flowId: create ? undefined : 'my-flow', isCreateMode: create }), { wrapper });
+    if (!create) await waitFor(() => expect(result.current.flowMeta.flowId).toBe('my-flow'));
+    act(() => {
+      result.current.setIsEditing(true);
+      result.current.importFlowYaml(FLOW_YAML, { silent: true });
+      result.current.updateFlowMeta({ title: 'Unsaved title' });
+      result.current.setNodes(nodes => nodes.map(node => ({ ...node, data: { ...node.data, title: 'Unsaved node' } })));
+      result.current.setValidationDraft('nodes: [');
+    });
+    const nodes = result.current.nodes;
+    authState.user = { username: 'editor', roles: ['ADMIN'], permissions: { catalog_edit: false } };
+    rerender();
+    expect(result.current.isReadOnly).toBe(true);
+    expect(result.current.flowMeta.title).toBe('Unsaved title');
+    expect(result.current.nodes).toEqual(nodes);
+    expect(result.current.rawFlowYaml).toBe(FLOW_YAML);
+    await act(async () => { expect(await result.current.saveFlow({ publish: false })).toBe(false); });
+    authState.user = { username: 'editor', roles: ['ADMIN'], permissions: { catalog_edit: true } };
+    rerender();
+    expect(result.current.isReadOnly).toBe(false);
+    expect(result.current.flowMeta.title).toBe('Unsaved title');
+    expect(result.current.nodes).toEqual(nodes);
+    expect(result.current.rawFlowYaml).toBe(FLOW_YAML);
+  });
+
+  it.each(['actor', 'session'])('does not carry create drafts into a different %s', async change => {
+    vi.mocked(apiRequest).mockReset().mockImplementation(async path => path === '/flows/validate' ? { valid: true, errors: [], normalized_assignments: {} } : []);
+    const { result, rerender } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    act(() => { result.current.importFlowYaml(FLOW_YAML, { silent: true }); });
+    if (change === 'actor') authState.user = { ...authState.user, username: 'another-editor' };
+    else authState.token = 'session-b';
+    rerender();
+    expect(result.current.flowMeta).toEqual(emptyFlow);
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.rawFlowYaml).toBe('');
+    await flush();
+  });
+
+  it.each([{ role: 'ADMIN', allowed: false }, { role: 'NewServerRole', allowed: true }])('uses server capability with contradictory role $role', async ({ role, allowed }) => {
+    authState.user = { username: 'editor', roles: [role], permissions: { catalog_edit: allowed } };
+    vi.mocked(apiRequest).mockReset().mockImplementation(async path => path === '/flows/validate' ? { valid: true, errors: [], normalized_assignments: {} } : []);
+    const { result } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    act(() => result.current.setIsEditing(true));
+    expect(result.current.canManageCatalog).toBe(allowed);
+    expect(result.current.isReadOnly).toBe(!allowed);
+    await flush();
   });
 });

@@ -5,12 +5,12 @@
  * onResolved-колбэк при успехе.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Modal } from 'antd';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { isHumanForm, message, validateHumanForm } from '@shared/index';
 import {
-  approveGate,
   reworkGate,
   submitInput as submitInputApi,
   takeoverEnd,
@@ -25,7 +25,10 @@ import type {
   TakeoverStartMode,
 } from '../model/types';
 
+import type { UseGateReviewResult } from './useGateReview';
+
 export interface UseGateActionsArgs {
+  approvalReview?: UseGateReviewResult;
   gateId?: string | null;
   // gate (для expected_gate_version и выхода из submit-флоу)
   gateExpectedVersion: number | string | undefined;
@@ -33,12 +36,13 @@ export interface UseGateActionsArgs {
   approveComment: string;
   reworkComment: string;
   reworkInstruction: string;
+  reviewCommentsIncluded?: boolean;
   effectiveKeepChanges: boolean;
   effectiveSessionPolicy: string;
   reworkDiscardBlocked: boolean;
   reworkDiscardBlockedReason: string;
   canSubmitRework: boolean;
-  reworkRequests: ReworkRequest[];
+  inputReworkRequests?: ReworkRequest[];
   // artifacts + buffer
   editableArtifacts: Array<{
     artifact_key: string;
@@ -82,17 +86,19 @@ export interface UseGateActionsResult {
 }
 
 export function useGateActions({
+  approvalReview,
   gateId,
   gateExpectedVersion,
   approveComment,
   reworkComment,
   reworkInstruction,
+  reviewCommentsIncluded,
   effectiveKeepChanges,
   effectiveSessionPolicy,
   reworkDiscardBlocked,
   reworkDiscardBlockedReason,
   canSubmitRework,
-  reworkRequests,
+  inputReworkRequests,
   editableArtifacts,
   bufferContentForArtifact,
   isArtifactChanged,
@@ -104,28 +110,35 @@ export function useGateActions({
   onResolved,
 }: UseGateActionsArgs): UseGateActionsResult {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
+  const permissionVisible = useRef(visible);
+  permissionVisible.current = visible;
+  const modal = usePermissionModal();
   const [submitting, setSubmitting] = useState<SubmittingKind>(null);
+  const selectedGate = useRef(gateId);
+  selectedGate.current = gateId;
+  // Gate IDs alone cannot distinguish A → B → A or a response after unmount.
+  const selectionEpoch = useRef(0);
+  const takeoverSequence = useRef(0);
+
+  useEffect(() => {
+    ++selectionEpoch.current;
+    setSubmitting(null);
+    return () => { ++selectionEpoch.current; };
+  }, [gateId]);
+
+  const beginTakeover = useCallback(() => {
+    const epoch = selectionEpoch.current;
+    // A superseded command must not clear the newer command's submitting state.
+    const command = ++takeoverSequence.current;
+    return () => epoch === selectionEpoch.current && selectedGate.current === gateId
+      && command === takeoverSequence.current;
+  }, [gateId]);
 
   const approve = useCallback(async (): Promise<boolean> => {
-    if (!gateId || gateExpectedVersion === undefined) return false;
-    setSubmitting('approve');
-    try {
-      await approveGate(gateId, {
-        expectedGateVersion: gateExpectedVersion,
-        comment: approveComment,
-        reviewedArtifactVersionIds: [],
-      });
-      message.success(t('gate.gateApproved'));
-      await onResolved?.();
-      return true;
-    } catch (err) {
-      message.errorFrom(err, t('gate.approveFailed'));
-      await refresh();
-      return false;
-    } finally {
-      setSubmitting(null);
-    }
-  }, [approveComment, gateExpectedVersion, gateId, onResolved, refresh, t]);
+    // Human input has no direct Approve; approval always uses selected /review permissions.
+    return approvalReview ? approvalReview.approve(approveComment) : false;
+  }, [approvalReview, approveComment]);
 
   const requestRework = useCallback(async (): Promise<boolean> => {
     if (!gateId || gateExpectedVersion === undefined) return false;
@@ -137,13 +150,20 @@ export function useGateActions({
       message.warning(t('gate.reworkInstructionRequired'));
       return false;
     }
-    const mergedInstruction = composeReworkInstruction(reworkInstruction, reworkRequests);
+    if (approvalReview) return approvalReview.rework({
+      comment: reworkComment,
+      instruction: reworkInstruction,
+      reviewCommentsIncluded,
+      keepChanges: effectiveKeepChanges,
+      sessionPolicy: effectiveSessionPolicy,
+      reviewedArtifactVersionIds: [],
+    });
     setSubmitting('rework');
     try {
       await reworkGate(gateId, {
         expectedGateVersion: gateExpectedVersion,
         comment: reworkComment,
-        instruction: mergedInstruction,
+        instruction: composeReworkInstruction(reworkInstruction, inputReworkRequests ?? []),
         keepChanges: effectiveKeepChanges,
         sessionPolicy: effectiveSessionPolicy,
         reviewedArtifactVersionIds: [],
@@ -159,6 +179,7 @@ export function useGateActions({
       setSubmitting(null);
     }
   }, [
+    approvalReview,
     canSubmitRework,
     effectiveKeepChanges,
     effectiveSessionPolicy,
@@ -170,13 +191,15 @@ export function useGateActions({
     reworkDiscardBlocked,
     reworkDiscardBlockedReason,
     reworkInstruction,
-    reworkRequests,
+    reviewCommentsIncluded,
+    inputReworkRequests,
     t,
   ]);
 
   const startTakeover = useCallback(
     async (mode = takeoverStartMode): Promise<StartTakeoverResult> => {
       if (!gateId || gateExpectedVersion === undefined) return { status: 'failed' };
+      const isCurrent = beginTakeover();
       setSubmitting('takeover-start');
       try {
         await takeoverStart(gateId, {
@@ -184,34 +207,39 @@ export function useGateActions({
           comment: takeoverComment || null,
           takeoverMode: mode,
         });
+        if (!isCurrent()) return { status: 'failed' };
         message.success(t('gate.takeoverStarted'));
         setTakeoverPanelMode(null);
         await refresh();
+        if (!isCurrent()) return { status: 'failed' };
         return { status: 'started', mode };
       } catch (err) {
+        if (!isCurrent()) return { status: 'failed' };
         message.errorFrom(err, t('gate.startTakeoverFailed'));
         await refresh();
         return { status: 'failed' };
       } finally {
-        setSubmitting(null);
+        if (isCurrent()) setSubmitting(null);
       }
     },
-    [gateExpectedVersion, gateId, refresh, setTakeoverPanelMode, t, takeoverComment, takeoverStartMode],
+    [beginTakeover, gateExpectedVersion, gateId, refresh, setTakeoverPanelMode, t, takeoverComment, takeoverStartMode],
   );
 
   const continueTakeover = useCallback(
     async (options: ContinueTakeoverOptions): Promise<boolean> => {
       const { allowUnchangedTakeover = false, completionMode } = options;
       if (!gateId || gateExpectedVersion === undefined) return false;
+      const isCurrent = beginTakeover();
       setSubmitting('takeover-continue');
       try {
-        await takeoverEnd(gateId, {
+        const receipt = await takeoverEnd(gateId, {
           expectedGateVersion: gateExpectedVersion,
           comment: takeoverComment || null,
           expectedRemoteHeadSha: takeoverExpectedRemoteHeadSha.trim() || null,
           allowUnchangedTakeover,
           completionMode,
         });
+        if (!isCurrent()) return false;
         message.success(
           completionMode === 'return_to_gate'
             ? t('gate.takeoverEndedWithoutApproval')
@@ -219,13 +247,17 @@ export function useGateActions({
         );
         setTakeoverPanelMode(null);
         // Без апрува гейт остаётся открытым — остаёмся на панели (refresh), не уходим через onResolved.
-        if (completionMode === 'approve_and_continue' && onResolved) {
+        const current = approvalReview ? await approvalReview.refresh() : null;
+        if (!isCurrent()) return false;
+        if (completionMode === 'approve_and_continue' && receipt.status === 'approved'
+            && current?.phase === 'APPROVED' && onResolved) {
           await onResolved();
         } else {
           await refresh();
         }
-        return true;
+        return isCurrent();
       } catch (err) {
+        if (!isCurrent()) return false;
         if (!allowUnchangedTakeover && isNoNewTakeoverCommitsConflict(err)) {
           const returnsToGate = completionMode === 'return_to_gate';
           const contentKey = returnsToGate
@@ -234,12 +266,15 @@ export function useGateActions({
           const okKey = returnsToGate
             ? 'gate.endTakeoverAnyway'
             : 'gate.continueAndApproveAnyway';
-          Modal.confirm({
+          if (!permissionVisible.current) return false;
+          modal.confirm({
             title: t('gate.noNewRemoteCommitsTitle'),
             content: t(contentKey),
             okText: t(okKey),
             cancelText: t('common.cancel'),
-            onOk: () => void continueTakeover({ ...options, allowUnchangedTakeover: true }),
+            onOk: () => {
+              if (permissionVisible.current && isCurrent()) void continueTakeover({ ...options, allowUnchangedTakeover: true });
+            },
           });
           return false;
         }
@@ -247,12 +282,15 @@ export function useGateActions({
         await refresh();
         return false;
       } finally {
-        setSubmitting(null);
+        if (isCurrent()) setSubmitting(null);
       }
     },
     [
+      approvalReview,
+      beginTakeover,
       gateExpectedVersion,
       gateId,
+      modal,
       onResolved,
       refresh,
       setTakeoverPanelMode,

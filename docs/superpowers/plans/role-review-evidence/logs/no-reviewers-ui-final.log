@@ -1,0 +1,17 @@
+
+> human-guided-sdlc-frontend@0.0.1 test
+> vitest run --run src/domains/runtime/gate/ui/GatePanel.review.test.tsx
+
+
+ RUN  v2.1.9 /home/ivano/projects/hgsdlc/frontend
+
+ ✓ src/domains/runtime/gate/ui/GatePanel.review.test.tsx (7 tests) 2157ms
+   ✓ GatePanel actor and phase permissions > initial gate without reviewers keeps direct Approve but offers no review action 728ms
+   ✓ GatePanel actor and phase permissions > initial gate without reviewers keeps direct Rework but offers no review action 359ms
+   ✓ GatePanel actor and phase permissions > final assignee keeps direct commands and takeover but cannot start a second cycle 308ms
+   ✓ GatePanel actor and phase permissions > 409 keeps approval draft and blocks fresh verdict until explicit refresh and deliberate submit 393ms
+
+ Test Files  1 passed (1)
+      Tests  7 passed (7)
+   Start at  13:12:15
+   Duration  11.02s (transform 2.00s, setup 704ms, collect 6.78s, tests 2.16s, environment 603ms, prepare 229ms)

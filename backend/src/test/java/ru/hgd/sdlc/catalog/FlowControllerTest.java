@@ -53,6 +53,56 @@ class FlowControllerTest {
     private PasswordEncoder passwordEncoder;
 
     @Test
+    void readOnlyValidationNormalizesAssignmentsWithoutSavingAndKeepsErrors() throws Exception {
+        String token = loginAsTestUser();
+        String yaml = """
+                id: check-flow
+                version: "1.0"
+                canonical_name: check-flow@1.0
+                title: Check flow
+                start_node_id: review
+                failure_node_id: done
+                nodes:
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    assignee: product_owner
+                    reviewers: [dev, qa]
+                    on_approve: {transition: done}
+                    on_rework: {transition: done}
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """;
+        long count = workflowJpaRepository.count();
+        mockMvc.perform(post("/api/flows/validate")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("flow_yaml", yaml))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid").value(true))
+                .andExpect(jsonPath("$.data.normalized_assignments.review.assignee").value("PRODUCT_OWNER"))
+                .andExpect(jsonPath("$.data.normalized_assignments.review.reviewers[0]").value("DEV"));
+        for (String invalid : List.of(yaml.replace("product_owner", "unknown"),
+                yaml.replace("[dev, qa]", "[qa, QA]"), yaml.replace("[dev, qa]", "[product_owner]"),
+                yaml.replace("assignee: product_owner", "allowed_roles: [DEV]"), "null", "[]")) {
+            mockMvc.perform(post("/api/flows/validate")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("flow_yaml", invalid))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.valid").value(false))
+                    .andExpect(jsonPath("$.data.errors[0]").isString());
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(count, workflowJpaRepository.count());
+        mockMvc.perform(post("/api/flows/validate").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void unauthenticatedGetFlowsReturns401() throws Exception {
         mockMvc.perform(get("/api/flows"))
                 .andExpect(status().isUnauthorized());

@@ -1,0 +1,10 @@
+{
+  "command": "cd backend && ./gradlew test",
+  "result": "BUILD SUCCESSFUL in 3m 46s",
+  "tests": 2457,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 6,
+  "passed": 2451,
+  "suites": 287
+}

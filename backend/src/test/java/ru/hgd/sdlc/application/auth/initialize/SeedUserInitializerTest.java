@@ -2,6 +2,11 @@ package ru.hgd.sdlc.application.auth.initialize;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.team.Team;
 import org.mockito.Mockito;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -49,6 +54,33 @@ class SeedUserInitializerTest {
 
         Assertions.assertEquals("changed-password-hash", existingAdmin.getPasswordHash());
         Mockito.verify(passwordEncoder, Mockito.never()).encode(Mockito.anyString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DEV", "QA", "SA"})
+    void seedKeepsExactTeamRoleForExplicitAndLegacyConfiguration(String role) {
+        for (boolean legacy : List.of(false, true)) {
+            AuthProperties.SeedUser seed = new AuthProperties.SeedUser();
+            seed.setUsername("team-seed");
+            seed.setPassword("password123");
+            if (legacy) seed.setRoles(List.of(role));
+            else seed.setTeamRole(role);
+            AuthProperties properties = new AuthProperties();
+            properties.setSeedUsers(List.of(seed));
+            UserRepository users = Mockito.mock(UserRepository.class);
+            TeamRepository teams = Mockito.mock(TeamRepository.class);
+            UUID teamId = UUID.randomUUID();
+            Mockito.when(teams.findDefaultTeam()).thenReturn(Optional.of(Team.builder().id(teamId).build()));
+            new SeedUserInitializer(users, Mockito.mock(PasswordEncoder.class), properties, teams)
+                    .run(new DefaultApplicationArguments());
+            ArgumentCaptor<List<User>> captured = ArgumentCaptor.forClass(List.class);
+            Mockito.verify(users).saveAll(captured.capture());
+            User user = captured.getValue().get(0);
+            Assertions.assertEquals(TeamRole.valueOf(role), user.getTeamRole());
+            Assertions.assertEquals(teamId, user.getTeamId());
+            Assertions.assertEquals(Set.of(Role.valueOf(role)), user.getEffectiveRoles());
+            Assertions.assertEquals(Role.valueOf(role), user.getRole());
+        }
     }
 
     private AuthProperties propertiesWithAdminSeed() {

@@ -56,12 +56,14 @@ class GitReviewServiceMultirepoTest {
                 gateInstanceRepository,
                 objectMapper,
                 runWorkspacePaths,
-                Mockito.mock(RunBranchSyncService.class),
+                branchSync(),
                 artifactVersionRepository,
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
@@ -126,7 +128,7 @@ class GitReviewServiceMultirepoTest {
         RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        RunBranchSyncService runBranchSyncService = branchSync();
 
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -138,7 +140,9 @@ class GitReviewServiceMultirepoTest {
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = returnedTakeoverGate(gateId, runId, objectMapper, Map.of(
@@ -149,14 +153,14 @@ class GitReviewServiceMultirepoTest {
                         "main", MAIN_REVIEW_SHA,
                         "front", FRONT_REVIEW_SHA
                 ),
-                "takeover_base_head_sha", "main-takeover-base",
+                "takeover_base_head_sha", "a".repeat(40),
                 "takeover_repository_base_head_shas", Map.of(
-                        "main", "main-takeover-base",
+                        "main", "a".repeat(40),
                         "front", "front-takeover-base"
                 )
         ));
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -192,7 +196,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.verify(gitReviewCore, Mockito.never()).listChanges(
                 Mockito.eq(run),
                 Mockito.any(RunRepositoryWorkspace.class),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("main-takeover-base"))
+                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("a".repeat(40)))
         );
         Mockito.verify(gitReviewCore, Mockito.never()).listChanges(
                 Mockito.eq(run),
@@ -221,7 +225,7 @@ class GitReviewServiceMultirepoTest {
         RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        RunBranchSyncService runBranchSyncService = branchSync();
 
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -233,7 +237,9 @@ class GitReviewServiceMultirepoTest {
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = returnedTakeoverGate(gateId, runId, objectMapper, Map.of(
@@ -243,10 +249,10 @@ class GitReviewServiceMultirepoTest {
                         "main", MAIN_REVIEW_SHA,
                         "front", FRONT_REVIEW_SHA
                 ),
-                "takeover_base_head_sha", "main-takeover-base"
+                "takeover_base_head_sha", "a".repeat(40)
         ));
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -278,7 +284,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.verify(gitReviewCore, Mockito.never()).buildFileDiff(
                 Mockito.eq(run),
                 Mockito.eq(frontend),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("main-takeover-base")),
+                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("a".repeat(40))),
                 Mockito.anyString()
         );
     }
@@ -311,12 +317,14 @@ class GitReviewServiceMultirepoTest {
                 gateInstanceRepository,
                 objectMapper,
                 runWorkspacePaths,
-                Mockito.mock(RunBranchSyncService.class),
+                branchSync(),
                 artifactVersionRepository,
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = GateInstanceEntity.builder()
@@ -339,7 +347,7 @@ class GitReviewServiceMultirepoTest {
                 .openedAt(Instant.parse("2026-07-11T12:00:00Z"))
                 .build();
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -398,7 +406,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(fixture.gitReviewCore().buildFileDiff(
                 fixture.run(),
                 fixture.main(),
-                new RunGitReviewCore.WorkingTreeBase("HEAD"),
+                new RunGitReviewCore.WorkingTreeBase("d".repeat(40)),
                 "README.md"
         )).thenReturn(new RunGitReviewCore.FileDiff("README.md", "head patch", "old", "head new"));
         Mockito.when(fixture.gitReviewCore().buildFileDiff(
@@ -413,7 +421,7 @@ class GitReviewServiceMultirepoTest {
         );
 
         Assertions.assertEquals("head new", result.modifiedContent());
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService());
+        Mockito.verify(fixture.runBranchSyncService(), Mockito.never()).isCommitObjectId(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -459,7 +467,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(fixture.gitReviewCore().buildFileDiff(
                 fixture.run(),
                 fixture.main(),
-                new RunGitReviewCore.WorkingTreeBase("HEAD"),
+                new RunGitReviewCore.WorkingTreeBase("d".repeat(40)),
                 "README.md"
         )).thenReturn(new RunGitReviewCore.FileDiff("README.md", "head patch", "old", "head new"));
 
@@ -468,7 +476,7 @@ class GitReviewServiceMultirepoTest {
         );
 
         Assertions.assertEquals("head new", result.modifiedContent());
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService());
+        Mockito.verify(fixture.runBranchSyncService(), Mockito.never()).isCommitObjectId(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @ParameterizedTest
@@ -478,7 +486,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(fixture.gitReviewCore().buildFileDiff(
                 fixture.run(),
                 fixture.main(),
-                new RunGitReviewCore.WorkingTreeBase("HEAD"),
+                new RunGitReviewCore.WorkingTreeBase("d".repeat(40)),
                 "README.md"
         )).thenReturn(new RunGitReviewCore.FileDiff("README.md", "head patch", "old", "head new"));
 
@@ -487,7 +495,7 @@ class GitReviewServiceMultirepoTest {
         );
 
         Assertions.assertEquals("head new", result.modifiedContent());
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService());
+        Mockito.verify(fixture.runBranchSyncService(), Mockito.never()).isCommitObjectId(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -501,7 +509,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(fixture.gitReviewCore().buildFileDiff(
                 fixture.run(),
                 fixture.front(),
-                new RunGitReviewCore.WorkingTreeBase("HEAD"),
+                new RunGitReviewCore.WorkingTreeBase("d".repeat(40)),
                 "src/app.ts"
         )).thenReturn(new RunGitReviewCore.FileDiff("src/app.ts", "head patch", "old", "head new"));
 
@@ -510,7 +518,7 @@ class GitReviewServiceMultirepoTest {
         );
 
         Assertions.assertEquals("head new", result.modifiedContent());
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService());
+        Mockito.verify(fixture.runBranchSyncService(), Mockito.never()).isCommitObjectId(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -546,7 +554,7 @@ class GitReviewServiceMultirepoTest {
                 ValidationException.class,
                 () -> fixture.service().collectGateChanges(fixture.gateId(), admin())
         );
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService());
+        Mockito.verify(fixture.runBranchSyncService(), Mockito.never()).isCommitObjectId(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -586,7 +594,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(fixture.gitReviewCore().buildFileDiff(
                 fixture.run(),
                 fixture.front(),
-                new RunGitReviewCore.WorkingTreeBase("HEAD"),
+                new RunGitReviewCore.WorkingTreeBase("d".repeat(40)),
                 "src/app.ts"
         )).thenReturn(new RunGitReviewCore.FileDiff("src/app.ts", "head patch", "old", "head new"));
 
@@ -595,7 +603,7 @@ class GitReviewServiceMultirepoTest {
         );
 
         Assertions.assertEquals("head new", result.modifiedContent());
-        Mockito.verifyNoInteractions(fixture.runBranchSyncService());
+        Mockito.verify(fixture.runBranchSyncService(), Mockito.never()).isCommitObjectId(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @Test
@@ -615,23 +623,25 @@ class GitReviewServiceMultirepoTest {
                 gateInstanceRepository,
                 objectMapper,
                 runWorkspacePaths,
-                Mockito.mock(RunBranchSyncService.class),
+                branchSync(),
                 artifactVersionRepository,
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = takeoverGate(gateId, runId, objectMapper, Map.of(
                 "takeover_branch", "run/" + runId,
-                "takeover_base_head_sha", "main-takeover-base",
+                "takeover_base_head_sha", "a".repeat(40),
                 "takeover_remote_name", "origin",
                 "takeover_mode", "local"
         ));
         User admin = admin();
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -667,28 +677,30 @@ class GitReviewServiceMultirepoTest {
                 gateInstanceRepository,
                 objectMapper,
                 runWorkspacePaths,
-                Mockito.mock(RunBranchSyncService.class),
+                branchSync(),
                 artifactVersionRepository,
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = takeoverGate(gateId, runId, objectMapper, Map.of(
                 "takeover_branch", "run/" + runId,
-                "takeover_base_head_sha", "main-takeover-base",
+                "takeover_base_head_sha", "a".repeat(40),
                 "takeover_remote_name", "origin",
                 "takeover_mode", "local",
                 "takeover_repositories", List.of(
                         Map.of("alias", "main", "branch", "run/" + runId, "remote_name", "origin",
-                                "base_head_sha", "main-takeover-base"),
+                                "base_head_sha", "a".repeat(40)),
                         Map.of("alias", "front", "branch", "codex/test", "remote_name", "origin",
-                                "base_head_sha", "front-run-base")
+                                "base_head_sha", "f".repeat(40))
                 )
         ));
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -696,7 +708,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(gitReviewCore.buildFileDiff(
                 Mockito.eq(run),
                 Mockito.eq(frontend),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("front-run-base")),
+                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("f".repeat(40))),
                 Mockito.eq("app/page.tsx")
         )).thenReturn(new RunGitReviewCore.FileDiff("app/page.tsx", "patch", "old", "new"));
 
@@ -707,7 +719,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.verify(gitReviewCore, Mockito.never()).buildFileDiff(
                 Mockito.eq(run),
                 Mockito.eq(frontend),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("main-takeover-base")),
+                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("a".repeat(40))),
                 Mockito.anyString()
         );
     }
@@ -729,28 +741,30 @@ class GitReviewServiceMultirepoTest {
                 gateInstanceRepository,
                 objectMapper,
                 runWorkspacePaths,
-                Mockito.mock(RunBranchSyncService.class),
+                branchSync(),
                 artifactVersionRepository,
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = takeoverGate(gateId, runId, objectMapper, Map.of(
                 "takeover_branch", "run/" + runId,
-                "takeover_base_head_sha", "main-takeover-base",
+                "takeover_base_head_sha", "a".repeat(40),
                 "takeover_remote_name", "origin",
                 "takeover_mode", "local",
                 "takeover_repositories", List.of(
                         Map.of("alias", "main", "branch", "run/" + runId, "remote_name", "origin",
-                                "base_head_sha", "main-takeover-base"),
+                                "base_head_sha", "a".repeat(40)),
                         Map.of("alias", "front", "branch", "codex/test", "remote_name", "origin",
                                 "base_head_sha", "front-takeover-base")
                 )
         ));
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -789,7 +803,7 @@ class GitReviewServiceMultirepoTest {
         RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        RunBranchSyncService runBranchSyncService = branchSync();
 
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -801,22 +815,24 @@ class GitReviewServiceMultirepoTest {
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = takeoverGate(gateId, runId, objectMapper, Map.of(
                 "takeover_branch", "run/" + runId,
-                "takeover_base_head_sha", "main-takeover-base",
+                "takeover_base_head_sha", "a".repeat(40),
                 "takeover_remote_name", "origin",
                 "takeover_repositories", List.of(
                         Map.of("alias", "back", "branch", "run/" + runId, "remote_name", "origin",
-                                "base_head_sha", "main-takeover-base"),
+                                "base_head_sha", "a".repeat(40)),
                         Map.of("alias", "front", "branch", "codex/test", "remote_name", "origin",
-                                "base_head_sha", "front-run-base")
+                                "base_head_sha", "f".repeat(40))
                 )
         ));
         RunRepositoryWorkspace back = repository(run, "back", "back-run-base");
-        RunRepositoryWorkspace front = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace front = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -855,7 +871,7 @@ class GitReviewServiceMultirepoTest {
         RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        RunBranchSyncService runBranchSyncService = branchSync();
 
         GitReviewService service = new GitReviewService(
                 runRepository,
@@ -867,16 +883,18 @@ class GitReviewServiceMultirepoTest {
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = takeoverGate(gateId, runId, objectMapper, Map.of(
                 "takeover_branch", "run/" + runId,
-                "takeover_base_head_sha", "main-takeover-base",
+                "takeover_base_head_sha", "a".repeat(40),
                 "takeover_remote_name", "origin"
         ));
         RunRepositoryWorkspace back = repository(run, "back", "back-run-base");
-        RunRepositoryWorkspace front = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace front = repository(run, "front", "f".repeat(40));
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -892,7 +910,7 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(gitReviewCore.buildFileDiff(
                 Mockito.eq(run),
                 Mockito.eq(back),
-                Mockito.eq(new RunGitReviewCore.RangeBase("main-takeover-base", BACK_TAKEOVER_HEAD_SHA)),
+                Mockito.eq(new RunGitReviewCore.RangeBase("a".repeat(40), BACK_TAKEOVER_HEAD_SHA)),
                 Mockito.eq("docs/plan.md")
         )).thenReturn(new RunGitReviewCore.FileDiff("docs/plan.md", "patch", "old", "new"));
 
@@ -974,7 +992,7 @@ class GitReviewServiceMultirepoTest {
         RunGitReviewCore gitReviewCore = Mockito.mock(RunGitReviewCore.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        RunBranchSyncService runBranchSyncService = branchSync();
         GitReviewService service = new GitReviewService(
                 runRepository,
                 gateInstanceRepository,
@@ -985,7 +1003,9 @@ class GitReviewServiceMultirepoTest {
                 gitReviewCore,
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService
-        );
+        , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         RunEntity run = takeoverRun(runId, objectMapper);
         GateInstanceEntity gate = GateInstanceEntity.builder()
                 .id(gateId)
@@ -997,7 +1017,7 @@ class GitReviewServiceMultirepoTest {
                 .openedAt(Instant.parse("2026-07-11T12:00:00Z"))
                 .build();
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
-        RunRepositoryWorkspace front = repository(run, "front", "front-run-base");
+        RunRepositoryWorkspace front = repository(run, "front", "f".repeat(40));
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
@@ -1028,4 +1048,10 @@ class GitReviewServiceMultirepoTest {
                 .createdAt(Instant.parse("2026-07-11T12:00:00Z"))
                 .build();
     }
+    private static RunBranchSyncService branchSync() {
+        var sync = Mockito.mock(RunBranchSyncService.class);
+        Mockito.when(sync.resolveHead(Mockito.any(), Mockito.any())).thenReturn("d".repeat(40));
+        return sync;
+    }
+
 }

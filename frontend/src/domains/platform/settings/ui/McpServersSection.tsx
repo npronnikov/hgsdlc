@@ -4,6 +4,7 @@
  * lib/mcpConfigBuilder отвечает за преобразование формы в backend config.
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
@@ -31,6 +32,7 @@ interface McpServersSectionProps {
 }
 
 export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
+  const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
   const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
   const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
@@ -162,7 +164,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
   }, [jsonPreview, modalOpen, previewMode, renderPreview, serverName, t]);
 
   const confirmDelete = (server: McpServer): void => {
-    Modal.confirm({
+    modal.confirm({
       title: t('settingsPage.deleteMcpServerTitle'),
       content: server.canonical_name,
       okText: t('common.delete'),

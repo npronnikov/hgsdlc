@@ -5,3 +5,5 @@ export { default as ChangedFilesList } from './ChangedFilesList';
 export { default as CodeFileTree } from './CodeFileTree';
 export { default as FilePreview, previewKindForPath, type PreviewKind } from './FilePreview';
 export { default as FormArtifactEditor } from './FormArtifactEditor';
+
+export type { InlineCodeThread } from './InlineCodeThreads';

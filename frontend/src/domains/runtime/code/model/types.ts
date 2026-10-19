@@ -38,7 +38,31 @@ export interface CodeRepositoryGroup {
 }
 
 /** Результат диффа по одному файлу. */
-export interface DiffResult {
+export interface CodeRevisionContext {
+  repositoryAlias: string;
+  filePath: string;
+  baseSha: string;
+  headSha: string;
+}
+export interface CodeSelectionContext extends CodeRevisionContext {
+  diffSide: 'BASE' | 'HEAD';
+  range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
+  selectedText: string;
+}
+/** Only the currently displayed content can authorize a jump. Commit HEAD can have uncommitted text. */
+export interface CodeDiffContext extends CodeRevisionContext {
+  originalContent: string;
+  modifiedContent: string;
+  visibleSides: Array<'BASE' | 'HEAD'>;
+}
+export interface CodeRevisionMetadata {
+  repository_alias?: string | null;
+  file_path?: string | null;
+  base_sha?: string | null;
+  head_sha?: string | null;
+  is_working_tree?: boolean;
+}
+export interface DiffResult extends CodeRevisionMetadata {
   patch?: string;
   original_content?: string;
   modified_content?: string;
@@ -51,7 +75,8 @@ export interface DiffResult {
 }
 
 /** Результат загрузки файла (Source-режим). */
-export interface FileData {
+export interface FileData extends CodeRevisionMetadata {
+  original_content?: string;
   content?: string;
   hash?: string;
   language?: string;
@@ -107,6 +132,7 @@ export interface CodeTreeData {
 export interface CodeDecoration {
   startLineNumber?: number;
   message?: string;
+  context?: CodeSelectionContext;
 }
 
 /** Контекст правого клика по редактору (для rework-меню). */
@@ -121,6 +147,7 @@ export interface CodeContextMenuContext {
   x: number;
   y: number;
   path?: string;
+  selectionContext?: CodeSelectionContext;
 }
 
 /** Результат saveFile (run-адаптер). */

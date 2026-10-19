@@ -118,7 +118,7 @@ beforeEach(() => {
 
 describe('AssistantWindow composition', () => {
   it('routes the panel to the gate engine when a gate row is selected', () => {
-    setup({ rows: [row('g1', 'awaiting_decision')], selectedGateId: 'g1' });
+    setup({ rows: [row('g1', 'awaiting_assignee_decision')], selectedGateId: 'g1' });
     const args = vi.mocked(useAssistantChat).mock.calls.at(-1)?.[0];
     expect(args).toMatchObject({ mode: 'gate', gateId: 'g1', listEnabled: true });
   });
@@ -130,14 +130,14 @@ describe('AssistantWindow composition', () => {
   });
 
   it('keeps the input live for an open gate row', () => {
-    setup({ rows: [row('g1', 'awaiting_decision')], selectedGateId: 'g1' });
+    setup({ rows: [row('g1', 'awaiting_assignee_decision')], selectedGateId: 'g1' });
     expect(screen.queryByTestId(TESTIDS.assistant.readOnly)).toBeNull();
     expect(screen.getByTestId(TESTIDS.assistant.input)).toBeEnabled();
   });
 
   it('deselects the gate row and switches back to chat when a conversation is picked', () => {
     const { selectGate, selectConversation } = setup({
-      rows: [row('g1', 'awaiting_decision')],
+      rows: [row('g1', 'awaiting_assignee_decision')],
       selectedGateId: 'g1',
       conversations: [conv('c1', 'Chat one')],
     });

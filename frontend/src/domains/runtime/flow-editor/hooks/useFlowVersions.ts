@@ -37,6 +37,7 @@ import { flowResponseToMetaPatch } from '../api/flowApi';
 const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing']);
 
 export interface UseFlowVersionsDeps {
+  editorOwner?: string;
   flowId: string | undefined;
   isCreateMode: boolean;
   canManageCatalog: boolean;
@@ -109,10 +110,15 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
   const [resourceVersion, setResourceVersion] = useState<number>(0);
   const versionsRequestRef = useRef(0);
   const versionSelectionRequestRef = useRef(0);
-  const versionSelectionOwner = `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
+  const versionSelectionOwner = deps.editorOwner ?? `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
   const versionSelectionOwnerRef = useRef(versionSelectionOwner);
   const mountedRef = useRef(true);
   versionSelectionOwnerRef.current = versionSelectionOwner;
+
+  useEffect(() => {
+    versionsRequestRef.current += 1;
+    versionSelectionRequestRef.current += 1;
+  }, [versionSelectionOwner]);
 
   useEffect(() => {
     mountedRef.current = true;

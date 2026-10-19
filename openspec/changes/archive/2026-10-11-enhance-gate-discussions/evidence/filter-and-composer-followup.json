@@ -1,0 +1,31 @@
+{
+  "scope": "Follow-up: retain general discussions in selected-file filtering; place general composer after all visible threads in normal panel scroll flow",
+  "frontend": {
+    "passed": 1765,
+    "skipped": 4,
+    "failed": 0,
+    "duration_seconds": 143.9
+  },
+  "focused_ui": {
+    "passed": 29,
+    "failed": 0
+  },
+  "browser": {
+    "passed": 4,
+    "failed": 0,
+    "duration_seconds": 38.9,
+    "layouts": "1440/390 standalone and compact fullscreen",
+    "http": "deterministic mocks; real React and Monaco"
+  },
+  "typechecks": [
+    "frontend passed",
+    "e2e passed"
+  ],
+  "build": "passed24.42s (existing chunk-size advisory)",
+  "product_docs": "build and test passed",
+  "red_evidence": [
+    "Two general-filter cases failed before fix",
+    "Composer initially in viewport failed before move"
+  ],
+  "server_changes": false
+}

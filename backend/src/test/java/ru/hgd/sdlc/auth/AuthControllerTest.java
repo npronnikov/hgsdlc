@@ -35,6 +35,8 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.token").exists())
                 .andExpect(jsonPath("$.data.user.username").value("test"))
+                .andExpect(jsonPath("$.data.user.permissions.catalog_view").value(true))
+                .andExpect(jsonPath("$.data.user.permissions.users_manage").value(false))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
@@ -44,7 +46,23 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + extracted))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.username").value("test"));
+                .andExpect(jsonPath("$.data.username").value("test"))
+                .andExpect(jsonPath("$.data.permissions.catalog_view").value(true))
+                .andExpect(jsonPath("$.data.permissions.users_manage").value(false));
+
+        mockMvc.perform(get("/api/auth/role-catalog")
+                        .header("Authorization", "Bearer " + extracted)
+                        .header("Accept-Language", "ru"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.defaults.approval_assignee").value("TEAM_MEMBER"))
+                .andExpect(jsonPath("$.data.assignments.human_input_roles", org.hamcrest.Matchers.hasItems("DEV", "QA", "SA")))
+                .andExpect(jsonPath("$.data.roles[0].label").value("Администратор"));
+
+        mockMvc.perform(get("/api/auth/role-catalog")
+                        .header("Authorization", "Bearer " + extracted)
+                        .header("Accept-Language", "de"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roles[0].label").value("Administrator"));
 
         mockMvc.perform(post("/api/auth/logout")
                         .header("Authorization", "Bearer " + extracted))
@@ -53,6 +71,11 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + extracted))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void anonymousCatalogRequestIsDenied() throws Exception {
+        mockMvc.perform(get("/api/auth/role-catalog")).andExpect(status().isUnauthorized());
     }
 
     @Test

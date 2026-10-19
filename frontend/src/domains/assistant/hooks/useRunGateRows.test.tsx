@@ -52,7 +52,7 @@ const gateRow = (gateId: string, over: Record<string, unknown> = {}) => ({
   gate_id: gateId,
   node_id: `node-${gateId}`,
   gate_kind: 'human_approval',
-  status: 'awaiting_decision',
+  status: 'awaiting_assignee_decision',
   chat_conversation_id: null,
   chat_title: null,
   ...over,

@@ -52,8 +52,9 @@ class GatePayloadBuilderTest {
                 gitReviewService,
                 Mockito.mock(AuditTxService.class),
                 runScopeSnapshotService
-        );
-        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID())
+                .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}").build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .runId(run.getId())
                 .nodeId("review-change")
@@ -123,7 +124,7 @@ class GatePayloadBuilderTest {
                 gitReviewService,
                 auditTxService,
                 runScopeSnapshotService
-        );
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
 
         UUID runId = UUID.randomUUID();
         Path runRoot = tempDir.resolve("run-1");

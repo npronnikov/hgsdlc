@@ -26,8 +26,9 @@
  * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Alert, Badge, Button, Modal, Spin, Tag, Typography, Space } from 'antd';
+import { Alert, Badge, Button, Spin, Tag, Typography, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -61,6 +62,7 @@ const FLOW_DEBUGGER_PANEL_KEYS = ['versions', 'runs', 'graph', 'timeline', 'info
 const HIDDEN_PANELS_STORAGE_KEY = 'flowDebugger.hiddenPanels';
 
 export function FlowDebuggerPage(): JSX.Element {
+  const modal = usePermissionModal();
   const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -272,7 +274,7 @@ export function FlowDebuggerPage(): JSX.Element {
         onStopRun={() => { void stopRunAction(); }}
         onPublishDraft={(opts) => {
           if (isDraftDirty) {
-            Modal.confirm({
+            modal.confirm({
               title: t('flowDebug.confirmPublishDirtyTitle'),
               content: t('flowDebug.confirmPublishDirtyBody'),
               okButtonProps: { danger: true },

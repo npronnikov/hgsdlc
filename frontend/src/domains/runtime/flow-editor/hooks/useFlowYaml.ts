@@ -19,6 +19,8 @@ import {
   parseFlowYamlWithMeta,
   extractSemanticEdges,
 } from '../../lib';
+import { normalizeNodeKind } from '../../lib/humanInputArtifacts';
+import { roleAssignmentsFromData } from '../../lib/flowSerializer';
 import { AI_DYNAMIC_RESERVED_HANDLERS } from '../../lib/flowValidator';
 import type {
   FlowGraphNode,
@@ -100,8 +102,9 @@ function yamlScalar(value: string | null | undefined): string {
  * проходят passthrough из rawNode.
  */
 const EMITTER_MANAGED_NODE_KEYS = new Set([
-  'id', 'type', 'node_kind', 'title', 'description', 'instruction',
-  'execution_context', 'allowed_roles',
+  'id', 'type', 'node_kind', 'nodeKind', 'gate_kind', 'gateKind', 'executor_kind', 'executorKind',
+  'title', 'description', 'instruction',
+  'execution_context', 'allowed_roles', 'allowedRoles', 'assignee', 'reviewers',
   'skill_refs', 'subagent_refs', 'mcp_refs', 'response_schema',
   'produced_artifacts', 'expected_mutations', 'rawNode',
 ]);
@@ -189,8 +192,8 @@ export function buildFlowYamlFromGraph(
         lines.push(`    description: ${yamlScalar(data.description)}`);
       }
     }
-    lines.push(`    type: ${yamlScalar(data.nodeKind || data.type || '')}`);
-    const nodeKind = (data.nodeKind || data.type || '') as string;
+    const nodeKind = normalizeNodeKind(data);
+    lines.push(`    type: ${yamlScalar(nodeKind)}`);
     const aiRoutingType = nodeKind === 'ai'
       ? ((data.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
       : null;
@@ -225,13 +228,12 @@ export function buildFlowYamlFromGraph(
     if (nodeKind === 'ai' && data.model && String(data.model).trim()) {
       lines.push(`    model: ${yamlScalar(String(data.model).trim())}`);
     }
-    const normalizedAllowedRoles = (data.allowedRoles || [])
-      .filter((role) => typeof role === 'string' && role.trim())
-      .map((role) => role.trim());
-    if (normalizedAllowedRoles.length > 0) {
-      lines.push('    allowed_roles:');
-      normalizedAllowedRoles.forEach((role) => lines.push(`      - ${yamlScalar(role)}`));
-    }
+    // Preserve unknown, malformed and legacy assignments until server validation.
+    const assignments = roleAssignmentsFromData(data);
+    Object.entries(assignments).forEach(([key, value]) => {
+      const serialized = stringifyYaml({ [key]: value }, { lineWidth: 0, version: '1.1' }).trimEnd();
+      serialized.split('\n').forEach(line => lines.push(`    ${line}`));
+    });
     if (nodeKind === 'ai') {
       lines.push(`    routing_type: ${aiRoutingType}`);
     }

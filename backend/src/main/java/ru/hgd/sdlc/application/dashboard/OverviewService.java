@@ -55,7 +55,7 @@ public class OverviewService implements OverviewQueryUseCase {
         long activeRuns = authorizationService.countAccessibleRunsByStatuses(user, RunStatus.activeStatuses());
         long waitingGates = scopedGateInbox.size();
         long awaitingDecisionGates = scopedGateInbox.stream()
-                .filter((gate) -> gate.getStatus() == GateStatus.AWAITING_DECISION)
+                .filter(this::awaitsApprovalDecision)
                 .count();
         long publishedFlows = latestFlows.stream().filter((flow) -> flow.getStatus() == FlowStatus.PUBLISHED).count();
         long draftFlows = latestFlows.stream().filter((flow) -> flow.getStatus() == FlowStatus.DRAFT).count();
@@ -67,7 +67,7 @@ public class OverviewService implements OverviewQueryUseCase {
         );
         long medianGateWaitMinutes = medianGateWaitMinutes(scopedGateInbox, now);
         long oldestAwaitingDecisionGateMinutes = scopedGateInbox.stream()
-                .filter((gate) -> gate.getStatus() == GateStatus.AWAITING_DECISION)
+                .filter(this::awaitsApprovalDecision)
                 .mapToLong((gate) -> minutesSince(gate.getOpenedAt(), now))
                 .max()
                 .orElse(0L);
@@ -128,7 +128,7 @@ public class OverviewService implements OverviewQueryUseCase {
     }
 
     private int gatePriority(GateInstanceEntity gate) {
-        if (gate.getStatus() == GateStatus.AWAITING_DECISION) {
+        if (awaitsApprovalDecision(gate)) {
             return 0;
         }
         if (gate.getStatus() == GateStatus.FAILED_VALIDATION) {
@@ -138,6 +138,12 @@ public class OverviewService implements OverviewQueryUseCase {
             return 2;
         }
         return 3;
+    }
+
+    private boolean awaitsApprovalDecision(GateInstanceEntity gate) {
+        return gate.getStatus() == GateStatus.AWAITING_ASSIGNEE_DECISION
+                || gate.getStatus() == GateStatus.REVIEW_IN_PROGRESS
+                || gate.getStatus() == GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION;
     }
 
     private long minutesSince(Instant startedAt, Instant now) {

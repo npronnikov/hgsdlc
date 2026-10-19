@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import type { DiffResult, FileData } from '../model/types';
 import FileEditorPane from './FileEditorPane';
 import type { DataSourceAdapter } from '../model/types';
+import { selectionContext } from '../../gate/testing/commentFixtures';
 
 vi.mock('@monaco-editor/react', () => ({
   __esModule: true,
@@ -92,6 +93,16 @@ const base = {
 };
 
 describe('FileEditorPane', () => {
+  it.each(['src/a.mmd', 'src/a.md'])('opens a discussion in Diff instead of Preview for %s', (filePath) => {
+    const props = { ...base, selectedPath: `backend/${filePath}`, viewMode: 'diff' as const,
+      viewData: { repository_alias: 'backend', file_path: filePath, base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40),
+        original_content: 'old', modified_content: 'new', patch: 'diff' } };
+    const { rerender } = render(<FileEditorPane {...props} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }));
+    rerender(<FileEditorPane {...props} jumpTo={{ ...selectionContext, filePath }} />);
+    expect(screen.getByRole('radio', { name: 'Diff' })).toBeChecked();
+  });
+
   it('shows loading instead of the empty-diff message while content is pending', () => {
     render(
       <FileEditorPane

@@ -9,6 +9,7 @@
 import { apiRequest, withIdempotencyKey } from '@shared/index';
 import { buildSubmitInputPayload } from '@domains/runtime/lib';
 import type {
+  InputGatePermissions,
   GateArtifact,
   Gate,
   GateChangesResponse,
@@ -18,14 +19,37 @@ import type {
   TakeoverCompletionMode,
 } from '../model/types';
 
+import type { GateReviewComment, CreateGateReviewCommentRequest } from '../model/commentTypes';
+import type { GateReview, GateReviewState, StartGateReviewRequest, GateReviewDecisionRequest, GateActionReceipt } from '../model/reviewTypes';
+
 // ───────── GET ─────────
 
 export function loadRun(runId: string): Promise<GateRun> {
   return apiRequest<GateRun>(`/runs/${runId}`);
 }
 
-export function loadGate(gateId: string): Promise<Gate> {
-  return apiRequest<Gate>(`/gates/${gateId}`);
+export function loadRunGates(runId: string): Promise<Gate[]> {
+  return apiRequest<Gate[]>(`/runs/${runId}/gates`);
+}
+
+export function loadGateReview(gateId: string, signal?: AbortSignal): Promise<GateReview> {
+  return apiRequest<GateReview>(`/runtime/gates/${gateId}/review`, { signal });
+}
+
+export function startGateReview(gateId: string, body: StartGateReviewRequest): Promise<GateReviewState> {
+  return apiRequest<GateReviewState>(`/runtime/gates/${gateId}/start-review`, {
+    method: 'POST', headers: { 'Idempotency-Key': body.client_request_id }, body: JSON.stringify(body),
+  });
+}
+
+export function submitGateReviewDecision(gateId: string, body: GateReviewDecisionRequest): Promise<GateReviewState> {
+  return apiRequest<GateReviewState>(`/runtime/gates/${gateId}/review-decision`, {
+    method: 'POST', headers: { 'Idempotency-Key': body.client_request_id }, body: JSON.stringify(body),
+  });
+}
+
+export function loadInputGatePermissions(gateId: string, signal?: AbortSignal): Promise<InputGatePermissions> {
+  return apiRequest<InputGatePermissions>(`/runtime/gates/${gateId}/permissions`, { signal });
 }
 
 export function loadGateChanges(gateId: string): Promise<GateChangesResponse> {
@@ -48,10 +72,10 @@ export interface ApproveRequest {
   reviewedArtifactVersionIds?: string[];
 }
 
-export function approveGate(gateId: string, params: ApproveRequest): Promise<unknown> {
+export function approveGate(gateId: string, params: ApproveRequest, requestId: string): Promise<GateActionReceipt> {
   return apiRequest(`/gates/${gateId}/approve`, {
     method: 'POST',
-    headers: withIdempotencyKey(),
+    headers: { 'Idempotency-Key': requestId },
     body: JSON.stringify({
       expected_gate_version: params.expectedGateVersion,
       comment: params.comment,
@@ -67,12 +91,13 @@ export interface ReworkRequest {
   keepChanges: boolean;
   sessionPolicy: string;
   reviewedArtifactVersionIds?: string[];
+  reviewCommentsIncluded?: boolean;
 }
 
-export function reworkGate(gateId: string, params: ReworkRequest): Promise<unknown> {
+export function reworkGate(gateId: string, params: ReworkRequest, requestId?: string): Promise<GateActionReceipt> {
   return apiRequest(`/gates/${gateId}/request-rework`, {
     method: 'POST',
-    headers: withIdempotencyKey(),
+    headers: requestId ? { 'Idempotency-Key': requestId } : withIdempotencyKey(),
     body: JSON.stringify({
       expected_gate_version: params.expectedGateVersion,
       comment: params.comment,
@@ -80,6 +105,7 @@ export function reworkGate(gateId: string, params: ReworkRequest): Promise<unkno
       keep_changes: params.keepChanges,
       session_policy: params.sessionPolicy,
       reviewed_artifact_version_ids: params.reviewedArtifactVersionIds ?? [],
+      review_comments_included: params.reviewCommentsIncluded,
     }),
   });
 }
@@ -110,7 +136,7 @@ export interface TakeoverEndRequest {
   completionMode: TakeoverCompletionMode;
 }
 
-export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise<unknown> {
+export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise<GateActionReceipt> {
   return apiRequest(`/gates/${gateId}/takeover/continue`, {
     method: 'POST',
     headers: withIdempotencyKey(),
@@ -154,4 +180,19 @@ export function extractArtifacts(gate: Gate | null): GateArtifact[] {
   }
   const list = (gate.payload as { human_input_artifacts?: unknown }).human_input_artifacts;
   return Array.isArray(list) ? (list as GateArtifact[]) : [];
+}
+
+export function loadGateReviewComments(gateId: string, signal?: AbortSignal): Promise<GateReviewComment[]> {
+  return apiRequest(`/runtime/gates/${gateId}/review-comments`, { signal });
+}
+export function createGateReviewComment(gateId: string, command: CreateGateReviewCommentRequest, requestId: string): Promise<GateReviewComment> {
+  return apiRequest(`/runtime/gates/${gateId}/review-comments`, {
+    method: 'POST', headers: { 'Idempotency-Key': requestId }, body: JSON.stringify(command),
+  });
+}
+
+export function createGateReviewReply(gateId: string, rootId: string, command: { body: string; client_request_id: string }): Promise<import('../model/commentTypes').GateReviewReply> {
+  return apiRequest(`/runtime/gates/${gateId}/review-comments/${rootId}/replies`, {
+    method: 'POST', headers: { 'Idempotency-Key': command.client_request_id }, body: JSON.stringify(command),
+  });
 }

@@ -1,0 +1,36 @@
+> Task :compileJava UP-TO-DATE
+> Task :generateBuildInfo UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :compileTestJava
+> Task :processTestResources UP-TO-DATE
+> Task :testClasses
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+
+> Task :test
+
+GateReviewPersistenceTest > recoveryCandidatesContainOnlyUnanimousCyclesWhoseGateStillAwaitsApplication() FAILED
+    org.opentest4j.AssertionFailedError at GateReviewPersistenceTest.java:95
+
+2026-10-08T14:01:53.530+03:00  INFO 995163 --- [human-guided-sdlc] [ionShutdownHook] j.LocalContainerEntityManagerFactoryBean : Closing JPA EntityManagerFactory for persistence unit 'default'
+2026-10-08T14:01:53.531+03:00  INFO 995163 --- [human-guided-sdlc] [ionShutdownHook] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Shutdown initiated...
+2026-10-08T14:01:53.533+03:00  INFO 995163 --- [human-guided-sdlc] [ionShutdownHook] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Shutdown completed.
+2026-10-08T14:01:53.543+03:00  INFO 995163 --- [human-guided-sdlc] [ionShutdownHook] j.LocalContainerEntityManagerFactoryBean : Closing JPA EntityManagerFactory for persistence unit 'default'
+2026-10-08T14:01:53.543+03:00  INFO 995163 --- [human-guided-sdlc] [ionShutdownHook] com.zaxxer.hikari.HikariDataSource       : HikariPool-2 - Shutdown initiated...
+2026-10-08T14:01:53.545+03:00  INFO 995163 --- [human-guided-sdlc] [ionShutdownHook] com.zaxxer.hikari.HikariDataSource       : HikariPool-2 - Shutdown completed.
+
+> Task :test
+14 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+ FAILED
+* What went wrong:
+Execution failed for task ':test'.
+> There were failing tests. See the report at: file:///home/ivano/projects/hgsdlc/backend/build/reports/tests/test/index.html
+
+* Try:
+6 actionable tasks: 2 executed, 4 up-to-date
+> Run with --scan to get full insights.
+
+BUILD FAILED in 24s

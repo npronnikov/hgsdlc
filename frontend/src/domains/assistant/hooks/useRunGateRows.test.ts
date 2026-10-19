@@ -6,7 +6,7 @@ const gate = (over: Partial<RunGateSummary>): RunGateSummary => ({
   gate_id: 'g-1',
   node_id: 'review-change',
   gate_kind: 'human_approval',
-  status: 'awaiting_decision',
+  status: 'awaiting_assignee_decision',
   chat_conversation_id: null,
   chat_title: null,
   ...over,
@@ -18,7 +18,7 @@ describe('buildGateRows (pure)', () => {
       [
         gate({ gate_id: 'g-closed-no-chat', status: 'approved' }),
         gate({ gate_id: 'g-closed-chat', status: 'approved', chat_conversation_id: 'c-1', chat_title: 'Review snapshot changes.' }),
-        gate({ gate_id: 'g-live', status: 'awaiting_decision' }),
+        gate({ gate_id: 'g-live', status: 'awaiting_assignee_decision' }),
       ],
       'g-live',
     );
@@ -45,9 +45,12 @@ describe('buildGateRows (pure)', () => {
 });
 
 describe('isGateOpenForChat (pure)', () => {
-  it('accepts the four open statuses in wire casing', () => {
+  it('accepts input, all approval phases and takeover statuses in wire casing', () => {
     expect(isGateOpenForChat('awaiting_input')).toBe(true);
-    expect(isGateOpenForChat('AWAITING_DECISION')).toBe(true);
+    expect(isGateOpenForChat('AWAITING_ASSIGNEE_DECISION')).toBe(true);
+    expect(isGateOpenForChat('review_in_progress')).toBe(true);
+    expect(isGateOpenForChat('awaiting_final_assignee_decision')).toBe(true);
+    expect(isGateOpenForChat('awaiting_decision')).toBe(false);
     expect(isGateOpenForChat('takeover_in_progress')).toBe(true);
     expect(isGateOpenForChat('failed_validation')).toBe(true);
   });

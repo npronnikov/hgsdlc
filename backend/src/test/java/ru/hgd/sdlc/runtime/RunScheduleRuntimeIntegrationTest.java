@@ -52,6 +52,45 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void scheduledApprovalUsesRoleSnapshotWithoutPersonalAssignment() {
+        flow = createPublishedFlow("schedule-review-flow", """
+                id: schedule-review-flow
+                version: "1.0"
+                canonical_name: schedule-review-flow@1.0
+                title: Scheduled Review
+                description: Scheduled role review
+                status: published
+                start_node_id: review
+                nodes:
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    assignee: DEV
+                    reviewers: [QA]
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                """, "review");
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        dispatchJob.dispatchDueSchedules();
+        var run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
+        var gate = waitForGateStatus(run.getId(), java.time.Duration.ofSeconds(20),
+                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION);
+        Assertions.assertEquals("DEV", gate.getAssigneeRole());
+        Assertions.assertTrue(gate.getPayloadJson().contains("QA"));
+        Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM gate_review_cycles WHERE gate_id=?", Integer.class, gate.getId()));
+        Assertions.assertTrue(runRepository.findById(run.getId()).orElseThrow().getLaunchParamsJson()
+                .contains("role_review_v1"));
+    }
+
+    @Test
     void activeDueScheduleCreatesRunAndStoresLastRunStatus() {
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
 

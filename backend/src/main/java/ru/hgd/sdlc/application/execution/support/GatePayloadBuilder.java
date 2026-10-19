@@ -35,6 +35,7 @@ public class GatePayloadBuilder {
 
     private static final Logger log = LoggerFactory.getLogger(GatePayloadBuilder.class);
 
+    private final HumanApprovalContract approvalContract;
     private final HumanInputArtifactResolver humanInputArtifactResolver;
     private final ArtifactPathResolver artifactPathResolver;
     private final WorkspacePort workspacePort;
@@ -56,8 +57,10 @@ public class GatePayloadBuilder {
             ExecutionArtifactVersionRepository artifactVersionRepository,
             GitReviewService gitReviewService,
             AuditTxService auditTxService,
-            RunScopeSnapshotService runScopeSnapshotService
+            RunScopeSnapshotService runScopeSnapshotService,
+            HumanApprovalContract approvalContract
     ) {
+        this.approvalContract = approvalContract;
         this.humanInputArtifactResolver = humanInputArtifactResolver;
         this.artifactPathResolver = artifactPathResolver;
         this.workspacePort = workspacePort;
@@ -78,6 +81,12 @@ public class GatePayloadBuilder {
             payload.put("rework_keep_changes", true);
             payload.put("rework_keep_changes_selectable", true);
             payload.put("rework_discard_available", true);
+        }
+        if (NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
+            approvalContract.requireRun(run);
+            payload.put(HumanApprovalContract.KEY, HumanApprovalContract.VERSION);
+            payload.put("assignee_role", HumanApprovalContract.assignee(node).name());
+            payload.put("reviewers", HumanApprovalContract.reviewers(node));
         }
         appendGitSummaryPayload(run, payload, nodeKind, execution);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {

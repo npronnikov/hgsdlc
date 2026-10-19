@@ -42,6 +42,7 @@ export interface UseGateBufferArgs {
   runScopeChanges: GateChange[];
   isInput: boolean;
   isApproval: boolean;
+  persistedCommentCount?: number;
   canUseRework: boolean;
   editablePaths: string[];
   requiredPaths: string[];
@@ -118,6 +119,7 @@ export function useGateBuffer({
   changes,
   runScopeChanges,
   isInput,
+  persistedCommentCount = 0,
   canUseRework,
   editablePaths,
   requiredPaths,
@@ -139,6 +141,7 @@ export function useGateBuffer({
   const [takeoverPanelMode, setTakeoverPanelMode] = useState<TakeoverPanelMode>(null);
   const [takeoverStartMode, setTakeoverStartMode] = useState<TakeoverStartMode>('local');
 
+  // Local rework requests are retained only for the separate human_input contract.
   const [reworkRequests, setReworkRequests] = useState<ReworkRequest[]>([]);
   const [addRequestModalOpen, setAddRequestModalOpen] = useState(false);
   const [requestDraft, setRequestDraft] = useState<RequestDraft>({
@@ -153,13 +156,17 @@ export function useGateBuffer({
 
   const [activeActionPanel, setActiveActionPanel] = useState<ActionPanelKind>(null);
 
+  useEffect(() => {
+    setReworkRequests([]); setAddRequestModalOpen(false); setRequestDraft({ ...EMPTY_REQUEST_DRAFT });
+  }, [gate?.gate_id, isInput]);
+
   // ── derived rework-policy ─────────────────────────────────────────────────────
 
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
   const reworkMode = effectiveKeepChanges ? 'keep' : 'discard';
   const isDiscardPolicy = reworkMode === 'discard';
-  const hasAnyReworkRequests = reworkRequests.length > 0;
+  const hasAnyReworkRequests = isInput && reworkRequests.length > 0;
   const discardBlockedByRequests = reworkDiscardAvailable && hasAnyReworkRequests;
   const effectiveDiscardAvailable = reworkDiscardAvailable && !discardBlockedByRequests;
   const reworkDiscardBlockedReason = resolveReworkDiscardBlockedReason(
@@ -175,25 +182,25 @@ export function useGateBuffer({
       : 'resume_previous_session';
   const hasManualReworkInstruction = !!(reworkInstruction || '').trim();
   const canSubmitRework = canUseRework
-    ? hasAnyReworkRequests || hasManualReworkInstruction
+    ? hasAnyReworkRequests || (!isInput && persistedCommentCount > 0) || hasManualReworkInstruction
     : hasManualReworkInstruction;
 
-  // ── effects: reset policy/comment на смене gate-версии ────────────────────────
+  // ── effects: reset policy/comment only on selection change ────────────────────────
 
   useEffect(() => {
     setKeepChanges(gate?.payload?.rework_keep_changes !== false);
-  }, [gate?.gate_id, gate?.resource_version, gate?.payload?.rework_keep_changes]);
+  }, [gate?.gate_id]);
 
   useEffect(() => {
     setReworkSessionPolicy('new_session');
-  }, [gate?.gate_id, gate?.resource_version]);
+  }, [gate?.gate_id]);
 
   useEffect(() => {
     setTakeoverComment('');
     setTakeoverExpectedRemoteHeadSha('');
     setTakeoverPanelMode(null);
     setTakeoverStartMode('local');
-  }, [gate?.gate_id, gate?.resource_version]);
+  }, [gate?.gate_id]);
 
   useEffect(() => {
     if (discardBlockedByRequests && !keepChanges) {
@@ -251,6 +258,7 @@ export function useGateBuffer({
 
   const openAddRequestFromContext = useCallback(
     (ctx: GateContextMenuContext) => {
+      if (!isInput) return;
       if (!selectedPath) {
         message.warning(t('gate.selectFileFirst'));
         return;
@@ -269,10 +277,11 @@ export function useGateBuffer({
       );
       setAddRequestModalOpen(true);
     },
-    [selectedPath, t],
+    [isInput, selectedPath, t],
   );
 
   const addReworkRequest = useCallback(() => {
+    if (!isInput) return;
     setRequestDraft((draft) => {
       const instruction = (draft.instruction || '').trim();
       if (!instruction) {
@@ -293,11 +302,11 @@ export function useGateBuffer({
       message.success(t('gate.reworkRequestAdded'));
       return { ...EMPTY_REQUEST_DRAFT };
     });
-  }, [selectedPath, t]);
+  }, [isInput, selectedPath, t]);
 
   const removeReworkRequest = useCallback((id: string) => {
-    setReworkRequests((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+    if (isInput) setReworkRequests((prev) => prev.filter((item) => item.id !== id));
+  }, [isInput]);
 
   // ── derived markers / focus / takeover-empty ─────────────────────────────────
 
@@ -338,7 +347,7 @@ export function useGateBuffer({
     isTakeoverInProgress && filteredChanges.length === 0 && !hasRunScopeChanges;
 
   const reworkDecorations = useMemo<{ startLineNumber: number; message: string }[]>(() => {
-    if (!canUseRework || !selectedPath) {
+    if (!isInput || !canUseRework || !selectedPath) {
       return [];
     }
     return reworkRequests
@@ -354,7 +363,7 @@ export function useGateBuffer({
             : 1,
         message: `Rework request #${index + 1}\n\n${request.instruction || ''}`,
       }));
-  }, [canUseRework, reworkRequests, selectedPath]);
+  }, [isInput, canUseRework, reworkRequests, selectedPath]);
 
   // Внутренний sink для takeoverReviewHeadSha — сохраняет семантику "пересоздать data source при
   // изменении review-head SHA", который потребляет useGate (через createGateCodeDataSource).

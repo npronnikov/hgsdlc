@@ -70,8 +70,15 @@ public class NodeModel {
     @JsonProperty("allowed_actions")
     private List<String> allowedActions;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonProperty("allowed_roles")
     private List<String> allowedRoles;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String assignee;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> reviewers;
 
     @JsonProperty("completion_policy")
     private JsonNode completionPolicy;

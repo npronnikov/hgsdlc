@@ -144,6 +144,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void unauthenticatedPostGateApproveReturns401() throws Exception {
         mockMvc.perform(post("/api/gates/{gateId}/approve", UUID.randomUUID())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isUnauthorized());
@@ -163,7 +164,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Approve once under concurrent requests"
         );
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         CountDownLatch firstAtGit = new CountDownLatch(1);
         CountDownLatch releaseFirstGit = new CountDownLatch(1);
@@ -267,7 +268,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Rollback ordinary approval as one aggregate"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         long auditCountBefore = auditEventRepository.countByRunId(runId);
 
         org.mockito.Mockito.doThrow(new RuntimeException("simulated transition audit failure"))
@@ -283,7 +284,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(500, failed.getResponse().getStatus());
         Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(
-                GateStatus.AWAITING_DECISION,
+                GateStatus.AWAITING_ASSIGNEE_DECISION,
                 gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
         );
         Assertions.assertEquals(
@@ -309,7 +310,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Approval wins while holding run workflow lock"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         CountDownLatch approvalAtGit = new CountDownLatch(1);
         CountDownLatch releaseApprovalGit = new CountDownLatch(1);
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -360,7 +361,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Takeover start wins while holding run workflow lock"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         CountDownLatch startAtAggregate = new CountDownLatch(1);
         CountDownLatch releaseStartAggregate = new CountDownLatch(1);
         CountDownLatch approvalAtGit = new CountDownLatch(1);
@@ -422,7 +423,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Retry takeover start after audit failure"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         long auditCountBefore = auditEventRepository.countByRunId(runId);
         org.mockito.Mockito.doThrow(new RuntimeException("simulated start audit failure"))
                 .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
@@ -434,7 +435,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(500, failed.getResponse().getStatus());
         Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         GateInstanceEntity gateAfterFailure = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfterFailure.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateAfterFailure.getStatus());
         Assertions.assertEquals(gate.getResourceVersion(), gateAfterFailure.getResourceVersion());
         Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
 
@@ -466,7 +467,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Rollback rework as one aggregate"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         long auditCountBefore = auditEventRepository.countByRunId(runId);
         org.mockito.Mockito.doThrow(new RuntimeException("simulated rework transition audit failure"))
                 .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
@@ -478,7 +479,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(500, failed.getResponse().getStatus());
         Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(
-                GateStatus.AWAITING_DECISION,
+                GateStatus.AWAITING_ASSIGNEE_DECISION,
                 gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
         );
         Assertions.assertEquals(
@@ -1384,6 +1385,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .asLong();
 
         mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("expected_gate_version", gateVersion))))
@@ -1541,7 +1543,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Rework on cleared run");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         RunEntity run = runRepository.findById(runId).orElseThrow();
         run.setClearedAt(Instant.now());
         runRepository.save(run);
@@ -1783,7 +1785,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Start takeover");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -1806,7 +1808,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Takeover mode");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -1829,7 +1831,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Expose current gate during takeover");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -1859,7 +1861,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -1919,7 +1921,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 token, project.getId(), flow.getCanonicalName(), "Continue takeover with rejected dispatch"
         );
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
                 "comment", "Take over",
@@ -1953,6 +1955,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        mockMvc.perform(get("/api/runtime/gates/{gateId}/review", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.final_decision.verdict").value("APPROVE"))
+                .andExpect(jsonPath("$.data.final_decision.actor_type").value("HUMAN"))
+                .andExpect(jsonPath("$.data.final_decision.actor_id").value("test"));
         Assertions.assertEquals(
                 1L,
                 auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
@@ -1967,7 +1975,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover without approval");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -1997,7 +2005,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(continueBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.status").value("awaiting_assignee_decision"))
                 .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
                 .andExpect(jsonPath("$.data.transition").value(nullValue()))
                 .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
@@ -2006,7 +2014,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .dispatchProcessRunStep(runId);
 
         GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, awaitingGate.getStatus());
         Assertions.assertNull(awaitingGate.getClosedAt());
 
         String approveBody = objectMapper.writeValueAsString(Map.of(
@@ -2014,6 +2022,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "comment", "Approve after takeover end"
         ));
         mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
@@ -2032,7 +2041,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Return takeover to gate");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2062,7 +2071,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(continueBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.status").value("awaiting_assignee_decision"))
                 .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
                 .andExpect(jsonPath("$.data.transition").value(nullValue()))
                 .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
@@ -2076,11 +2085,11 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .orElseThrow()
                 .getPayloadJson());
         Assertions.assertEquals("return_to_gate", completionAuditPayload.path("completion_mode").asText());
-        Assertions.assertEquals("awaiting_decision", completionAuditPayload.path("gate_status_after").asText());
+        Assertions.assertEquals("awaiting_assignee_decision", completionAuditPayload.path("gate_status_after").asText());
         Assertions.assertEquals("waiting_gate", completionAuditPayload.path("run_status_after").asText());
 
         GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, awaitingGate.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, awaitingGate.getStatus());
         Assertions.assertNull(awaitingGate.getClosedAt());
 
         String approveBody = objectMapper.writeValueAsString(Map.of(
@@ -2088,6 +2097,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "comment", "Approve after return to gate"
         ));
         mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
@@ -2119,7 +2129,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Review cumulative takeover changes"
         );
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         JsonNode openedPayload = objectMapper.readTree(gate.getPayloadJson());
         Assertions.assertEquals(acceptedHeadA, openedPayload.path("review_base_head_sha").asText());
 
@@ -2196,7 +2206,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isInternalServerError());
 
         GateInstanceEntity gateAfterFailedStart = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfterFailedStart.getStatus());
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateAfterFailedStart.getStatus());
         Assertions.assertEquals(firstReturnedGate.getResourceVersion(), gateAfterFailedStart.getResourceVersion());
         Assertions.assertEquals(firstReturnedPayload, objectMapper.readTree(gateAfterFailedStart.getPayloadJson()));
         Assertions.assertEquals(
@@ -2287,6 +2297,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity secondReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         org.mockito.Mockito.clearInvocations(executionCommandUseCase);
         mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -2350,7 +2361,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "Return local working tree edit"
         );
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -2403,7 +2414,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue local takeover");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2459,7 +2470,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover with wrong version");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2495,7 +2506,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover with explicit override");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2534,7 +2545,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review human takeover changes");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2565,7 +2576,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review local takeover changes");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2613,7 +2624,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review local takeover run artifacts");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2645,7 +2656,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review human takeover diff");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2676,7 +2687,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review local takeover diff");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -2744,7 +2755,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void gateInboxListsOpenGatesForCurrentUser() throws Exception {
         var flow = createPublishedFlow("ctrl-inbox-flow", approvalFlowYaml("ctrl-inbox-flow"), "implement-change");
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Inbox test");
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         mockMvc.perform(get("/api/gates/inbox")
                         .header("Authorization", "Bearer " + token))
@@ -3225,7 +3236,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("awaiting_decision"))
+                .andExpect(jsonPath("$.data.status").value("awaiting_assignee_decision"))
                 .andExpect(jsonPath("$.data.next_run_status").value("waiting_gate"))
                 .andExpect(jsonPath("$.data.transition").value(nullValue()))
                 .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
@@ -3269,6 +3280,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     private MvcResult approveGateRequest(UUID gateId, String requestJson) {
         try {
             return mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(requestJson))
@@ -3281,6 +3293,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     private MvcResult reworkGateRequest(UUID gateId, String requestJson) {
         try {
             return mockMvc.perform(post("/api/gates/{gateId}/request-rework", gateId)
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(requestJson))
@@ -3385,8 +3398,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal
@@ -3508,8 +3520,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal

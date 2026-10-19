@@ -1,10 +1,12 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
@@ -20,7 +22,9 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
 import java.util.Collection;
@@ -35,11 +39,12 @@ import java.util.UUID;
 public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
     private static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
             GateStatus.AWAITING_INPUT,
-            GateStatus.AWAITING_DECISION,
+            GateStatus.AWAITING_ASSIGNEE_DECISION,
+            GateStatus.REVIEW_IN_PROGRESS,
+            GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION,
             GateStatus.TAKEOVER_IN_PROGRESS,
             GateStatus.FAILED_VALIDATION
     );
-    private static final String DEFAULT_GATE_ASSIGNEE_ROLE = "TEAM_MEMBER";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -61,6 +66,10 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final GateChatStore gateChatStore;
     private final RunPublishService runPublishService;
     private final RunPrStateService runPrStateService;
+    private final GateReviewCycleRepository gateReviewCycleRepository;
+    private final GateReviewSlotRepository gateReviewSlotRepository;
+    private final GateReviewPolicyService reviewPolicy;
+    private final HumanApprovalContract approvalContract;
 
     @Override
     @Transactional(readOnly = true)
@@ -156,29 +165,80 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public List<GateInstanceEntity> findGateInbox(User user) {
+        if (user != null && !user.isEnabled()) return List.of();
         List<GateInstanceEntity> all = authorizationService.listAccessibleOpenGates(user, OPEN_GATE_STATUSES);
         if (user == null) {
             return all;
         }
         return all.stream()
+                .filter(gate -> gate.getGateKind() != GateKind.HUMAN_APPROVAL || approvalInboxTask(gate, user))
                 .filter((gate) -> {
+                    if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) return true;
                     String role = gate.getAssigneeRole();
                     if (role == null || role.isBlank()) {
-                        role = DEFAULT_GATE_ASSIGNEE_ROLE;
+                        role = ru.hgd.sdlc.domain.auth.RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
                     }
                     return user.hasRoleName(role);
                 })
                 .toList();
     }
 
+    private boolean approvalInboxTask(GateInstanceEntity gate, User user) {
+        try {
+            RunEntity run = reviewPolicy.requireReadAccess(gate.getRunId(), user);
+            if (gate.getStatus() == GateStatus.REVIEW_IN_PROGRESS) {
+                return gateReviewCycleRepository.findByGateId(gate.getId())
+                        .filter(cycle -> cycle.getStatus() == GateReviewCycleStatus.IN_PROGRESS)
+                        .map(cycle -> gateReviewSlotRepository.findByCycleId(cycle.getId()).stream()
+                                .filter(slot -> slot.getStatus() == GateReviewSlotStatus.PENDING
+                                        || slot.getStatus() == GateReviewSlotStatus.IN_PROGRESS)
+                                .anyMatch(slot -> reviewerInboxTask(gate, run, slot, user)))
+                        .orElse(false);
+            }
+            reviewPolicy.requireTakeoverAction(gate, run, user);
+            return true;
+        } catch (ForbiddenException | NotFoundException | ConflictException | ValidationException ex) {
+            return false;
+        }
+    }
+
+    private boolean reviewerInboxTask(GateInstanceEntity gate, RunEntity run, GateReviewSlotEntity slot, User user) {
+        try {
+            reviewPolicy.requireReviewerAction(gate, run, slot, user);
+            return true;
+        } catch (ForbiddenException | ConflictException ex) {
+            return false;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InputGatePermissionsResult findInputGatePermissions(UUID gateId, User user) {
+        var gate = gateInstanceRepository.findById(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        return reviewPolicy.inputPermissions(gate, user);
+    }
+
     @Transactional(readOnly = true)
     public GateChangesResult findGateChanges(UUID gateId, User user) {
+        requireGateView(gateId, user);
         return gitReviewService.collectGateChanges(gateId, user);
     }
 
     @Transactional(readOnly = true)
     public GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
+        requireGateView(gateId, user);
         return gitReviewService.buildGateDiff(gateId, path, reviewHeadSha, user);
+    }
+
+    private void requireGateView(UUID gateId, User user) {
+        var gate = gateInstanceRepository.findById(gateId)
+                .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Gate not found: " + gateId));
+        var run = authorizationService.requireRunView(gate.getRunId(), user);
+        if (gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL) {
+            approvalContract.requireRun(run);
+            approvalContract.requireGate(gate);
+        }
     }
 
     @Override

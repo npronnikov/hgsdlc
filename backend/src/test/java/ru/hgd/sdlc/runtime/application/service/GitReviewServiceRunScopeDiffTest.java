@@ -147,7 +147,9 @@ class GitReviewServiceRunScopeDiffTest {
                 artifactRepository,
                 core,
                 workspacePort
-        );
+        , null, null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
         Path runRoot = tempDir.resolve("run");
         Path report = runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
@@ -225,7 +227,9 @@ class GitReviewServiceRunScopeDiffTest {
                 workspacePort,
                 null,
                 runScopeSnapshotService
-        );
+        ,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot(tempDir.resolve("run-" + runId).toString())
@@ -309,7 +313,9 @@ class GitReviewServiceRunScopeDiffTest {
                 workspacePort,
                 null,
                 runScopeSnapshotService
-        );
+        ,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot(tempDir.resolve("run-" + runId).toString())
@@ -403,7 +409,9 @@ class GitReviewServiceRunScopeDiffTest {
                 Mockito.mock(WorkspacePort.class),
                 runRepositoryWorkspaceService,
                 runScopeSnapshotService
-        );
+        ,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot(tempDir.resolve("run-" + runId).toString())
@@ -1252,7 +1260,9 @@ class GitReviewServiceRunScopeDiffTest {
                         Mockito.mock(WorkspacePort.class),
                         repositoryWorkspaceService,
                         snapshotService
-                )
+                ,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)))
                 : new GitReviewService(
                         runRepository,
                         gateRepository,
@@ -1263,7 +1273,9 @@ class GitReviewServiceRunScopeDiffTest {
                         core,
                         Mockito.mock(WorkspacePort.class),
                         repositoryWorkspaceService
-                );
+                , null,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .workspaceRoot(tempDir.resolve("review-run-" + runId).toString())
@@ -1368,7 +1380,9 @@ class GitReviewServiceRunScopeDiffTest {
                 workspacePort,
                 null,
                 runScopeSnapshotService
-        );
+        ,
+                new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
+                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
         Path runRoot = tempDir.resolve("run-" + runId);
         RunEntity run = RunEntity.builder()
                 .id(runId)

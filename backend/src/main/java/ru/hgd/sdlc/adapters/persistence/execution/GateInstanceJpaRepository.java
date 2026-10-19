@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +15,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface GateInstanceJpaRepository extends JpaRepository<GateInstanceEntity, UUID> {
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select g from GateInstanceEntity g where g.id = :id")
+    Optional<GateInstanceEntity> findByIdForShare(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select g from GateInstanceEntity g where g.id = :id")
+    Optional<GateInstanceEntity> findByIdForUpdate(@Param("id") UUID id);
+
     @Query("""
             select g
             from GateInstanceEntity g

@@ -33,6 +33,7 @@ public class GateStepSummaryBuilder {
         data.put("decision", "approve");
         if (comment != null) data.put("comment", comment);
         data.put("actions", List.of("user_approved"));
+        appendApprovalContract(node, data);
         return data;
     }
 
@@ -51,6 +52,14 @@ public class GateStepSummaryBuilder {
         if (reworkInstruction != null) data.put("rework_instruction", reworkInstruction);
         if (comment != null) data.put("comment", comment);
         data.put("actions", List.of("user_requested_rework"));
+        appendApprovalContract(node, data);
         return data;
+    }
+    private void appendApprovalContract(NodeModel node, Map<String, Object> data) {
+        if ("human_approval".equals(node.getNodeKind()) || "human_approval".equals(node.getType())) {
+            data.put(HumanApprovalContract.KEY, HumanApprovalContract.VERSION);
+            data.put("assignee_role", HumanApprovalContract.assignee(node).name());
+            data.put("reviewers", HumanApprovalContract.reviewers(node));
+        }
     }
 }

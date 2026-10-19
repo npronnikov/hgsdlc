@@ -36,10 +36,9 @@ describe('gateUtils', () => {
     expect(takeoverModeLabel('')).toBe('gate.externalIde');
   });
 
-  it('formatGateAssigneeRoleLabel maps known roles and title-cases unknown ones', () => {
-    expect(formatGateAssigneeRoleLabel('PRODUCT_OWNER')).toBe('Product Owner');
-    expect(formatGateAssigneeRoleLabel('TEAM_MEMBER')).toBe('Team Member');
-    expect(formatGateAssigneeRoleLabel('platform_operator')).toBe('Platform Operator');
+  it('formatGateAssigneeRoleLabel uses catalog labels and preserves unknown ids', () => {
+    expect(formatGateAssigneeRoleLabel('server-role', [{ id: 'server-role', label: 'Server role' }])).toBe('Server role');
+    expect(formatGateAssigneeRoleLabel('unknown_ROLE')).toBe('unknown_ROLE');
     expect(formatGateAssigneeRoleLabel('')).toBe('');
   });
 

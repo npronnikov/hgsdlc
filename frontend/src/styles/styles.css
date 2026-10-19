@@ -8187,6 +8187,22 @@ a.publish-cube:hover {
   justify-content: flex-end;
 }
 
+.human-gate-decision-footer {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.human-gate-decision-footer > .ant-btn {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.human-gate-review-choice-hint {
+  margin-bottom: 4px;
+}
+
 .human-input-file-header {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
@@ -8603,6 +8619,12 @@ a.publish-cube:hover {
     width: 100%;
     min-width: 0;
     height: auto;
+  }
+
+  /* Stacked panels must contain the graph's minimum height before the timeline. */
+  .run-console-debug-page .flow-debugger-center-column {
+    height: auto;
+    flex: 0 0 auto;
   }
 
   .run-console-debug-page .flow-debugger-graph-shell {
@@ -10186,4 +10208,189 @@ a.publish-cube:hover {
   .flow-workspace-panel--inspector {
     min-height: 420px;
   }
+}
+
+/* Gate review history is independent of the working code surface. */
+.gate-review-summary {
+  flex: 0 0 auto;
+  max-height: 230px;
+  overflow: auto;
+}
+.gate-review-summary > .ant-card-body { padding: 10px 16px; }
+.gate-review-summary .ant-space { gap: 6px !important; }
+.gate-workbench-controls { display: flex; gap: 8px; flex: 0 0 auto; }
+.gate-code-workspace { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
+.gate-discussions-pane { flex: 0 0 auto; min-height: 0; overflow: auto; padding: 12px; border-left: 1px solid var(--border); }
+.gate-discussion-resizer { width: 5px; cursor: col-resize; flex: 0 0 auto; background: var(--border); }
+.gate-discussion-reply { border-left: 2px solid var(--border); padding-left: 12px; margin-top: 12px; }
+.human-approval-gate-page .human-gate-main-row,
+.human-approval-gate-compact .human-gate-main-row { min-height: 240px; flex: 1 1 0; }
+@media (max-width: 899px) {
+  .gate-discussions-pane { width: min(360px, 75%) !important; max-width: 75%; }
+  .gate-discussion-resizer { display: none; }
+  .human-approval-gate-page .human-gate-main-row { min-height: 360px; }
+}
+.human-gate-main-card > .ant-card-body { flex-direction: row; }
+.gate-auxiliary-narrow > .ant-card-body { position: relative; }
+.gate-auxiliary-narrow .gate-discussions-pane {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--surface, var(--bg, #fff));
+  z-index: 2;
+}
+.gate-auxiliary-narrow .gate-discussion-resizer { display: none; }
+.gate-discussions-pane pre, .gate-discussions-pane .ant-typography { overflow-wrap: anywhere; }
+.gate-discussions-pane .ant-space-item { min-width: 0; }
+.gate-review-toolbar { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.gate-review-status-row { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow-x: auto; white-space: nowrap; }
+.gate-review-status-row .ant-tag { margin: 0; flex: 0 0 auto; white-space: nowrap; }
+.gate-review-actions { flex: 0 0 auto; }
+.gate-review-status-icon { display: inline-flex; align-items: center; color: var(--text-muted); }
+.gate-review-status-icon[data-status="IN_PROGRESS"] { color: var(--info); }
+.gate-review-status-icon[data-status="APPROVED"] { color: var(--success); }
+.gate-review-status-icon[data-status="REWORK_REQUESTED"] { color: var(--danger); }
+/* Flex intrinsic widths must not enlarge a narrow gate beyond its grid column. */
+.human-gate-main-col, .human-gate-main-card, .human-gate-main-card > .ant-card-body {
+  min-width: 0;
+  max-width: 100%;
+}
+.human-gate-main-card { width: 100%; }
+/* Statuses scroll horizontally while the decision buttons stay on the same line. */
+.gate-review-summary { max-height: 320px; }
+.gate-review-summary .ant-alert { max-height: 64px; overflow: auto; }
+/* Monaco layers stay inside the code surface beneath auxiliary overlays. */
+.gate-code-workspace { position: relative; isolation: isolate; z-index: 0; }
+
+
+.gate-discussion-threads { margin-top: 12px; }
+.gate-discussion-thread .ant-card-body { padding: 12px; }
+.gate-discussion-author { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
+.gate-discussion-author .ant-tag { margin: 0; font-size: 11px; line-height: 18px; }
+.gate-discussion-author time { color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.gate-discussion-context { margin-bottom: 8px; font-size: 12px; }
+.gate-discussion-file-link, .gate-discussion-file-label { overflow-wrap: anywhere; }
+.gate-discussion-file-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 2px; }
+.gate-discussion-historical { display: block; font-size: 11px; margin-top: 3px; }
+.gate-discussion-code { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; font-size: 12px; line-height: 1.5; }
+.gate-discussion-code code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.gate-discussion-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px !important; }
+.gate-discussion-composer { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.gate-discussion-reply-composer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* Multiapproval: compact actions, participant list and comments anchored in code. */
+.human-gate-decision-footer {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.human-gate-decision-footer > .human-gate-review-choice-hint { flex: 0 0 100%; }
+.human-gate-decision-footer > .ant-btn { flex: 1 1 0; min-width: 0; }
+.gate-review-outline-icon { width: 17px; height: 17px; flex-shrink: 0; vertical-align: middle; }
+.gate-review-avatar { display: inline-grid; place-items: center; width: 29px; height: 29px; flex-shrink: 0; background: var(--status-info-bg); color: var(--info); border: 1px solid var(--border); border-radius: 50%; font-size: 10px; }
+.gate-review-people-button.ant-btn { width: 34px; padding-inline: 6px; }
+.gate-review-actions-menu .ant-dropdown-menu { width: 256px; padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.gate-review-actions-menu .ant-dropdown-menu .ant-dropdown-menu-item,
+.gate-review-actions-menu .ant-dropdown-menu .ant-dropdown-menu-submenu-title { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 4px; line-height: 1.5; }
+.gate-review-actions-menu .ant-dropdown-menu-item-icon { margin-inline-end: 0 !important; }
+.gate-review-actions-menu .ant-dropdown-menu-title-content { min-width: 0; }
+.gate-review-action-copy { display: block; font-size: 13px; }
+.gate-review-action-copy small { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 11px; }
+.gate-review-actions-menu .is-approve { color: var(--success); }
+.gate-review-actions-menu .is-rework { color: var(--danger); }
+.gate-review-actions-menu .ant-dropdown-menu-item-divider { margin: 5px; }
+.gate-review-actions-menu .ant-dropdown-menu-submenu-title { padding-inline-end: 25px !important; }
+.gate-participants-popover { width: 355px; max-width: calc(100vw - 30px); }
+.gate-participants-popover .ant-popover-inner { padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.gate-participants-popover .ant-popover-inner-content { max-height: min(480px, 70vh); overflow-y: auto; }
+.gate-review-people-head { padding: 13px 15px; border-bottom: 1px solid var(--border); }
+.gate-review-people-head h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
+.gate-review-people-head p { margin: 4px 0 0; color: var(--text-secondary); font-size: 12px; }
+.gate-review-people ul { padding: 0; margin: 0; list-style: none; }
+.gate-review-person { display: flex; gap: 10px; align-items: center; padding: 12px 15px; }
+.gate-review-person + .gate-review-person { border-top: 1px solid var(--border); }
+.gate-review-person-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.gate-review-person-copy strong { font-weight: 600; }
+.gate-review-person-copy > div { color: var(--text-secondary); }
+.gate-review-person-status { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; font-size: 10px; white-space: nowrap; }
+.gate-review-person-status > span { display: inline-flex; }
+.gate-review-person-status[data-status="APPROVED"] { color: var(--success); border-color: transparent; background: var(--status-ok-bg); }
+.gate-review-person-status[data-status="REWORK_REQUESTED"] { color: var(--danger); border-color: transparent; background: var(--status-err-bg); }
+.gate-inline-review-thread { margin: 9px 22px 13px 18px; max-width: 770px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--surface); color: var(--text); font: 13px/1.5 var(--font-sans); }
+.gate-inline-review-thread:has(> .gate-inline-thread-toggle[aria-expanded="false"]) { margin-block: 0; }
+.code-inline-thread-zone:has(.gate-inline-thread-toggle[aria-expanded="false"]) { padding-block: 8px; }
+.gate-inline-thread-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px; width: 100%; border: 0; background: var(--status-info-bg); color: var(--info); cursor: pointer; text-align: start; font: inherit; font-size: 12px; }
+.gate-inline-thread-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.gate-inline-thread-line { margin-inline-start: auto; color: var(--text-secondary); font-size: 11px; }
+.gate-inline-comment { padding: 12px 14px; }
+.gate-inline-comment + .gate-inline-comment { border-top: 1px solid var(--border); }
+.gate-inline-comment.is-reply { padding-inline-start: 32px; }
+.gate-inline-comment-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; font-size: 11px; }
+.gate-inline-comment-meta .gate-review-avatar { width: 23px; height: 23px; font-size: 9px; }
+.gate-inline-comment-meta .ant-typography { font-size: inherit; }
+.gate-inline-comment-meta .ant-tag { margin: 0; padding: 2px 7px; border-color: var(--border); border-radius: 5px; background: transparent; font-size: 11px; line-height: 1.5; }
+.gate-inline-comment-kind { color: var(--text-secondary); }
+.gate-inline-comment .gate-discussion-body { margin: 0 !important; font-size: 13px; line-height: 1.6; }
+.gate-inline-reply-composer { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.gate-inline-reply-composer > .ant-input { flex: 1; min-width: 0; padding: 7px 10px; background: var(--surface-2); border-radius: 5px; font-size: 12px; }
+.gate-inline-reply-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gate-inline-reply-actions > .ant-btn { height: 34px; padding: 6px 13px; font-size: 12px; }
+.gate-rework-comments { min-width: 0; font: 13px/1.5 var(--font-sans); }
+.gate-reviewer-rework-comments { min-width: 0; font-size: 13px; }
+.gate-reviewer-rework-comments-list { margin-top: 8px; max-height: 240px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 7px; }
+.gate-reviewer-rework-comments article { padding: 12px; background: var(--surface-2); }
+.gate-reviewer-rework-comments article + article { border-top: 1px solid var(--border); }
+.gate-reviewer-rework-comment-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; font-size: 11px; }
+.gate-reviewer-rework-comment-meta > span:last-child { color: var(--text-secondary); }
+.gate-reviewer-rework-comment-body { display: block; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.gate-rework-comments-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gate-rework-comments-heading > .ant-typography { font-size: 13px; line-height: 1.5; }
+.gate-rework-selected-count { color: var(--success); font-size: 12px; line-height: 1.5; }
+.gate-rework-comments > .ant-typography { margin: 6px 0 0; font-size: 12px; line-height: 1.5; }
+.gate-rework-comments-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; min-height: 24px; margin-top: 9px; }
+.gate-rework-comments-toolbar .ant-checkbox-wrapper { font-size: 12px; line-height: 1.5; }
+.gate-rework-comments-toolbar .ant-btn { height: 24px; padding: 3px 0; font-size: 12px; line-height: 1.5; }
+.gate-rework-comments-scroll { margin: 10px 0 6px; max-height: 325px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 7px; }
+.gate-rework-comment-group + .gate-rework-comment-group { border-top: 1px solid var(--border); }
+.gate-rework-comment-group > header { display: flex; align-items: flex-start; gap: 8px; padding: 11px 12px; background: var(--surface-2); overflow-wrap: anywhere; }
+.gate-rework-comment-group > header svg { margin-top: 2px; color: var(--text-secondary); }
+.gate-rework-comment-group > header a { font: 11px/1.7 var(--font-mono); }
+.gate-rework-comment-branch + .gate-rework-comment-branch { border-top: 1px solid var(--border); }
+.gate-rework-comment-row { display: flex; align-items: flex-start; gap: 7px; padding: 11px 12px; }
+.gate-rework-expand, .gate-rework-expand-spacer { width: 15px; flex-shrink: 0; }
+.gate-rework-expand { display: inline-flex; align-items: center; min-height: 20px; border: 0; padding: 0; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.gate-rework-expand svg { width: 15px; }
+.gate-rework-comment-choice.ant-checkbox-wrapper { display: flex; flex: 1; min-width: 0; align-items: flex-start; gap: 9px; }
+.gate-rework-comment-choice > .ant-checkbox { order: 2; flex-shrink: 0; margin-top: 2px; }
+.gate-rework-comment-choice > span:last-child { order: 1; flex: 1; min-width: 0; padding: 0; }
+.gate-rework-comment-copy { display: block; min-width: 0; }
+.gate-rework-comment-by { display: block; margin-bottom: 3px; font-size: 10px; color: var(--text-secondary); }
+.gate-rework-comment-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.gate-rework-comment-more { display: block; margin-top: 4px; color: var(--info); font-size: 10px; }
+.gate-rework-comment-replies { padding-bottom: 5px; }
+.gate-rework-comment-replies .gate-rework-comment-row { padding-inline-start: 40px; background: color-mix(in srgb, var(--surface-2) 50%, transparent); border-top: 1px solid var(--border); }
+.gate-rework-comment-replies .gate-rework-comment-text { padding-inline-start: 9px; border-inline-start: 2px solid var(--border); }
+.gate-review-decision-drawer .ant-drawer-body { padding: 0; }
+.gate-review-decision-drawer .human-gate-drawer-body { padding: 20px 22px; }
+.gate-review-decision-drawer .human-gate-drawer-footer { padding: 15px 22px 20px; }
+.gate-review-decision-drawer .human-gate-review-choice-hint { font-size: 11px; }
+.gate-review-decision-drawer .gate-review-field-title { font-size: 12px; font-weight: 600; }
+.gate-review-decision-note { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.65; }
+.gate-review-policy { display: grid; gap: 8px; padding: 14px 0; margin: 15px 0 5px; border-block: 1px solid var(--border); }
+.gate-review-policy .ant-checkbox-wrapper { font-size: 12px; }
+.gate-review-policy > .ant-typography { font-size: 12px; }
+.gate-review-session-label { margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
+.gate-rework-instruction-preview { width: 100%; }
+.gate-rework-instruction-preview summary { color: var(--info); cursor: pointer; }
+.gate-rework-instruction-preview pre, .gate-comment-history > pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.gate-comment-history { margin-top: 14px; }
+@media (max-width: 700px) {
+  .human-approval-summary-row { flex-wrap: wrap; }
+  .human-approval-summary-actions { margin-inline-start: auto; }
+  .human-gate-decision-footer > .ant-btn { font-size: 12px; min-height: 40px; padding-inline: 6px; }
+  .gate-inline-review-thread { margin-inline: 4px; }
+  .gate-review-decision-drawer .human-gate-drawer-body { padding: 17px; }
+  .gate-review-decision-drawer .human-gate-drawer-footer { padding: 16px 17px; }
 }

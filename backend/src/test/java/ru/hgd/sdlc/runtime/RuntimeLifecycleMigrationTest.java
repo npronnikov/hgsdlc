@@ -84,6 +84,131 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void reviewMigrationCreatesTablesWithoutDuplicatingAssigneeRole() {
+        for (String table : java.util.List.of("gate_review_cycles", "gate_review_slots", "gate_review_comments", "gate_review_replies")) {
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "select count(*) from information_schema.tables where lower(table_name) = ?",
+                    Integer.class, table));
+        }
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "select count(*) from information_schema.columns where lower(table_name) = 'gate_instances' and lower(column_name) = 'assignee_role'",
+                Integer.class));
+    }
+
+    @Test
+    void reviewMigrationUpgradesExistingSchemaAndPreservesOldGate() throws Exception {
+        String master;
+        try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-master.yaml")) {
+            master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        String prior = master.replace("  - include:\n      file: db/changelog/103-gate-role-review.sql\n", "")
+                .replace("  - include:\n      file: db/changelog/104-gate-discussion-replies.sql\n", "")
+                .replace("  - include:\n      file: db/changelog/105-gate-general-discussions.sql\n", "");
+        java.nio.file.Files.writeString(tempDir.resolve("prior.yaml"), prior);
+        try (var connection = java.sql.DriverManager.getConnection(
+                "jdbc:h2:mem:review_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
+            var database = liquibase.database.DatabaseFactory.getInstance()
+                    .findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(connection));
+            try (var resources = new liquibase.resource.CompositeResourceAccessor(
+                    new liquibase.resource.DirectoryResourceAccessor(tempDir),
+                    new liquibase.resource.ClassLoaderResourceAccessor())) {
+                new liquibase.Liquibase("prior.yaml", resources, database)
+                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                UUID legacyGate = UUID.randomUUID();
+                try (var insert = connection.prepareStatement("""
+                        insert into gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,assignee_role,opened_at)
+                        values(?,?,?,?,?,?,?,?)
+                        """)) {
+                    insert.setObject(1, legacyGate);
+                    insert.setObject(2, UUID.randomUUID());
+                    insert.setObject(3, UUID.randomUUID());
+                    insert.setString(4, "old-gate");
+                    insert.setString(5, "HUMAN_APPROVAL");
+                    insert.setString(6, "AWAITING_DECISION");
+                    insert.setString(7, "PRODUCT_OWNER");
+                    insert.setObject(8, java.time.OffsetDateTime.now());
+                    insert.executeUpdate();
+                }
+                new liquibase.Liquibase("db/changelog/db.changelog-master.yaml", resources, database)
+                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                try (var statement = connection.createStatement()) {
+                    for (String table : java.util.List.of("gate_review_cycles", "gate_review_slots", "gate_review_comments", "gate_review_replies")) {
+                        try (var result = statement.executeQuery("select count(*) from " + table)) {
+                            assertTrue(result.next());
+                            assertEquals(0, result.getInt(1));
+                        }
+                    }
+                    try (var result = statement.executeQuery("select status,assignee_role from gate_instances")) {
+                        assertTrue(result.next());
+                        assertEquals("AWAITING_DECISION", result.getString(1));
+                        assertEquals("PRODUCT_OWNER", result.getString(2));
+                        assertFalse(result.next());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void generalDiscussionMigrationPreservesCodeRootsAndRepliesAndEnforcesCompleteContext() throws Exception {
+        String master;
+        try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-master.yaml")) {
+            master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        java.nio.file.Files.writeString(tempDir.resolve("before-general.yaml"),
+                master.replace("  - include:\n      file: db/changelog/105-gate-general-discussions.sql\n", ""));
+        try (var connection = java.sql.DriverManager.getConnection(
+                "jdbc:h2:mem:general_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
+            var database = liquibase.database.DatabaseFactory.getInstance()
+                    .findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(connection));
+            try (var resources = new liquibase.resource.CompositeResourceAccessor(
+                    new liquibase.resource.DirectoryResourceAccessor(tempDir), new liquibase.resource.ClassLoaderResourceAccessor())) {
+                new liquibase.Liquibase("before-general.yaml", resources, database)
+                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                try (var statement = connection.createStatement()) {
+                    statement.executeUpdate("""
+                            insert into gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
+                            values('00000000-0000-0000-0000-000000000001',random_uuid(),random_uuid(),'approval',
+                            'HUMAN_APPROVAL','AWAITING_ASSIGNEE_DECISION',current_timestamp)
+                            """);
+                    statement.executeUpdate("""
+                            insert into gate_review_comments(id,gate_id,author_user_id,author_username,author_role,
+                            repository_alias,file_path,diff_side,base_sha,head_sha,start_line,start_column,end_line,end_column,
+                            selected_text,body,created_at,client_request_id)
+                            values('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',
+                            random_uuid(),'legacy-author','QA','api','main.java','HEAD',repeat('a',40),repeat('b',40),
+                            1,1,1,5,'code','legacy feedback',current_timestamp,random_uuid())
+                            """);
+                    statement.executeUpdate("""
+                            insert into gate_review_replies(id,gate_id,root_comment_id,author_user_id,author_username,
+                            author_role,body,created_at,client_request_id)
+                            values(random_uuid(),'00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',
+                            random_uuid(),'reply-author','SA','legacy reply',current_timestamp,random_uuid())
+                            """);
+                    new liquibase.Liquibase("db/changelog/db.changelog-master.yaml", resources, database)
+                            .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                    try (var row = statement.executeQuery("select repository_alias,file_path,selected_text,body from gate_review_comments")) {
+                        assertTrue(row.next()); assertEquals("api", row.getString(1)); assertEquals("main.java", row.getString(2));
+                        assertEquals("code", row.getString(3)); assertEquals("legacy feedback", row.getString(4)); assertFalse(row.next());
+                    }
+                    try (var row = statement.executeQuery("select body from gate_review_replies")) {
+                        assertTrue(row.next()); assertEquals("legacy reply", row.getString(1)); assertFalse(row.next());
+                    }
+                    statement.executeUpdate("""
+                            insert into gate_review_comments(id,gate_id,author_user_id,author_username,author_role,body,created_at,client_request_id)
+                            values(random_uuid(),'00000000-0000-0000-0000-000000000001',random_uuid(),'general-author','QA',
+                            'general feedback',current_timestamp,random_uuid())
+                            """);
+                    assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(
+                            "update gate_review_comments set repository_alias = 'partial' where body = 'general feedback'"));
+                    assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(
+                            "update gate_review_comments set start_line = null where body = 'legacy feedback'"));
+                }
+            }
+        }
+    }
+
+    @Test
     void multirepoMigrationCreatesRepositoryTables() {
         Integer projectRepositoryCount = jdbcTemplate.queryForObject(
                 "select count(*) from project_repositories",

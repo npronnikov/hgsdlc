@@ -1,6 +1,6 @@
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Modal } from 'antd';
 import { message } from '@shared/index';
 import { cancelRun, forcePublish, recoverRun, retryPublish, retryRun } from '../api';
 
@@ -30,6 +30,7 @@ export function useRunDetailActions({
   runId,
   onAfterMutation,
 }: UseRunDetailActionsArgs): UseRunDetailActionsResult {
+  const modal = usePermissionModal();
   const { t } = useTranslation();
   const [recoveringOwner, setRecoveringOwner] = useState<string | null>(null);
   const actionOwnerRef = useRef(runId);
@@ -104,7 +105,7 @@ export function useRunDetailActions({
     const action = startAction();
     if (!action) return;
     retryConfirmationRef.current?.destroy?.();
-    retryConfirmationRef.current = Modal.confirm({
+    retryConfirmationRef.current = modal.confirm({
       title: t('runConsole.forcePublishTitle'),
       content: t('runConsole.forcePublishContent'),
       okText: t('runConsole.forcePublish'),
@@ -155,7 +156,7 @@ export function useRunDetailActions({
     const action = startAction();
     if (!action) return;
     retryConfirmationRef.current?.destroy?.();
-    retryConfirmationRef.current = Modal.confirm({
+    retryConfirmationRef.current = modal.confirm({
       title: t('runConsole.retryNodeTitle'),
       content: t('runConsole.retryNodeContent'),
       okText: t('common.retry'),

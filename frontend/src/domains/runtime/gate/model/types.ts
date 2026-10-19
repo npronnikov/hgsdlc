@@ -172,7 +172,7 @@ export type TakeoverPanelConfig =
       showExpectedRemoteHeadSha: true;
     });
 
-/** Структура rework-запроса (файл / выделение). */
+/** Local file/selection request for the separate human_input contract only. */
 export interface ReworkRequest {
   id: string;
   path: string;
@@ -232,9 +232,21 @@ export type StartTakeoverResult =
 
 /** Состояние submitting (какая мутация в полёте). */
 export type SubmittingKind =
+  | 'start-review'
+  | 'review-decision'
   | 'approve'
   | 'rework'
   | 'submit'
   | 'takeover-start'
   | 'takeover-continue'
   | null;
+
+/** Actor-specific read projection for one input gate. */
+export interface InputGatePermissions {
+  gate_id: string;
+  run_id: string;
+  gate_kind: 'human_input';
+  phase: string;
+  gate_version: number | string;
+  permissions: { can_view_code: boolean; can_submit: boolean; can_rework: boolean };
+}

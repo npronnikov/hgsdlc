@@ -14,7 +14,7 @@ import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
   getMonacoThemeName,
-  isAdmin,
+  canEditMcpSettings,
   useAuth,
   useThemeMode,
 } from '@shared/index';
@@ -51,7 +51,7 @@ export function SettingsPage(): JSX.Element {
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
-  const isReadOnlyMcpSettings = !isAdmin(user);
+  const isReadOnlyMcpSettings = !canEditMcpSettings(user);
 
   const settings = useSettings(isReadOnlySettings);
   const {

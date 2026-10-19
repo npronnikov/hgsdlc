@@ -53,8 +53,9 @@ export function resolveGateActionLabel(gateKind: string): string {
   return gateKind === 'human_input' ? 'input' : 'approval';
 }
 
-export function formatGateAssigneeRoleCopy(role: string): string {
-  return String(role || '').trim() === 'TEAM_MEMBER' ? 'team member' : String(role || '').trim();
+export function formatGateAssigneeRoleCopy(role: string, descriptors?: Array<{ id: string; label: string }>): string {
+  const id = String(role || '').trim();
+  return descriptors?.find((descriptor) => descriptor.id === id)?.label || id;
 }
 
 export function formatRunStatusLabel(status: string | undefined | null): string {

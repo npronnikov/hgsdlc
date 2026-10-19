@@ -249,7 +249,8 @@ public class RunLifecycleService {
                     flowRepositoryAlias,
                     command.repositoryAliasMapping(),
                     command.repositoryBranchOverrides(),
-                    command.runModel()
+                    command.runModel(),
+                    HumanApprovalContract.VERSION
             ));
             List<String> manifestEntries = storedUserFiles.stream()
                     .flatMap(file -> file.entries().stream())
@@ -522,6 +523,10 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity cancelRun(UUID runId, User user) {
+        return runWorkflowLockService.withLock(runId, () -> cancelRunLocked(runId, user));
+    }
+
+    private RunEntity cancelRunLocked(UUID runId, User user) {
         RunEntity run = runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
         if (run.getStatus() == RunStatus.CANCELLED) {
             acpProcessLifecyclePort.stop(runId, "run cancelled");

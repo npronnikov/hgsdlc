@@ -4,14 +4,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -21,31 +27,47 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 @Service
 public class RunCodeEditService {
 
+    private final HumanApprovalContract approvalContract;
     private final ExecutionRunRepository runRepository;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
     private final RunGitReviewCore gitReviewCore;
+    private final RunWorkflowLockService workflowLocks;
+    private final ExecutionGateInstanceRepository gates;
 
     public RunCodeEditService(
             ExecutionRunRepository runRepository,
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
-            RunGitReviewCore gitReviewCore
+            RunGitReviewCore gitReviewCore,
+            RunWorkflowLockService workflowLocks,
+            ExecutionGateInstanceRepository gates, HumanApprovalContract approvalContract
     ) {
+        this.approvalContract = approvalContract;
         this.runRepository = runRepository;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
         this.gitReviewCore = gitReviewCore;
+        this.workflowLocks = workflowLocks;
+        this.gates = gates;
     }
 
-    // DB-write-free by design: the only repository call is a status read (short repo TX),
-    // everything else is workspace FS I/O — no reason to hold a connection for it.
+    // Serialize application workspace writes with finalization; repository reads use short transactions.
     public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash) {
+        return workflowLocks.withLock(runId, () -> saveFileLocked(runId, path, content, baseHash));
+    }
+
+    private SaveRunFileResult saveFileLocked(UUID runId, String path, String content, String baseHash) {
         RunEntity run = runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (run.getStatus().isTerminal()) {
             throw new ForbiddenException("run_terminal: workspace is read-only for a finished run");
         }
+        gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(
+                GateStatus.AWAITING_ASSIGNEE_DECISION, GateStatus.REVIEW_IN_PROGRESS,
+                GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION))
+                .filter(gate -> gate.getGateKind() == GateKind.HUMAN_APPROVAL)
+                .ifPresent(approvalContract::requireNoFinalizationIntent);
         String sanitized = gitReviewCore.sanitizePath(path);
         if (RunCodePathVisibility.isHidden(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);

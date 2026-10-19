@@ -14,8 +14,9 @@
  * тут оверкилл, контур куда проще editor'а).
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Form, type FormInstance, Modal } from 'antd';
+import { Form, type FormInstance } from 'antd';
 import { parse as parseYaml } from 'yaml';
 import { useTranslation } from 'react-i18next';
 import { isRunActive, message, isFormValidationError } from '@shared/index';
@@ -192,6 +193,7 @@ export interface UseFlowDebuggerResult {
 }
 
 export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResult {
+  const modal = usePermissionModal();
   const { route, setCenterTab, isDraftDirty, setIsDraftDirty, syncRunIdToUrl } = args;
   const { baseFlowId, flowIdIsCanonical, flowParam, preferredRunId } = route;
   const { t } = useTranslation();
@@ -746,7 +748,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       message.error(t('flowDebug.toastNoDraftCreateFirst'));
       return;
     }
-    Modal.confirm({
+    modal.confirm({
       title: t('flowDebug.modalApplyVersionTitle', { version: versionItem.version }),
       content: isDraftDirty
         ? t('flowDebug.modalApplyVersionContentDirty')
@@ -756,7 +758,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       cancelText: t('common.cancel'),
       onOk: () => applyVersionToDraftAction(versionItem.version),
     });
-  }, [applyVersionToDraftAction, draftVersion?.version, isDraftDirty, setCenterTab, t]);
+  }, [applyVersionToDraftAction, draftVersion?.version, isDraftDirty, modal, setCenterTab, t]);
 
   const handleNodeClick = useCallback((node: { id?: string | null } | null) => {
     setSelectedNodeId(node?.id || null);

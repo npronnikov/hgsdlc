@@ -4,8 +4,8 @@
  * Порт дословный из state-блока pages/Users.jsx (team-часть).
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback } from 'react';
-import { Modal } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
@@ -30,6 +30,7 @@ export interface UseTeamsApi {
 }
 
 export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
+  const modal = usePermissionModal();
   const { t } = useTranslation();
   const load = useCallback(async (): Promise<AdminTeam[]> => {
     return listAdminTeams();
@@ -66,7 +67,7 @@ export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
   const confirmStatusChange = useCallback(
     async (team: AdminTeam, status: string) => {
       const isArchive = status === 'archived';
-      Modal.confirm({
+      modal.confirm({
         title: isArchive
           ? t('users.archiveTeamTitle', { name: team.name })
           : t('users.restoreTeamTitle', { name: team.name }),
@@ -90,7 +91,7 @@ export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
         },
       });
     },
-    [reload, t],
+    [modal, reload, t],
   );
 
   return { load, submit, confirmStatusChange };

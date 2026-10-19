@@ -60,7 +60,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Contract baseline");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
@@ -137,7 +137,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Gate chat contract");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         mockMvc.perform(get("/api/runs/{runId}/gates", runId)
                         .header("Authorization", "Bearer " + token))
@@ -180,7 +180,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Contract completion");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
         String approveBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
@@ -188,6 +188,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "reviewed_artifact_version_ids", List.of()
         ));
         mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
@@ -388,6 +389,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "reviewed_artifact_version_ids", List.of()
         ));
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", currentGate.path("gate_id").asText())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
@@ -426,6 +428,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "reviewed_artifact_version_ids", List.of()
         ));
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", currentGate.path("gate_id").asText())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
@@ -826,8 +829,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: complete
                     title: Terminal
@@ -903,8 +905,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: implement-change
                     title: Implement
@@ -958,8 +959,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       transition: complete
                     on_rework:
                       transition: implement-change
-                    allowed_roles:
-                      - FLOW_CONFIGURATOR
+                    assignee: TEAM_MEMBER
 
                   - id: implement-change
                     title: Implement

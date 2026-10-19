@@ -8,9 +8,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isPlatformOperator, message, useAuth, type AuthUser } from '@shared/index';
+import { message, useAuth } from '@shared/index';
 import { matchesAnyEditablePath, normalizeFocusFilePath } from '@domains/runtime/code';
-import { loadRun, loadGateChanges } from '../api/gateApi';
+import { loadRun, loadRunGates, loadGateChanges, loadInputGatePermissions } from '../api/gateApi';
 import {
   artifactEditablePath,
   formatGateAssigneeRoleLabel,
@@ -18,6 +18,7 @@ import {
 } from '../model/gateUtils';
 import type {
   Gate,
+  InputGatePermissions,
   GateArtifact,
   GateChange,
   GateChangesSummary,
@@ -35,7 +36,7 @@ const EMPTY_SUMMARY: GateChangesSummary = {
 export interface UseGateRunArgs {
   runId?: string | null;
   gateId?: string | null;
-  /** Вызывается, когда гейт стал неактивным (порт goBack = () => onResolved?.() из v1). */
+  /** Non-current input resolves as before; approval read refresh retains selected history. */
   onResolved?: () => void | Promise<void>;
 }
 
@@ -54,6 +55,11 @@ export interface UseGateRunResult {
   isInput: boolean;
   isApproval: boolean;
   canUseRework: boolean;
+  canSubmitInput: boolean;
+  canViewCode: boolean;
+  inputCodeReady: boolean;
+  inputPermissions: InputGatePermissions | null;
+  inputPermissionsError: Error | null;
   isTakeoverInProgress: boolean;
   canStartTakeover: boolean;
   canContinueTakeover: boolean;
@@ -89,8 +95,20 @@ export interface UseGateRunResult {
 
 export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGateRunResult {
   const { t } = useTranslation();
-  const { user, loading: authLoading } = useAuth();
+  const { user, roleCatalog } = useAuth();
+  const actorKey = typeof user?.id === "string" ? user.id : user?.username || "";
+  const context = `${runId}:${gateId}:${actorKey}`;
 
+  const readableContext = useRef("");
+  const selectedContext = useRef(context);
+  const contextEpoch = useRef(0);
+  if (selectedContext.current !== context) {
+    selectedContext.current = context;
+    ++contextEpoch.current;
+    readableContext.current = "";
+  }
+  const [permissionRead, setPermissionRead] = useState<{ context: string; epoch: number; value: InputGatePermissions } | null>(null);
+  const [inputPermissionsError, setInputPermissionsError] = useState<Error | null>(null);
   const [run, setRun] = useState<GateRun | null>(null);
   const [gate, setGate] = useState<Gate | null>(null);
   const [changes, setChanges] = useState<GateChange[]>([]);
@@ -111,21 +129,21 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
   const gateAssigneeRole = String(gate?.assignee_role || '').trim();
-  const gateAssigneeRoleLabel = formatGateAssigneeRoleLabel(gateAssigneeRole);
+  const gateAssigneeRoleLabel = formatGateAssigneeRoleLabel(gateAssigneeRole, roleCatalog?.roles);
   const gateActionLabel = isInput ? 'input' : 'approval';
-  const userRoles: string[] = Array.isArray((user as AuthUser | null)?.roles)
-    ? ((user as AuthUser | null)!.roles as unknown as string[])
-    : [];
-  const isGateWaitingForAnotherRole =
-    !authLoading &&
-    !!gateAssigneeRole &&
-    !isPlatformOperator(user) &&
-    !userRoles.includes(gateAssigneeRole);
+  const inputPermissions = permissionRead?.context === context && permissionRead.epoch === contextEpoch.current
+    && permissionRead.value.gate_id === gateId
+    && String(permissionRead.value.gate_version) === String(gate?.resource_version)
+    ? permissionRead.value : null;
+  const canSubmitInput = isInput && inputPermissions?.permissions?.can_submit === true;
+  const canViewCode = isApproval || (isInput && inputPermissions?.permissions?.can_view_code === true);
+  const inputCodeReady = isInput && readableContext.current === context;
+  const isGateWaitingForAnotherRole = isInput && !canSubmitInput;
   const gateRoleWarningText = t('gate.waitingForRoleAction', {
     role: gateAssigneeRoleLabel,
     action: t(isInput ? 'gate.actionInput' : 'gate.actionApproval'),
   });
-  const canUseRework = isInput || isApproval;
+  const canUseRework = isApproval || (isInput && inputPermissions?.permissions?.can_rework === true);
   const reworkDiscardUnavailableReason =
     (gate?.payload?.rework_discard_unavailable_reason as string) || '';
   const runAiSessionMode = (run?.ai_session_mode as string | null) || null;
@@ -141,8 +159,8 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
   const activeTakeoverModeLabel = takeoverModeLabel(activeTakeoverMode);
   const isTakeoverInProgress =
     gate?.status === 'takeover_in_progress' || run?.status === 'human_takeover';
-  const canStartTakeover =
-    isApproval && gate?.status === 'awaiting_decision' && run?.status === 'waiting_gate';
+  // Approval command eligibility is supplied by the selected gate /review GET in useGate.
+  const canStartTakeover = false;
   const canContinueTakeover = isApproval && isTakeoverInProgress;
 
   const editableArtifacts = useMemo<GateArtifact[]>(
@@ -189,76 +207,85 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+    return () => { mountedRef.current = false; };
   }, []);
-  // Зеркала пропсов и эпоха запросов refresh(): see guard в refresh ниже.
-  const refreshEpochRef = useRef(0);
-  const runIdRef = useRef(runId);
-  const gateIdRef = useRef(gateId);
-  runIdRef.current = runId;
-  gateIdRef.current = gateId;
+
+  const selectionRef = useRef(context);
+  selectionRef.current = context;
+  const refreshSequence = useRef(0);
+  const loadedGateRef = useRef(gate);
+  loadedGateRef.current = gate;
 
   const refresh = useCallback(async () => {
     if (!runId || !gateId) {
       // Пропсы стали невалидными (gateId/runId исчез): инвалидируем in-flight запрос и
       // сами снимаем loading — нового запроса не будет, а stale-ответ свой finally пропустит.
-      refreshEpochRef.current += 1;
+      refreshSequence.current += 1;
       setLoading(false);
       return;
     }
-    // Guard от устаревшего ответа: панель может пережить смену рана (keep-alive табов,
-    // транзитный коммит до сброса run у хоста) или размонтироваться, пока запрос в полёте.
-    // Ответ чужого запроса не показывает тост «гейт не активен» и не дёргает onResolved —
-    // оба действия легальны только для актуального запроса актуальной панели.
-    const requestEpoch = ++refreshEpochRef.current;
-    const requestRunId = runId;
-    const requestGateId = gateId;
-    const isStaleResponse = (): boolean => (
-      !mountedRef.current
-      || requestEpoch !== refreshEpochRef.current
-      || runIdRef.current !== requestRunId
-      || gateIdRef.current !== requestGateId
-    );
+    const selection = context;
+    const epoch = contextEpoch.current;
+    const request = ++refreshSequence.current;
+    // Ignore late responses after unmount, actor/selection changes, or a newer refresh.
+    const isStaleResponse = () => !mountedRef.current
+      || selectionRef.current !== selection
+      || epoch !== contextEpoch.current
+      || request !== refreshSequence.current;
     setLoading(true);
+    setPermissionRead(null);
+    setInputPermissionsError(null);
     try {
       const runData = await loadRun(runId);
-      if (isStaleResponse()) {
-        return;
-      }
-      const currentGate = (runData as { current_gate?: Gate }).current_gate;
-      if (!currentGate || currentGate.gate_id !== gateId) {
-        message.warning(t('gate.gateNoLongerActive'));
-        // Порт useGate.js:230-234 — увести пользователя с устаревшего гейта
-        // (standalone-страница → навигация назад; compact-панель → reload + graph-tab).
-        await onResolved?.();
-        return;
-      }
+      if (isStaleResponse()) return;
+      const current = runData.current_gate;
+      // An already displayed input needs no historical/workspace read to detect resolution.
+      const loadedInput = loadedGateRef.current?.gate_id === gateId
+        && loadedGateRef.current.gate_kind === 'human_input' ? loadedGateRef.current : null;
+      const currentGate = current?.gate_id === gateId ? current
+        : loadedInput ?? (await loadRunGates(runId)).find((item) => item.gate_id === gateId);
+      if (isStaleResponse()) return;
+      if (!currentGate) throw new Error(t('gate.gateNotFound'));
       setRun(runData);
-      setGate(currentGate);
-      const currentAssigneeRole = String(currentGate?.assignee_role || '').trim();
-      const currentUserRoles: string[] = Array.isArray((user as AuthUser | null)?.roles)
-        ? ((user as AuthUser | null)!.roles as unknown as string[])
-        : [];
-      const gateBelongsToAnotherRole =
-        !authLoading &&
-        !!currentAssigneeRole &&
-        !isPlatformOperator(user) &&
-        !currentUserRoles.includes(currentAssigneeRole);
-      if (gateBelongsToAnotherRole) {
+      if (currentGate.gate_kind === 'human_input' && (current?.gate_id !== gateId
+          || !['awaiting_input', 'failed_validation'].includes(currentGate.status || '') || currentGate.closed_at != null)) {
+        // Do not publish an obsolete form, including while onResolved is asynchronous/absent.
+        setGate(null);
         setChanges([]);
         setRunScopeChanges([]);
         setSummary({ ...EMPTY_SUMMARY });
         setTakeoverReview({ baseHeadSha: '', headSha: '' });
         setSelectedPath('');
         setFocusFilePath('');
+        await onResolved?.();
+        return;
+      }
+      setGate(currentGate);
+      if (currentGate.gate_kind === 'human_input') {
+        try {
+          const permissions = await loadInputGatePermissions(gateId);
+          if (isStaleResponse()) return;
+          if (permissions.gate_id !== gateId || permissions.run_id !== runId
+              || permissions.gate_kind !== 'human_input') throw new Error(t('gate.loadGateFailed'));
+          readableContext.current = permissions.permissions?.can_view_code === true ? selection : "";
+          setPermissionRead({ context: selection, epoch, value: permissions });
+          setGate({ ...currentGate, status: permissions.phase, resource_version: permissions.gate_version });
+          if (permissions.permissions?.can_view_code !== true) return;
+        } catch (err) {
+          if (!isStaleResponse()) {
+            setInputPermissionsError(err as Error);
+          }
+          return;
+        }
+      }
+      if (currentGate.gate_kind === 'human_approval' && ['approved', 'rework_requested', 'cancelled'].includes(currentGate.status || '')) {
+        setChanges([]);
+        setRunScopeChanges([]);
+        setSummary({ ...EMPTY_SUMMARY });
         return;
       }
       const changesData = await loadGateChanges(gateId);
-      if (isStaleResponse()) {
-        return;
-      }
+      if (isStaleResponse()) return;
       setChanges(changesData.git_changes || []);
       setRunScopeChanges(changesData.run_scope_changes || []);
       setSummary(changesData.git_summary || { ...EMPTY_SUMMARY });
@@ -272,23 +299,24 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
       // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
-      // Ошибка устаревшего запроса — не новость для пользователя: панель уже
-      // переехала на другой ран/гейт или размонтирована.
-      if (!isStaleResponse()) {
-        message.errorFrom(err, t('gate.loadGateFailed'));
-      }
+      if (!isStaleResponse()) message.errorFrom(err, t('gate.loadGateFailed'));
     } finally {
-      // Флаг loading принадлежит последнему запросу: устаревший его не трогает.
-      if (!isStaleResponse()) {
-        setLoading(false);
-      }
+      if (!isStaleResponse()) setLoading(false);
     }
-  }, [authLoading, gateId, onResolved, runId, t, user]);
+  }, [context, gateId, onResolved, runId, t]);
 
   useEffect(() => {
+    if (loadedGateRef.current?.gate_id !== gateId) {
+      setRun(null);
+      setGate(null);
+    }
+    setChanges([]);
+    setRunScopeChanges([]);
+    setSummary({ ...EMPTY_SUMMARY });
     void refresh();
+    return () => { ++refreshSequence.current; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, gateId]);
+  }, [runId, gateId, actorKey]);
 
   const setRunAndGate = useCallback((nextRun: GateRun | null, nextGate: Gate | null) => {
     setRun(nextRun);
@@ -308,6 +336,11 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
     isInput,
     isApproval,
     canUseRework,
+    canSubmitInput,
+    canViewCode,
+    inputCodeReady,
+    inputPermissions,
+    inputPermissionsError,
     isTakeoverInProgress,
     canStartTakeover,
     canContinueTakeover,

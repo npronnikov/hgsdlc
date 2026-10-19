@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.support;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -18,20 +19,19 @@ import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
-import java.util.List;
-
 @Component
 public class GateDecisionPolicyService {
 
-    private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
 
     private final ObjectMapper objectMapper;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -82,7 +82,52 @@ public class GateDecisionPolicyService {
         return normalized;
     }
 
+    public void enforceGateReadRole(NodeModel node, User user) {
+        if (user == null || !user.isEnabled()) {
+            throw new ForbiddenException("An active account is required to view gate diff");
+        }
+        if (!NodeKind.HUMAN_APPROVAL.equals(normalizeNodeKind(node))) {
+            enforceGateRole(node, user);
+        }
+    }
+
+    public void requireCurrentInput(RunEntity run, GateInstanceEntity gate, NodeModel node) {
+        if (gate.getGateKind() != GateKind.HUMAN_INPUT
+                || !NodeKind.HUMAN_INPUT.equals(normalizeNodeKind(node))) {
+            throw new ValidationException("Current gate node is not human_input");
+        }
+        if (run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.WAITING_GATE
+                || !java.util.Objects.equals(run.getId(), gate.getRunId())
+                || !java.util.Objects.equals(run.getCurrentNodeId(), gate.getNodeId())
+                || gate.getClosedAt() != null || run.getClearedAt() != null) {
+            throw new ConflictException("Input gate is not the current available run gate");
+        }
+    }
+
+    public void requireCurrentExecution(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution) {
+        if (run.getStatus() != RunStatus.WAITING_GATE
+                || !java.util.Objects.equals(run.getId(), gate.getRunId())
+                || !java.util.Objects.equals(run.getCurrentNodeId(), gate.getNodeId())
+                || !java.util.Objects.equals(execution.getRunId(), run.getId())
+                || !java.util.Objects.equals(execution.getNodeId(), gate.getNodeId())
+                || execution.getStatus() != NodeExecutionStatus.WAITING_GATE
+                || (gate.getGateKind() == GateKind.HUMAN_APPROVAL
+                    && !NodeKind.HUMAN_APPROVAL.equals(execution.getNodeKind()))) {
+            throw new ConflictException("Run is not waiting at this gate execution");
+        }
+    }
+
     public void enforceGateRole(NodeModel node, User user) {
+        if (user == null || !user.isEnabled()) {
+            throw new ForbiddenException("An active account is required to act on a gate");
+        }
+        if (NodeKind.HUMAN_APPROVAL.equals(normalizeNodeKind(node))) {
+            var assignee = HumanApprovalContract.assignee(node);
+            if (user == null || !user.isEnabled() || (!isPlatformOperator(user) && !user.hasTeamRole(assignee))) {
+                throw new ForbiddenException("Actor does not have the exact assignee role");
+            }
+            return;
+        }
         if (isPlatformOperator(user)) {
             return;
         }
@@ -167,7 +212,7 @@ public class GateDecisionPolicyService {
         if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
             throw new ValidationException("Gate is not human_approval");
         }
-        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+        if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             throw new ConflictException("Gate is not awaiting decision");
         }
         if (gate.getResourceVersion() != expectedVersion) {
@@ -185,7 +230,7 @@ public class GateDecisionPolicyService {
         if (gate.getGateKind() != GateKind.HUMAN_APPROVAL && gate.getGateKind() != GateKind.HUMAN_INPUT) {
             throw new ValidationException("Gate does not support rework");
         }
-        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL && gate.getStatus() != GateStatus.AWAITING_DECISION) {
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL && !HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             throw new ConflictException("Gate is not awaiting decision");
         }
         if (gate.getGateKind() == GateKind.HUMAN_INPUT
@@ -215,7 +260,7 @@ public class GateDecisionPolicyService {
         if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
             throw new ValidationException("Gate is not human_approval");
         }
-        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+        if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             throw new ConflictException("Gate is not awaiting decision");
         }
         if (gate.getResourceVersion() != expectedVersion) {
@@ -278,7 +323,7 @@ public class GateDecisionPolicyService {
                 .map(String::trim)
                 .toList();
         if (normalized.isEmpty()) {
-            return DEFAULT_GATE_ALLOWED_ROLES;
+            return ru.hgd.sdlc.domain.auth.RoleAssignments.DEFAULT_INPUT_ROLES;
         }
         return normalized;
     }

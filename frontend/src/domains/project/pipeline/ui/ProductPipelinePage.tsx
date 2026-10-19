@@ -29,6 +29,12 @@ export function ProductPipelinePage(): JSX.Element {
     isStageVisible,
     showsInlineHumanInputPanel,
     showsInlineGatePanel,
+    canSubmitInput,
+    canApproveGate,
+    gatePermissionsError,
+    gatePermissionsLoading,
+    gateDraftIdentity,
+    reloadGatePermissions,
     isRunningFlow,
     stageGapHeight,
     stopping,
@@ -158,6 +164,12 @@ export function ProductPipelinePage(): JSX.Element {
               hasHumanGate={hasHumanGate}
               showsInlineHumanInputPanel={showsInlineHumanInputPanel}
               showsInlineGatePanel={showsInlineGatePanel}
+              canSubmitInput={canSubmitInput}
+              canApproveGate={canApproveGate}
+              gatePermissionsError={gatePermissionsError}
+              gatePermissionsLoading={gatePermissionsLoading}
+              gateDraftIdentity={gateDraftIdentity}
+              onReloadGatePermissions={reloadGatePermissions}
               currentGate={currentGate as unknown as CurrentGateProps}
               progressMessageIndex={progressMessageIndex}
               isFlowFinished={isFlowFinished}

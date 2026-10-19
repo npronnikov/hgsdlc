@@ -1,5 +1,7 @@
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import {
   Button,
+  Checkbox,
   Collapse,
   Input,
   Modal,
@@ -13,10 +15,33 @@ import { DeleteOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { DISCARD_DESTRUCTIVE_WARNING, formatRange } from '../model/gateUtils';
 import type { RequestDraft, ReworkRequest, SubmittingKind } from '../model/types';
+import type { ReworkCommentSelectionController } from '../hooks/useReworkComments';
+import { GateReviewAvatar } from './GateReviewPrimitives';
 
 const { Text } = Typography;
 
-// "Request Rework" Modal (add-request, scope file/selection) — вынесено 1:1 из HumanGatePanel.jsx.
+export function ReviewerReworkComments({ selection }: { selection: ReworkCommentSelectionController }): JSX.Element | null {
+  const { t } = useTranslation();
+  const { reasons, selectedReasonIds, toggleReason } = selection;
+  if (!reasons.length) return null;
+  return <section className="gate-reviewer-rework-comments" aria-label={t('gate.review.reworkReasons')}>
+    <Text strong>{t('gate.review.reworkReasons')}</Text>
+    <div className="gate-reviewer-rework-comments-list">
+      {reasons.map((reason) => <article key={reason.id}>
+        <Checkbox className="gate-rework-comment-choice" checked={selectedReasonIds.has(reason.id)}
+          aria-label={t('gate.review.reworkComments.include', { body: `${reason.author} (${reason.role}): ${reason.body}` })}
+          onChange={(event) => toggleReason(reason.id, event.target.checked)}>
+          <span>
+            <span className="gate-reviewer-rework-comment-meta"><GateReviewAvatar name={reason.author} /><strong>{reason.author}</strong><span>{reason.role}</span></span>
+            <span className="gate-reviewer-rework-comment-body">{reason.body}</span>
+          </span>
+        </Checkbox>
+      </article>)}
+    </div>
+  </section>;
+}
+
+// Local file/selection requests belong only to human_input; approval uses GateReviewCommentModal.
 export interface RequestReworkModalProps {
   open: boolean;
   draft: RequestDraft;
@@ -35,13 +60,15 @@ export function RequestReworkModal({
   getContainer,
 }: RequestReworkModalProps): JSX.Element {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
   return (
     <Modal
       title={t('gate.requestReworkTitle')}
-      open={open}
+      open={visible && open}
+      styles={{ wrapper: { display: visible ? undefined : 'none' }, mask: { display: visible ? undefined : 'none' } }}
       getContainer={getContainer}
       onCancel={onCancel}
-      onOk={onOk}
+      onOk={() => { if (visible) onOk(); }}
       okText={t('gate.addRequest')}
       okButtonProps={{ disabled: !(draft.instruction || '').trim() }}
     >
@@ -130,6 +157,7 @@ export function ReworkRequestList({
 
 // Блок "Changes handling policy" + "Session policy" из rework-Drawer.
 export interface ReworkPolicyControlsProps {
+  variant?: 'review';
   keepChanges: boolean;
   onKeepChangesToggle: (checked: boolean) => void;
   submitting: SubmittingKind;
@@ -144,6 +172,7 @@ export interface ReworkPolicyControlsProps {
 }
 
 export function ReworkPolicyControls({
+  variant,
   keepChanges,
   onKeepChangesToggle,
   submitting,
@@ -158,6 +187,23 @@ export function ReworkPolicyControls({
 }: ReworkPolicyControlsProps): JSX.Element {
   const { t } = useTranslation();
   const isDiscardPolicy = reworkMode === 'discard';
+  if (variant === 'review') return <div className="gate-review-policy">
+    <Checkbox checked={keepChanges} onChange={(event) => onKeepChangesToggle(event.target.checked)} disabled={submitting !== null}>
+      {t('gate.keepChanges')}
+    </Checkbox>
+    {reworkDiscardBlocked && <Text type="danger">{t(reworkDiscardBlockedReason)}</Text>}
+    {!reworkDiscardBlocked && isDiscardPolicy && <Text type="warning">{t(DISCARD_DESTRUCTIVE_WARNING)}</Text>}
+    <label className="gate-review-session-label" htmlFor="gate-review-session-policy">{t('gate.sessionPolicy')}</label>
+    {showSessionPolicySelector ? <Select id="gate-review-session-policy" aria-label={t('gate.sessionPolicy')}
+      value={reworkSessionPolicy} onChange={onSessionPolicyChange} disabled={submitting !== null}
+      options={[
+        { value: 'resume_previous_session', label: t('gate.resumePreviousSession') },
+        { value: 'new_session', label: t('gate.startNewSession') },
+      ]} /> : <>
+      <Text>{t(effectiveSessionPolicy === 'new_session' ? 'gate.startNewSession' : 'gate.resumePreviousSession')}</Text>
+      {keepChanges && isSharedRunSessionMode && <Text type="secondary">{t('gate.sessionModeFixedRunLevel')}</Text>}
+    </>}
+  </div>;
   return (
     <>
       <Text className="muted">{t('gate.changesHandlingPolicy')}</Text>

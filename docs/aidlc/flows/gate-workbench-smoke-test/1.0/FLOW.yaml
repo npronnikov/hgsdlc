@@ -253,6 +253,8 @@ nodes:
   - id: human-approval-review
     title: Ревью изменений и решение
     type: human_approval
+    # Необязательное ролевое ревью: assignee может выбрать и прямое решение.
+    reviewers: [QA, SA]
     execution_context:
       - type: artifact_ref
         required: true

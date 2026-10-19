@@ -282,7 +282,8 @@ public class RuntimeRestMapper {
                 request.instruction(),
                 request.keepChanges(),
                 request.sessionPolicy(),
-                request.reviewedArtifactVersionIds()
+                request.reviewedArtifactVersionIds(),
+                request.reviewCommentsIncluded()
         );
     }
 
@@ -383,7 +384,12 @@ public class RuntimeRestMapper {
                 result.modifiedContent(),
                 result.binary(),
                 result.tooLarge(),
-                result.deleted()
+                result.deleted(),
+                result.repositoryAlias(),
+                result.filePath(),
+                result.baseSha(),
+                result.headSha(),
+                result.workingTree()
         );
     }
 

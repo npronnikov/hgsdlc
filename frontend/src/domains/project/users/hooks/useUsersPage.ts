@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
-import { GLOBAL_ROLES, TEAM_ROLES, useAuth } from '@shared/index';
+import { useAuth } from '@shared/index';
 import {
   type AdminUser,
   type AdminTeam,
@@ -20,6 +20,7 @@ import {
 } from '../api';
 import { useUsersApi } from './useUsers';
 import { useTeamsApi } from './useTeams';
+import type { RoleCatalog } from '@shared/auth/types';
 
 export interface TeamStats {
   users: number;
@@ -27,13 +28,6 @@ export interface TeamStats {
   members: number;
   projects: number;
 }
-
-const ROLE_COLORS: Record<string, string> = {
-  ADMIN: 'red',
-  FLOW_CONFIGURATOR: 'blue',
-  PRODUCT_OWNER: 'green',
-  TEAM_MEMBER: 'orange',
-};
 
 function normalizeOptional(value: string | null): string | null {
   const normalized = String(value || '').trim();
@@ -44,8 +38,8 @@ function sameId(left: unknown, right: unknown): boolean {
   return left != null && right != null && String(left) === String(right);
 }
 
-export function roleOptions(values: readonly string[]): { value: string; label: string }[] {
-  return values.map((value) => ({ value, label: value }));
+export function roleOptions(values: readonly string[], catalog?: RoleCatalog | null): { value: string; label: string }[] {
+  return values.map((value) => ({ value, label: catalog?.roles.find((role) => role.id === value)?.label || value }));
 }
 
 export interface UseUsersPageState {
@@ -86,7 +80,7 @@ export interface UseUsersPageState {
 export function useUsersPage(): UseUsersPageState {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, roleCatalog } = useAuth();
   const selectedTeamIdFromUrl = normalizeOptional(searchParams.get('teamId'));
 
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -167,10 +161,10 @@ export function useUsersPage(): UseUsersPageState {
       }
       const current = stats.get(user.team_id) || { users: 0, owners: 0, members: 0, projects: 0 };
       current.users += 1;
-      if (user.team_role === 'PRODUCT_OWNER') {
+      if (roleCatalog?.roles.find((role) => role.id === user.team_role)?.category === 'owner') {
         current.owners += 1;
       }
-      if (user.team_role === 'TEAM_MEMBER') {
+      if (roleCatalog?.roles.find((role) => role.id === user.team_role)?.category === 'member') {
         current.members += 1;
       }
       stats.set(user.team_id, current);
@@ -184,7 +178,7 @@ export function useUsersPage(): UseUsersPageState {
       stats.set(project.team_id, current);
     });
     return stats;
-  }, [projects, teams, users]);
+  }, [projects, teams, users, roleCatalog]);
 
   const selectedTeam = useMemo(
     () => teams.find((team) => sameId(team.id, selectedTeamId)) || null,
@@ -296,9 +290,3 @@ export function useUsersPage(): UseUsersPageState {
     teamOptions,
   };
 }
-
-export {
-  GLOBAL_ROLES,
-  TEAM_ROLES,
-  ROLE_COLORS,
-};

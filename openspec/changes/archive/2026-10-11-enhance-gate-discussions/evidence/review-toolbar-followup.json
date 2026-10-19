@@ -1,0 +1,32 @@
+{
+  "scope": "Remove role-review heading and details drawer/state; attribute role status icons with saved usernames",
+  "actors": {
+    "initial_verdict": "cycle.initiated_by_username",
+    "reviewer_status": "slot.reviewer_username",
+    "unclaimed_pending": "role and clock, no invented actor"
+  },
+  "frontend": {
+    "passed": 1765,
+    "skipped": 4,
+    "failed": 0,
+    "duration_seconds": 160.11
+  },
+  "focused": {
+    "passed": 50,
+    "failed": 0
+  },
+  "browser": {
+    "passed": 19,
+    "failed": 0,
+    "duration": "2.7m",
+    "http": "deterministic mocks; real React and Monaco"
+  },
+  "typechecks": [
+    "frontend passed",
+    "e2e passed"
+  ],
+  "build": "passed26.79s, existing chunk-size advisory",
+  "product_docs": "build and tests passed",
+  "red": "8 expected failures before implementation; panel14pass after fix",
+  "server_changes": false
+}

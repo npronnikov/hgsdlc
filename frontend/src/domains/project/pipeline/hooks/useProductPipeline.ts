@@ -8,8 +8,8 @@
  *   - elapsed timer для live-режима.
  */
 
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -104,6 +104,12 @@ export interface ProductPipelineState {
   hasHumanGate: boolean;
   showsInlineHumanInputPanel: boolean;
   showsInlineGatePanel: boolean;
+  canSubmitInput: boolean;
+  canApproveGate: boolean;
+  gatePermissionsError: Error | null;
+  gatePermissionsLoading: boolean;
+  gateDraftIdentity: string;
+  reloadGatePermissions: () => void;
   currentGate: RunRecord['current_gate'];
   loadRunRuntime: (runId: string | null, opts?: { silent?: boolean }) => Promise<void>;
   encodeBase64Utf8: typeof encodeBase64Utf8;
@@ -124,9 +130,10 @@ export interface ProductPipelineState {
 }
 
 export function useProductPipeline(): ProductPipelineState {
+  const modal = usePermissionModal();
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useAuth();
+  const { user, token, roleCatalog } = useAuth();
 
   const shellRef = useRef<HTMLDivElement>(null);
   const centerZoneRef = useRef<HTMLDivElement>(null);
@@ -442,6 +449,8 @@ export function useProductPipeline(): ProductPipelineState {
     projects,
     elapsedNowMs,
     user,
+    roleDescriptors: roleCatalog?.roles,
+    actorSession: token || undefined,
   });
   const { isFlowFinished, hasHumanGate } = derived;
 
@@ -533,7 +542,7 @@ export function useProductPipeline(): ProductPipelineState {
     if (stopping || isFlowFinished) {
       return;
     }
-    Modal.confirm({
+    modal.confirm({
       title: t('pipeline.cancelFlowTitle'),
       content: t('pipeline.cancelFlowContent'),
       okText: t('pipeline.cancelFlow'),
@@ -541,7 +550,7 @@ export function useProductPipeline(): ProductPipelineState {
       cancelText: t('pipeline.keepRunning'),
       onOk: stopRun,
     });
-  }, [isFlowFinished, stopRun, stopping, t]);
+  }, [isFlowFinished, modal, stopRun, stopping, t]);
 
   // Live-run derived state (currentNode/status/gate/elapsed) — в useProductPipelineDerived.
 
@@ -597,10 +606,16 @@ export function useProductPipeline(): ProductPipelineState {
     showsInlineHumanInputPanel: derived.showsInlineHumanInputPanel,
     showsInlineGatePanel: derived.showsInlineGatePanel,
     currentGate: derived.currentGate,
+    canSubmitInput: derived.canSubmitInput,
+    canApproveGate: derived.canApproveGate,
+    gatePermissionsError: derived.gatePermissionsError,
+    gatePermissionsLoading: derived.gatePermissionsLoading,
+    gateDraftIdentity: derived.gateDraftIdentity,
+    reloadGatePermissions: derived.reloadGatePermissions,
     loadRunRuntime,
     encodeBase64Utf8,
     resolveGateActionLabel,
-    formatGateAssigneeRoleCopy,
+    formatGateAssigneeRoleCopy: (role: string) => formatGateAssigneeRoleCopy(role, roleCatalog?.roles),
     isFlowFinished,
     progressMessageIndex,
     selectedProjectRecord,

@@ -78,6 +78,37 @@ class FlowValidatorTest {
     }
 
     @Test
+    void approvalAssignmentSemanticValidationAndNormalization() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (String fields : List.of("\"assignee\":\"ADMIN\"", "\"reviewers\":[]", "\"reviewers\":[\"qa\",\"QA\"]", "\"reviewers\":[\"TEAM_MEMBER\"]", "\"allowed_roles\":[]")) {
+            NodeModel review = mapper.readValue("{\"id\":\"review\",\"type\":\"human_approval\",\"execution_context\":[],\"on_approve\":{\"transition\":\"done\"},\"on_rework\":{\"transition\":\"done\"}," + fields + "}", NodeModel.class);
+            FlowModel flow = FlowModel.builder().startNodeId("review").failureNodeId("done")
+                    .nodes(List.of(review, NodeModel.builder().id("done").type("terminal").executionContext(List.of()).build())).build();
+            assertAssignmentError(validator.validate(flow), fields.contains("allowed_roles") ? "allowed_roles" : fields.contains("reviewers") ? "reviewers" : "assignee");
+        }
+    }
+
+    @Test
+    void approvalValidatorNormalizesValidAssignmentsAndAcceptsDefault() {
+        NodeModel review = NodeModel.builder().id("review").type("human_approval")
+                .assignee("product_owner").reviewers(List.of("dev", "qa")).executionContext(List.of())
+                .handlers(humanApprovalHandlers("done", "done")).build();
+        FlowModel flow = FlowModel.builder().startNodeId("review").failureNodeId("done")
+                .nodes(List.of(review, NodeModel.builder().id("done").type("terminal").executionContext(List.of()).build())).build();
+        Assertions.assertEquals(List.of(), validator.validate(flow));
+        Assertions.assertEquals("PRODUCT_OWNER", review.getAssignee());
+        Assertions.assertEquals(List.of("DEV", "QA"), review.getReviewers());
+        review.setAssignee(null);
+        review.setReviewers(null);
+        Assertions.assertEquals(List.of(), validator.validate(flow));
+        Assertions.assertNull(review.getAssignee());
+    }
+
+    private static void assertAssignmentError(List<String> errors, String field) {
+        Assertions.assertTrue(errors.stream().anyMatch(error -> error.contains("review") && error.contains(field) && error.contains("value=")), errors.toString());
+    }
+
+    @Test
     void expectedMutationsRejectsRunScope() {
         FlowModel flow = flowWithExpectedMutation(PathRequirement.builder()
                 .path("notes.md")

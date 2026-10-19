@@ -50,7 +50,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     }
 
     public void requirePlatformOperator(User user, String message) {
-        if (user == null || (!user.hasGlobalRole(GlobalRole.ADMIN) && !user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR))) {
+        if (!isPlatformOperator(user)) {
             throw new ForbiddenException(message);
         }
     }
@@ -175,7 +175,7 @@ public class AuthorizationService implements AuthorizeUseCase {
             }
             return teamId;
         }
-        if (user.hasTeamRole(TeamRole.TEAM_MEMBER)) {
+        if (hasTeamMemberCapabilities(user)) {
             UUID teamId = requireTeamId(user);
             if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
                 throw new ForbiddenException("TEAM_MEMBER can create projects only in own team");
@@ -216,7 +216,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     public Project requireLaunchFromProductUi(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
-        if (user.hasTeamRole(TeamRole.TEAM_MEMBER)) {
+        if (!canUseProductLaunch(user)) {
             throw new ForbiddenException("TEAM_MEMBER cannot launch from product UI");
         }
         return project;
@@ -224,7 +224,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     public Project requireLaunchFromRunConsole(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
-        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+        if (!canUseRunConsole(user)) {
             throw new ForbiddenException("PRODUCT_OWNER cannot launch from run console");
         }
         return project;
@@ -237,7 +237,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     public RunEntity requireRunOperate(UUID runId, User user) {
         RunEntity run = requireScopedRun(runId, user);
-        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+        if (!canUseRunConsole(user)) {
             throw new ForbiddenException("PRODUCT_OWNER cannot operate runs from run console");
         }
         return run;
@@ -386,7 +386,49 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     @Override
     public boolean isPlatformOperator(User user) {
-        return user != null && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR));
+        return isActive(user) && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR));
+    }
+
+    public boolean canViewAnalytics(User user) {
+        return isActive(user) && (isPlatformOperator(user) || user.isTeamUser());
+    }
+
+    public Map<String, Boolean> permissions(User user) {
+        boolean active = isActive(user);
+        boolean operator = isPlatformOperator(user);
+        boolean admin = active && user.hasGlobalRole(GlobalRole.ADMIN);
+        boolean scoped = operator || (active && user.isTeamUser() && user.getTeamId() != null);
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        result.put("catalog_view", active);
+        result.put("catalog_edit", operator);
+        result.put("publication_view", operator);
+        result.put("settings_edit", operator);
+        result.put("mcp_settings_edit", admin);
+        result.put("users_manage", admin);
+        result.put("product_launch", canUseProductLaunch(user));
+        result.put("run_console", canUseRunConsole(user));
+        result.put("run_list", scoped);
+        result.put("benchmark", operator);
+        result.put("project_create", scoped);
+        result.put("project_settings_edit", scoped && !user.hasTeamRole(TeamRole.PRODUCT_OWNER));
+        result.put("project_team_assign", operator);
+        result.put("cross_team_view", operator);
+        result.put("flow_debug", operator);
+        return Map.copyOf(result);
+    }
+
+    private boolean canUseProductLaunch(User user) {
+        return isPlatformOperator(user) || (isActive(user) && user.getTeamId() != null
+                && user.hasTeamRole(TeamRole.PRODUCT_OWNER));
+    }
+
+    private boolean canUseRunConsole(User user) {
+        return isPlatformOperator(user) || (isActive(user) && user.getTeamId() != null
+                && hasTeamMemberCapabilities(user));
+    }
+
+    private boolean isActive(User user) {
+        return user != null && user.isEnabled();
     }
 
     public UUID requireTeamId(User user) {
@@ -398,13 +440,13 @@ public class AuthorizationService implements AuthorizeUseCase {
     }
 
     public void requireAuthenticated(User user, String message) {
-        if (user == null) {
+        if (!isActive(user)) {
             throw new ForbiddenException(message);
         }
     }
 
     private void requireGlobalRole(User user, GlobalRole role, String message) {
-        if (user == null || !user.hasGlobalRole(role)) {
+        if (!isActive(user) || !user.hasGlobalRole(role)) {
             throw new ForbiddenException(message);
         }
     }
@@ -427,6 +469,13 @@ public class AuthorizationService implements AuthorizeUseCase {
         }
         return runRepository.findByIdAndProjectTeamId(runId, requireTeamId(user))
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    private boolean hasTeamMemberCapabilities(User user) {
+        return user != null && (user.hasTeamRole(TeamRole.TEAM_MEMBER)
+                || user.hasTeamRole(TeamRole.DEV)
+                || user.hasTeamRole(TeamRole.QA)
+                || user.hasTeamRole(TeamRole.SA));
     }
 
     private void ensureTeamExists(UUID teamId) {
