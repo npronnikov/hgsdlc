@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import DiffViewer from './DiffViewer';
 import { selectionContext } from '../../gate/testing/commentFixtures';
 vi.mock('@shared/theme/ThemeContext', () => ({ useThemeMode: () => ({ isDark: false }) }));
@@ -16,11 +16,14 @@ const editors = vi.hoisted(() => {
 });
 vi.mock('@monaco-editor/react', () => ({
   __esModule: true,
-  default: ({ onMount }: { onMount: (editor: unknown) => void }) => {
-    useEffect(() => { onMount(editors.head); }, []); return <div data-testid="source-editor" />;
+  default: function MockEditor({ onMount }: { onMount: (editor: unknown) => void }) {
+    const mount = useRef(onMount);
+    useEffect(() => { mount.current(editors.head); }, []);
+    return <div data-testid="source-editor" />;
   },
-  DiffEditor: ({ onMount }: { onMount: (editor: unknown) => void }) => {
-    useEffect(() => { onMount({ getOriginalEditor: () => editors.base, getModifiedEditor: () => editors.head }); }, []);
+  DiffEditor: function MockDiffEditor({ onMount }: { onMount: (editor: unknown) => void }) {
+    const mount = useRef(onMount);
+    useEffect(() => { mount.current({ getOriginalEditor: () => editors.base, getModifiedEditor: () => editors.head }); }, []);
     return <div data-testid="diff-review" />;
   },
 }));
