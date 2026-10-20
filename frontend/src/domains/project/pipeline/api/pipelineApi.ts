@@ -194,9 +194,11 @@ export async function approveGate(
     comment: string;
     reviewed_artifact_version_ids: string[];
   },
+  idempotencyKey: string,
 ): Promise<void> {
   await apiRequest(`/gates/${gateId}/approve`, {
     method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(payload),
   });
 }

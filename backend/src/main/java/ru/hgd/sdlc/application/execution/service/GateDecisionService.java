@@ -49,6 +49,7 @@ import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 import java.util.Map;
 import java.util.UUID;
@@ -174,7 +175,20 @@ public class GateDecisionService {
         UUID runId = getGateEntity(gateId).getRunId();
         if (benchGatePolicyService.isSystemDecision(getRunEntity(runId), user)) {
             UUID key = UUID.nameUUIDFromBytes(("benchmark-approve:" + gateId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return approveGate(gateId, command, key, user);
+            return runWorkflowLockService.withLock(runId, () -> {
+                var current = getGateEntity(gateId);
+                // A stale dispatcher tick must not replay a closed receipt and dispatch the next step twice.
+                if (current.getStatus() != GateStatus.AWAITING_ASSIGNEE_DECISION) {
+                    throw new ConflictException("Benchmark gate is no longer awaiting approval");
+                }
+                var pending = readIntent(current);
+                // Reservation advances the gate version. A later tick must keep the receipt's original body.
+                var effective = pending != null && pending.verdict() == GateReviewVerdict.APPROVE
+                        && pending.execution().actorType() == ActorType.SYSTEM
+                        && BenchGatePolicyService.SYSTEM_USERNAME.equals(pending.execution().actorId())
+                        ? jsonPayloads.parse(pending.commandJson(), ApproveGateCommand.class) : command;
+                return approveGate(gateId, effective, key, user);
+            });
         }
         return runWorkflowLockService.withLock(runId, () -> approveGateLocked(gateId, command, user));
     }
@@ -427,11 +441,15 @@ public class GateDecisionService {
         return runWorkflowLockService.withLock(gate.getRunId(), () -> {
             var intent = readIntent(getGateEntity(gateId));
             if (intent == null) throw new ConflictException("Finalization intent is missing");
-            return executeReserved(intent);
+            return executeReserved(intent, true);
         });
     }
 
     private GateActionResult executeReserved(GateFinalizationIntent intent) {
+        return executeReserved(intent, false);
+    }
+
+    private GateActionResult executeReserved(GateFinalizationIntent intent, boolean recovering) {
         var completed = reviewReceipts.completedFinalization(intent.execution().receipt());
         if (completed != null) return completed;
         var gate = getGateEntity(intent.gateId());
@@ -464,8 +482,9 @@ public class GateDecisionService {
                 initial.keepChanges(), initial.sessionPolicy(), initial.reviewedArtifactVersionIds(), initial.reviewCommentsIncluded()),
                     intent.execution(), intent.instruction());
         }
-        // A completed receipt returned above never schedules execution. Benchmark retains its existing dispatcher.
-        if (!(intent.execution().actorType() == ActorType.SYSTEM
+        // Ordinary benchmark ticks dispatch themselves; recovery must continue the run after unlocking.
+        // Completed receipt replays return above and never schedule execution again.
+        if (recovering || !(intent.execution().actorType() == ActorType.SYSTEM
                 && BenchGatePolicyService.SYSTEM_USERNAME.equals(intent.execution().actorId()))) {
             runWorkflowLockService.afterUnlock(() -> events.publishEvent(new GateReviewFinalizationService.Finalized(result.run().getId())));
         }

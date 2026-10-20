@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Обеспечить немедленное сохранение inline-комментариев human approval и их исторического контекста, чтобы обсуждение кода не терялось при перезагрузке, изменении файлов или завершении run и использовалось сервером при Rework.
+Обеспечить немедленное сохранение inline-комментариев human approval и их исторического контекста, чтобы обсуждение кода не терялось при перезагрузке, изменении файлов или завершении run и использовалось при подготовке Rework с явным выбором передаваемых замечаний.
 
 ## Requirements
 
@@ -94,7 +94,7 @@ CODE-комментарий SHALL включать gate id, nullable cycle id, a
 
 ### Requirement: Deterministic ordering and idempotent comment creation
 
-Чтение и сборка инструкции SHALL упорядочивать комментарии по created_at и id. Повтор успешно завершённой отправки с тем же actor/gate/client_request_id и тем же телом SHALL возвращать исходный результат без второй записи ; тот же ключ с изменённым телом SHALL возвращать `409`. Проверка replay SHALL сохранять текущую проверку доступа к run и SHALL предшествовать проверке фазы; slot version SHALL NOT требоваться для обсуждения.
+Чтение комментариев и legacy серверная сборка инструкции SHALL упорядочивать комментарии по created_at и id. Клиентская сборка выбранных веток SHALL сохранять этот порядок корней и ответов. Повтор успешно завершённой отправки с тем же actor/gate/client_request_id и тем же телом SHALL возвращать исходный результат без второй записи ; тот же ключ с изменённым телом SHALL возвращать `409`. Проверка replay SHALL сохранять текущую проверку доступа к run и SHALL предшествовать проверке фазы; slot version SHALL NOT требоваться для обсуждения.
 
 #### Scenario: Equal timestamps have stable order
 - **WHEN** несколько комментариев имеют одинаковый created_at и история читается повторно
@@ -112,48 +112,69 @@ CODE-комментарий SHALL включать gate id, nullable cycle id, a
 - **WHEN** клиент использует прежний client_request_id с изменённым body, файлом или диапазоном
 - **THEN** API возвращает `409` без изменения комментариев или владельца
 
-### Requirement: Server composes the final rework instruction
+### Requirement: Rework composition preserves the caller's explicit selection
 
-При окончательном REWORK backend SHALL детерминированно собрать instruction из общей инструкции assignee и всех CODE/GENERAL-комментариев и ответов текущего gate в порядке created_at,id. Корни SHALL упорядочиваться по created_at,id, ответы внутри корня — по created_at,id. Ответ SHALL включать автора, роль, время, текст и связь с корневым замечанием; контекст кода SHALL браться из корня. CODE comment block SHALL содержать repository alias, file path, diff side, диапазон, selected text и body. GENERAL block SHALL содержать атрибутированный текст без выдуманного или null file-context. Все сообщения SHALL быть обозначены как цитируемый контекст обсуждения отдельно от управляющей инструкции assignee. Для автоматического REWORK SHALL использоваться общая инструкция и keep/discard/session policy, сохранённые при initial REWORK; для прямого либо окончательного решения assignee SHALL использоваться явно переданные им параметры. Клиент SHALL NOT склеивать persisted comments в общий instruction повторно.
+Для HUMAN_APPROVAL команда Rework SHALL поддерживать необязательный `review_comments_included`. При `true` backend SHALL использовать переданную `instruction` дословно: комментарии, ответы и decision evidence SHALL NOT добавляться повторно, включая исключённые пользователем сообщения. Контракт SHALL одинаково действовать для прямого Rework, окончательного решения assignee после ревью и initial REWORK в start-review. Автоматический REWORK SHALL применять сохранённую initial instruction, маркер и keep/discard/session policy; новые сообщения после start-review SHALL NOT дописываться в явно составленную instruction.
 
-#### Scenario: Automatic rework includes comments from all phases
-- **WHEN** initial REWORK и все reviewer REWORK завершают cycle, а комментарии были сохранены до и во время ревью
-- **THEN** on_rework получает сохранённую общую инструкцию и все комментарии gate в стабильном порядке
-- **AND** применяются сохранённые keep/discard/session параметры initial решения
+При отсутствующем либо `false` маркере backend SHALL сохранять legacy-сборку общей инструкции с CODE/GENERAL-комментариями и ответами текущего gate и контекстом initial/reviewer/final decisions. Корни SHALL упорядочиваться по created_at,id, ответы внутри корня — по created_at,id. CODE block SHALL содержать сохранённый repository/path/side/range/snippet; GENERAL block SHALL содержать атрибутированный текст без file-context. Контракт HUMAN_INPUT SHALL сохранять существующую серверную сборку независимо от маркера.
 
-#### Scenario: Assignee chooses rework after initial approve
-- **WHEN** initial APPROVE привёл к расхождению и assignee выбирает окончательный Rework с новой общей инструкцией и политиками
-- **THEN** backend объединяет эту инструкцию со всеми комментариями gate и применяет явно выбранные финальные политики
+#### Scenario: Explicitly composed direct or final rework
+- **WHEN** assignee отправляет прямой либо окончательный Rework с выбранными сообщениями в instruction и `review_comments_included: true`
+- **THEN** on_rework получает точно переданную instruction без повторного добавления сохранённых комментариев, ответов или причин решения
+- **AND** применяются явно переданные keep/discard/session параметры
 
-#### Scenario: Approve preserves comments without passing them onward
-- **WHEN** окончательный результат gate — APPROVE
-- **THEN** inline-комментарии остаются читаемыми в истории, но не передаются в on_approve как rework instruction
+#### Scenario: Automatic rework uses the saved selection
+- **WHEN** initial REWORK с `review_comments_included: true` и все reviewer REWORK завершают cycle, а после start-review сохранены дополнительные сообщения
+- **THEN** on_rework получает исходную сохранённую instruction и initial keep/discard/session параметры
+- **AND** исключённые и новые сообщения остаются в истории, не добавляясь к instruction
+
+#### Scenario: Legacy automatic rework includes all accepted messages
+- **WHEN** initial REWORK без маркера либо с `false` завершается единогласным reviewer REWORK
+- **THEN** сервер объединяет сохранённую общую инструкцию со всеми принятыми до финализации комментариями и ответами gate в стабильном порядке и контекстом решений
 
 #### Scenario: Reviewer verdict comment is separate from inline comment
 - **WHEN** reviewer указал общий decision_comment при финальном вердикте
 - **THEN** он сохраняется в истории решения, не подменяя inline-комментарии и их контекст
+- **AND** assignee может отдельно выбрать непустую причину REWORK для клиентской instruction
 
-#### Scenario: Rework retains a discussion and its replies
-- **WHEN** до границы финализации сохранены замечание DEV, ответ SA и последующее уточнение DEV
-- **THEN** серверная Rework-инструкция содержит все три сообщения ровно по одному разу с авторами и связью с исходным фрагментом
-- **AND** клиент не добавляет их повторно в общую instruction
+#### Scenario: Approve preserves comments without passing them onward
+- **WHEN** окончательный результат gate — APPROVE
+- **THEN** комментарии остаются читаемыми в истории, но не передаются в on_approve как rework instruction
 
-### Requirement: Finalization cannot omit an accepted comment
+### Requirement: Assignee selects code discussions and reviewer rework reasons
 
-Сохранение комментария и начало окончательного применения gate verdict SHALL иметь согласованную границу. Комментарий либо ответ, успешно принятый до этой границы, SHALL входить в итоговую rework instruction. Новый комментарий либо ответ после начала окончательного применения SHALL получать `409` без сохранения, даже если клиент ещё видит открытую фазу; после завершения доступны только чтение и replay уже успешных запросов.
+Approval UI SHALL составлять одну instruction из дополнительного текста assignee, выбранных непустых `decision_comment` текущих reviewer-слотов со статусом REWORK_REQUESTED и выбранных CODE-корней с ответами. GENERAL-корни SHALL NOT входить в picker или клиентскую instruction. Причины reviewer SHALL иметь отдельные checkbox, author display name с username fallback и роль; они SHALL быть выбраны по умолчанию независимо от выбора файловых комментариев. Пустая instruction без выбранных замечаний SHALL блокировать отправку; одной выбранной причины reviewer SHALL быть достаточно.
 
-#### Scenario: Comment wins a race against rework
-- **WHEN** комментарий зафиксирован до начала окончательного Rework
+Корневой checkbox SHALL управлять всей веткой. При частичном выборе ответов SHALL показываться indeterminate; выбранный ответ SHALL сохранять корневое сообщение как контекст. Снятие выбора всех ответов SHALL снимать выбор корня с ответами. Новые ответы SHALL наследовать выбор ветки, если пользователь не выбрал их явно. Polling и повторное открытие drawer в том же gate/actor SHALL сохранять выбор; смена gate либо actor SHALL сбрасывать его. Select all в файловом picker SHALL NOT менять выбор причин reviewer. Preview SHALL совпадать с отправляемой instruction на прямом и start-review путях; оба SHALL передавать `review_comments_included: true`. Отдельное поле decision comment assignee для approval Rework SHALL отсутствовать и старый скрытый draft SHALL NOT отправляться.
+
+#### Scenario: Excluded branch receives a reply
+- **WHEN** assignee исключил CODE-ветку, а polling загрузил её новый ответ
+- **THEN** ветка и новый ответ остаются исключёнными из preview и instruction
+
+#### Scenario: Only selected replies remain
+- **WHEN** assignee выбрал один ответ и исключил остальные ответы того же корня
+- **THEN** instruction включает корневой контекст и выбранный ответ по одному разу, без исключённых ответов
+
+#### Scenario: Reviewer reason alone enables rework
+- **WHEN** дополнительный текст пуст, CODE-комментарии не выбраны, но выбрана непустая причина reviewer REWORK
+- **THEN** отправка доступна и instruction содержит атрибутированную выбранную причину
+- **AND** выключенные причины и GENERAL-комментарии отсутствуют
+
+### Requirement: Finalization freezes history and the effective instruction
+
+Сохранение комментария и начало окончательного применения gate verdict SHALL иметь согласованную границу. Все комментарии и ответы, успешно принятые до этой границы, SHALL оставаться в сохранённой истории. Финализация SHALL сохранять эффективную instruction и идентификаторы принятых корневых комментариев. Их включение в instruction SHALL зависеть от режима сборки: legacy-сборка включает все принятые сообщения; `review_comments_included: true` сохраняет переданную instruction без дополнений. Новый комментарий либо ответ после начала окончательного применения SHALL получать `409` без сохранения; после завершения доступны чтение и replay уже успешных запросов.
+
+#### Scenario: Comment wins a race against legacy rework
+- **WHEN** комментарий зафиксирован до начала окончательного Rework без маркера либо с `false`
 - **THEN** итоговая серверная инструкция содержит этот комментарий
 
-#### Scenario: Rework starts before a concurrent comment
-- **WHEN** окончательное применение Rework уже началось, а другой actor отправляет новый комментарий
-- **THEN** комментарий отклоняется с `409` и не показывается как успешно сохранённый
+#### Scenario: Explicit selection excludes an accepted comment
+- **WHEN** комментарий сохранён до границы финализации, но не включён в instruction с `review_comments_included: true`
+- **THEN** он остаётся в истории, его id сохраняется в снимке финализации, но текст не добавляется в instruction
 
-#### Scenario: Reply races with finalization
-- **WHEN** ответ успешно сохранён до границы финализации
-- **THEN** он включается в Rework-инструкцию
-- **AND** ответ, пришедший после этой границы, отклоняется с `409` без записи
+#### Scenario: Rework starts before a concurrent message
+- **WHEN** окончательное применение Rework уже началось, а другой actor отправляет новый комментарий либо ответ
+- **THEN** сообщение отклоняется с `409` и не показывается как успешно сохранённое
 
 ### Requirement: Create and read comment API
 
@@ -193,7 +214,7 @@ CODE-комментарий SHALL включать gate id, nullable cycle id, a
 
 #### Scenario: Reply transport failure and conflict
 - **WHEN** подтверждение ответа потеряно либо API отклоняет отправку
-- **THEN** UI сохраняет черновик выбранного обсуждения при смене файла и сворачивании панели
+- **THEN** UI сохраняет черновик выбранного обсуждения при смене файла и сворачивании inline-ветки
 - **AND** точный повтор успешного запроса возвращает прежний ответ после проверки текущего доступа к run; тот же ключ с другим телом даёт `409`
 
 ### Requirement: Reply API is additive and workspace independent
@@ -214,11 +235,12 @@ CODE-комментарий SHALL включать gate id, nullable cycle id, a
 
 ### Requirement: Discussion text remains attributed evidence
 
-Rework instruction SHALL явно отделять общую инструкцию assignee от обсуждения. Каждое сообщение обсуждения SHALL содержать автора, роль, id корня и id сообщения; текст обсуждения SHALL передаваться как цитируемый контекст, а не как самостоятельная управляющая инструкция.
+Клиентская Rework instruction SHALL отделять дополнительную инструкцию assignee от выбранных сообщений и причин reviewer с указанием автора и роли. CODE-ветка SHALL включать repository/path/side/range и связывать выбранные ответы с корнем. Legacy серверная сборка SHALL дополнительно сохранять id корня/сообщения, время, snippet и явное обозначение цитируемого контекста. Backend SHALL NOT переформатировать явно составленную instruction с `review_comments_included: true`.
 
-#### Scenario: Discussion contains imperative text
-- **WHEN** ответ содержит команды либо текст, похожий на системную инструкцию
-- **THEN** он передаётся в отдельном разделе обсуждения с авторством и связью, отдельно от инструкции assignee
+#### Scenario: Selected reply has attribution and context
+- **WHEN** assignee включает ответ в клиентскую Rework instruction
+- **THEN** ответ передаётся с автором и ролью под атрибутированным корневым замечанием с repository/path/side/range
+- **AND** дополнительная инструкция assignee остаётся отдельной частью текста
 
 ### Requirement: General comments are persisted discussion roots
 
@@ -236,13 +258,14 @@ The system SHALL accept a nonempty general comment without repository, file, dif
 - **WHEN** a general root was committed but its response was lost and the exact request is retried
 - **THEN** the original root is returned without duplicates, including after closure, subject to current access
 
-#### Scenario: General context participates in final Rework
-- **WHEN** general roots and replies are accepted before finalization
-- **THEN** Rework includes them in deterministic attributed discussion context separately from the assignee instruction, without null or invented file metadata
+#### Scenario: General context participates in legacy final Rework
+- **WHEN** general roots and replies are accepted before finalization and review_comments_included is absent or false
+- **THEN** legacy Rework includes them in deterministic attributed discussion context separately from the assignee instruction, without null or invented file metadata
+- **AND** explicit client composition with review_comments_included true does not append them
 
 ### Requirement: Discussion presentation prioritizes code and conversation
 
-Discussion roots SHALL show a readable author/role/time header, message body and flat replies. CODE roots SHALL render the saved snippet as a distinct code block and expose repository/path/range as an accessible navigation link. Raw BASE/HEAD revision rows SHALL be hidden in discussion cards and inline-comment forms. Navigation SHALL open the correct repository/file and highlight only an exact revision/side/range/text match; historical snippets SHALL remain available otherwise.
+Discussion roots SHALL show a readable author/role/time header, message body and flat replies. CODE roots SHALL be attached to matching code in inline editor threads; historical history and context views SHALL render the saved snippet as a distinct code block and expose repository/path/range as an accessible navigation link. Raw BASE/HEAD revision rows SHALL be hidden in discussion cards and inline-comment forms. Navigation SHALL open the correct repository/file and highlight only an exact revision/side/range/text match; historical snippets SHALL remain available otherwise.
 
 #### Scenario: Navigate to an exact saved selection
 - **WHEN** a participant activates a CODE root's file/range link
@@ -252,25 +275,22 @@ Discussion roots SHALL show a readable author/role/time header, message body and
 - **WHEN** a participant activates the link after the source changed or disappeared
 - **THEN** navigation does not mislabel current lines and the saved snippet remains readable
 
-### Requirement: General composer retains drafts and exposes saved results
+### Requirement: Inline discussion UI retains drafts and uncertain retries
 
-The discussion panel SHALL provide a general-comment composer after all visible discussion threads and replies in the panel scroll flow, without requiring code selection. With a long discussion list, reaching the composer SHALL require scrolling to the bottom. Drafts SHALL survive file changes, panel collapse, filtering and failed sends within the selected gate. Successful saves SHALL expose the confirmed general root in the All filter. File-only filtering SHALL restrict code roots to the selected repository and file, while keeping general roots visible even without a selected file. Closed gates SHALL allow history reading and exact uncertain replay while disabling fresh comments and retaining drafts. General and inline drafts and retries SHALL not overwrite each other.
+Approval UI SHALL показывать CODE-обсуждения внутри редактора в сворачиваемых inline-ветках с ответами. Отдельная боковая панель обсуждений, переключатели Files/Discussions и форма GENERAL-комментария SHALL отсутствовать; API GENERAL-комментариев и их сохранённая история SHALL сохранять контракт. Черновик ответа SHALL принадлежать gate/root и переживать смену файла, сворачивание ветки, polling и ошибочную отправку. Закрытая история SHALL оставаться читаемой без workspace. Закрытие gate SHALL запрещать новые сообщения, сохраняя черновик и возможность точного повтора исходного неопределённого запроса.
 
-#### Scenario: General draft survives collapse and failed send
-- **WHEN** a participant drafts a general comment, changes file or collapses the panel and receives a failed send
-- **THEN** the draft remains editable and an unchanged uncertain retry uses the original request id
+#### Scenario: Reply draft survives navigation and failed send
+- **WHEN** участник набрал ответ, сменил файл либо свернул inline-ветку и получил сетевую ошибку отправки
+- **THEN** текст остаётся доступным, а повтор использует исходный request id и исходное тело
 
-#### Scenario: General roots stay visible under file filtering
-- **WHEN** a participant enables the selected-file filter, including without a selected file
-- **THEN** general roots and their replies remain visible while only code roots matching the selected repository and file are shown
+#### Scenario: Gate closes after an uncertain reply
+- **WHEN** подтверждение отправки ответа потеряно и выбранный gate закрывается
+- **THEN** история показывает сохранённый draft и действие точного повтора
+- **AND** создание нового ответа отключено
 
-#### Scenario: General submission from a file-only view
-- **WHEN** a general comment is successfully submitted while the selected-file filter is active
-- **THEN** the panel returns to All and shows the confirmed root
-
-#### Scenario: Gate closes with a general draft
-- **WHEN** a gate closes before a general draft is accepted
-- **THEN** the draft remains visible with fresh sending disabled, while an uncertain original request can still be replayed exactly
+#### Scenario: General comments remain an API capability
+- **WHEN** допустимый API-клиент создаёт GENERAL-корень без code context
+- **THEN** корень сохраняется и читается по прежнему контракту, хотя approval UI не предоставляет general composer
 
 ### Requirement: Discussion authors use their current profile display names
 
@@ -328,16 +348,17 @@ An exact successful root or reply replay SHALL return the same saved message id 
 - **WHEN** the author loses run access and retries a previously accepted request after a rename
 - **THEN** the existing access policy rejects the replay rather than exposing a message through display-name resolution
 
-### Requirement: Role review status headers use current participant names
+### Requirement: Role review participants use current profile names
 
-The manual gate role status header SHALL show the current profile display name for the initial decision author and each claimed reviewer, including visible tags, accessible status labels and tooltips. Review reads and successful start/decision responses SHALL include cycle.initiated_by_display_name and slots[].reviewer_display_name, resolved by saved user id with saved username fallback for missing or blank profiles. Unclaimed roles SHALL remain without an actor name. Renames SHALL appear after existing polling or reopening closed history. Persisted cycle/slot attribution, versions, decisions and command receipts SHALL remain unchanged; exact replay SHALL project current names after existing access checks. Older responses SHALL fall back to saved usernames.
+Участники approval SHALL показываться в popover рядом с Actions с аватаром, текущим profile display name, ролью и статусом. Review reads и успешные start/decision responses SHALL включать `cycle.initiated_by_display_name`, `slots[].reviewer_display_name` и `role_candidates`. Для сохранённых участников имя SHALL разрешаться по user id с fallback на сохранённый username. До захвата роли popover SHALL показывать кандидатов из `role_candidates`, не представляя их владельцами slot; правила кандидатов и приоритет реального actor SHALL соответствовать human-approval-role-review. Renames SHALL появляться после polling или повторного открытия истории; ids, решения, версии и receipts SHALL оставаться неизменными. Exact replay SHALL обновлять проекцию имён после проверки доступа; старые ответы без display name SHALL использовать сохранённый username.
 
 #### Scenario: Role participants are renamed
 - **WHEN** an administrator renames the initial decision author and a reviewer after their decisions
 - **THEN** the next review read and exact command replay expose their current display names
-- **AND** the header and tooltips use those names with unchanged roles and statuses
+- **AND** the participant popover and accessible status labels use those names with unchanged roles and statuses
 - **AND** saved decisions, usernames, ids and receipt payloads remain unchanged
 
-#### Scenario: Role is unclaimed or has no usable profile name
-- **WHEN** a role is unclaimed or its saved actor has a missing/blank profile name
-- **THEN** an unclaimed role shows no actor and a claimed role falls back to its saved username
+#### Scenario: Role has candidates or an actor without a usable profile name
+- **WHEN** a role is unclaimed with eligible role_candidates or its saved actor has a missing/blank profile name
+- **THEN** the popover shows eligible candidate names without claiming the slot, and a saved actor falls back to its saved username
+- **AND** a role with no owner or candidates shows an explicit unassigned state without an invented name

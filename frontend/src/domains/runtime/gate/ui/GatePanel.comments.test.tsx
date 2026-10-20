@@ -183,3 +183,34 @@ it('keeps closed code history available without loading a cleared workspace', as
   expect(screen.queryByRole('textbox', { name: 'General comment' })).toBeNull();
   expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.endsWith('/changes') || path.includes('/diff'))).toBe(false);
 });
+
+
+it('keeps an uncertain reply visible and replays it exactly after the gate closes', async () => {
+  stored = [commentFixture()];
+  const implementation = vi.mocked(apiRequest).getMockImplementation()!;
+  const posts: unknown[] = [];
+  vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/replies')) {
+      posts.push({ body: options?.body, headers: options?.headers });
+      if (posts.length === 1) throw new TypeError('response lost');
+      const command = JSON.parse(String(options?.body));
+      return { id: 'reply-saved', gate_id: 'gate-1', root_comment_id: 'server-1',
+        author_user_id: 'qa', author_username: 'reply-author', author_role: 'QA',
+        created_at: '2026-10-20T10:00:00Z', ...command };
+    }
+    return implementation(path, options);
+  });
+  render(<GatePanel runId="run-1" gateId="gate-1" />);
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Reply' }), { target: { value: 'uncertain reply' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+  await screen.findByRole('button', { name: 'Retry original request' });
+  review = activeReviewFixture({ phase: 'APPROVED' });
+  await screen.findByRole('button', { name: 'Show diff' }, { timeout: 5000 });
+  expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('uncertain reply');
+  expect(screen.getByRole('textbox', { name: 'Reply' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Send reply' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry original request' }));
+  await screen.findByText('uncertain reply');
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual(posts[0]);
+});

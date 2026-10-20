@@ -3,6 +3,23 @@ package ru.hgd.sdlc.benchmark.dispatch;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.service.GateReviewFinalizationService;
+import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.reset;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
@@ -40,6 +57,13 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
     @Autowired
     private BenchSuiteService suiteService;
 
+    @SpyBean
+    private RunStateTxService gateTransitions;
+    @Autowired
+    private GateReviewFinalizationService gateFinalizer;
+    @SpyBean
+    private RuntimeCommandService commands;
+
     private UUID suiteId;
     private UUID cellAId;
     private UUID cellBId;
@@ -66,8 +90,9 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
         cellBId = seedCell(suite, "cand-b", task, BenchCellStatus.PENDING, null).getId();
     }
 
-    @Test
-    void autoBenchmarkClosesActualInitialApprovalWithoutReviewCycle() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = { "normal", "retry", "recovery" })
+    void autoBenchmarkClosesActualInitialApprovalWithoutReviewCycle(String completion) throws Exception {
         createPublishedFlow("bench-approval", """
                 id: bench-approval
                 version: "1.0"
@@ -97,6 +122,24 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
         var gate = waitForGateStatus(cell.getRunId(), Duration.ofSeconds(30),
                 ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION);
         jdbcTemplate.update("UPDATE benchmark_suites SET gates='AUTO_APPROVE' WHERE id=?", suiteId);
+        if (!completion.equals("normal")) {
+            doThrow(new ConflictException("version conflict after reserving the operation"))
+                    .when(gateTransitions).approveGateDecision(any(), any());
+            dispatchJob.dispatchBenchCells();
+            var pending = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+            Assertions.assertTrue(pending.getResourceVersion() > gate.getResourceVersion());
+            Assertions.assertTrue(parseJson(pending.getPayloadJson()).has("finalization_intent"));
+            Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(cell.getRunId()).orElseThrow().getStatus());
+            reset(gateTransitions);
+        }
+        clearInvocations(commands);
+        if (completion.equals("recovery")) {
+            // The dispatcher has already read the open reserved gate when recovery wins the race.
+            doAnswer(invocation -> {
+                gateFinalizer.recoverPendingOutcomes();
+                return invocation.callRealMethod();
+            }).when(commands).approveGate(eq(gate.getId()), any(ApproveGateCommand.class), any(User.class));
+        }
         dispatchJob.dispatchBenchCells();
         Assertions.assertEquals(ru.hgd.sdlc.domain.execution.GateStatus.APPROVED,
                 gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
@@ -104,7 +147,15 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
                 "SELECT count(*) FROM gate_review_cycles WHERE gate_id=?", Integer.class, gate.getId()));
         Assertions.assertEquals("SYSTEM", parseJson(gateInstanceRepository.findById(gate.getId()).orElseThrow()
                 .getPayloadJson()).path("decision_actor_type").asText());
-        waitForRunStatus(cell.getRunId(), Duration.ofSeconds(30), RunStatus.COMPLETED);
+        waitForRunStatus(cell.getRunId(), Duration.ofSeconds(10), RunStatus.COMPLETED);
+        gateFinalizer.recoverPendingOutcomes();
+        dispatchJob.dispatchBenchCells();
+        verify(commands, times(1)).dispatchProcessRunStep(cell.getRunId());
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM node_executions WHERE run_id=? AND node_id='complete'", Integer.class, cell.getRunId()));
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM idempotency_keys WHERE scope LIKE ? AND completed_at IS NOT NULL",
+                Integer.class, "gate_review:approve:" + gate.getId() + ":%"));
     }
 
     @Test

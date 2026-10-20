@@ -8,7 +8,7 @@
 
 **Tech Stack:** React, TypeScript, Ant Design, Monaco, Vitest / Testing Library, existing Spring Boot API.
 
-**Spec:** `docs/prototypes/multiapproval-review.html` and user-approved follow-ups in this chat.
+**Spec:** `openspec/specs/gate-review-comments/spec.md` and `openspec/specs/human-approval-role-review/spec.md`. Visual reference: `docs/prototypes/multiapproval-review.html`; implementation follow-ups are recorded below.
 
 ## Constraints
 
@@ -128,3 +128,10 @@ Files: `GatePanel.tsx`, `GateActionRail.tsx`, `GateReviewPanel.tsx`, participant
 - Added regressions for default choices, polling, identity changes, independent file choices, literal instruction payloads and checkbox interactions. Four tests failed before the change and the focused 36-test set passes afterward. Browser scenarios verify both locales/viewports, excluding another reviewer, polling/reopening, reason-only submission and the exact submitted instruction.
 - Independent review of the selection and payload flow found no issues in the requested scope.
 - Final verification: 1940 frontend tests passed, four skipped; all 17 Edge scenarios passed. Frontend/e2e typecheck, production build and whitespace checks passed. Scoped ESLint has zero errors and the existing GatePanel dependency warning. The initial full run hit the unrelated SuitePage token-toggle/header-portal test; its isolated seven-test rerun and the final full-suite rerun both passed without source changes. Refreshed screenshots show one reviewer reason selected, another excluded, and the matching final instruction.
+
+## OpenSpec reconciliation after review
+
+- Updated the main gate-review-comments and human-approval-role-review specifications to describe the implemented UI and follow-ups. Archived change artifacts remain historical.
+- Explicit approval rework with `review_comments_included: true` preserves the client instruction verbatim on direct, final and start-review/automatic paths. Only legacy absent/false markers compose all persisted messages on the server; finalization still records accepted root ids and freezes the effective instruction in both modes.
+- Discussions use inline editor threads without Files/Discussions toggles, a right discussion pane or a general-comment composer. GENERAL API persistence remains supported.
+- Participant names before slot ownership come from authorized `role_candidates`; actual saved actors take precedence and reads never claim slots.

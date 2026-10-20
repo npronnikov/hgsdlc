@@ -16,6 +16,7 @@ import {
   isHumanForm,
   validateHumanForm,
   message,
+  idempotencyHeader,
 } from '@shared/index';
 import {
   useGateActions,
@@ -141,7 +142,9 @@ export function RunStage(props: RunStageProps): JSX.Element {
           <ProductOwnerInputGatePanel key={panelIdentity} permitted={showsInlineGatePanel && canSubmitInput === true && !gatePermissionsLoading && !gatePermissionsError} gate={currentGate} onDone={onGateDone} onSubmitInput={gateActions.submitInput} />
         )}
         {currentGate?.gate_kind === 'human_approval' && (
-          <ProductOwnerApprovalGatePanel key={panelIdentity} permitted={showsInlineGatePanel && canApproveGate === true && !gatePermissionsLoading && !gatePermissionsError} gate={currentGate} onDone={onGateDone} onApprove={gateActions.approve} />
+          <ProductOwnerApprovalGatePanel key={panelIdentity} permitted={showsInlineGatePanel && canApproveGate === true && !gatePermissionsLoading && !gatePermissionsError}
+            canReplay={showsInlineGatePanel && !gatePermissionsLoading && !gatePermissionsError}
+            gate={currentGate} onDone={onGateDone} onApprove={gateActions.approve} />
         )}
       </div>}
     </div>
@@ -324,12 +327,14 @@ function ProductOwnerInputGatePanel({
 
 function ProductOwnerApprovalGatePanel({
   permitted,
+  canReplay,
   gate,
   onDone,
   onApprove,
 }: {
   gate: CurrentGate;
   permitted: boolean;
+  canReplay: boolean;
   onDone: () => void;
   onApprove: (
     gateId: string,
@@ -338,24 +343,37 @@ function ProductOwnerApprovalGatePanel({
       comment: string;
       reviewed_artifact_version_ids: string[];
     },
+    idempotencyKey: string,
   ) => Promise<void>;
 }): JSX.Element {
   const { t } = useTranslation();
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [canRetry, setCanRetry] = useState(false);
+  const pending = useRef<{ key: string; payload: Parameters<typeof onApprove>[1] } | null>(null);
 
+  // A reserved operation can still replay when the server forbids starting another approval.
+  const canSubmit = permitted || (canRetry && canReplay);
   const approve = async () => {
-    if (!gate || !gate.gate_id || !permitted) return;
+    if (!gate || !gate.gate_id || !canSubmit) return;
     setSubmitting(true);
     try {
-      await onApprove(gate.gate_id, {
-        expected_gate_version: gate.resource_version || 0,
-        comment,
-        reviewed_artifact_version_ids: [],
-      });
+      // A lost response must replay the original command, even after polling updates its version.
+      const request = pending.current ?? {
+        key: idempotencyHeader(),
+        payload: { expected_gate_version: gate.resource_version || 0, comment, reviewed_artifact_version_ids: [] },
+      };
+      pending.current = request;
+      await onApprove(gate.gate_id, request.payload, request.key);
+      pending.current = null;
+      setCanRetry(false);
       message.success(t('pipeline.approved'));
       onDone();
     } catch (err) {
+      const status = (err as Error & { status?: number }).status;
+      const retryable = status === undefined || status >= 500;
+      if (!retryable) pending.current = null;
+      setCanRetry(retryable);
       message.errorFrom(err as Error, t('pipeline.failedApproveGate'));
     } finally {
       setSubmitting(false);
@@ -368,7 +386,7 @@ function ProductOwnerApprovalGatePanel({
         <div className="vp-inline-gate-instructions">{gate.payload.user_instructions}</div>
       )}
       <Input.TextArea
-        readOnly={!permitted}
+        readOnly={!permitted || submitting || canRetry}
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         placeholder={t('pipeline.commentOptional')}
@@ -376,8 +394,8 @@ function ProductOwnerApprovalGatePanel({
         className="vp-inline-gate-textarea"
       />
       <div className="vp-inline-gate-actions">
-        <Button type="primary" disabled={!permitted} loading={submitting} onClick={approve}>
-          {t('common.approve')}
+        <Button type="primary" disabled={!canSubmit} loading={submitting} onClick={approve}>
+          {t(canRetry ? 'common.retry' : 'common.approve')}
         </Button>
       </div>
     </div>

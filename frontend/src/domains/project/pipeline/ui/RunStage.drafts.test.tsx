@@ -147,3 +147,29 @@ it.each(['actor', 'session', 'run', 'gate', 'kind'])('isolates pipeline drafts a
   expect(screen.queryByDisplayValue('private actor draft')).not.toBeInTheDocument();
   expect(await screen.findByRole('textbox')).toHaveValue(change === 'kind' ? '' : 'original');
 });
+
+
+it('retries approval with the same UUID and original body after polling changes the gate version', async () => {
+  const initial = input('human_approval');
+  const onDone = vi.fn();
+  const posts: { body: string; key: string | undefined }[] = [];
+  vi.mocked(apiRequest).mockImplementation(async (_, options) => {
+    if (options?.method !== 'POST') return permission(version(initial, posts.length ? 2 : 1), posts.length === 0);
+    posts.push({ body: String(options.body), key: (options.headers as Record<string, string> | undefined)?.['Idempotency-Key'] });
+    if (posts.length === 1) throw new TypeError('response lost');
+    return undefined;
+  });
+  const { rerender } = render(<View data={initial} onDone={onDone} />);
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'original approval' } });
+  fireEvent.click(screen.getByRole('button'));
+  await waitFor(() => expect(message.errorFrom).toHaveBeenCalled());
+  expect(posts[0]?.key).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+  rerender(<View data={version(initial, 2)} onDone={onDone} />);
+  await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+  expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual(posts[0]);
+  expect(JSON.parse(posts[1]!.body)).toEqual({ expected_gate_version: 1, comment: 'original approval', reviewed_artifact_version_ids: [] });
+});

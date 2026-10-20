@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 
 vi.mock('../api', () => ({
   loadProjectPipeline: vi.fn(),
@@ -161,5 +161,46 @@ describe('useProductPipeline — characterization', () => {
     act(() => result.current.setTask('do the thing'));
     act(() => result.current.openLaunchConfirmation());
     expect(result.current.launchConfirmOpen).toBe(true);
+  });
+
+  it('keeps the selected run when an old request finishes or an old callback reloads it', async () => {
+    const runA = { run_id: 'run-a', status: 'completed', project_id: 'p1' } as RunRecord;
+    const runB = { run_id: 'run-b', status: 'completed', project_id: 'p1' } as RunRecord;
+    const nodesA = [{ node_id: 'node-a', title: 'Step A', status: 'completed' }];
+    const nodesB = [{ node_id: 'node-b', title: 'Step B', status: 'completed' }];
+    vi.mocked(pipelineApi.getRun).mockImplementation(async (id) => id === 'run-a' ? runA : runB);
+    vi.mocked(pipelineApi.getRunNodes).mockImplementation(async (id) => id === 'run-a' ? nodesA : nodesB);
+    const { result } = renderHook(() => ({ pipeline: useProductPipeline(), navigate: useNavigate() }), {
+      wrapper: ({ children }) => <MemoryRouter initialEntries={['/?runId=run-a']}>{children}</MemoryRouter>,
+    });
+    await waitFor(() => expect(result.current.pipeline.currentNodeTitle).toBe('Step A'));
+    await flush();
+    // This is the completion callback captured by the approval panel for A.
+    const { loadRunRuntime } = result.current.pipeline;
+    const reloadA = () => loadRunRuntime('run-a');
+    let finishRun!: (run: RunRecord) => void;
+    let finishNodes!: (nodes: typeof nodesA) => void;
+    vi.mocked(pipelineApi.getRun).mockReturnValueOnce(new Promise((resolve) => { finishRun = resolve; }));
+    vi.mocked(pipelineApi.getRunNodes).mockReturnValueOnce(new Promise((resolve) => { finishNodes = resolve; }));
+    let pending!: Promise<void>;
+    act(() => { pending = reloadA(); });
+    act(() => { result.current.navigate('/?runId=run-b'); });
+    await waitFor(() => expect(result.current.pipeline.currentNodeTitle).toBe('Step B'));
+
+    // A's request started before navigation and returns after B has loaded.
+    await act(async () => {
+      finishRun(runA);
+      finishNodes(nodesA);
+      await pending;
+    });
+    expect.soft(result.current.pipeline.activeRunId).toBe('run-b');
+    expect.soft(result.current.pipeline.activeRun?.run_id).toBe('run-b');
+    expect.soft(result.current.pipeline.currentNodeTitle).toBe('Step B');
+
+    // A's approval completes even later and initiates another stale reload.
+    await act(async () => { await reloadA(); });
+    expect(result.current.pipeline.activeRunId).toBe('run-b');
+    expect(result.current.pipeline.activeRun?.run_id).toBe('run-b');
+    expect(result.current.pipeline.currentNodeTitle).toBe('Step B');
   });
 });

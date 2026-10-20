@@ -22,6 +22,7 @@ export interface UseGateActionsResult {
       comment: string;
       reviewed_artifact_version_ids: string[];
     },
+    idempotencyKey: string,
   ) => Promise<void>;
 }
 
@@ -48,8 +49,9 @@ export function useGateActions(): UseGateActionsResult {
         comment: string;
         reviewed_artifact_version_ids: string[];
       },
+      idempotencyKey: string,
     ): Promise<void> => {
-      await approveGate(gateId, payload);
+      await approveGate(gateId, payload, idempotencyKey);
     },
     [],
   );

@@ -91,7 +91,7 @@
 
 #### Scenario: Direct rework without review
 - **WHEN** assignee выбирает прямой Rework с допустимыми параметрами
-- **THEN** gate становится REWORK_REQUESTED и выполняется on_rework с серверной инструкцией без cycle/slots
+- **THEN** gate становится REWORK_REQUESTED и выполняется on_rework с instruction по контракту gate-review-comments без cycle/slots
 
 #### Scenario: Review requested without reviewers
 - **WHEN** start-review отправлен для gate без reviewers
@@ -107,7 +107,7 @@ Start-review SHALL атомарно сохранять initial verdict, initial 
 - **AND** on_approve не выполняется при создании cycle
 
 #### Scenario: Initial rework saves policy without applying it
-- **WHEN** assignee отправляет initial REWORK с instruction, keep_changes и session_policy
+- **WHEN** assignee отправляет initial REWORK с instruction, необязательным review_comments_included, keep_changes и session_policy
 - **THEN** эти параметры сохраняются после их штатной валидации, а on_rework и откат файлов ещё не выполняются
 
 #### Scenario: Invalid initial rework parameters
@@ -157,7 +157,7 @@ Start-review SHALL атомарно сохранять initial verdict, initial 
 
 #### Scenario: All reviewers match initial rework
 - **WHEN** initial REWORK и все slots завершаются REWORK
-- **THEN** cycle завершается COMPLETED_UNANIMOUS, gate автоматически становится REWORK_REQUESTED и применяется on_rework с сохранёнными initial параметрами и комментариями
+- **THEN** cycle завершается COMPLETED_UNANIMOUS, gate автоматически становится REWORK_REQUESTED и применяется on_rework с сохранёнными initial параметрами и режимом сборки instruction по gate-review-comments; при review_comments_included=true применяется исходный текст без дополнений
 
 #### Scenario: Reviewers unanimously disagree with initial approve
 - **WHEN** initial APPROVE и все reviewer verdicts равны REWORK
@@ -205,6 +205,11 @@ Start-review SHALL проверять expected_gate_version, review-decision —
 - **THEN** он перечитывает state, показывает причину и сохраняет draft
 - **AND** он не пересылает решение молча с новой version
 
+#### Scenario: Pipeline approval retries an uncertain request
+- **WHEN** pipeline-клиент не получил определённого результата approve, а polling обновил version того же gate
+- **THEN** явный повтор использует исходные Idempotency-Key и тело, включая expected_gate_version
+- **AND** поле комментария остаётся read-only до разрешения неопределённой отправки; смена gate/actor сбрасывает сохранённый запрос
+
 ### Requirement: Assignee takeover preserves phase outside active review
 
 Существующий takeover SHALL оставаться доступным уполномоченному assignee/operator в AWAITING_ASSIGNEE_DECISION и AWAITING_FINAL_ASSIGNEE_DECISION при выполнении штатных takeover preconditions. В REVIEW_IN_PROGRESS takeover SHALL быть запрещён всем. Возврат из takeover без продолжения run SHALL восстанавливать исходную approval-фазу; takeover из финальной фазы SHALL NOT открывать возможность второго review cycle. Продолжение с одобрением SHALL сохранять штатный конечный on_approve путь и историю review/comments.
@@ -238,13 +243,28 @@ Start-review SHALL проверять expected_gate_version, review-decision —
 - **WHEN** recovery повторно обнаруживает уже применённый outcome закрытого gate
 - **THEN** on_approve/on_rework не применяется повторно
 
+#### Scenario: Benchmark tick resumes a reserved approval
+- **WHEN** benchmark auto-approve сохранил операцию, но окончательный переход завершился конфликтом, а следующий tick видит новую version gate
+- **THEN** tick возобновляет исходную сохранённую команду с прежним ключом вместо изменения её тела
+
+#### Scenario: Recovery continues a benchmark run
+- **WHEN** recovery применяет сохранённую benchmark approval-операцию
+- **THEN** после освобождения workflow lock запускается следующий шаг run
+- **AND** обычный auto-approve продолжает запуск через benchmark dispatcher, а replay завершённой операции в recovery не запускает шаг повторно
+
+#### Scenario: Recovery wins before a stale benchmark tick
+- **WHEN** benchmark tick уже прочитал открытый gate, а recovery завершает его до вызова auto-approve этим tick
+- **THEN** под workflow lock auto-approve обнаруживает закрытый gate и возвращает conflict
+- **AND** устаревший tick не запускает следующий шаг повторно и не помечает benchmark cell ошибочной
+- **AND** точный replay пользовательского решения с явным Idempotency-Key сохраняет прежний контракт
+
 #### Scenario: Cancel races with reviewer completion
 - **WHEN** отмена run зафиксирована до попытки финализировать reviewer outcome
 - **THEN** финализация не продолжает run, а gate остаётся CANCELLED с читаемой историей
 
 ### Requirement: Review API exposes state and actor permissions
 
-Система SHALL предоставлять GET `/api/runtime/gates/{gateId}/review`, POST `/start-review` и POST `/review-decision` под тем же gate URL prefix, сохраняя POST `/approve` и `/request-rework` для assignee. JSON SHALL использовать snake_case. Review state SHALL содержать выбранный gate/run id, phase, versions, initial verdict/payload/actor, slots/owners/verdicts, финальное решение, permissions текущего actor и summary комментариев, включая закрытый gate.
+Система SHALL предоставлять GET `/api/runtime/gates/{gateId}/review`, POST `/start-review` и POST `/review-decision` под тем же gate URL prefix, сохраняя POST `/approve` и `/request-rework` для assignee. JSON SHALL использовать snake_case. Review state SHALL содержать выбранный gate/run id, phase, versions, initial verdict/payload/actor, slots/owners/verdicts, финальное решение, permissions текущего actor и summary комментариев, включая закрытый gate. Review state SHALL также содержать role_candidates с user_id, role, username и display_name допустимых участников команды проекта для настроенных approval-ролей; чтение SHALL NOT назначать пользователей или занимать slots.
 
 Start-review SHALL принимать initial_verdict, expected_gate_version, comment, nullable rework и client_request_id; review-decision SHALL принимать reviewer_role, verdict, expected_cycle_version, comment и client_request_id. Reviewer decision SHALL NOT требовать keep/discard/session policy; это параметры assignee REWORK. Некорректный body SHALL возвращать `400`, недопустимый actor — `403`, несуществующий gate/cycle — `404`, version/phase/claim conflict — `409`.
 
@@ -300,84 +320,71 @@ Current-gate queries, inbox, cancellation и recovery SHALL учитывать �
 
 ### Requirement: Gate UI reflects persisted phases and history
 
-UI SHALL показывать initial-фазу с прямыми Approve/Rework и, только при reviewers, дополнительными действиями «Approve/Rework и отправить на ревью». До старта review вместо подписи «Решение assignee» SHALL отображаться строка маршрута из сохранённых ролей assignee и reviewers: assignee с синими часами текущего этапа, reviewers с серыми часами ожидания. В review phase SHALL показываться initial verdict, одна строка с ролями, текущими отображаемыми именами пользователей и значками статуса и доступные actor действия; отдельной reviewer claim-кнопки SHALL NOT быть. Reviewer SHALL иметь только comments и Approve/Rework; takeover и другие изменяющие код reviewer операции SHALL быть запрещены. UI SHALL обновлять state во время совместной работы и сохранять read-only экран выбранного закрытого gate.
+Approval UI SHALL начинаться со сводки файлов/изменений и действий без отдельного блока заголовка страницы. Значок участников SHALL непосредственно предшествовать зелёному dropdown Actions. Все доступные assignee/reviewer действия SHALL находиться в этом dropdown и учитывать серверные permissions. Popover участников SHALL показывать аватар, profile display name с username fallback, роль и статус. Отдельные заголовок «Ревью по ролям», кнопка «Подробности ревью» и панель подробностей SHALL отсутствовать.
 
+В initial-фазе SHALL быть доступны прямые Approve/Rework и, только при reviewers, отправка initial APPROVE/REWORK на ревью. Панели подтверждения SHALL различать «Одобрить и отправить на ревью» / «Одобрить без ревью» и «Предложить доработку и отправить на ревью» / «Отправить на доработку без ревью», поясняя, что при расхождении окончательное решение остаётся за assignee. Без reviewers и в финальной assignee-фазе SHALL использоваться обычные «Одобрить» / «Отправить на доработку», без предложения второго цикла. Английская локализация SHALL передавать тот же смысл; полные подписи SHALL оставаться читаемыми на узком экране. Footer действий SHALL оставаться в одной строке и доступным при прокрутке drawer.
 
-В initial-фазе при доступной отправке на ревью UI SHALL обозначать подтверждающие действия в панелях решения как «Одобрить и отправить на ревью» / «Одобрить без ревью» и «Предложить доработку и отправить на ревью» / «Отправить на доработку без ревью». Рядом с выбором отправки на ревью SHALL отображаться пояснение: «Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами». Без reviewers прямые подтверждения SHALL называться «Одобрить» и «Отправить на доработку». В финальной assignee-фазе после ревью SHALL использоваться те же обычные подписи без «без ревью» и без предложения второго цикла. Английская локализация SHALL передавать тот же смысл. Полные подписи и пояснение SHALL оставаться читаемыми в панелях решения.
+До старта review popover SHALL показывать assignee и reviewer-роли из сохранённого payload с текущим/ожидающим статусом. После старта SHALL показываться сохранённый initial verdict и slots без дублирования предварительного маршрута. Реальные cycle/slot actors SHALL иметь приоритет над кандидатами. До захвата роли SHALL отображаться все соответствующие `role_candidates` — включённые team users команды проекта с настроенными approval-ролями, с текущими profile names и username fallback. Кандидаты SHALL NOT считаться назначенными владельцами slot; чтение SHALL NOT создавать cycle, slots или команды. При отсутствии владельца и кандидатов SHALL отображаться роль, ожидающий статус и отсутствие назначения без выдуманного имени. Закрытое прямое HUMAN-решение SHALL показывать фактического actor, даже если он отключён или больше не в команде, без подмены кандидатами assignee-роли. Ожидание применения единогласного решения SHALL оставаться видимым в статусах участников.
 
-Система SHALL предоставлять сворачиваемую панель «Обсуждения» рядом с файлами и кодом. История, reviewer-слоты и длинные тексты SHALL NOT сжимать рабочую область кода до нуля или делать список файлов недоступным. Области файлов, обсуждений и кода SHALL иметь независимую прокрутку. На широком экране SHALL сохраняться одновременно видимые файлы и код с боковыми обсуждениями; на узком экране обсуждения SHALL открываться отдельно и возвращать пользователя к выбранному файлу при закрытии. Поведение SHALL поддерживаться standalone и compact/fullscreen режимами. Обсуждения SHALL показывать корни и ответы с формой ответа только при действующих comment permissions; закрытая история SHALL читаться без доступного workspace. Выбор обсуждения SHALL открывать связанный файл, подсвечивая диапазон только при точном совпадении сохранённого контекста; иначе SHALL оставаться виден исторический snippet.
-
-Верхняя сводка SHALL показывать initial verdict assignee и роли/status reviewers одной строкой с доступными кнопками решений. Заголовок «Ревью по ролям», кнопка «Подробности ревью», выдвижная панель подробностей и связанное с ней состояние SHALL отсутствовать. Рядом с initial verdict SHALL отображаться текущее отображаемое имя автора отправки на ревью; рядом с reviewer status SHALL отображаться текущее отображаемое имя reviewer. При отсутствующем или пустом имени профиля SHALL использоваться сохранённый username соответствующего участника. Ожидающий slot без владельца SHALL показывать роль и часики без выдуманного имени. Tooltip статуса SHALL включать текущее отображаемое имя с тем же fallback на сохранённый username, если участник известен. Ожидание применения согласованного решения SHALL оставаться видимым в строке статусов. Пользователь SHALL сворачивать файлы и обсуждения, менять ширину обсуждений и фильтровать их по выбранному файлу. Черновики ответов SHALL принадлежать конкретным gate/root и переживать смену файла, фильтра и сворачивание панели; ошибочная отправка SHALL NOT удалять текст. На узком экране SHALL отображаться не более одной вспомогательной панели одновременно, включая первоначальное открытие и изменение ширины окна.
+Reviewer SHALL иметь только comments и Approve/Rework; takeover и другие изменяющие код reviewer операции SHALL быть запрещены. UI SHALL обновлять persisted state во время совместной работы и сохранять read-only экран выбранного закрытого gate. Ошибки, draft и точный повтор неопределённой отправки SHALL сохраняться по контрактам решений и комментариев.
 
 #### Scenario: Initial gate has no reviewers
 - **WHEN** assignee открывает gate без reviewers
-- **THEN** approval/rework панели не предлагают отправку на ревью
-- **AND** строка статусов показывает только роль assignee с синими часами текущего этапа
+- **THEN** Actions и панели подтверждения не предлагают отправку на ревью
+- **AND** popover показывает assignee-роль с текущим статусом и доступными именами кандидатов
 
 #### Scenario: Review is active
 - **WHEN** reviewer либо assignee открывает REVIEW_IN_PROGRESS
-- **THEN** UI отображает persisted initial decision и slots, а assignee не получает прямого закрытия gate
+- **THEN** popover отображает persisted initial decision и reviewer slots
+- **AND** assignee не получает прямого закрытия gate
 
 #### Scenario: Standalone gate closes while page is open
 - **WHEN** другой участник завершает выбранный gate
-- **THEN** UI обновляет его state и оставляет доступ к решениям/comments read-only, не подменяя историю новым current_gate
+- **THEN** UI обновляет state и оставляет историю решений/comments выбранного gate без подмены новым current_gate
+- **AND** новые mutations отключены, а сохранённые drafts и точные повторы неопределённых отправок остаются доступны
 
 #### Scenario: Reviewer calls hidden code mutation directly
 - **WHEN** reviewer пытается выполнить takeover или изменить код через прямой API вызов в review phase
 - **THEN** backend запрещает действие независимо от скрытия кнопки в UI
 
-#### Scenario: Initial approval offers two explicit outcomes
-- **WHEN** assignee открывает панель одобрения initial gate с доступной отправкой на ревью
-- **THEN** доступны «Одобрить и отправить на ревью» и «Одобрить без ревью» с пояснением о reviewer-проверке и окончательном решении при расхождении
-- **AND** первое действие отправляет initial APPROVE на ревью, а второе применяет прямой Approve без cycle
-
-#### Scenario: Initial rework offers two explicit outcomes
-- **WHEN** assignee открывает панель доработки initial gate с доступной отправкой на ревью
-- **THEN** доступны «Предложить доработку и отправить на ревью» и «Отправить на доработку без ревью» с тем же пояснением
-- **AND** первое действие отправляет initial REWORK на ревью, а второе применяет прямой Rework
-
-#### Scenario: Direct confirmation without reviewers
-- **WHEN** assignee открывает панель решения gate без reviewers
-- **THEN** подтверждение называется «Одобрить» либо «Отправить на доработку»
-- **AND** пояснение и действия отправки на ревью не отображаются
+#### Scenario: Initial decision offers two explicit outcomes
+- **WHEN** assignee открывает approval либо rework drawer initial gate с reviewers
+- **THEN** доступны явно различимые отправка initial решения на ревью и немедленное решение без ревью с пояснением последствий
 
 #### Scenario: Final decision after review has accurate wording
-- **WHEN** assignee открывает панель решения в AWAITING_FINAL_ASSIGNEE_DECISION
-- **THEN** подтверждение называется «Одобрить» либо «Отправить на доработку» без суффикса «без ревью»
-- **AND** отправка на ревью и пояснение первоначального выбора отсутствуют
+- **WHEN** assignee открывает drawer в AWAITING_FINAL_ASSIGNEE_DECISION
+- **THEN** подтверждение называется «Одобрить» либо «Отправить на доработку» без суффикса «без ревью» и без отправки на второй цикл
 
-#### Scenario: Localized labels remain readable
-- **WHEN** пользователь открывает initial панели решения с доступным ревью на русском либо английском языке, включая узкий экран
-- **THEN** полные подписи кнопок и пояснение читаемы без обрезания и наложения
-- **AND** английские подписи различают немедленное решение и отправку предварительного решения на ревью
+#### Scenario: Candidates are visible before a slot is claimed
+- **WHEN** reviewer slot не занят и review GET возвращает нескольких role_candidates этой роли
+- **THEN** popover показывает их profile names с ролью и ожидающим статусом без записи slot owner
+- **AND** после решения одного кандидата отображается фактический владелец вместо списка кандидатов
 
-#### Scenario: Review and long history leave the code usable
-- **WHEN** reviewer открывает REVIEW_IN_PROGRESS с двумя или более slots, decision form и длинной историей обсуждений
-- **THEN** список файлов, выбранный файл и область кода остаются доступными на экране
-- **AND** прокрутка истории не требует сжимать код; сворачивание обсуждений освобождает ширину кода
+#### Scenario: Direct closed decision has a known actor
+- **WHEN** закрытый gate имеет прямое HUMAN-решение пользователя, который отключён либо вышел из команды
+- **THEN** popover показывает имя реального actor с fallback на его сохранённый username, без приписывания решения другим кандидатам
 
-#### Scenario: Discussion opens a different file
-- **WHEN** пользователь выбирает обсуждение из другого файла
-- **THEN** открывается соответствующий файл
-- **AND** выделение показывается только при совпадении контекста; при несовпадении показывается исторический snippet
+### Requirement: Code review uses inline discussions
+
+Обсуждения CODE SHALL отображаться в Monaco inline view zones с раскрываемыми корнями, аватарами, ролями, ответами и разрешённой формой ответа. Отдельная правая панель обсуждений и переключатели Files/Discussions SHALL отсутствовать. История и длинные обсуждения SHALL NOT делать файлы и код недоступными; раскрытие ветки SHALL обновлять высоту зоны. Содержимое ветки и reply controls SHALL оставаться в видимой ширине редактора при горизонтальной прокрутке и resize. Standalone, compact/fullscreen и узкий экран SHALL сохранять доступность controls.
+
+Навигация и привязка SHALL учитывать repository, path, revision, side, range и selected text. В side-by-side diff BASE/HEAD SHALL размещаться на точной стороне; в Inline mode BASE-обсуждение удалённого кода SHALL показывать точный сохранённый excerpt после соответствующего hunk. При несовпадении контекста SHALL быть доступен исторический snippet без ложной привязки к текущим строкам. Закрытая история SHALL читаться без workspace. Черновики и точные повторы SHALL сохраняться по gate/root при смене файла, сворачивании ветки и закрытии gate.
+
+Фильтр файлов с комментариями SHALL различать одинаковые relative paths разных repositories. Diff/Source и существующие diff modes SHALL сохраняться; Viewed SHALL отслеживаться автоматически без ручного checkbox. Approval Rework SHALL предоставлять выбор CODE-веток/ответов и reviewer reasons с preview по контракту gate-review-comments.
+
+#### Scenario: Long discussions leave code usable
+- **WHEN** участник раскрывает длинную CODE-ветку или прокручивает длинную строку горизонтально
+- **THEN** текст и reply controls остаются в видимой ширине редактора и код доступен через прокрутку
+- **AND** сворачивание ветки освобождает её вертикальное место
+
+#### Scenario: Same file path appears in two repositories
+- **WHEN** включён фильтр файлов с комментариями и одинаковый relative path есть в двух repositories
+- **THEN** фильтр, навигация и Rework сохраняют различие repositories
+
+#### Scenario: Historical source no longer matches
+- **WHEN** сохранённый контекст комментария не совпадает с текущим файлом или workspace отсутствует
+- **THEN** доступен сохранённый snippet без ложного выделения текущих строк
 
 #### Scenario: Narrow and compact views remain usable
-- **WHEN** пользователь открывает gate на узком экране или в compact/fullscreen режиме и затем открывает и закрывает обсуждения
-- **THEN** он может вернуться к выбранному файлу, читать код и создавать допустимый inline-комментарий
-- **AND** все controls доступны без наложения и обрезания
-
-#### Scenario: Initial approval route is visible before review starts
-- **WHEN** участник с правом чтения открывает AWAITING_ASSIGNEE_DECISION без review cycle
-- **THEN** вместо подписи «Решение assignee» отображаются роль assignee с синими часами и все reviewers из сохранённого payload гейта в заданном порядке с серыми часами ожидания
-- **AND** предварительный маршрут не зависит от права принимать решение, не создаёт слоты, не назначает пользователей и не отправляет команды
-- **AND** после старта ревью отображаются сохранённые initial verdict и reviewer slots без дублирования предварительного маршрута
-
-#### Scenario: Statuses identify their saved actors
-- **WHEN** gate имеет initial verdict и сохранённые reviewer verdicts
-- **THEN** строка отображает роль, текущее отображаемое имя автора с fallback на сохранённый username и соответствующий значок для каждого статуса
-- **AND** pending slot без владельца отображается с ролью и часиками без имени
-
-#### Scenario: Review summary has no details flow
-- **WHEN** пользователь открывает gate в standalone или compact/fullscreen режиме
-- **THEN** сводка содержит одну строку статусов и доступных кнопок решений без заголовка или кнопки подробностей
-- **AND** подтверждение решения, обработка ошибок и повторы остаются доступны без панели подробностей
+- **WHEN** пользователь открывает gate на узком экране либо в compact/fullscreen и раскрывает обсуждение или decision drawer
+- **THEN** он может читать код, пользоваться разрешёнными reply controls и подтверждать решения без наложения и обрезания

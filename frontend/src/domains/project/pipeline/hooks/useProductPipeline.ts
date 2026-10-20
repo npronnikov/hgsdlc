@@ -149,6 +149,12 @@ export function useProductPipeline(): ProductPipelineState {
   const [selectedFlow, setSelectedFlow] = useState<string | null>(null);
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const runtimeSelectionRef = useRef<{ runId: string | null }>({ runId: null });
+  const selectRun = useCallback((runId: string | null) => {
+    // A new selection invalidates pending responses, even when returning to the same run.
+    runtimeSelectionRef.current = { runId };
+    setActiveRunId(runId);
+  }, []);
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null);
   const [runNodes, setRunNodes] = useState<RunNode[]>([]);
   const [flowNodeTitlesById, setFlowNodeTitlesById] = useState<Record<string, string>>({});
@@ -177,13 +183,13 @@ export function useProductPipeline(): ProductPipelineState {
   }, []);
 
   const clearRunRuntime = useCallback(() => {
-    setActiveRunId(null);
+    selectRun(null);
     setActiveRun(null);
     setRunNodes([]);
     setFlowNodeTitlesById({});
     setFlowNodeOrder([]);
     setElapsedNowMs(Date.now());
-  }, []);
+  }, [selectRun]);
 
   // Load projects + flows on mount.
   useEffect(() => {
@@ -259,6 +265,7 @@ export function useProductPipeline(): ProductPipelineState {
 
   useEffect(
     () => () => {
+      runtimeSelectionRef.current = { runId: null };
       clearTimers();
     },
     [clearTimers],
@@ -276,17 +283,18 @@ export function useProductPipeline(): ProductPipelineState {
     setComposerDocked(true);
     setStageReady(true);
     setState(APP_STATES.RUN_STARTED);
-    setActiveRunId(runIdFromQuery);
+    selectRun(runIdFromQuery);
     setActiveRun(null);
     setRunNodes([]);
     setFlowNodeTitlesById({});
     setFlowNodeOrder([]);
     writeLastRunId(runIdFromQuery);
-  }, [activeRunId, clearTimers, runIdFromQuery, stopping]);
+  }, [activeRunId, clearTimers, runIdFromQuery, selectRun, stopping]);
 
   const loadRunRuntime = useCallback(
     async (runId: string | null, opts: { silent?: boolean } = {}): Promise<void> => {
-      if (!runId) {
+      const selection = runtimeSelectionRef.current;
+      if (!runId || runId !== selection.runId) {
         return;
       }
       try {
@@ -294,6 +302,7 @@ export function useProductPipeline(): ProductPipelineState {
           getRun(runId),
           getRunNodes(runId),
         ]);
+        if (runtimeSelectionRef.current !== selection) return;
         const errors: unknown[] = [];
         if (runResult.status === 'fulfilled') {
           setActiveRun(runResult.value || null);
@@ -309,7 +318,7 @@ export function useProductPipeline(): ProductPipelineState {
           message.errorFrom(errors[0] as Error, t('pipeline.failedLoadRunData'));
         }
       } catch (err) {
-        if (!opts.silent) {
+        if (runtimeSelectionRef.current === selection && !opts.silent) {
           message.errorFrom(err as Error, t('pipeline.failedLoadRunData'));
         }
       }
@@ -404,7 +413,7 @@ export function useProductPipeline(): ProductPipelineState {
       const flowNodeMeta = buildFlowNodeMeta(flowDetails?.flow_yaml);
       setFlowNodeTitlesById(flowNodeMeta.titleById);
       setFlowNodeOrder(flowNodeMeta.nodeOrder);
-      setActiveRunId(runId);
+      selectRun(runId);
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -436,6 +445,7 @@ export function useProductPipeline(): ProductPipelineState {
     projects,
     selectedFlow,
     selectedProject,
+    selectRun,
     setSearchParams,
     t,
     task,

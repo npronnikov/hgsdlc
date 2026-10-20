@@ -276,7 +276,7 @@ export function GatePanel({
                       {comment.repository_alias}/{comment.file_path} · {comment.diff_side} · {comment.range?.start_line}
                     </a>
                     <pre>{comment.selected_text}</pre>
-                    <GateInlineReviewThread comment={comment} />
+                    <GateInlineReviewThread comment={comment} controller={g.comments} />
                   </div>)}
                 </div>
               ) : isInput && !g.inputCodeReady ? (
