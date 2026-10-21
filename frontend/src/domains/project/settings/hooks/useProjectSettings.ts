@@ -5,7 +5,7 @@
  * Порт дословный из state-блока pages/ProjectSettings.jsx.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Form } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
@@ -15,6 +15,7 @@ import {
   loadProjectSettings,
   updateProject,
   updateProjectPublicationTemplates,
+  resetProjectPublicationTemplates,
 } from '../api';
 import {
   deriveRepositoryAlias,
@@ -51,6 +52,35 @@ export interface TemplateDefaultFlags {
   publish_pr_title_template: boolean;
   publish_pr_body_template: boolean;
   human_approval_commit_message_template: boolean;
+  takeover_snapshot_commit_message_template: boolean;
+}
+
+const TEMPLATE_FIELDS = [
+  'publish_commit_message_template',
+  'publish_pr_title_template',
+  'publish_pr_body_template',
+  'human_approval_commit_message_template',
+  'takeover_snapshot_commit_message_template',
+] as const;
+
+type TemplateValues = Record<(typeof TEMPLATE_FIELDS)[number], string>;
+
+function templateValues(source: Record<string, unknown>): TemplateValues {
+  return Object.fromEntries(TEMPLATE_FIELDS.map((field) => [field, String(source[field] ?? '')])) as TemplateValues;
+}
+
+function templateFlags(source: Record<string, unknown>): TemplateDefaultFlags {
+  return {
+    publish_commit_message_template: Boolean(source.publish_commit_message_is_default),
+    publish_pr_title_template: Boolean(source.publish_pr_title_is_default),
+    publish_pr_body_template: Boolean(source.publish_pr_body_is_default),
+    human_approval_commit_message_template: Boolean(source.human_approval_commit_message_is_default),
+    takeover_snapshot_commit_message_template: Boolean(source.takeover_snapshot_commit_message_is_default),
+  };
+}
+
+function sameTemplates(left: TemplateValues, right: TemplateValues): boolean {
+  return TEMPLATE_FIELDS.every((field) => left[field] === right[field]);
 }
 
 export interface ProjectSettingsHook {
@@ -58,6 +88,8 @@ export interface ProjectSettingsHook {
   scmProviders: ScmProviderConfig[];
   loading: boolean;
   saving: boolean;
+  templateOperationPending: boolean;
+  templateResetPending: boolean;
   activeSection: string;
   setActiveSection: (section: string) => void;
   defaultFlags: TemplateDefaultFlags;
@@ -67,6 +99,8 @@ export interface ProjectSettingsHook {
   validateRepositoryUrlForProvider: (_rule: unknown, value: string) => Promise<void>;
   revalidateRepositoryUrls: () => void;
   saveTemplates: (values: Record<string, string>) => Promise<void>;
+  resetTemplates: () => Promise<void>;
+  hasUnsavedTemplateChanges: () => boolean;
   saveRepositories: (
     values: { scm_provider_id?: string; repositories: { repo_url?: string }[] },
   ) => Promise<void>;
@@ -92,11 +126,21 @@ export function normalizeRepositories(values: {
 
 export function useProjectSettings(projectId: string | undefined): ProjectSettingsHook {
   const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [form] = Form.useForm();
   const [repositoryForm] = Form.useForm();
   const [activeSection, setActiveSection] = useState<string>(COMMIT_TEMPLATES_SECTION);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [templateOperationPending, setTemplateOperationPending] = useState(false);
+  const [templateResetPending, setTemplateResetPending] = useState(false);
+  const baselineRef = useRef<TemplateValues | null>(null);
+  const operationGenerationRef = useRef(0);
+  const activeTemplateOperationRef = useRef(false);
+  const mountedRef = useRef(false);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
   const [project, setProject] = useState<Project | null>(null);
   const [scmProviders, setScmProviders] = useState<ScmProviderConfig[]>([]);
   const [defaultFlags, setDefaultFlags] = useState<TemplateDefaultFlags>({
@@ -104,6 +148,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     publish_pr_title_template: true,
     publish_pr_body_template: true,
     human_approval_commit_message_template: true,
+    takeover_snapshot_commit_message_template: true,
   });
 
   const reload = useCallback(
@@ -122,34 +167,38 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
           scm_provider_id: projectData?.scm_provider_id || undefined,
           repositories: repositoriesForForm(projectData),
         });
-        const tpl = state.templates as Record<string, string>;
-        form.setFieldsValue({
-          publish_commit_message_template: tpl?.publish_commit_message_template || '',
-          publish_pr_title_template: tpl?.publish_pr_title_template || '',
-          publish_pr_body_template: tpl?.publish_pr_body_template || '',
-          human_approval_commit_message_template: tpl?.human_approval_commit_message_template || '',
-        });
+        const tpl = templateValues(state.templates);
+        baselineRef.current = tpl;
+        form.setFieldsValue(tpl);
         setDefaultFlags(state.defaultFlags);
       } catch (err) {
         if (isActive && !isActive()) return;
-        message.errorFrom(err as Error, t('projectSettings.failedLoadSettings'));
+        message.errorFrom(err as Error, tRef.current('projectSettings.failedLoadSettings'));
       } finally {
         if (!isActive || isActive()) {
           setLoading(false);
         }
       }
     },
-    [form, repositoryForm, t],
+    [form, repositoryForm],
   );
 
   useEffect(() => {
-    if (!projectId) return;
+    mountedRef.current = true;
+    setTemplateOperationPending(false);
+    setTemplateResetPending(false);
+    setSaving(false);
+    if (!projectId) return () => { mountedRef.current = false; operationGenerationRef.current++; };
     let active = true;
     reload(projectId, () => active).catch(() => {
       /* error handled inside */
     });
     return () => {
       active = false;
+      mountedRef.current = false;
+      operationGenerationRef.current++;
+      activeTemplateOperationRef.current = false;
+      baselineRef.current = null;
     };
   }, [projectId, reload]);
 
@@ -214,38 +263,69 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
 
   const saveTemplates = useCallback(
     async (values: Record<string, string>) => {
-      if (!projectId) return;
+      if (!projectId || !mountedRef.current || projectIdRef.current !== projectId || activeTemplateOperationRef.current) return;
+      const submitted = templateValues(values);
+      const generation = ++operationGenerationRef.current;
+      const isCurrent = () => mountedRef.current && projectIdRef.current === projectId
+        && operationGenerationRef.current === generation;
+      activeTemplateOperationRef.current = true;
+      setTemplateOperationPending(true);
       setSaving(true);
       try {
-        const saved = await updateProjectPublicationTemplates(projectId, {
-          publish_commit_message_template: values.publish_commit_message_template,
-          publish_pr_title_template: values.publish_pr_title_template,
-          publish_pr_body_template: values.publish_pr_body_template,
-          human_approval_commit_message_template: values.human_approval_commit_message_template,
-        });
-        setDefaultFlags({
-          publish_commit_message_template: Boolean(
-            (saved as { publish_commit_message_is_default?: boolean }).publish_commit_message_is_default,
-          ),
-          publish_pr_title_template: Boolean(
-            (saved as { publish_pr_title_is_default?: boolean }).publish_pr_title_is_default,
-          ),
-          publish_pr_body_template: Boolean(
-            (saved as { publish_pr_body_is_default?: boolean }).publish_pr_body_is_default,
-          ),
-          human_approval_commit_message_template: Boolean(
-            (saved as { human_approval_commit_message_is_default?: boolean }).human_approval_commit_message_is_default,
-          ),
-        });
+        const saved = await updateProjectPublicationTemplates(projectId, submitted);
+        if (!isCurrent()) return;
+        baselineRef.current = submitted;
+        setDefaultFlags(templateFlags(saved));
         message.success(t('projectSettings.settingsSaved'));
       } catch (err) {
+        if (!isCurrent()) return;
         message.errorFrom(err as Error, t('projectSettings.failedSaveSettings'));
       } finally {
-        setSaving(false);
+        if (isCurrent()) {
+          activeTemplateOperationRef.current = false;
+          setTemplateOperationPending(false);
+          setSaving(false);
+        }
       }
     },
     [projectId, t],
   );
+
+  const hasUnsavedTemplateChanges = useCallback(() => {
+    const baseline = baselineRef.current;
+    return baseline !== null && !sameTemplates(templateValues(form.getFieldsValue([...TEMPLATE_FIELDS])), baseline);
+  }, [form]);
+
+  const resetTemplates = useCallback(async () => {
+    if (!projectId || !mountedRef.current || projectIdRef.current !== projectId || activeTemplateOperationRef.current) return;
+    const captured = templateValues(form.getFieldsValue([...TEMPLATE_FIELDS]));
+    const generation = ++operationGenerationRef.current;
+    const isCurrent = () => mountedRef.current && projectIdRef.current === projectId
+      && operationGenerationRef.current === generation;
+    activeTemplateOperationRef.current = true;
+    setTemplateOperationPending(true);
+    setTemplateResetPending(true);
+    try {
+      const response = await resetProjectPublicationTemplates(projectId);
+      if (!isCurrent()) return;
+      const defaults = templateValues(response);
+      baselineRef.current = defaults;
+      setDefaultFlags(templateFlags(response));
+      if (sameTemplates(templateValues(form.getFieldsValue([...TEMPLATE_FIELDS])), captured)) {
+        form.setFieldsValue(defaults);
+      }
+      message.success(t('projectSettings.templatesRestored'));
+    } catch (err) {
+      if (!isCurrent()) return;
+      message.errorFrom(err as Error, t('projectSettings.failedRestoreTemplates'));
+    } finally {
+      if (isCurrent()) {
+        activeTemplateOperationRef.current = false;
+        setTemplateOperationPending(false);
+        setTemplateResetPending(false);
+      }
+    }
+  }, [form, projectId, t]);
 
   const saveRepositories = useCallback(
     async (values: {
@@ -293,6 +373,8 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     scmProviders,
     loading,
     saving,
+    templateOperationPending,
+    templateResetPending,
     activeSection,
     setActiveSection,
     defaultFlags,
@@ -302,6 +384,8 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     validateRepositoryUrlForProvider,
     revalidateRepositoryUrls,
     saveTemplates,
+    resetTemplates,
+    hasUnsavedTemplateChanges,
     saveRepositories,
     reload,
   };

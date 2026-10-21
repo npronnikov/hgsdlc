@@ -19,6 +19,7 @@ export {
   archiveProject,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
+  resetProjectPublicationTemplates,
   updateScmProviderConfig,
   createScmProviderConfig,
   deleteScmProviderConfig,

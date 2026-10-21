@@ -11,6 +11,7 @@ import {
   listScmProviderConfigs,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
+  resetProjectPublicationTemplates,
   updateProject,
 } from '../../projects/api/projectsApi';
 import type {
@@ -29,6 +30,7 @@ export interface ProjectSettingsState {
     publish_pr_title_template: boolean;
     publish_pr_body_template: boolean;
     human_approval_commit_message_template: boolean;
+    takeover_snapshot_commit_message_template: boolean;
   };
 }
 
@@ -44,6 +46,7 @@ export {
   listScmProviderConfigs,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
+  resetProjectPublicationTemplates,
   updateProject,
 };
 
@@ -70,6 +73,9 @@ export async function loadProjectSettings(projectId: string): Promise<ProjectSet
       ),
       human_approval_commit_message_template: Boolean(
         (templates as { human_approval_commit_message_is_default?: boolean }).human_approval_commit_message_is_default,
+      ),
+      takeover_snapshot_commit_message_template: Boolean(
+        (templates as { takeover_snapshot_commit_message_is_default?: boolean }).takeover_snapshot_commit_message_is_default,
       ),
     },
   };

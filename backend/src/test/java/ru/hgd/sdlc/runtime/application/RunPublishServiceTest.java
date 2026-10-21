@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -555,6 +556,62 @@ class RunPublishServiceTest {
                     .pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
             Mockito.verifyNoInteractions(scmPrService);
         }
+    }
+
+    @Test
+    void prPublicationUsesOneTemplateSnapshotAcrossRepositoriesAndRefreshesOnRetry() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        Path root = runWorkspaceRootFor(run);
+        RunRepositoryWorkspace back = new RunRepositoryWorkspace(runId, "back", root.resolve("back"),
+                "https://example.com/back.git", "main", "codex/test", "back-base");
+        RunRepositoryWorkspace front = new RunRepositoryWorkspace(runId, "front", root.resolve("front"),
+                "https://example.com/front.git", "main", "codex/test", "front-base");
+        ExecutionRunRepository runs = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projects = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService pipeline = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort process = Mockito.mock(ProcessExecutionPort.class);
+        ScmProviderRegistry providers = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService pullRequests = Mockito.mock(ScmPrService.class);
+        RunRepositoryWorkspaceService workspaces = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunRepositoryRepository repositoryStates = Mockito.mock(RunRepositoryRepository.class);
+        ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
+        Mockito.when(runs.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projects.findById(run.getProjectId())).thenReturn(Optional.of(baseProject(run.getProjectId())));
+        Mockito.when(workspaces.repositoriesForRun(run)).thenReturn(List.of(back, front));
+        Mockito.when(templateService.resolveEffectiveTemplates(run.getProjectId())).thenReturn(
+                templates(run.getProjectId(), "first commit", "first title", "first body"),
+                templates(run.getProjectId(), "second commit", "second title", "second body"));
+        Mockito.when(providers.normalizeScmProvider(Mockito.any())).thenReturn("GITHUB");
+        Mockito.when(providers.normalizeScmApiBaseUrl(Mockito.any(), Mockito.any())).thenReturn("https://api.example.com");
+        Mockito.when(pullRequests.createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(new PrResult("https://example.com/pr/1", 1));
+        Mockito.when(process.execute(Mockito.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            return new ProcessExecutionPort.ProcessExecutionResult(0,
+                    request.command().contains("rev-parse") ? "abc123\n" : "", "", "stdout", "stderr");
+        });
+        RunWorkspacePaths paths = workspacePaths(run);
+        Path messagesRoot = paths.resolveRunScopeRoot(paths.resolveRunWorkspaceRoot(run)).resolve(".runtime/publish");
+        RunPublishService service = newService(runs, projects, pipeline, process, runtimeSettingsService("token-1"),
+                Runnable::run, providers, pullRequests, paths, templateService,
+                defaultStepContextResolver(), Mockito.mock(RunBranchSyncService.class), workspaces, repositoryStates);
+
+        service.publishRun(runId);
+        Mockito.verify(templateService, Mockito.times(1)).resolveEffectiveTemplates(run.getProjectId());
+        Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.eq("first title"), Mockito.eq("first body"));
+        Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
+        Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-front.txt")));
+
+        service.publishRun(runId);
+        Mockito.verify(templateService, Mockito.times(2)).resolveEffectiveTemplates(run.getProjectId());
+        Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.eq("second title"), Mockito.eq("second body"));
+        Assertions.assertEquals("second commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
     }
 
     @Test
@@ -1193,6 +1250,8 @@ class RunPublishServiceTest {
                 prTitleTemplate,
                 prBodyTemplate,
                 "Approve ${gate.id}",
+                "Takeover ${gate.id}",
+                false,
                 false,
                 false,
                 false,

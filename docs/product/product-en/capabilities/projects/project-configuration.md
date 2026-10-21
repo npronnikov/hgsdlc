@@ -4,7 +4,7 @@ title: Project rules and publication templates
 group: Projects
 order: 12
 status: implemented
-last_updated: 2026-09-25
+last_updated: 2026-10-21
 id: PRJ-002
 domain: projects
 ---
@@ -31,13 +31,21 @@ The agent receives the rules as instructions. If a condition must be checked, ad
 1. Open the project settings and select a rules template for your agent, or write the rules yourself.
 2. Specify build and check commands, details of the project structure, and requirements for changes.
 3. Save the rules and configure commit and Pull Request templates.
-4. Create a new Run to check the settings. It receives a snapshot of them; Runs that already exist retain their previous values.
+4. Create a new Run to check the project rules. It receives a snapshot of those rules; existing Runs retain their previous rules. Publication templates are selected when publication is attempted.
+
+## Publication templates
+
+The application ships five default templates: publication commit message, approval commit message, takeover snapshot commit message, PR title, and PR body. Until a project saves its own set, all five packaged templates are used.
+
+Saving replaces the complete set. The five values are stored as one project record in the shared database and do not depend on the workspace location. After confirmation, the “Restore all default templates” button removes all five project values, so the current packaged templates apply again. The interface warns that confirming a reset may discard unsaved editor changes.
+
+Filesystem overrides from previous versions are neither imported nor used. The application does not modify or delete those legacy files. To restore their values, save a complete set again in project settings.
 
 ## Things to consider
 
 - An unsupported agent type for a rules template is rejected.
 - Empty rules are allowed if the Flow and project policy do not require them.
-- Settings are captured when a Run is created. After changing the rules, check them in a new Run.
+- Rules are captured when a Run is created. After changing them, check the rules in a new Run. All commits and PRs in one publication attempt use one template set; a new attempt reads the set again.
 
 ## Parameters and result
 

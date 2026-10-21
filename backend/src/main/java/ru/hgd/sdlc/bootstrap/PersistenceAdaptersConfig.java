@@ -31,6 +31,8 @@ import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
@@ -64,6 +66,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepositor
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -150,6 +153,13 @@ public class PersistenceAdaptersConfig {
     @Bean
     public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
         return new ProjectRepositoryImpl(projectRepository);
+    }
+
+    @Bean
+    public ProjectPublicationTemplatesRepository projectPublicationTemplatesRepository(
+            ProjectPublicationTemplatesJpaRepository repository
+    ) {
+        return new ProjectPublicationTemplatesRepositoryImpl(repository);
     }
 
     @Bean

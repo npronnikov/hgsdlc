@@ -1,0 +1,69 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TESTIDS } from '@shared/index';
+import { useProjects, type Project } from '../hooks';
+import { ProjectsPage } from './ProjectsPage';
+
+vi.mock('../hooks', async () => ({
+  ...await vi.importActual<typeof import('../hooks')>('../hooks'),
+  useProjects: vi.fn(),
+}));
+
+let currentUser: { permissions?: Record<string, boolean> } | null = null;
+
+vi.mock('@shared/index', async () => ({
+  ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
+  useAuth: () => ({ user: currentUser }),
+}));
+
+vi.mock('@app/shell', () => ({ HeaderActionsPortal: () => null }));
+
+afterEach(() => {
+  currentUser = null;
+  cleanup();
+});
+
+const PROJECT: Project = { id: 'project-1', name: 'Alpha', status: 'active' };
+
+function renderProjects(permissions: Record<string, boolean>) {
+  currentUser = { permissions };
+  vi.mocked(useProjects).mockReturnValue({
+    projects: [PROJECT], teams: [], scmProviders: [], loading: false, submitting: false,
+    isModalOpen: false, editingProject: null, statusFilter: 'active', canAssignTeam: false, canCreate: false,
+    load: vi.fn().mockResolvedValue(undefined),
+    setStatusFilter: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
+    submit: vi.fn(), archive: vi.fn(),
+  });
+  return render(
+    <MemoryRouter
+      initialEntries={['/projects']}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      <Routes>
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:projectId/settings" element={<div>Project settings page</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('project card navigation', () => {
+  it('opens project settings on card click when settings may be edited', async () => {
+    renderProjects({ project_settings_edit: true });
+
+    await userEvent.click(screen.getByTestId(TESTIDS.project.card));
+
+    expect(screen.getByText('Project settings page')).toBeInTheDocument();
+  });
+
+  it('keeps the card inert without project_settings_edit', async () => {
+    renderProjects({ project_settings_edit: false });
+
+    await userEvent.click(screen.getByTestId(TESTIDS.project.card));
+
+    expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+  });
+});

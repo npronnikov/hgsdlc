@@ -6,7 +6,7 @@
  * ProjectRulesSection (перенос pages/ProjectRules.jsx).
  */
 
-import { Button, Form, Input, Select, Space, Spin, Tag } from 'antd';
+import { Button, Form, Input, Modal, Select, Space, Spin, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
@@ -261,6 +261,8 @@ export function ProjectSettingsPage(): JSX.Element {
     scmProviders,
     loading,
     saving,
+    templateOperationPending,
+    templateResetPending,
     activeSection,
     setActiveSection,
     defaultFlags,
@@ -268,6 +270,8 @@ export function ProjectSettingsPage(): JSX.Element {
     repositoryForm,
     hasRepositoryMismatch,
     saveTemplates,
+    resetTemplates,
+    hasUnsavedTemplateChanges,
     saveRepositories,
   } = useProjectSettingsSettings(projectId);
 
@@ -289,10 +293,29 @@ export function ProjectSettingsPage(): JSX.Element {
                     : () => form.submit()
                 }
                 loading={saving}
-                disabled={isRepositoriesSection && hasRepositoryMismatch}
+                disabled={(isRepositoriesSection && hasRepositoryMismatch) || (isCommitTemplatesSection && templateOperationPending)}
               >
                 {t('common.save')}
               </Button>
+              {isCommitTemplatesSection && (
+                <Button
+                  loading={templateResetPending}
+                  disabled={loading || templateOperationPending || Object.values(defaultFlags).every(Boolean)}
+                  onClick={() => {
+                    const hasDraft = hasUnsavedTemplateChanges();
+                    Modal.confirm({
+                      title: t('projectSettings.restoreAllTemplates'),
+                      content: <>
+                        {t('projectSettings.restoreAllTemplatesConfirm')}
+                        {hasDraft && <p>{t('projectSettings.restoreAllTemplatesDraftWarning')}</p>}
+                      </>,
+                      onOk: () => resetTemplates(),
+                    });
+                  }}
+                >
+                  {t('projectSettings.restoreAllTemplates')}
+                </Button>
+              )}
             </Space>
           </div>
         ) : null}
@@ -402,6 +425,14 @@ export function ProjectSettingsPage(): JSX.Element {
                     label={t('projectSettings.humanApprovalCommitTemplate')}
                     hint={t('projectSettings.humanApprovalCommitTemplateHint')}
                     isDefault={defaultFlags.human_approval_commit_message_template}
+                    height={190}
+                    monacoTheme={monacoTheme}
+                  />
+                  <TemplateEditor
+                    name="takeover_snapshot_commit_message_template"
+                    label={t('projectSettings.takeoverSnapshotCommitTemplate')}
+                    hint={t('projectSettings.takeoverSnapshotCommitTemplateHint')}
+                    isDefault={defaultFlags.takeover_snapshot_commit_message_template}
                     height={190}
                     monacoTheme={monacoTheme}
                   />

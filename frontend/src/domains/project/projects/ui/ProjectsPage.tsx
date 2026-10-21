@@ -2,6 +2,8 @@
  * ProjectsPage — список проектов. 1:1 перенос pages/Projects.jsx.
  *
  * UI = form + cards-grid, использует useProjects для state.
+ * Карточка: hoverable; onClick → navigate(`/projects/<id>/settings`) — только при
+ * праве project_settings_edit (им закрыт сам роут), иначе карточка некликабельна.
  *
  * TESTIDS (через @shared/index → TESTIDS):
  *   - TESTIDS.project.new   → "New project" button
@@ -212,9 +214,15 @@ export function ProjectsPage(): JSX.Element {
     return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
   };
 
+  const canOpenProjectSettings = canEditProjectSettings(user);
+
+  const openProjectSettings = (project: Project): void => {
+    navigate(`/projects/${project.id}/settings`);
+  };
+
   const projectMenuItems = (project: Project): MenuProps['items'] => {
     const items: NonNullable<MenuProps['items']> = [];
-    if (canEditProjectSettings(user)) {
+    if (canOpenProjectSettings) {
       items.push({ key: 'settings', label: t('projects.projectSettings'), icon: <SettingOutlined /> });
     }
     items.push({ key: 'edit', label: t('common.edit'), icon: <EditOutlined /> });
@@ -230,7 +238,7 @@ export function ProjectsPage(): JSX.Element {
 
   const handleMenuClick = (project: Project, key: string): void => {
     if (key === 'settings') {
-      navigate(`/projects/${project.id}/settings`);
+      openProjectSettings(project);
       return;
     }
     if (key === 'edit') {
@@ -308,6 +316,9 @@ export function ProjectsPage(): JSX.Element {
                 <Card
                   key={project.id}
                   className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
+                  {...(canOpenProjectSettings
+                    ? { hoverable: true, onClick: () => openProjectSettings(project) }
+                    : {})}
                   data-testid={TESTIDS.project.card}
                 >
                   <div className="resource-card-header">

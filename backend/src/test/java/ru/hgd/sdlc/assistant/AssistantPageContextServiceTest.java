@@ -32,6 +32,9 @@ import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.in.ProjectAutonomyQueryUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
+import ru.hgd.sdlc.application.project.query.GetProjectQuery;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
+import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
@@ -131,6 +134,27 @@ class AssistantPageContextServiceTest {
     private static String body(List<AssistantPageContextService.ContextBlock> blocks) {
         assertEquals(1, blocks.size(), "expected exactly one block: " + blocks);
         return blocks.get(0).body();
+    }
+
+    // -------------------- PROJECT settings --------------------
+
+    @Test
+    void projectSettingsIncludesTakeoverSnapshotTemplate() throws Exception {
+        User user = user();
+        UUID projectId = UUID.randomUUID();
+        when(projectQueryUseCase.get(new GetProjectQuery(projectId))).thenReturn(new ProjectResult(
+                projectId, "Project", null, null, null, null, ProjectStatus.ACTIVE,
+                null, null, null, 0, null, List.of()));
+        when(projectPublicationTemplateService.getTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(
+                projectId, "publish commit", "PR title", "PR body", "approval commit", "takeover snapshot",
+                false, false, false, false, false));
+
+        String json = body(service.resolve(AssistantScreen.PROJECT_SETTINGS,
+                ctx(AssistantScreen.PROJECT_SETTINGS, "/projects/" + projectId + "/settings",
+                        new ChatContext.EntityId("PROJECT", projectId.toString())), user));
+
+        assertEquals("takeover snapshot", new ObjectMapper().readTree(json)
+                .path("templates").path("takeoverSnapshotCommitMessageTemplate").asText());
     }
 
     // -------------------- PROJECTS list (user-scoped) --------------------

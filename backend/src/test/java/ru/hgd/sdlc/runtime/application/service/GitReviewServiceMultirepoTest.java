@@ -837,12 +837,6 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
-        Mockito.when(runBranchSyncService.fetchBranch(run, "origin", "run/" + runId))
-                .thenThrow(new RunBranchSyncService.BranchSyncException(
-                        "fetch_branch",
-                        "GIT_COMMAND_IO_FAILED",
-                        "missing /main"
-                ));
         Mockito.when(runBranchSyncService.fetchBranch(run, back, "origin", "run/" + runId))
                 .thenReturn("back-review-head");
         Mockito.when(runBranchSyncService.fetchBranch(run, front, "origin", "codex/test"))
@@ -857,7 +851,6 @@ class GitReviewServiceMultirepoTest {
 
         Assertions.assertEquals("back-review-head", result.reviewHeadSha());
         Mockito.verify(runBranchSyncService).fetchBranch(run, back, "origin", "run/" + runId);
-        Mockito.verify(runBranchSyncService, Mockito.never()).fetchBranch(run, "origin", "run/" + runId);
     }
 
     @Test
@@ -899,12 +892,6 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
-        Mockito.when(runBranchSyncService.fetchBranch(run, "origin", "run/" + runId))
-                .thenThrow(new RunBranchSyncService.BranchSyncException(
-                        "fetch_branch",
-                        "GIT_COMMAND_IO_FAILED",
-                        "missing /main"
-                ));
         Mockito.when(runBranchSyncService.fetchBranch(run, back, "origin", "run/" + runId))
                 .thenReturn(BACK_TAKEOVER_HEAD_SHA);
         Mockito.when(gitReviewCore.buildFileDiff(
@@ -918,7 +905,6 @@ class GitReviewServiceMultirepoTest {
 
         Assertions.assertEquals("new", result.modifiedContent());
         Mockito.verify(runBranchSyncService).fetchBranch(run, back, "origin", "run/" + runId);
-        Mockito.verify(runBranchSyncService, Mockito.never()).fetchBranch(run, "origin", "run/" + runId);
     }
 
     private RunRepositoryWorkspace repository(RunEntity run, String alias) {

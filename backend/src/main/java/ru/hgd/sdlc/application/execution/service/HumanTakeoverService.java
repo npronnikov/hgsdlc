@@ -3,8 +3,10 @@ package ru.hgd.sdlc.application.execution.service;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +37,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -73,6 +76,9 @@ public class HumanTakeoverService {
     private final RunWorkflowLockService runWorkflowLockService;
     private final BenchGatePolicyService benchGatePolicyService;
     private final GateReviewPolicyService gateReviewPolicyService;
+    private final ProjectPublicationTemplateService projectPublicationTemplateService;
+    private final InstructionTemplateRenderer templateRenderer;
+    private final StepContextResolver stepContextResolver;
 
     public HumanTakeoverService(
             ExecutionRunRepository runRepository,
@@ -93,7 +99,10 @@ public class HumanTakeoverService {
             RunWorkflowLockService runWorkflowLockService,
             BenchGatePolicyService benchGatePolicyService,
             GateReviewPolicyService gateReviewPolicyService,
-            HumanApprovalContract approvalContract
+            HumanApprovalContract approvalContract,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            InstructionTemplateRenderer templateRenderer,
+            StepContextResolver stepContextResolver
     ) {
         this.approvalContract = approvalContract;
         this.runRepository = runRepository;
@@ -114,6 +123,9 @@ public class HumanTakeoverService {
         this.runWorkflowLockService = runWorkflowLockService;
         this.benchGatePolicyService = benchGatePolicyService;
         this.gateReviewPolicyService = gateReviewPolicyService;
+        this.projectPublicationTemplateService = projectPublicationTemplateService;
+        this.templateRenderer = templateRenderer;
+        this.stepContextResolver = stepContextResolver;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -689,12 +701,23 @@ public class HumanTakeoverService {
             String takeoverMode,
             List<RunRepositoryWorkspace> repositories
     ) {
+        // Грязность определяется один раз на репозиторий: ниже остаётся только коммит,
+        // поэтому git status не повторяется, а сообщение рендерится до первой git-мутации.
+        Set<String> dirtyAliases = new LinkedHashSet<>();
+        for (RunRepositoryWorkspace repository : repositories) {
+            if (runBranchSyncService.hasUncommittedChanges(ctx.run(), repository)) {
+                dirtyAliases.add(repository.alias());
+            }
+        }
+        String commitMessage = dirtyAliases.isEmpty() ? null : renderSnapshotCommitMessage(
+                ctx.run(), ctx.gate(), command.comment(), user
+        );
         List<TakeoverRepositoryState> states = new ArrayList<>();
         for (RunRepositoryWorkspace repository : repositories) {
             runBranchSyncService.configureLocalGitIdentity(ctx.run(), repository);
-            String snapshotCommitSha = runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
-                    ctx.run(), repository, ctx.gate(), command.comment(), user == null ? null : user.getUsername()
-            );
+            String snapshotCommitSha = dirtyAliases.contains(repository.alias())
+                    ? runBranchSyncService.createHandoffSnapshotCommit(ctx.run(), repository, commitMessage)
+                    : null;
             if (isIdeMode(takeoverMode)) {
                 runBranchSyncService.pushWorkBranch(ctx.run(), repository, "origin");
             }
@@ -708,6 +731,77 @@ public class HumanTakeoverService {
             ));
         }
         return states;
+    }
+
+    private String renderSnapshotCommitMessage(RunEntity run, GateInstanceEntity gate, String comment, User user) {
+        String template = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId())
+                .takeoverSnapshotCommitMessageTemplate();
+        try {
+            String rendered = templateRenderer.renderTemplate(
+                    "takeover_snapshot_commit_message",
+                    template,
+                    snapshotTemplateModel(run, gate, comment, user)
+            ).replace("\r\n", "\n").trim();
+            if (rendered.isBlank()) {
+                throw new ValidationException("Takeover snapshot commit message template rendered an empty message");
+            }
+            return rendered;
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw new ValidationException("Takeover snapshot commit message template failed: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * Те же корни, что у шаблона коммита согласования ({@code run}, {@code env}, {@code step},
+     * {@code gate}, {@code comment}), плюс специфичный для перехвата корень {@code takeover}.
+     */
+    private Map<String, Object> snapshotTemplateModel(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String comment,
+            User user
+    ) {
+        Map<String, Object> model = new LinkedHashMap<>(
+                stepContextResolver.resolve(run, gateDecisionPolicyService.parseFlowSnapshot(run))
+        );
+        Map<String, Object> runModel = asMap(model.get("run"));
+        runModel.put("work_branch", run.getWorkBranch());
+        model.put("run", runModel);
+        Map<String, Object> gateModel = new LinkedHashMap<>();
+        gateModel.put("id", gate.getId() == null ? null : gate.getId().toString());
+        gateModel.put("node_id", gate.getNodeId());
+        gateModel.put("kind", gate.getGateKind() == null
+                ? null : gate.getGateKind().name().toLowerCase(java.util.Locale.ROOT));
+        gateModel.put("status", gate.getStatus() == null
+                ? null : gate.getStatus().name().toLowerCase(java.util.Locale.ROOT));
+        String normalizedComment = TextUtil.trimToNull(comment);
+        if (normalizedComment != null) {
+            gateModel.put("comment", normalizedComment);
+            model.put("comment", normalizedComment);
+        }
+        model.put("gate", gateModel);
+        Map<String, Object> takeover = new LinkedHashMap<>();
+        String username = user == null ? null : TextUtil.trimToNull(user.getUsername());
+        if (username != null) {
+            takeover.put("username", username);
+        }
+        if (normalizedComment != null) {
+            takeover.put("comment", normalizedComment);
+        }
+        model.put("takeover", takeover);
+        return model;
+    }
+
+    private Map<String, Object> asMap(Object value) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    result.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+        }
+        return result;
     }
 
     private List<TakeoverRepositoryCompletion> fetchAndResetTakeoverRepositories(

@@ -8,9 +8,11 @@ public record ProjectPublicationTemplatesResult(
         String publishPrTitleTemplate,
         String publishPrBodyTemplate,
         String humanApprovalCommitMessageTemplate,
+        String takeoverSnapshotCommitMessageTemplate,
         boolean publishCommitMessageIsDefault,
         boolean publishPrTitleIsDefault,
         boolean publishPrBodyIsDefault,
-        boolean humanApprovalCommitMessageIsDefault
+        boolean humanApprovalCommitMessageIsDefault,
+        boolean takeoverSnapshotCommitMessageIsDefault
 ) {
 }

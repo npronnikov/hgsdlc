@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
@@ -253,7 +254,8 @@ public class RunPublishService {
             ensureOnWorkBranch(run, repositories);
             configureLocalGitIdentity(run, repositories);
 
-            publishCommitShas = createFinalCommits(run, repositories);
+            ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId());
+            publishCommitShas = createFinalCommits(run, repositories, templates);
             publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null));
 
             if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
@@ -273,7 +275,7 @@ public class RunPublishService {
                 List<RunRepositoryWorkspace> prRepositories = repositoriesForRun(run);
                 PrResult primaryPr = null;
                 for (RunRepositoryWorkspace repository : prRepositories) {
-                    PrResult pr = createOrFindPullRequest(run, repository);
+                    PrResult pr = createOrFindPullRequest(run, repository, templates);
                     markRepositoryPushSucceeded(run.getId(), List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
                     if (primaryPr == null) {
                         primaryPr = pr;
@@ -332,7 +334,9 @@ public class RunPublishService {
         }
     }
 
-    private Map<String, String> createFinalCommits(RunEntity run, List<RunRepositoryWorkspace> repositories) {
+    private Map<String, String> createFinalCommits(
+            RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates
+    ) {
         boolean squash = run.getPublishMode() == RunPublishMode.PR;
         if (squash && run.getPrCommitStrategy() != null && run.getPrCommitStrategy() != PrCommitStrategy.SQUASH) {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
@@ -351,7 +355,7 @@ public class RunPublishService {
                 commitShas.put(repository.alias(), existingCommitSha);
                 continue;
             }
-            String commitSha = createFinalCommit(run, repository, squash);
+            String commitSha = createFinalCommit(run, repository, squash, templates);
             if (commitSha != null) {
                 commitShas.put(repository.alias(), commitSha);
                 runRepositoryRepository.updatePublishState(
@@ -372,7 +376,8 @@ public class RunPublishService {
     private String createFinalCommit(
             RunEntity run,
             RunRepositoryWorkspace repository,
-            boolean squash
+            boolean squash,
+            ProjectPublicationTemplatesResult templates
     ) {
         Path root = repository.root();
         runGitOrThrow(
@@ -395,7 +400,7 @@ public class RunPublishService {
         }
         List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
         commitCommand.add("--allow-empty");
-        commitCommand.addAll(List.of("--file", writePublishCommitMessage(run, repository)));
+        commitCommand.addAll(List.of("--file", writePublishCommitMessage(run, repository, templates)));
         runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         CommandResult sha = runGitOrThrow(
                 run,
@@ -411,10 +416,12 @@ public class RunPublishService {
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    private String writePublishCommitMessage(RunEntity run, RunRepositoryWorkspace repository) {
+    private String writePublishCommitMessage(
+            RunEntity run, RunRepositoryWorkspace repository, ProjectPublicationTemplatesResult templates
+    ) {
         Path messagePath = resolvePublishOperationRoot(run)
                 .resolve("final-commit-message-" + safeFileToken(repository.alias()) + ".txt");
-        String message = renderPublishCommitMessage(run);
+        String message = renderPublishCommitMessage(run, templates);
         try {
             workspaceFs.writeFile(messagePath, message.getBytes(StandardCharsets.UTF_8));
             return messagePath.toString();
@@ -663,7 +670,9 @@ public class RunPublishService {
         }
     }
 
-    private PrResult createOrFindPullRequest(RunEntity run, RunRepositoryWorkspace repository) {
+    private PrResult createOrFindPullRequest(
+            RunEntity run, RunRepositoryWorkspace repository, ProjectPublicationTemplatesResult templates
+    ) {
         String repoUrl = TextUtil.trimToNull(repository.repoUrl());
         if (repoUrl == null) {
             throw new PublishException("create_pr", "REPO_URL_MISSING", "Repository repo_url is required for PR publishing");
@@ -708,8 +717,8 @@ public class RunPublishService {
                     token,
                     providerConfig.getUsername(),
                     repository.workBranch(),
-                    renderPublishPrTitle(run),
-                    renderPublishPrBody(run)
+                    renderPublishPrTitle(run, templates),
+                    renderPublishPrBody(run, templates)
             );
         } catch (ValidationException ex) {
             throw new PublishException("create_pr", "PR_CREATION_FAILED", ex.getMessage());
@@ -982,28 +991,28 @@ public class RunPublishService {
         return new GitWorkspaceCheck(validAliases, invalidAliases);
     }
 
-    private String renderPublishCommitMessage(RunEntity run) {
+    private String renderPublishCommitMessage(RunEntity run, ProjectPublicationTemplatesResult templates) {
         return renderPublicationTemplate(
                 "publish_commit_message",
-                projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId()).publishCommitMessageTemplate(),
+                templates.publishCommitMessageTemplate(),
                 run,
                 "commit"
         );
     }
 
-    private String renderPublishPrTitle(RunEntity run) {
+    private String renderPublishPrTitle(RunEntity run, ProjectPublicationTemplatesResult templates) {
         return renderPublicationTemplate(
                 "publish_pr_title",
-                projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId()).publishPrTitleTemplate(),
+                templates.publishPrTitleTemplate(),
                 run,
                 "create_pr"
         );
     }
 
-    private String renderPublishPrBody(RunEntity run) {
+    private String renderPublishPrBody(RunEntity run, ProjectPublicationTemplatesResult templates) {
         return renderPublicationTemplate(
                 "publish_pr_body",
-                projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId()).publishPrBodyTemplate(),
+                templates.publishPrBodyTemplate(),
                 run,
                 "create_pr"
         );

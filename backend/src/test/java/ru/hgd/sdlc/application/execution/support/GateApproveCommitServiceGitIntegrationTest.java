@@ -291,6 +291,8 @@ class GateApproveCommitServiceGitIntegrationTest {
                 "Title ${run.id}",
                 "Body ${run.id}",
                 "approval(${gate.node_id}): ${run.flow} by ${approver.username}\n\n${gate.comment}",
+                "Takeover ${gate.id}",
+                false,
                 false,
                 false,
                 false,

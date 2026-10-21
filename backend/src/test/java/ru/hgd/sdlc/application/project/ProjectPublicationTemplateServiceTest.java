@@ -4,106 +4,171 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
+import ru.hgd.sdlc.domain.project.ProjectPublicationTemplates;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProjectPublicationTemplateServiceTest {
-
-    @TempDir
-    Path root;
+    @TempDir Path root;
+    private final FakeRepository repository = new FakeRepository();
+    private final UUID projectId = UUID.randomUUID();
 
     @Test
-    void returnsDefaultsWhenProjectHasNoOverrideFiles() {
-        UUID projectId = UUID.randomUUID();
-        ProjectPublicationTemplateService service = service();
+    void takeoverDefaultIsPackagedAsResource() {
+        assertTrue(new ClassPathResource("runtime/takeover-snapshot-commit-message-template.md").exists());
+    }
 
-        ProjectPublicationTemplatesResult result = service.getTemplates(projectId);
+    @Test
+    void takeoverDefaultRendersExistingMessageWithOptionalTrailers() {
+        String template = service().getTemplates(projectId).takeoverSnapshotCommitMessageTemplate();
+        InstructionTemplateRenderer renderer = new InstructionTemplateRenderer();
+        Map<String, Object> context = Map.of(
+                "run", Map.of("id", "run-1"),
+                "gate", Map.of("id", "gate-1"),
+                "takeover", Map.of("username", "alice", "comment", "Fix tests")
+        );
+        assertEquals("hgdlc(takeover): handoff snapshot gate=gate-1 run=run-1\n\n"
+                        + "Takeover-Started-By: alice\nTakeover-Comment: Fix tests",
+                renderer.renderTemplate("takeover", template, context).trim());
+        assertEquals("hgdlc(takeover): handoff snapshot gate=gate-1 run=run-1",
+                renderer.renderTemplate("takeover", template, Map.of(
+                        "run", Map.of("id", "run-1"),
+                        "gate", Map.of("id", "gate-1"),
+                        "takeover", Map.of()
+                )).trim());
+        assertEquals("hgdlc(takeover): handoff snapshot gate=gate-1 run=run-1\n\n"
+                        + "Takeover-Started-By: alice",
+                renderer.renderTemplate("takeover", template, Map.of(
+                        "run", Map.of("id", "run-1"),
+                        "gate", Map.of("id", "gate-1"),
+                        "takeover", Map.of("username", "alice")
+                )).trim());
+        assertEquals("hgdlc(takeover): handoff snapshot gate=gate-1 run=run-1\n\n"
+                        + "Takeover-Comment: Fix tests",
+                renderer.renderTemplate("takeover", template, Map.of(
+                        "run", Map.of("id", "run-1"),
+                        "gate", Map.of("id", "gate-1"),
+                        "takeover", Map.of("comment", "Fix tests")
+                )).trim());
+    }
 
-        assertEquals(projectId, result.projectId());
+    @Test
+    void noRowUsesAllPackagedDefaultsEvenWhenLegacyFilesExist() throws Exception {
+        Path legacy = root.resolve(".hgsdlc/project-settings/" + projectId + "/publication-templates/publish-commit-message.md");
+        Files.createDirectories(legacy.getParent());
+        Files.writeString(legacy, "old override");
+        ProjectPublicationTemplatesResult result = service().getTemplates(projectId);
         assertTrue(result.publishCommitMessageIsDefault());
         assertTrue(result.publishPrTitleIsDefault());
         assertTrue(result.publishPrBodyIsDefault());
         assertTrue(result.humanApprovalCommitMessageIsDefault());
+        assertTrue(result.takeoverSnapshotCommitMessageIsDefault());
         assertTrue(result.publishCommitMessageTemplate().contains("${run.id}"));
-        assertTrue(result.publishPrTitleTemplate().contains("${run.id}"));
-        assertTrue(result.publishPrBodyTemplate().contains("${run.feature_request}"));
-        assertTrue(result.humanApprovalCommitMessageTemplate().contains("${gate.id}"));
+        try (var stream = new ClassPathResource("runtime/takeover-snapshot-commit-message-template.md").getInputStream()) {
+            assertEquals(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8),
+                    result.takeoverSnapshotCommitMessageTemplate());
+        }
+        assertEquals("old override", Files.readString(legacy));
+        assertEquals(1, repository.reads);
     }
 
     @Test
-    void savesOverridesAsMarkdownFiles() throws Exception {
-        UUID projectId = UUID.randomUUID();
+    void savesAndUpdatesOneCompleteSetWithTimestamps() {
         ProjectPublicationTemplateService service = service();
-
-        ProjectPublicationTemplatesResult result = service.updateTemplates(
-                projectId,
-                new ProjectPublicationTemplateService.UpdateCommand(
-                        "Commit ${run.id}",
-                        "Title ${run.id}",
-                        "Body ${run.feature_request}",
-                        "Approve ${gate.id} by ${approver.username}"
-                )
-        );
-
-        Path dir = root.resolve(projectId.toString()).resolve("publication-templates");
-        assertEquals("Commit ${run.id}", Files.readString(dir.resolve("publish-commit-message.md")));
-        assertEquals("Title ${run.id}", Files.readString(dir.resolve("publish-pr-title.md")));
-        assertEquals("Body ${run.feature_request}", Files.readString(dir.resolve("publish-pr-body.md")));
-        assertEquals("Approve ${gate.id} by ${approver.username}", Files.readString(dir.resolve("human-approval-commit-message.md")));
-        assertFalse(result.publishCommitMessageIsDefault());
-        assertFalse(result.publishPrTitleIsDefault());
-        assertFalse(result.publishPrBodyIsDefault());
-        assertFalse(result.humanApprovalCommitMessageIsDefault());
+        ProjectPublicationTemplatesResult first = service.updateTemplates(projectId, command("first"));
+        ProjectPublicationTemplates row = repository.rows.get(projectId);
+        Instant created = row.getCreatedAt();
+        assertEquals("first commit", first.publishCommitMessageTemplate());
+        assertFalse(first.publishCommitMessageIsDefault());
+        assertFalse(first.publishPrTitleIsDefault());
+        assertFalse(first.publishPrBodyIsDefault());
+        assertFalse(first.humanApprovalCommitMessageIsDefault());
+        assertFalse(first.takeoverSnapshotCommitMessageIsDefault());
+        assertEquals(1, repository.rows.size());
+        row.setUpdatedAt(Instant.EPOCH);
+        service.updateTemplates(projectId, command("second"));
+        assertSame(row, repository.rows.get(projectId));
+        assertEquals(created, row.getCreatedAt());
+        assertTrue(row.getUpdatedAt().isAfter(Instant.EPOCH));
+        assertEquals("second title", row.getPublishPrTitle());
+        assertEquals("second body", row.getPublishPrBody());
+        assertEquals("second approve", row.getHumanApprovalCommitMessage());
+        assertEquals("second takeover", row.getTakeoverSnapshotCommitMessage());
+        assertEquals(1, repository.rows.size());
     }
 
     @Test
-    void validatesSyntaxWithoutRequiringStepModelValues() {
-        UUID projectId = UUID.randomUUID();
+    void validatesAllValuesBeforeWritingAndAllowsRuntimeVariables() {
         ProjectPublicationTemplateService service = service();
-
-        ProjectPublicationTemplatesResult result = service.updateTemplates(
-                projectId,
-                new ProjectPublicationTemplateService.UpdateCommand(
-                        "${step.release_note.change_request}: ${run.flow}",
-                        "${step.release_note.change_request}",
-                        "${env.RELEASE_LABEL!''}",
-                        "${gate.node_id}: ${step.review.summary}"
-                )
-        );
-
-        assertEquals("${step.release_note.change_request}: ${run.flow}", result.publishCommitMessageTemplate());
+        service.updateTemplates(projectId, command("old"));
+        int writes = repository.writes;
+        assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
+                new ProjectPublicationTemplateService.UpdateCommand("new", " ", "body", "approve", "takeover")));
+        assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "${run.id", "approve", "takeover")));
+        assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", "${gate.id")));
+        assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", " ")));
+        assertEquals(writes, repository.writes);
+        assertEquals("old commit", repository.rows.get(projectId).getPublishCommitMessage());
+        service.updateTemplates(projectId, new ProjectPublicationTemplateService.UpdateCommand(
+                "${step.release_note.change_request}", "${run.id}", "${env.RELEASE_LABEL!''}", "${gate.id}", "${takeover.username}"));
+        assertEquals("${step.release_note.change_request}", repository.rows.get(projectId).getPublishCommitMessage());
     }
 
     @Test
-    void rejectsInvalidFreemarkerSyntaxOnSave() {
-        UUID projectId = UUID.randomUUID();
+    void resetIsIdempotentAndLeavesLegacyFilesUntouched() throws Exception {
+        Path legacy = root.resolve(".hgsdlc/project-settings/" + projectId + "/publication-templates/publish-pr-title.md");
+        Files.createDirectories(legacy.getParent());
+        Files.writeString(legacy, "old title");
         ProjectPublicationTemplateService service = service();
+        service.updateTemplates(projectId, command("stored"));
+        assertTrue(service.resetTemplates(projectId).publishCommitMessageIsDefault());
+        assertTrue(service.resetTemplates(projectId).humanApprovalCommitMessageIsDefault());
+        assertTrue(service.resetTemplates(projectId).takeoverSnapshotCommitMessageIsDefault());
+        assertFalse(repository.rows.containsKey(projectId));
+        assertEquals("old title", Files.readString(legacy));
+    }
 
-        ValidationException ex = assertThrows(
-                ValidationException.class,
-                () -> service.updateTemplates(
-                        projectId,
-                        new ProjectPublicationTemplateService.UpdateCommand("${run.id", "ok", "ok", "ok")
-                )
-        );
-
-        assertTrue(ex.getMessage().contains("publish_commit_message_template"));
+    private ProjectPublicationTemplateService.UpdateCommand command(String prefix) {
+        return new ProjectPublicationTemplateService.UpdateCommand(
+                prefix + " commit", prefix + " title", prefix + " body", prefix + " approve", prefix + " takeover");
     }
 
     private ProjectPublicationTemplateService service() {
-        return new ProjectPublicationTemplateService(
-                new ProjectPublicationTemplateStore(root),
-                new InstructionTemplateRenderer(),
+        return new ProjectPublicationTemplateService(repository, new InstructionTemplateRenderer(),
                 new ClassPathResource("runtime/publish-commit-message-template.md"),
                 new ClassPathResource("runtime/publish-pr-title-template.md"),
                 new ClassPathResource("runtime/publish-pr-body-template.md"),
-                new ClassPathResource("runtime/human-approval-commit-message-template.md")
-        );
+                new ClassPathResource("runtime/human-approval-commit-message-template.md"),
+                new ClassPathResource("runtime/takeover-snapshot-commit-message-template.md"));
+    }
+
+    private static class FakeRepository implements ProjectPublicationTemplatesRepository {
+        final Map<UUID, ProjectPublicationTemplates> rows = new HashMap<>();
+        int reads;
+        int writes;
+        @Override public Optional<ProjectPublicationTemplates> findByProjectId(UUID id) {
+            reads++;
+            return Optional.ofNullable(rows.get(id));
+        }
+        @Override public ProjectPublicationTemplates save(ProjectPublicationTemplates row) {
+            writes++;
+            rows.put(row.getProjectId(), row);
+            return row;
+        }
+        @Override public void deleteByProjectId(UUID id) { rows.remove(id); }
     }
 }

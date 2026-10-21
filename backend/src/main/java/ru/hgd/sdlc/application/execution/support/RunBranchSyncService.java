@@ -7,8 +7,8 @@ import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import org.springframework.stereotype.Service;
 
@@ -33,14 +33,6 @@ public class RunBranchSyncService {
     private final ScmProviderConfigService scmProviderConfigService;
     private final ScmGitAuthService scmGitAuthService;
 
-    public void ensureOnWorkBranch(RunEntity run) {
-        runGitOrThrow(
-                run,
-                "checkout_work_branch",
-                List.of("git", "-C", projectRoot(run).toString(), "checkout", run.getWorkBranch())
-        );
-    }
-
     public void ensureOnWorkBranch(RunEntity run, RunRepositoryWorkspace repository) {
         runGitOrThrow(
                 run,
@@ -48,10 +40,6 @@ public class RunBranchSyncService {
                 "checkout_work_branch",
                 List.of("git", "-C", repository.root().toString(), "checkout", repository.workBranch())
         );
-    }
-
-    public void configureLocalGitIdentity(RunEntity run) {
-        configureLocalGitIdentity(run, projectRoot(run));
     }
 
     public void configureLocalGitIdentity(RunEntity run, RunRepositoryWorkspace repository) {
@@ -79,49 +67,27 @@ public class RunBranchSyncService {
         );
     }
 
-    public String createHandoffSnapshotCommitIfNeeded(RunEntity run, GateInstanceEntity gate, String comment, String username) {
-        Path root = projectRoot(run);
-        String status = trimStdout(runGitOrThrow(
-                run,
-                root,
-                "status_porcelain",
-                List.of("git", "-C", root.toString(), "status", "--porcelain")
-        ));
-        if (status == null) {
-            return null;
-        }
-
-        runGitOrThrow(
-                run,
-                root,
-                "handoff_add",
-                gitAddAllCommand(run, root)
-        );
-        runGitOrThrow(
-                run,
-                root,
-                "handoff_commit",
-                List.of("git", "-C", root.toString(), "commit", "--allow-empty", "-m",
-                        buildSnapshotCommitMessage(run, gate, comment, username))
-        );
-        return resolveHead(run);
-    }
-
-    public String createHandoffSnapshotCommitIfNeeded(
-            RunEntity run,
-            RunRepositoryWorkspace repository,
-            GateInstanceEntity gate,
-            String comment,
-            String username
-    ) {
-        String status = trimStdout(runGitOrThrow(
+    public boolean hasUncommittedChanges(RunEntity run, RunRepositoryWorkspace repository) {
+        return trimStdout(runGitOrThrow(
                 run,
                 repository.root(),
                 "status_porcelain",
                 List.of("git", "-C", repository.root().toString(), "status", "--porcelain")
-        ));
-        if (status == null) {
-            return null;
+        )) != null;
+    }
+
+    /**
+     * Коммитит снимок рабочего дерева. Вызывается только для репозиториев, которые
+     * {@link #hasUncommittedChanges} уже признал грязными, поэтому повторный {@code git status}
+     * здесь не выполняется, а сообщение коммита обязано быть готовым.
+     */
+    public String createHandoffSnapshotCommit(
+            RunEntity run,
+            RunRepositoryWorkspace repository,
+            String commitMessage
+    ) {
+        if (commitMessage == null || commitMessage.isBlank()) {
+            throw new ValidationException("Takeover snapshot commit message is required");
         }
 
         runGitOrThrow(
@@ -134,18 +100,9 @@ public class RunBranchSyncService {
                 run,
                 repository.root(),
                 "handoff_commit",
-                List.of("git", "-C", repository.root().toString(), "commit", "--allow-empty", "-m",
-                        buildSnapshotCommitMessage(run, gate, comment, username))
+                List.of("git", "-C", repository.root().toString(), "commit", "--allow-empty", "-m", commitMessage)
         );
         return resolveHead(run, repository);
-    }
-
-    public void pushWorkBranch(RunEntity run, String remoteName) {
-        runGitOrThrow(
-                run,
-                "push_work_branch",
-                buildRemoteCommand(run, pushWorkBranchArgs(run, remoteName, run.getWorkBranch()))
-        );
     }
 
     public void pushWorkBranch(RunEntity run, RunRepositoryWorkspace repository, String remoteName) {
@@ -164,10 +121,6 @@ public class RunBranchSyncService {
         }
         args.addAll(List.of("--set-upstream", remoteName, workBranch));
         return args;
-    }
-
-    public String resolveHead(RunEntity run) {
-        return resolveRevision(run, "HEAD");
     }
 
     public String resolveHead(RunEntity run, RunRepositoryWorkspace repository) {
@@ -192,15 +145,6 @@ public class RunBranchSyncService {
         return normalizedObjectId.equalsIgnoreCase(resolvedObjectId);
     }
 
-    public String fetchBranch(RunEntity run, String remoteName, String branch) {
-        runGitOrThrow(
-                run,
-                "fetch_branch",
-                buildRemoteCommand(run, List.of("fetch", remoteName, branch))
-        );
-        return resolveRevision(run, "FETCH_HEAD");
-    }
-
     public String fetchBranch(RunEntity run, RunRepositoryWorkspace repository, String remoteName, String branch) {
         runGitOrThrow(
                 run,
@@ -211,15 +155,6 @@ public class RunBranchSyncService {
         return resolveRevision(run, repository, "FETCH_HEAD");
     }
 
-    public boolean isAncestor(RunEntity run, String ancestorSha, String descendantSha) {
-        CommandResult result = runGit(
-                run,
-                "merge_base_is_ancestor",
-                List.of("git", "-C", projectRoot(run).toString(), "merge-base", "--is-ancestor", ancestorSha, descendantSha)
-        );
-        return result.exitCode() == 0;
-    }
-
     public boolean isAncestor(RunEntity run, RunRepositoryWorkspace repository, String ancestorSha, String descendantSha) {
         CommandResult result = runGit(
                 run,
@@ -228,20 +163,6 @@ public class RunBranchSyncService {
                 List.of("git", "-C", repository.root().toString(), "merge-base", "--is-ancestor", ancestorSha, descendantSha)
         );
         return result.exitCode() == 0;
-    }
-
-    public void resetWorkBranchToCommit(RunEntity run, String branch, String commitSha) {
-        ensureOnWorkBranch(run);
-        runGitOrThrow(
-                run,
-                "reset_work_branch",
-                List.of("git", "-C", projectRoot(run).toString(), "reset", "--hard", commitSha)
-        );
-        runGitOrThrow(
-                run,
-                "clean_work_branch",
-                gitCleanCommand(run)
-        );
     }
 
     public void resetWorkBranchToCommit(RunEntity run, RunRepositoryWorkspace repository, String branch, String commitSha) {
@@ -260,19 +181,6 @@ public class RunBranchSyncService {
         );
     }
 
-    private String resolveRevision(RunEntity run, String revision) {
-        CommandResult result = runGitOrThrow(
-                run,
-                "resolve_revision",
-                List.of("git", "-C", projectRoot(run).toString(), "rev-parse", "--verify", revision)
-        );
-        String sha = trimStdout(result);
-        if (sha == null) {
-            throw new BranchSyncException("revision", "REVISION_MISSING", "Failed to resolve git revision: " + revision);
-        }
-        return sha;
-    }
-
     private String resolveRevision(RunEntity run, RunRepositoryWorkspace repository, String revision) {
         CommandResult result = runGitOrThrow(
                 run,
@@ -287,18 +195,6 @@ public class RunBranchSyncService {
         return sha;
     }
 
-    private CommandResult runGitOrThrow(RunEntity run, String operationName, List<String> command) {
-        CommandResult result = runGit(run, operationName, command);
-        if (result.exitCode() == 0) {
-            return result;
-        }
-        String message = TextUtil.trimToNull(result.stderr());
-        if (message == null) {
-            message = TextUtil.trimToNull(result.stdout());
-        }
-        throw new BranchSyncException(operationName, "GIT_COMMAND_FAILED", TextUtil.truncate(message, 1000));
-    }
-
     private CommandResult runGitOrThrow(RunEntity run, Path workingDirectory, String operationName, List<String> command) {
         CommandResult result = runGit(run, workingDirectory, operationName, command);
         if (result.exitCode() == 0) {
@@ -309,10 +205,6 @@ public class RunBranchSyncService {
             message = TextUtil.trimToNull(result.stdout());
         }
         throw new BranchSyncException(operationName, "GIT_COMMAND_FAILED", TextUtil.truncate(message, 1000));
-    }
-
-    private CommandResult runGit(RunEntity run, String operationName, List<String> command) {
-        return runGit(run, projectRoot(run), operationName, command);
     }
 
     private CommandResult runGit(RunEntity run, Path workingDirectory, String operationName, List<String> command) {
@@ -326,12 +218,6 @@ public class RunBranchSyncService {
         } catch (IOException ex) {
             throw new BranchSyncException(operationName, "GIT_COMMAND_IO_FAILED", ex.getMessage());
         }
-    }
-
-    private List<String> buildRemoteCommand(RunEntity run, List<String> gitArgs) {
-        List<String> command = new ArrayList<>(List.of("git", "-C", projectRoot(run).toString()));
-        command.addAll(gitArgs);
-        return command;
     }
 
     private List<String> buildRemoteCommand(RunEntity run, RunRepositoryWorkspace repository, List<String> gitArgs) {
@@ -354,20 +240,11 @@ public class RunBranchSyncService {
                 .orElse(null);
     }
 
-    private Path projectRoot(RunEntity run) {
-        return runWorkspacePaths.resolveProjectRoot(run);
-    }
-
     private List<String> gitAddAllCommand(RunEntity run, Path root) {
         if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
             return List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
         }
         return List.of("git", "-C", root.toString(), "add", "-A", "--", ".");
-    }
-
-    private List<String> gitCleanCommand(RunEntity run) {
-        Path root = projectRoot(run);
-        return gitCleanCommand(run, root);
     }
 
     private List<String> gitCleanCommand(RunEntity run, Path root) {
@@ -383,27 +260,6 @@ public class RunBranchSyncService {
             return null;
         }
         return stdout.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
-    }
-
-    private String buildSnapshotCommitMessage(RunEntity run, GateInstanceEntity gate, String comment, String username) {
-        StringBuilder message = new StringBuilder()
-                .append("hgdlc(takeover): handoff snapshot gate=").append(gate.getId())
-                .append(" run=").append(run.getId());
-        String normalizedComment = TextUtil.trimToNull(comment);
-        String normalizedUsername = TextUtil.trimToNull(username);
-        if (normalizedUsername != null || normalizedComment != null) {
-            message.append("\n\n");
-        }
-        if (normalizedUsername != null) {
-            message.append("Takeover-Started-By: ").append(normalizedUsername);
-        }
-        if (normalizedComment != null) {
-            if (normalizedUsername != null) {
-                message.append('\n');
-            }
-            message.append("Takeover-Comment: ").append(normalizedComment);
-        }
-        return message.toString();
     }
 
     public static final class BranchSyncException extends RuntimeException {

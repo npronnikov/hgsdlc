@@ -11,6 +11,7 @@ export {
   listScmProviderConfigs,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
+  resetProjectPublicationTemplates,
   updateProject,
   getProjectRules,
   updateProjectRules,

@@ -162,6 +162,7 @@ public class ProjectPageContextResolver implements PageContextResolver {
         tm.put("humanApprovalCommitMessageTemplate", AssistantContextRender.redactCapped(templates.humanApprovalCommitMessageTemplate(), TEMPLATE_CAP));
         tm.put("publishPrTitleTemplate", AssistantContextRender.redactCapped(templates.publishPrTitleTemplate(), TEMPLATE_CAP));
         tm.put("publishPrBodyTemplate", AssistantContextRender.redactCapped(templates.publishPrBodyTemplate(), TEMPLATE_CAP));
+        tm.put("takeoverSnapshotCommitMessageTemplate", AssistantContextRender.redactCapped(templates.takeoverSnapshotCommitMessageTemplate(), TEMPLATE_CAP));
         root.put("templates", tm);
         root.put("rulesBootstrapMarkdown", AssistantContextRender.redactCapped(project.rulesBootstrapMarkdown(), RULES_BOOTSTRAP_CAP));
         try {

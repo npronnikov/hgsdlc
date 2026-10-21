@@ -1606,7 +1606,8 @@ SCM provider хранит API base URL, username и token, используем�
 
 - commit при публикации результата run;
 - title и body Pull Request;
-- commit после решения `human_approval`.
+- commit после решения `human_approval`;
+- commit снимка рабочего дерева при старте перехвата (takeover), если в репозитории есть незакоммиченные изменения.
 
 Шаблоны доступны через `/api/projects/{projectId}/publication-templates`. Фактическая публикация выполняется по каждому `Run Repository`: branch/commit/PR URL и ошибка хранятся repository-aware, а агрегированный статус run вычисляется поверх них.
 

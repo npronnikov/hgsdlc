@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -21,6 +22,106 @@ import java.util.Optional;
 import java.util.UUID;
 
 class RunBranchSyncServiceTest {
+
+    @Test
+    void snapshotCommitSkipsRedundantStatusAndUsesProvidedMessage() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId, "main", Path.of("/workspace/main"), null, "main", "run/test", null);
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace"));
+        Mockito.when(paths.resolveRunScopeRoot(Path.of("/workspace"))).thenReturn(Path.of("/workspace"));
+        Mockito.when(gitCommandRunner.runGitCommand(
+                Mockito.eq(runId), Mockito.anyList(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class)
+        )).thenAnswer(invocation -> {
+            List<String> command = invocation.getArgument(1);
+            String output = command.contains("rev-parse") ? "abc123\n" : "";
+            return new CommandResult(0, output, "", "stdout", "stderr");
+        });
+
+        String sha = service(gitCommandRunner, paths).createHandoffSnapshotCommit(
+                run, repository, "Snapshot subject\n\nTakeover-Started-By: alice");
+
+        Assertions.assertEquals("abc123", sha);
+        ArgumentCaptor<List<String>> commands = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(gitCommandRunner, Mockito.times(3)).runGitCommand(
+                Mockito.eq(runId), commands.capture(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class));
+        Assertions.assertTrue(commands.getAllValues().stream().noneMatch(command -> command.contains("status")));
+        Assertions.assertTrue(commands.getAllValues().get(0).contains("add"));
+        List<String> commit = commands.getAllValues().get(1);
+        Assertions.assertTrue(commit.contains("commit"));
+        Assertions.assertEquals("Snapshot subject\n\nTakeover-Started-By: alice",
+                commit.get(commit.indexOf("-m") + 1));
+        Assertions.assertTrue(commands.getAllValues().get(2).contains("rev-parse"));
+    }
+
+    @Test
+    void snapshotCommitRejectsMissingMessageBeforeTouchingGit() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId, "main", Path.of("/workspace/main"), null, "main", "run/test", null);
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        RunBranchSyncService service = service(gitCommandRunner, paths);
+
+        for (String message : new String[] {null, "   "}) {
+            Assertions.assertThrows(
+                    ValidationException.class,
+                    () -> service.createHandoffSnapshotCommit(run, repository, message)
+            );
+        }
+        Mockito.verifyNoInteractions(gitCommandRunner);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" M changed.txt\n", "?? added.txt\n"})
+    void dirtyWorktreeIsDetectedWithOneStatusCall(String porcelain) throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId, "main", Path.of("/workspace/main"), null, "main", "run/test", null);
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace"));
+        Mockito.when(paths.resolveRunScopeRoot(Path.of("/workspace"))).thenReturn(Path.of("/workspace"));
+        Mockito.when(gitCommandRunner.runGitCommand(
+                Mockito.eq(runId), Mockito.anyList(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class)
+        )).thenReturn(new CommandResult(0, porcelain, "", "stdout", "stderr"));
+
+        Assertions.assertTrue(service(gitCommandRunner, paths).hasUncommittedChanges(run, repository));
+        ArgumentCaptor<List<String>> commands = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(gitCommandRunner, Mockito.times(1)).runGitCommand(
+                Mockito.eq(runId), commands.capture(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class));
+        Assertions.assertTrue(commands.getValue().containsAll(List.of("status", "--porcelain")));
+    }
+
+    @Test
+    void cleanWorktreeIsDetectedWithOneStatusCall() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId, "main", Path.of("/workspace/main"), null, "main", "run/test", null);
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace"));
+        Mockito.when(paths.resolveRunScopeRoot(Path.of("/workspace"))).thenReturn(Path.of("/workspace"));
+        Mockito.when(gitCommandRunner.runGitCommand(
+                Mockito.eq(runId), Mockito.anyList(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class)
+        )).thenReturn(new CommandResult(0, "", "", "stdout", "stderr"));
+
+        Assertions.assertFalse(service(gitCommandRunner, paths).hasUncommittedChanges(run, repository));
+        Mockito.verify(gitCommandRunner, Mockito.times(1)).runGitCommand(
+                Mockito.eq(runId), Mockito.anyList(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class));
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {

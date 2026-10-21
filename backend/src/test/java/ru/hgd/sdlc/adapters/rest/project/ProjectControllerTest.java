@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -12,8 +13,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import org.springframework.beans.factory.annotation.Autowired;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,6 +30,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class ProjectControllerTest extends RuntimeIntegrationTestBase {
+    @Autowired private ProjectPublicationTemplatesJpaRepository templatesRepository;
 
     @Test
     void createGetAndUpdatePreserveEnvelopeContract() throws Exception {
@@ -326,10 +328,12 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.publish_pr_title_template").value(org.hamcrest.Matchers.containsString("${run.id}")))
                 .andExpect(jsonPath("$.data.publish_pr_body_template").value(org.hamcrest.Matchers.containsString("${run.feature_request}")))
                 .andExpect(jsonPath("$.data.human_approval_commit_message_template").value(org.hamcrest.Matchers.containsString("${gate.id}")))
+                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_template").value(org.hamcrest.Matchers.containsString("${gate.id}")))
                 .andExpect(jsonPath("$.data.publish_commit_message_is_default").value(true))
                 .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(true))
                 .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(true))
-                .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(true));
+                .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(true))
+                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(true));
     }
 
     @Test
@@ -342,7 +346,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 "publish_commit_message_template", "Commit ${run.id}",
                 "publish_pr_title_template", "Title ${run.id}",
                 "publish_pr_body_template", "Body ${run.feature_request}",
-                "human_approval_commit_message_template", "Approve ${gate.id}"
+                "human_approval_commit_message_template", "Approve ${gate.id}",
+                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}"
         ));
 
         mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
@@ -354,15 +359,70 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.publish_commit_message_is_default").value(false))
                 .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(false))
                 .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(false))
-                .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(false));
+                .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(false))
+                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(false));
 
-        Path dir = tempDir.resolve(".hgsdlc/project-settings")
-                .resolve(project.getId().toString())
-                .resolve("publication-templates");
-        org.junit.jupiter.api.Assertions.assertEquals("Commit ${run.id}", Files.readString(dir.resolve("publish-commit-message.md")));
-        org.junit.jupiter.api.Assertions.assertEquals("Title ${run.id}", Files.readString(dir.resolve("publish-pr-title.md")));
-        org.junit.jupiter.api.Assertions.assertEquals("Body ${run.feature_request}", Files.readString(dir.resolve("publish-pr-body.md")));
-        org.junit.jupiter.api.Assertions.assertEquals("Approve ${gate.id}", Files.readString(dir.resolve("human-approval-commit-message.md")));
+        var row = templatesRepository.findById(project.getId()).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals("Commit ${run.id}", row.getPublishCommitMessage());
+        org.junit.jupiter.api.Assertions.assertEquals("Title ${run.id}", row.getPublishPrTitle());
+        org.junit.jupiter.api.Assertions.assertEquals("Body ${run.feature_request}", row.getPublishPrBody());
+        org.junit.jupiter.api.Assertions.assertEquals("Approve ${gate.id}", row.getHumanApprovalCommitMessage());
+        org.junit.jupiter.api.Assertions.assertEquals("Takeover ${gate.id}", row.getTakeoverSnapshotCommitMessage());
+
+        settingsService.updateWorkspaceRoot(tempDir.resolve("different-workspace").toAbsolutePath().toString(), "test");
+        mockMvc.perform(get("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publish_pr_title_template").value("Title ${run.id}"));
+
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "publish_commit_message_template", "bad ${run.id",
+                                "publish_pr_title_template", "Title", "publish_pr_body_template", "Body",
+                                "human_approval_commit_message_template", "Approve",
+                                "takeover_snapshot_commit_message_template", "Takeover"))))
+                .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals("Commit ${run.id}",
+                templatesRepository.findById(project.getId()).orElseThrow().getPublishCommitMessage());
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(delete("/api/projects/{projectId}/publication-templates", project.getId())
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.publish_commit_message_is_default").value(true))
+                    .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(true))
+                    .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(true))
+                    .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(true))
+                    .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(true));
+        }
+        org.junit.jupiter.api.Assertions.assertFalse(templatesRepository.existsById(project.getId()));
+    }
+
+    @Test
+    void updatePublicationTemplatesRequiresFifthValue() throws Exception {
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/templates-required.git");
+        var payload = objectMapper.createObjectNode()
+                .put("publish_commit_message_template", "Commit")
+                .put("publish_pr_title_template", "Title")
+                .put("publish_pr_body_template", "Body")
+                .put("human_approval_commit_message_template", "Approve");
+
+        for (int state = 0; state < 3; state++) {
+            if (state == 1) {
+                payload.putNull("takeover_snapshot_commit_message_template");
+            } else if (state == 2) {
+                payload.put("takeover_snapshot_commit_message_template", " ");
+            }
+            mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload.toString()))
+                    .andExpect(status().isBadRequest());
+            org.junit.jupiter.api.Assertions.assertFalse(templatesRepository.existsById(project.getId()));
+        }
     }
 
     @Test
@@ -373,19 +433,77 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         createTeamUser(username, "admin", TeamRole.PRODUCT_OWNER, ownTeam.getId());
         String token = login(username, "admin");
         Project project = createProject("https://example.com/templates-forbidden.git", ownTeam.getId());
+        String adminToken = loginAsAdmin();
 
         String payload = objectMapper.writeValueAsString(Map.of(
                 "publish_commit_message_template", "Commit ${run.id}",
                 "publish_pr_title_template", "Title ${run.id}",
                 "publish_pr_body_template", "Body ${run.feature_request}",
-                "human_approval_commit_message_template", "Approve ${gate.id}"
+                "human_approval_commit_message_template", "Approve ${gate.id}",
+                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}"
         ));
+
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk());
 
         mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        org.junit.jupiter.api.Assertions.assertTrue(templatesRepository.existsById(project.getId()));
+    }
+
+    @Test
+    void missingProjectPublicationTemplatesReturnNotFoundForEveryOperation() throws Exception {
+        String token = loginAsAdmin();
+        UUID missing = UUID.randomUUID();
+        mockMvc.perform(get("/api/projects/{projectId}/publication-templates", missing)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", missing)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "publish_commit_message_template", "commit",
+                                "publish_pr_title_template", "title",
+                                "publish_pr_body_template", "body",
+                                "human_approval_commit_message_template", "approval"))))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/projects/{projectId}/publication-templates", missing)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void inaccessibleProjectPublicationTemplatesReturnNotFoundForEveryOperation() throws Exception {
+        Team otherTeam = createTeam("Template access other team");
+        Project project = createProject("https://example.com/templates-other-team.git", otherTeam.getId());
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "template_other_team_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+        mockMvc.perform(get("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "publish_commit_message_template", "commit",
+                                "publish_pr_title_template", "title",
+                                "publish_pr_body_template", "body",
+                                "human_approval_commit_message_template", "approval"))))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
     }
 
     @Test

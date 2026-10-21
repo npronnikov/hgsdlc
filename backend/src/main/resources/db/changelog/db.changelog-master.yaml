@@ -199,3 +199,5 @@ databaseChangeLog:
       file: db/changelog/104-gate-discussion-replies.sql
   - include:
       file: db/changelog/105-gate-general-discussions.sql
+  - include:
+      file: db/changelog/106-project-publication-templates.sql

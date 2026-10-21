@@ -7,6 +7,8 @@ import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
@@ -27,6 +29,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.HumanTakeoverService;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
@@ -37,6 +41,8 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -66,12 +72,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class HumanTakeoverServiceTest {
+    private static final UUID PROJECT_ID = UUID.fromString("0f6c7f2a-1b4d-4a6e-9c0f-3c7a51d2e8b1");
+
 
     private ExecutionRunRepository runRepository;
     private ExecutionGateInstanceRepository gateRepository;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private GateDecisionPolicyService gateDecisionPolicyService;
     private RunBranchSyncService runBranchSyncService;
+    private ProjectPublicationTemplateService templateService;
     private RunStateTxService runStateTxService;
     private GateApproveCommitService gateApproveCommitService;
     private GateStepSummaryBuilder gateStepSummaryBuilder;
@@ -90,6 +99,14 @@ class HumanTakeoverServiceTest {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         gateDecisionPolicyService = Mockito.mock(GateDecisionPolicyService.class);
         runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        Mockito.when(runBranchSyncService.hasUncommittedChanges(
+                Mockito.any(RunEntity.class), Mockito.any(RunRepositoryWorkspace.class)))
+                .thenReturn(true);
+        templateService = Mockito.mock(ProjectPublicationTemplateService.class);
+        Mockito.when(templateService.resolveEffectiveTemplates(PROJECT_ID))
+                .thenReturn(new ProjectPublicationTemplatesResult(
+                        PROJECT_ID, "commit", "title", "body", "approve", "Takeover test message",
+                        false, false, false, false, false));
         runStateTxService = Mockito.mock(RunStateTxService.class);
         Mockito.when(runStateTxService.startHumanTakeover(Mockito.any()))
                 .thenAnswer(invocation -> {
@@ -104,7 +121,7 @@ class HumanTakeoverServiceTest {
                                     .resourceVersion(command.expectedGateVersion() + 1L)
                                     .build(),
                             RunEntity.builder()
-                                    .id(command.runId())
+                                    .id(command.runId()).projectId(PROJECT_ID)
                                     .status(RunStatus.HUMAN_TAKEOVER)
                                     .build()
                     );
@@ -158,16 +175,19 @@ class HumanTakeoverServiceTest {
                 new RunWorkflowLockService(),
                 new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(null),
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewPolicyService.class)
-        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
+                templateService, new InstructionTemplateRenderer(),
+                new StepContextResolver(nodeExecutionRepository, new com.fasterxml.jackson.databind.ObjectMapper()));
     }
 
-    @Test
-    void startTakeoverPersistsTakeoverMetadataAndTransitionsRun() {
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "ide"})
+    void startTakeoverPersistsTakeoverMetadataAndTransitionsRun(String takeoverMode) {
         UUID runId = UUID.randomUUID();
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.WAITING_GATE)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -219,19 +239,23 @@ class HumanTakeoverServiceTest {
         Mockito.when(gateDecisionPolicyService.requireNode(Mockito.any(), Mockito.eq("review-change"))).thenReturn(node);
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("flow-configurator");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-06-27T10:15:00Z"));
-        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
+        String expectedMessage = "Snapshot " + gateId + "/" + runId + " by flow-configurator: Take over";
+        Mockito.when(templateService.resolveEffectiveTemplates(PROJECT_ID))
+                .thenReturn(new ProjectPublicationTemplatesResult(
+                        PROJECT_ID, "commit", "title", "body", "approve",
+                        "Snapshot ${gate.id}/${run.id} by ${takeover.username}: ${takeover.comment}",
+                        false, false, false, false, false));
+        Mockito.when(runBranchSyncService.createHandoffSnapshotCommit(
                         Mockito.eq(run),
                         Mockito.any(RunRepositoryWorkspace.class),
-                        Mockito.eq(gate),
-                        Mockito.eq("Take over"),
-                        Mockito.eq("flow-configurator")))
+                        Mockito.eq(expectedMessage)))
                 .thenReturn("abc123");
         Mockito.when(runBranchSyncService.resolveHead(Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class)))
                 .thenReturn("review-def456", "def456");
         Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of(
                 new RunScopeChangeEntry("nodes/review-change/attempt-1/report.md", "present", 12L, "checksum-before")
         ));
-        GateActionResult result = service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user);
+        GateActionResult result = service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", takeoverMode), user);
 
         Assertions.assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, result.gate().getStatus());
         ArgumentCaptor<RunStateTxService.HumanTakeoverStartCommand> commandCaptor =
@@ -245,7 +269,7 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals(run.getWorkBranch(), payload.get("takeover_branch"));
         Assertions.assertEquals("def456", payload.get("takeover_base_head_sha"));
         Assertions.assertEquals("origin", payload.get("takeover_remote_name"));
-        Assertions.assertEquals("local", payload.get("takeover_mode"));
+        Assertions.assertEquals(takeoverMode, payload.get("takeover_mode"));
         Assertions.assertEquals("flow-configurator", payload.get("takeover_started_by"));
         Assertions.assertEquals("abc123", payload.get("takeover_snapshot_commit_sha"));
         Assertions.assertDoesNotThrow(() -> UUID.fromString((String) payload.get("takeover_session_id")));
@@ -258,10 +282,117 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals(1, baseline.size());
         Assertions.assertEquals("nodes/review-change/attempt-1/report.md", baseline.getFirst().get("path"));
         Assertions.assertEquals("checksum-before", baseline.getFirst().get("checksum"));
-        Mockito.verify(runBranchSyncService, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any());
+        if ("ide".equals(takeoverMode)) {
+            Mockito.verify(runBranchSyncService).pushWorkBranch(
+                    Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class), Mockito.eq("origin"));
+            org.mockito.InOrder gitOrder = Mockito.inOrder(runBranchSyncService);
+            gitOrder.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                    Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class), Mockito.eq(expectedMessage));
+            gitOrder.verify(runBranchSyncService).pushWorkBranch(
+                    Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class), Mockito.eq("origin"));
+        } else {
+            Mockito.verify(runBranchSyncService, Mockito.never()).pushWorkBranch(
+                    Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class), Mockito.anyString());
+        }
+        Mockito.verify(templateService).resolveEffectiveTemplates(PROJECT_ID);
         Mockito.verify(auditTxService, Mockito.never()).appendAudit(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
+    }
+
+    @Test
+    void cleanRepositorySkipsTemplateRenderingAndSnapshotCommit() {
+        StartFixture fixture = prepareStartFixture();
+        Mockito.when(runBranchSyncService.hasUncommittedChanges(fixture.run(), fixture.repository()))
+                .thenReturn(false);
+
+        service.startTakeover(fixture.gate().getId(), new StartTakeoverCommand(3L, null, "local"), fixture.user());
+
+        Mockito.verifyNoInteractions(templateService);
+        Mockito.verify(runBranchSyncService, Mockito.times(1))
+                .hasUncommittedChanges(fixture.run(), fixture.repository());
+        Mockito.verify(runBranchSyncService, Mockito.never())
+                .createHandoffSnapshotCommit(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(runStateTxService).startHumanTakeover(Mockito.any());
+    }
+
+    @Test
+    void snapshotTemplateSeesTheSameRootsAsTheApprovalTemplate() {
+        StartFixture fixture = prepareStartFixture();
+        fixture.run().setFlowCanonicalName("review-flow");
+        fixture.run().setEnvironmentJson("{\"RELEASE_LABEL\":\"rc1\"}");
+        Mockito.when(templateService.resolveEffectiveTemplates(PROJECT_ID))
+                .thenReturn(new ProjectPublicationTemplatesResult(
+                        PROJECT_ID, "commit", "title", "body", "approve",
+                        "takeover(${gate.node_id}/${gate.kind}): ${run.flow} ${run.work_branch} "
+                                + "${env.RELEASE_LABEL} by ${takeover.username}: ${comment}",
+                        false, false, false, false, false));
+
+        service.startTakeover(
+                fixture.gate().getId(), new StartTakeoverCommand(3L, "Take over", "local"), fixture.user());
+
+        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                fixture.run(),
+                fixture.repository(),
+                "takeover(review-change/human_approval): review-flow " + fixture.run().getWorkBranch()
+                        + " rc1 by reviewer: Take over"
+        );
+    }
+
+    @Test
+    void invalidSnapshotTemplateStopsTakeoverBeforeCommitOrPush() {
+        StartFixture fixture = prepareStartFixture();
+        Mockito.when(templateService.resolveEffectiveTemplates(PROJECT_ID))
+                .thenReturn(new ProjectPublicationTemplatesResult(
+                        PROJECT_ID, "commit", "title", "body", "approve", "${missing.value}",
+                        false, false, false, false, false));
+
+        Assertions.assertThrows(ValidationException.class, () -> service.startTakeover(
+                fixture.gate().getId(), new StartTakeoverCommand(3L, "Take over", "ide"), fixture.user()));
+
+        Mockito.verify(runBranchSyncService, Mockito.never()).createHandoffSnapshotCommit(
+                Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(runBranchSyncService, Mockito.never()).pushWorkBranch(
+                Mockito.any(), Mockito.any(), Mockito.anyString());
+        Mockito.verifyNoInteractions(runStateTxService);
+        Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, fixture.gate().getStatus());
+        Assertions.assertEquals(RunStatus.WAITING_GATE, fixture.run().getStatus());
+    }
+
+    private StartFixture prepareStartFixture() {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).projectId(PROJECT_ID).status(RunStatus.WAITING_GATE)
+                .workBranch("run/" + runId).flowSnapshotJson("{}").build();
+        GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeExecutionId(executionId).nodeId("review-change")
+                .gateKind(GateKind.HUMAN_APPROVAL).status(GateStatus.AWAITING_ASSIGNEE_DECISION)
+                .payloadJson("{}").resourceVersion(3L).build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder().id(executionId).runId(runId)
+                .nodeId("review-change").nodeKind("human_approval")
+                .attemptNo(1).status(NodeExecutionStatus.WAITING_GATE).build();
+        User user = User.builder().id(UUID.randomUUID()).username("reviewer")
+                .role(Role.FLOW_CONFIGURATOR).roles(Set.of(Role.FLOW_CONFIGURATOR)).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId, "main", java.nio.file.Path.of("/tmp/run/main"),
+                "https://example.com/main.git", "main", run.getWorkBranch(), null);
+        Mockito.when(gateRepository.findById(gate.getId())).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findById(executionId)).thenReturn(Optional.of(execution));
+        Mockito.when(gateDecisionPolicyService.parseFlowSnapshot(run)).thenReturn(FlowModel.builder().build());
+        Mockito.when(gateDecisionPolicyService.requireNode(Mockito.any(), Mockito.eq("review-change")))
+                .thenReturn(NodeModel.builder().id("review-change")
+                        .allowedRoles(List.of(Role.FLOW_CONFIGURATOR.name())).build());
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(repository));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("reviewer");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-06-27T10:15:00Z"));
+        Mockito.when(runBranchSyncService.resolveHead(run, repository)).thenReturn("before", "after");
+        return new StartFixture(run, gate, repository, user);
+    }
+
+    private record StartFixture(
+            RunEntity run, GateInstanceEntity gate, RunRepositoryWorkspace repository, User user
+    ) {
     }
 
     @Test
@@ -270,7 +401,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.WAITING_GATE)
                 .currentNodeId("review-change")
                 .workBranch("run/" + runId)
@@ -322,8 +453,8 @@ class HumanTakeoverServiceTest {
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-06-27T10:15:00Z"));
         Mockito.when(runBranchSyncService.resolveHead(run, repository)).thenReturn("base", "head");
         Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of());
-        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
-                        run, repository, gate, "Take over", "reviewer"
+        Mockito.when(runBranchSyncService.createHandoffSnapshotCommit(
+                        run, repository, "Takeover test message"
                 ))
                 .thenAnswer(invocation -> {
                     int call = gitCalls.incrementAndGet();
@@ -366,7 +497,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.WAITING_GATE)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -429,12 +560,9 @@ class HumanTakeoverServiceTest {
                         "review-before-second",
                         "takeover-after-second"
                 );
-        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
-                run, repository, gate, "First takeover", "flow-configurator"
-        )).thenReturn("first-snapshot");
-        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
-                run, repository, gate, "   ", "flow-configurator"
-        )).thenReturn(null);
+        Mockito.when(runBranchSyncService.createHandoffSnapshotCommit(
+                run, repository, "Takeover test message"
+        )).thenReturn("first-snapshot", (String) null);
         List<Map<String, Object>> startedPayloads = new java.util.ArrayList<>();
         Mockito.doAnswer(invocation -> {
                     RunStateTxService.HumanTakeoverStartCommand startCommand = invocation.getArgument(0);
@@ -450,7 +578,7 @@ class HumanTakeoverServiceTest {
                                     .resourceVersion(startCommand.expectedGateVersion() + 1L)
                                     .openedAt(gate.getOpenedAt())
                                     .build(),
-                            RunEntity.builder().id(runId).status(RunStatus.HUMAN_TAKEOVER).build()
+                            RunEntity.builder().id(runId).projectId(PROJECT_ID).status(RunStatus.HUMAN_TAKEOVER).build()
                     );
                 })
                 .when(runStateTxService).startHumanTakeover(Mockito.any());
@@ -502,13 +630,13 @@ class HumanTakeoverServiceTest {
         Mockito.verify(runBranchSyncService, Mockito.times(4)).resolveHead(run, repository);
         org.mockito.InOrder gitOrder = Mockito.inOrder(runBranchSyncService);
         gitOrder.verify(runBranchSyncService).resolveHead(run, repository);
-        gitOrder.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
-                run, repository, gate, "First takeover", "flow-configurator"
+        gitOrder.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                run, repository, "Takeover test message"
         );
         gitOrder.verify(runBranchSyncService).resolveHead(run, repository);
         gitOrder.verify(runBranchSyncService).resolveHead(run, repository);
-        gitOrder.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
-                run, repository, gate, "   ", "flow-configurator"
+        gitOrder.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                run, repository, "Takeover test message"
         );
         gitOrder.verify(runBranchSyncService).resolveHead(run, repository);
     }
@@ -519,7 +647,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.WAITING_GATE)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -599,8 +727,8 @@ class HumanTakeoverServiceTest {
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(repository));
         Mockito.when(runBranchSyncService.resolveHead(run, repository))
                 .thenReturn("original", "snapshot", "snapshot", "snapshot");
-        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
-                run, repository, gate, "Take over", "flow-configurator"
+        Mockito.when(runBranchSyncService.createHandoffSnapshotCommit(
+                run, repository, "Takeover test message"
         )).thenThrow(new RuntimeException("simulated snapshot failure")).thenReturn("snapshot");
         JsonPayloads payloads = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper());
         Assertions.assertThrows(
@@ -623,8 +751,8 @@ class HumanTakeoverServiceTest {
         );
         Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gate.getStatus());
         Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
-        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
-                run, repository, gate, "Take over", "flow-configurator"
+        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                run, repository, "Takeover test message"
         );
         Mockito.verifyNoInteractions(runStateTxService, auditTxService);
 
@@ -648,7 +776,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.WAITING_GATE)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -707,7 +835,7 @@ class HumanTakeoverServiceTest {
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("flow-configurator");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-06-27T10:15:00Z"));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
-        Mockito.when(runBranchSyncService.createHandoffSnapshotCommitIfNeeded(run, back, gate, "Take over", "flow-configurator"))
+        Mockito.when(runBranchSyncService.createHandoffSnapshotCommit(run, back, "Takeover test message"))
                 .thenReturn("back-snapshot");
         Mockito.when(runBranchSyncService.resolveHead(run, back)).thenReturn("back-review", "back-takeover");
         Mockito.when(runBranchSyncService.resolveHead(run, front)).thenReturn("front-review", "front-takeover");
@@ -717,9 +845,12 @@ class HumanTakeoverServiceTest {
         Mockito.verify(runBranchSyncService).ensureOnWorkBranch(run, front);
         Mockito.verify(runBranchSyncService).configureLocalGitIdentity(run, back);
         Mockito.verify(runBranchSyncService).configureLocalGitIdentity(run, front);
-        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(run, back, gate, "Take over", "flow-configurator");
-        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(run, front, gate, "Take over", "flow-configurator");
-        Mockito.verify(runBranchSyncService, Mockito.never()).ensureOnWorkBranch(run);
+        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommit(run, back, "Takeover test message");
+        Mockito.verify(runBranchSyncService).createHandoffSnapshotCommit(run, front, "Takeover test message");
+        // git status выполняется ровно один раз на репозиторий, а шаблон рендерится один раз на старт
+        Mockito.verify(runBranchSyncService, Mockito.times(1)).hasUncommittedChanges(run, back);
+        Mockito.verify(runBranchSyncService, Mockito.times(1)).hasUncommittedChanges(run, front);
+        Mockito.verify(templateService, Mockito.times(1)).resolveEffectiveTemplates(PROJECT_ID);
         ArgumentCaptor<RunStateTxService.HumanTakeoverStartCommand> commandCaptor =
                 ArgumentCaptor.forClass(RunStateTxService.HumanTakeoverStartCommand.class);
         Mockito.verify(runStateTxService).startHumanTakeover(commandCaptor.capture());
@@ -739,12 +870,12 @@ class HumanTakeoverServiceTest {
         takeoverOrder.verify(runBranchSyncService).ensureOnWorkBranch(run, front);
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, back);
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, front);
-        takeoverOrder.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
-                run, back, gate, "Take over", "flow-configurator"
+        takeoverOrder.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                run, back, "Takeover test message"
         );
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, back);
-        takeoverOrder.verify(runBranchSyncService).createHandoffSnapshotCommitIfNeeded(
-                run, front, gate, "Take over", "flow-configurator"
+        takeoverOrder.verify(runBranchSyncService).createHandoffSnapshotCommit(
+                run, front, "Takeover test message"
         );
         takeoverOrder.verify(runBranchSyncService).resolveHead(run, front);
         takeoverOrder.verify(runStateTxService).startHumanTakeover(Mockito.any());
@@ -756,7 +887,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -825,7 +956,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -907,7 +1038,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -977,8 +1108,10 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals(4L, commandCaptor.getValue().expectedGateVersion());
         Assertions.assertEquals("flow-configurator", commandCaptor.getValue().actorId());
         Assertions.assertEquals("{\"result\":\"approved\"}", commandCaptor.getValue().stepSummaryJson());
-        Mockito.verify(runBranchSyncService, Mockito.never()).fetchBranch(Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(runBranchSyncService, Mockito.never()).resetWorkBranchToCommit(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(runBranchSyncService, Mockito.never())
+                .fetchBranch(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(runBranchSyncService, Mockito.never())
+                .resetWorkBranchToCommit(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.any(), Mockito.anyBoolean());
         Mockito.verify(gateTransitionService, Mockito.never()).applyTransition(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
@@ -989,7 +1122,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -1109,7 +1242,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -1199,7 +1332,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -1356,7 +1489,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .targetBranch("main")
@@ -1497,7 +1630,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -1590,7 +1723,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .workBranch("run/" + runId)
                 .flowSnapshotJson("{}")
@@ -1987,7 +2120,7 @@ class HumanTakeoverServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
-                .id(runId)
+                .id(runId).projectId(PROJECT_ID)
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .targetBranch("main")
                 .workBranch("run/" + runId)

@@ -144,10 +144,11 @@ export async function getProjectPublicationTemplates(
 }
 
 export interface ProjectPublicationTemplatesPayload {
-  publish_commit_message_template?: string;
-  publish_pr_title_template?: string;
-  publish_pr_body_template?: string;
-  human_approval_commit_message_template?: string;
+  publish_commit_message_template: string;
+  publish_pr_title_template: string;
+  publish_pr_body_template: string;
+  human_approval_commit_message_template: string;
+  takeover_snapshot_commit_message_template: string;
 }
 
 /** PUT /projects/:id/publication-templates. */
@@ -158,6 +159,13 @@ export async function updateProjectPublicationTemplates(
   return apiRequest<Record<string, unknown>>(`/projects/${projectId}/publication-templates`, {
     method: 'PUT',
     body: JSON.stringify(payload),
+  });
+}
+
+/** DELETE /projects/:id/publication-templates. */
+export async function resetProjectPublicationTemplates(projectId: string): Promise<Record<string, unknown>> {
+  return apiRequest<Record<string, unknown>>(`/projects/${projectId}/publication-templates`, {
+    method: 'DELETE',
   });
 }
 

@@ -1,0 +1,314 @@
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import i18n from 'i18next';
+import { Modal } from 'antd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ru from '@shared/i18n/locales/ru.json';
+import en from '@shared/i18n/locales/en.json';
+import { message } from '@shared/index';
+import { ProjectSettingsPage } from './ProjectSettingsPage';
+import { useProjectSettings } from '../hooks/useProjectSettings';
+import { loadProjectSettings, resetProjectPublicationTemplates, updateProject, updateProjectPublicationTemplates } from '../api';
+import type { Project } from '../../projects/api/projectsApi';
+
+vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api')>('../api'),
+  loadProjectSettings: vi.fn(), resetProjectPublicationTemplates: vi.fn(), updateProjectPublicationTemplates: vi.fn(),
+  updateProject: vi.fn() }));
+vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
+vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
+  useAuth: () => ({ user: null }), canUseBenchmark: () => false,
+  configureMonacoThemes: vi.fn(), getMonacoThemeName: () => 'vs', useThemeMode: () => ({ isDark: false }),
+  message: { success: vi.fn(), errorFrom: vi.fn() } }));
+vi.mock('@monaco-editor/react', () => ({ default: ({ value = '', onChange, 'aria-label': label }: {
+  value?: string; onChange?: (value: string) => void; 'aria-label'?: string;
+}) => <textarea aria-label={label} value={value} onChange={(event) => onChange?.(event.target.value)} /> }));
+
+const stored = { publish_commit_message_template: 'stored commit', publish_pr_title_template: 'stored title',
+  publish_pr_body_template: 'stored body', human_approval_commit_message_template: 'stored approval',
+  takeover_snapshot_commit_message_template: 'stored takeover' };
+const defaults = { publish_commit_message_template: 'default commit', publish_pr_title_template: 'default title',
+  publish_pr_body_template: 'default body', human_approval_commit_message_template: 'default approval',
+  takeover_snapshot_commit_message_template: 'default takeover' };
+function response(values: typeof stored, flag: boolean) { return { ...values,
+  publish_commit_message_is_default: flag, publish_pr_title_is_default: flag,
+  publish_pr_body_is_default: flag, human_approval_commit_message_is_default: flag,
+  takeover_snapshot_commit_message_is_default: flag }; }
+function loaded(values = stored, flag = false) { return { project: { id: 'project-a', name: 'Project A', repositories: [] },
+  scmProviders: [], templates: response(values, flag), defaultFlags: {
+    publish_commit_message_template: flag, publish_pr_title_template: flag,
+    publish_pr_body_template: flag, human_approval_commit_message_template: flag,
+    takeover_snapshot_commit_message_template: flag } }; }
+function deferred<T>() { let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => { resolve = yes; }); return { promise, resolve }; }
+function navItem(label: string) {
+  return within(document.querySelector('.settings-subnav') as HTMLElement).getByText(label);
+}
+function restoreButton() { return screen.getByRole('button', { name: new RegExp(en.projectSettings.restoreAllTemplates) }); }
+function page() { return render(<MemoryRouter initialEntries={['/projects/project-a/settings']}><Routes>
+  <Route path="/projects/:projectId/settings" element={<ProjectSettingsPage />} />
+</Routes></MemoryRouter>); }
+
+beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage('en');
+  vi.mocked(loadProjectSettings).mockResolvedValue(loaded()); });
+afterEach(() => { Modal.destroyAll(); });
+
+describe('publication template reset', () => {
+  it('shows the takeover template and its variable guidance', async () => {
+    page();
+    expect(await screen.findByLabelText(en.projectSettings.takeoverSnapshotCommitTemplate))
+      .toHaveValue('stored takeover');
+    expect(screen.getByText(en.projectSettings.takeoverSnapshotCommitTemplateHint)).toBeInTheDocument();
+  });
+  it.each([
+    ['ru', ru.projectSettings],
+    ['en', en.projectSettings],
+  ] as const)('renders all reset texts in %s', async (language, translations) => {
+    await i18n.changeLanguage(language);
+    vi.mocked(resetProjectPublicationTemplates)
+      .mockRejectedValueOnce(new Error('failed'))
+      .mockResolvedValueOnce(response(defaults, true));
+    page();
+    const editor = await screen.findByLabelText(translations.commitMessageTemplate);
+    fireEvent.change(editor, { target: { value: 'draft' } });
+    const button = screen.getByRole('button', { name: translations.restoreAllTemplates });
+    fireEvent.click(button);
+    expect(await screen.findByText(translations.restoreAllTemplatesConfirm)).toBeInTheDocument();
+    expect(screen.getByText(translations.restoreAllTemplatesDraftWarning)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(message.errorFrom).toHaveBeenCalledWith(
+      expect.any(Error), translations.failedRestoreTemplates));
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith(translations.templatesRestored));
+  });
+  it('disables restore for packaged defaults', async () => {
+    vi.mocked(loadProjectSettings).mockResolvedValue(loaded(defaults, true));
+    page();
+    expect(await screen.findByRole('button', { name: 'Restore all default templates' })).toBeDisabled();
+  });
+
+  it('names all five templates, cancels without a request, then restores', async () => {
+    vi.mocked(resetProjectPublicationTemplates).mockResolvedValue(response(defaults, true));
+    page();
+    const button = await screen.findByRole('button', { name: 'Restore all default templates' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText(/publication commit message, approval commit message, takeover snapshot commit message, PR title, and PR body/)).toBeInTheDocument();
+    expect(resetProjectPublicationTemplates).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(resetProjectPublicationTemplates).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(resetProjectPublicationTemplates).toHaveBeenCalledWith('project-a'));
+    await waitFor(() => expect(screen.getByLabelText('Commit message template')).toHaveValue('default commit'));
+    expect(screen.getByLabelText('Takeover snapshot commit template')).toHaveValue('default takeover');
+    expect(message.success).toHaveBeenCalledWith(en.projectSettings.templatesRestored);
+  });
+
+  it('warns about unsaved edits and keeps them on failure', async () => {
+    vi.mocked(resetProjectPublicationTemplates).mockRejectedValue(new Error('failure'));
+    page();
+    const editor = await screen.findByLabelText('Commit message template');
+    fireEvent.change(editor, { target: { value: 'new draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Restore all default templates' }));
+    expect(await screen.findByText('Unsaved changes in the editors will also be lost.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(resetProjectPublicationTemplates).toHaveBeenCalled());
+    expect(editor).toHaveValue('new draft');
+    await waitFor(() => expect(message.errorFrom).toHaveBeenCalledWith(
+      expect.any(Error), en.projectSettings.failedRestoreTemplates));
+  });
+
+  it('disables save and restore while reset is pending', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    page();
+    const button = await screen.findByRole('button', { name: 'Restore all default templates' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
+    await act(async () => pending.resolve(response(defaults, true)));
+  });
+
+  it('keeps restore available while an unrelated repository save is pending', async () => {
+    const repositorySave = deferred<Project>();
+    vi.mocked(loadProjectSettings).mockResolvedValue({ ...loaded(),
+      project: { id: 'project-a', name: 'Project A', scm_provider_id: 'scm-1',
+        repositories: [{ alias: 'main', repo_url: 'https://github.com/acme/a.git', default_branch: 'main' }] },
+      scmProviders: [{ id: 'scm-1', name: 'GitHub', enabled: true,
+        scm_provider: 'github', api_base_url: 'https://api.github.com' }] });
+    vi.mocked(updateProject).mockReturnValue(repositorySave.promise);
+    page();
+    await waitFor(() => expect(restoreButton()).toBeEnabled());
+    fireEvent.click(navItem(en.projectSettings.sectionRepositories));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProject).toHaveBeenCalled());
+    fireEvent.click(navItem(en.projectSettings.sectionCommitTemplates));
+    // Сброс шаблонов блокируется только своей операцией, а не общим флагом saving.
+    expect(restoreButton()).toBeEnabled();
+    await act(async () => { repositorySave.resolve({ id: 'project-a', name: 'Project A', repositories: [] }); });
+    expect(restoreButton()).toBeEnabled();
+  });
+
+  it('shows reset progress on the restore button and not on save', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    page();
+    await waitFor(() => expect(restoreButton()).toBeEnabled());
+    fireEvent.click(restoreButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await new Promise((r) => setTimeout(r, 200));
+    await waitFor(() => expect(restoreButton()).toHaveClass('ant-btn-loading'));
+    expect(screen.getByRole('button', { name: /Save/ })).not.toHaveClass('ant-btn-loading');
+    await act(async () => pending.resolve(response(defaults, true)));
+  });
+
+  it('disables restore while a save is pending', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(updateProjectPublicationTemplates).mockReturnValue(pending.promise);
+    page();
+    const restore = await screen.findByRole('button', { name: 'Restore all default templates' });
+    await waitFor(() => expect(restore).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectPublicationTemplates).toHaveBeenCalledWith('project-a', stored));
+    expect(restore).toBeDisabled();
+    await act(async () => pending.resolve(response(stored, false)));
+  });
+});
+
+describe('pending operation responses', () => {
+  it('preserves a newer takeover editor value after reset succeeds', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.form.getFieldValue('takeover_snapshot_commit_message_template'))
+      .toBe('stored takeover'));
+    let operation!: Promise<void>;
+    act(() => { operation = result.current.resetTemplates(); });
+    act(() => result.current.form.setFieldValue('takeover_snapshot_commit_message_template', 'new takeover draft'));
+    await act(async () => { pending.resolve(response(defaults, true)); await operation; });
+    expect(result.current.form.getFieldValue('takeover_snapshot_commit_message_template'))
+      .toBe('new takeover draft');
+    expect(result.current.defaultFlags.takeover_snapshot_commit_message_template).toBe(true);
+    expect(result.current.hasUnsavedTemplateChanges()).toBe(true);
+  });
+  it('preserves newer edits on reset success', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    let operation!: Promise<void>;
+    act(() => { operation = result.current.resetTemplates(); });
+    act(() => result.current.form.setFieldValue('publish_commit_message_template', 'new draft'));
+    await act(async () => { pending.resolve(response(defaults, true)); await operation; });
+    expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('new draft');
+    expect(result.current.defaultFlags.publish_commit_message_template).toBe(true);
+    expect(result.current.hasUnsavedTemplateChanges()).toBe(true);
+  });
+
+  it('sends all five fields and preserves newer edits on save success', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(updateProjectPublicationTemplates).mockReturnValue(pending.promise);
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    let operation!: Promise<void>;
+    act(() => { operation = result.current.saveTemplates(stored); });
+    act(() => result.current.form.setFieldValue('takeover_snapshot_commit_message_template', 'new takeover draft'));
+    await act(async () => { pending.resolve(response(stored, false)); await operation; });
+    expect(updateProjectPublicationTemplates).toHaveBeenCalledWith('project-a', stored);
+    expect(result.current.form.getFieldValue('takeover_snapshot_commit_message_template')).toBe('new takeover draft');
+    expect(result.current.hasUnsavedTemplateChanges()).toBe(true);
+  });
+
+  it('ignores an old project response after navigation', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(updateProjectPublicationTemplates).mockReturnValue(pending.promise);
+    vi.mocked(loadProjectSettings).mockImplementation(async (id) => id === 'project-a' ? loaded() : loaded(defaults, true));
+    const { result, rerender } = renderHook(({ id }) => useProjectSettings(id), { initialProps: { id: 'project-a' } });
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    act(() => { void result.current.saveTemplates(stored); });
+    rerender({ id: 'project-b' });
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('default commit'));
+    await act(async () => pending.resolve(response(stored, false)));
+    expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('default commit');
+    expect(result.current.defaultFlags.publish_commit_message_template).toBe(true);
+  });
+
+  it('ignores reset success after navigation and clears pending state for the new project', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    vi.mocked(loadProjectSettings).mockImplementation(async (id) => id === 'project-a' ? loaded() : loaded(defaults, true));
+    const { result, rerender } = renderHook(({ id }) => useProjectSettings(id), { initialProps: { id: 'project-a' } });
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    act(() => { void result.current.resetTemplates(); });
+    expect(result.current.templateOperationPending).toBe(true);
+    rerender({ id: 'project-b' });
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('default commit'));
+    await act(async () => pending.resolve(response(defaults, true)));
+    expect(result.current.templateOperationPending).toBe(false);
+    expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('default commit');
+    expect(message.success).not.toHaveBeenCalled();
+  });
+
+  it('does not notify after the settings component is disposed', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    const { result, unmount } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    act(() => { void result.current.resetTemplates(); });
+    unmount();
+    await act(async () => pending.resolve(response(defaults, true)));
+    expect(message.success).not.toHaveBeenCalled();
+  });
+
+  it('does not notify after a pending save is disposed', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(updateProjectPublicationTemplates).mockReturnValue(pending.promise);
+    const { result, unmount } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    act(() => { void result.current.saveTemplates(stored); });
+    unmount();
+    await act(async () => pending.resolve(response(stored, false)));
+    expect(message.success).not.toHaveBeenCalled();
+  });
+
+  it('keeps a reset pending when the interface language changes', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    vi.mocked(resetProjectPublicationTemplates).mockReturnValue(pending.promise);
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    act(() => { void result.current.resetTemplates(); });
+    await act(async () => { await i18n.changeLanguage('ru'); });
+    expect(result.current.templateOperationPending).toBe(true);
+    act(() => { void result.current.resetTemplates(); });
+    expect(resetProjectPublicationTemplates).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve(response(defaults, true)));
+    expect(result.current.defaultFlags.publish_commit_message_template).toBe(true);
+    expect(message.success).toHaveBeenCalledWith(ru.projectSettings.templatesRestored);
+  });
+
+  it('does not start an old confirmation after navigating to another project', async () => {
+    vi.mocked(loadProjectSettings).mockImplementation(async (id) => id === 'project-a' ? loaded() : loaded(defaults, true));
+    const { result, rerender } = renderHook(({ id }) => useProjectSettings(id), { initialProps: { id: 'project-a' } });
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('stored commit'));
+    const oldReset = result.current.resetTemplates;
+    rerender({ id: 'project-b' });
+    await waitFor(() => expect(result.current.form.getFieldValue('publish_commit_message_template')).toBe('default commit'));
+    await act(async () => { await oldReset(); });
+    expect(resetProjectPublicationTemplates).not.toHaveBeenCalled();
+  });
+});
+
+it('defines the same reset keys and scope in Russian and English', () => {
+  const keys = ['restoreAllTemplates', 'restoreAllTemplatesConfirm', 'restoreAllTemplatesDraftWarning', 'templatesRestored', 'failedRestoreTemplates'] as const;
+  for (const key of keys) { expect(ru.projectSettings[key]).toBeTruthy(); expect(en.projectSettings[key]).toBeTruthy(); }
+  expect(ru.projectSettings.takeoverSnapshotCommitTemplate).toBeTruthy();
+  expect(en.projectSettings.takeoverSnapshotCommitTemplateHint).toContain('takeover.username');
+  expect(ru.projectSettings.takeoverSnapshotCommitTemplateHint).toContain('takeover.username');
+  expect(Object.keys(ru.projectSettings).sort()).toEqual(Object.keys(en.projectSettings).sort());
+  expect(ru.projectSettings.restoreAllTemplatesConfirm).toContain('всех пяти шаблонов');
+  expect(en.projectSettings.restoreAllTemplatesConfirm).toContain('all five templates');
+});
