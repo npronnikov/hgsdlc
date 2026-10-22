@@ -193,6 +193,27 @@ public class WorkBranchService {
                     )
             );
         }
+        if (result.exitCode() != 0) {
+            String stderr = TextUtil.trimToNull(result.stderr());
+            String reason = stderr == null ? "unknown git error" : TextUtil.truncate(stderr, 2000);
+            throw new NodeFailureException(
+                    "CHECKOUT_FAILED",
+                    "git ls-remote failed with exit code " + result.exitCode()
+                            + "; reason: " + reason
+                            + "; stderr_log=" + result.stderrPath()
+                            + "; stdout_log=" + result.stdoutPath(),
+                    jsonPayloads.mapOf(
+                            "repo_url", redactRepoUrl(repoUrl),
+                            "target_branch", targetBranch,
+                            "work_branch", workBranch,
+                            "exit_code", result.exitCode(),
+                            "stdout_path", result.stdoutPath(),
+                            "stderr_path", result.stderrPath(),
+                            "stdout", TextUtil.truncate(result.stdout(), 12000),
+                            "stderr", TextUtil.truncate(result.stderr(), 12000)
+                    )
+            );
+        }
         String stdout = TextUtil.trimToNull(result.stdout());
         if (result.exitCode() == 0 && stdout != null
                 && stdout.lines().anyMatch(line -> line.endsWith("\trefs/heads/" + workBranch))) {

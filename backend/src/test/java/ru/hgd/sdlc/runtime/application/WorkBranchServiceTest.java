@@ -69,6 +69,33 @@ class WorkBranchServiceTest {
     }
 
     @Test
+    void checkoutStopsAndReportsLsRemoteError() throws Exception {
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        String gitError = "fatal: could not read Username for 'https://github.com': Device not configured";
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.any(), Mockito.anyList(), Mockito.any(), Mockito.anyInt(),
+                        Mockito.any(), Mockito.any()))
+                .thenReturn(new CommandResult(128, "", gitError, "stdout.log", "stderr.log"));
+
+        WorkBranchService service = service(gitCommandRunner);
+        RunEntity run = run("feature-x");
+
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
+                () -> service.runGitCheckout(run, repository(run, "main", "feature-x"))
+        );
+
+        Assertions.assertEquals("CHECKOUT_FAILED", ex.getErrorCode());
+        Assertions.assertTrue(ex.getMessage().contains("git ls-remote failed with exit code 128"));
+        Assertions.assertTrue(ex.getMessage().contains(gitError));
+        Assertions.assertTrue(ex.getMessage().contains("stderr_log=stderr.log"));
+        Assertions.assertEquals(128, ex.getDetails().get("exit_code"));
+        Assertions.assertEquals("stderr.log", ex.getDetails().get("stderr_path"));
+        Mockito.verify(gitCommandRunner, Mockito.times(1)).runGitCommand(
+                Mockito.any(), Mockito.argThat(command -> command.contains("ls-remote")), Mockito.any(),
+                Mockito.anyInt(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
     void checkoutProceedsWhenRemoteWorkBranchMissing() throws Exception {
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         Mockito.when(gitCommandRunner.runGitCommand(Mockito.any(), Mockito.anyList(), Mockito.any(), Mockito.anyInt(),
