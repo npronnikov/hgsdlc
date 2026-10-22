@@ -30,6 +30,10 @@ export const NODE_KIND_META: Record<string, { labelKey: string; variant: string 
     labelKey: 'flowEditor.nodeTypeTerminal',
     variant: 'terminal',
   },
+  external_gate: {
+    labelKey: 'flowEditor.nodeTypeExternalGate',
+    variant: 'gate external',
+  },
 };
 
 const RUN_STATUS_CLASS: Record<string, string> = {

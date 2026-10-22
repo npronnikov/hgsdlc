@@ -167,7 +167,8 @@ public class RunStepService {
             if (isRunCancelled(run.getId())) {
                 return false;
             }
-            if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)) {
+            if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)
+                    || NodeKind.EXTERNAL_GATE.equals(nodeKind)) {
                 try {
                     if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
                         return true;

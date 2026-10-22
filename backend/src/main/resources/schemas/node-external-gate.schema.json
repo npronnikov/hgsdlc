@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "node-external-gate-schema",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "type",
+    "adapter",
+    "on_success",
+    "on_rework",
+    "on_timeout"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "type": { "type": "string", "enum": ["external_gate"] },
+    "adapter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "on_success": { "$ref": "#/$defs/handler_config" },
+    "on_rework": { "$ref": "#/$defs/rework_handler_config" },
+    "on_timeout": { "$ref": "#/$defs/handler_config" }
+  },
+  "$defs": {
+    "handler_config": {
+      "type": "object",
+      "required": ["transition"],
+      "properties": {
+        "transition": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "rework_handler_config": {
+      "type": "object",
+      "required": ["transition", "max_loop_count", "keep_changes", "session_policy"],
+      "properties": {
+        "transition": { "type": "string", "minLength": 1 },
+        "max_loop_count": { "type": "integer", "minimum": 1 },
+        "keep_changes": { "type": "boolean" },
+        "session_policy": {
+          "type": "string",
+          "enum": ["new_session", "resume_previous_session"]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

@@ -27,8 +27,61 @@ public record CreateRunCommand(
         String runModel,
         Boolean confirmModelReplacements,
         List<RunModelReplacementEntry> confirmedModelReplacements,
-        List<UserFilePayload> userFiles
+        List<UserFilePayload> userFiles,
+        Map<String, String> externalGateBindings
 ) {
+
+    /** Арность мастера до late-binding внешних гейтов: биндинги не заданы (AUTO_SINGLE). */
+    public CreateRunCommand(
+        UUID projectId,
+        String targetBranch,
+        String flowCanonicalName,
+        String featureRequest,
+        String launchSource,
+        String aiSessionMode,
+        String publishMode,
+        String gateMode,
+        String workBranch,
+        Map<String, Object> env,
+        List<RunOutboundHookEntry> outboundHooks,
+        Boolean debugMode,
+        UUID scheduleId,
+        Instant scheduledFor,
+        List<String> repositoryAliases,
+        Map<String, String> repositoryAliasMapping,
+        String flowRepositoryAlias,
+        Map<String, String> repositoryBranchOverrides,
+        String runModel,
+        Boolean confirmModelReplacements,
+        List<RunModelReplacementEntry> confirmedModelReplacements,
+        List<UserFilePayload> userFiles
+    ) {
+        this(
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                featureRequest,
+                launchSource,
+                aiSessionMode,
+                publishMode,
+                gateMode,
+                workBranch,
+                env,
+                outboundHooks,
+                debugMode,
+                scheduleId,
+                scheduledFor,
+                repositoryAliases,
+                repositoryAliasMapping,
+                flowRepositoryAlias,
+                repositoryBranchOverrides,
+                runModel,
+                confirmModelReplacements,
+                confirmedModelReplacements,
+                userFiles,
+                null
+        );
+    }
     public CreateRunCommand(
             UUID projectId,
             String targetBranch,
@@ -56,7 +109,7 @@ public record CreateRunCommand(
                 aiSessionMode, publishMode, gateMode, workBranch, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
-                runModel, confirmModelReplacements, List.of(), List.of()
+                runModel, confirmModelReplacements, List.of(), List.of(), Map.of()
         );
     }
 
@@ -85,7 +138,7 @@ public record CreateRunCommand(
                 aiSessionMode, publishMode, gateMode, workBranch, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
-                null, false, List.of(), List.of()
+                null, false, List.of(), List.of(), Map.of()
         );
     }
 
@@ -127,7 +180,8 @@ public record CreateRunCommand(
                 null,
                 false,
                 List.of(),
-                List.of()
+                List.of(),
+                Map.of()
         );
     }
 
@@ -166,7 +220,10 @@ public record CreateRunCommand(
                 null,
                 Map.of(),
                 null,
-                false
+                false,
+                List.of(),
+                List.of(),
+                Map.of()
         );
     }
 
@@ -203,7 +260,10 @@ public record CreateRunCommand(
                 null,
                 Map.of(),
                 null,
-                false
+                false,
+                List.of(),
+                List.of(),
+                Map.of()
         );
     }
 
@@ -239,7 +299,10 @@ public record CreateRunCommand(
                 null,
                 Map.of(),
                 null,
-                false
+                false,
+                List.of(),
+                List.of(),
+                Map.of()
         );
     }
 
@@ -274,7 +337,10 @@ public record CreateRunCommand(
                 null,
                 Map.of(),
                 null,
-                false
+                false,
+                List.of(),
+                List.of(),
+                Map.of()
         );
     }
 
@@ -317,7 +383,10 @@ public record CreateRunCommand(
                 null,
                 repositoryBranchOverrides,
                 null,
-                false
+                false,
+                List.of(),
+                List.of(),
+                Map.of()
         );
     }
 
@@ -329,5 +398,6 @@ public record CreateRunCommand(
         repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
         runModel = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(runModel);
         userFiles = userFiles == null ? List.of() : List.copyOf(userFiles);
+        externalGateBindings = externalGateBindings == null ? Map.of() : Map.copyOf(externalGateBindings);
     }
 }

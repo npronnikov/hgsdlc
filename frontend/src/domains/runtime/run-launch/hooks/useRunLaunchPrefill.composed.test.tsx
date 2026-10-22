@@ -19,7 +19,7 @@ import {
   fetchRunLaunchParams,
   fetchRuntimeSettings,
 } from '../api';
-import { ParamsSection } from '../ui/ParamsSection';
+import { FeatureRequestComposer } from '../ui/ParamsSection';
 import type { UseRunLaunchResult } from '../hooks';
 import { useRunLaunchForm } from './useRunLaunchForm';
 import type { UseRunLaunchFormResult } from './useRunLaunchForm.types';
@@ -112,7 +112,9 @@ function ComposedProbe({ holder }: { holder: VmHolder }): JSX.Element {
   holder.current = vm;
   return (
     <Form form={vm.form} layout="vertical">
-      <ParamsSection vm={vm as unknown as UseRunLaunchResult} />
+      {/* композер задачи (feature_request/user_files/prev_user_files) переехал
+          в TaskSection; для префилл-проб достаточно его одного */}
+      <FeatureRequestComposer vm={vm as unknown as UseRunLaunchResult} />
       <Form.Item name="repository_aliases">
         <Select mode="multiple" options={vm.selectedProjectRepositoryOptions} />
       </Form.Item>

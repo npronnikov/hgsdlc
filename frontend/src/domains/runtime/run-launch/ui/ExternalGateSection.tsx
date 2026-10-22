@@ -1,0 +1,93 @@
+/**
+ * ExternalGateSection — выбор адаптера внешнего гейта при запуске. Показывается
+ * только если флоу содержит external_gate-узлы; выбор нужен при нескольких
+ * ACTIVE-конфигурациях одного типа (late binding по префлайту).
+ *
+ * Селекты привязаны именованными Form.Item-путями ['external_gate_bindings', nodeId]:
+ * значения попадают в form.validateFields() — ручной setFieldValue без имени поля
+ * в payload запуска не попадает.
+ */
+
+import { Alert, Form, Select, Spin } from 'antd';
+import { useTranslation } from 'react-i18next';
+
+import { TESTIDS } from '@shared/testids/testids';
+import type { ExternalGatePreflightNode } from '../api';
+
+interface ExternalGateSectionProps {
+  nodes: ExternalGatePreflightNode[];
+  loading: boolean;
+}
+
+/**
+ * Готовность к запуску: все external_gate-узлы либо ok (единственный адаптер),
+ * либо choice_required с выбранным значением. missing или невыбранный выбор
+ * должны блокировать кнопку запуска — как model-preflight блокирует своим ready.
+ */
+export function externalGateLaunchReady(
+  nodes: ExternalGatePreflightNode[],
+  bindings: Record<string, string> | undefined,
+): boolean {
+  return nodes.every(
+    (node) =>
+      node.status === 'ok' ||
+      (node.status === 'choice_required' && Boolean(bindings?.[node.node_id])),
+  );
+}
+
+export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps): JSX.Element | null {
+  const { t } = useTranslation();
+  if (nodes.length === 0) {
+    return null;
+  }
+  const missing = nodes.filter((node) => node.status === 'missing');
+  const choiceNodes = nodes.filter((node) => node.status === 'choice_required');
+  const single = nodes.filter((node) => node.status === 'ok');
+
+  return (
+    <div data-testid={TESTIDS.runLaunch.externalGateSection}>
+      {missing.map((node) => (
+        <Alert
+          key={node.node_id}
+          type="error"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message={t('runLaunch.externalGateMissing', {
+            nodeId: node.node_id,
+            adapterType: node.adapter_type,
+          })}
+        />
+      ))}
+      {single.map((node) => (
+        <Alert
+          key={node.node_id}
+          type="info"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message={t('runLaunch.externalGateBound', {
+            nodeId: node.node_id,
+            adapter: node.active_adapters[0]?.id ?? node.adapter_type,
+          })}
+        />
+      ))}
+      {loading && <Spin size="small" />}
+      {choiceNodes.map((node) => (
+        <Form.Item
+          key={node.node_id}
+          name={['external_gate_bindings', node.node_id]}
+          label={t('runLaunch.externalGateChoose', { nodeId: node.node_id })}
+          style={{ marginBottom: 8 }}
+        >
+          <Select
+            placeholder={t('runLaunch.externalGatePlaceholder')}
+            options={node.active_adapters.map((adapter) => ({
+              value: adapter.id,
+              label: `${adapter.display_name} (${adapter.id})`,
+            }))}
+            data-testid={TESTIDS.runLaunch.externalGateSelect(node.node_id)}
+          />
+        </Form.Item>
+      ))}
+    </div>
+  );
+}

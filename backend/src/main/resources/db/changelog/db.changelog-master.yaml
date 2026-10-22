@@ -203,3 +203,7 @@ databaseChangeLog:
       file: db/changelog/106-project-publication-templates.sql
   - include:
       file: db/changelog/107-remove-pr-commit-strategy.sql
+  - include:
+      file: db/changelog/103-external-gates.sql
+  - include:
+      file: db/changelog/108-project-launch-profiles.sql

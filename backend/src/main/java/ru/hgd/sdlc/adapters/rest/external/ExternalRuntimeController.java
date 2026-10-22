@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -96,8 +97,10 @@ public class ExternalRuntimeController {
                 request.flowRepositoryAlias(),
                 request.repositoryBranchOverrides(),
                 request.runModel(),
-                false
-        );
+                false,
+                java.util.List.of(),
+                java.util.List.of(),
+                request.externalGateBindings() == null ? Map.of() : request.externalGateBindings());
 
         RunEntity run = executionCommandUseCase.createRun(command, null);
         RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
@@ -130,7 +133,8 @@ public class ExternalRuntimeController {
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
-            @JsonProperty("run_model") String runModel
+            @JsonProperty("run_model") String runModel,
+            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings
     ) {
         @JsonAnySetter
         public void rejectUnknownField(String name, Object value) {

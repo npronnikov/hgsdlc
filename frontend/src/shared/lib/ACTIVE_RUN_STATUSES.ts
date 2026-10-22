@@ -14,6 +14,9 @@ export const ACTIVE_RUN_STATUSES = [
   // awaiting_merge: все PR открыты, ран ждёт мёрджа человеком в GitVerse —
   // поллинг продолжается, серверный шедулер финализирует ран в completed.
   'awaiting_merge',
+  // waiting_external_gate: ран припаркован на узле external_gate и ждёт результата
+  // внешней системы (polling/callback) — поллинг продолжается.
+  'waiting_external_gate',
 ] as const;
 
 export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
@@ -35,6 +38,7 @@ export const ALL_RUN_STATUSES = [
   'waiting_publish',
   'publish_failed',
   'awaiting_merge',
+  'waiting_external_gate',
   'crashed',
   'completed',
   'failed',
@@ -45,4 +49,4 @@ export function isRunTerminal(status: string | null | undefined): boolean {
   return status != null && (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);
 }
 
-export const ACTIVE_NODE_EXEC_STATUSES = ['running', 'waiting_gate'] as const;
+export const ACTIVE_NODE_EXEC_STATUSES = ['running', 'waiting_gate', 'waiting_external_gate'] as const;

@@ -1,0 +1,102 @@
+package ru.hgd.sdlc.externalgate;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.adapters.externalgate.JdkExternalHttpTransport;
+import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
+
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Сквозной разбор trigger-ответа через настоящий JDK-транспорт: Location из
+ * реального HTTP-ответа должен доехать до провайдера (регрессия e2e, где 201
+ * парсился как INVALID_RESPONSE). Здесь же — потолок чтения тела ответа.
+ */
+class ExternalGateTriggerTransportTest {
+
+    @Test
+    void jdk202WithLocationHeaderIsAccepted() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/job/e2e/job/gate-job/buildWithParameters", exchange -> {
+            byte[] body = "".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + server.getAddress().getPort() + "/queue/item/1/");
+            exchange.sendResponseHeaders(201, body.length == 0 ? -1 : body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        int port = server.getAddress().getPort();
+        try {
+            JenkinsExternalGateProvider provider = new JenkinsExternalGateProvider();
+            var config = provider.parseAndValidate("""
+                    connection:
+                      baseUrl: http://127.0.0.1:%d
+                      username: svc
+                      crumb: off
+                    job:
+                      path: e2e/gate-job
+                    completion:
+                      mode: polling
+                      timeout: 5m
+                      polling:
+                        interval: 5s
+                    """.formatted(port));
+            JdkExternalHttpTransport transport = new JdkExternalHttpTransport(new ExternalGateProperties());
+            var request = provider.buildTriggerRequest(config, "token",
+                    new ExternalGateProviderPort.TriggerContext(null, null, null,
+                            new ExternalGateProviderPort.RunContextParams(null, "main", Map.of())));
+            ExternalGateProviderPort.ExternalGateHttpResponse response =
+                    transport.execute(request, Duration.ofSeconds(5));
+
+            ExternalGateProviderPort.TriggerOutcome outcome = provider.parseTriggerResponse(config, response);
+            assertThat(outcome.accepted()).as("201 + Location должен приниматься; error=%s msg=%s headers=%s",
+                    outcome.errorCode(), outcome.errorMessage(), response.headers()).isTrue();
+            assertThat(outcome.queueUrl()).contains("/queue/item/1/");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void oversizedResponseBodyIsCappedNotBuffered() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/job/x/job/y/logText/progressiveText", exchange -> {
+            // «Зависший» Jenkins отдаёт бесконечный console-tail: транспорт обязан
+            // отрезать по потолку, а не буферизовать весь поток в heap
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                byte[] chunk = new byte[64 * 1024];
+                java.util.Arrays.fill(chunk, (byte) 'x');
+                for (int i = 0; i < 64; i++) {
+                    out.write(chunk);
+                }
+            }
+        });
+        server.start();
+        int port = server.getAddress().getPort();
+        try {
+            ExternalGateProperties properties = new ExternalGateProperties();
+            properties.setMaxResponseBytes(256 * 1024);
+            JdkExternalHttpTransport transport = new JdkExternalHttpTransport(properties);
+            ExternalGateProviderPort.ExternalGateHttpResponse response = transport.execute(
+                    new ExternalGateProviderPort.ExternalGateHttpRequest(
+                            "GET", "http://127.0.0.1:" + port + "/job/x/job/y/logText/progressiveText?start=0",
+                            Map.of(), null),
+                    Duration.ofSeconds(10));
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body().length()).isLessThanOrEqualTo(256 * 1024 + 32);
+            assertThat(response.body()).endsWith("…[truncated]");
+        } finally {
+            server.stop(0);
+        }
+    }
+}

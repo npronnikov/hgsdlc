@@ -97,6 +97,12 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     );
     form.setFieldValue('env', env);
 
+    // Выбор адаптеров внешних гейтов прошлого запуска: селекты вкладки
+    // привязаны именованными путями ['external_gate_bindings', nodeId]
+    if (prefill.external_gate_bindings && Object.keys(prefill.external_gate_bindings).length > 0) {
+      form.setFieldValue('external_gate_bindings', prefill.external_gate_bindings);
+    }
+
     if (flowSelected) {
       const currentProject = projects.find((item) => item.id === form.getFieldValue('project_id')) || null;
       const currentAliases = new Set(repositoryAliases(currentProject).map(String));

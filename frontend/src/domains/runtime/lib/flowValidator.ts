@@ -267,6 +267,34 @@ export function validateFlowIssues(
     if (!kind) {
       errors.push(t('flowEditor.valNodeTypeNotSet', { nodeId: node.id }));
     }
+    if (kind === 'external_gate') {
+      if (!String(data.adapterType ?? '').trim()) {
+        errors.push(t('flowEditor.valAdapterTypeRequired', { nodeId: node.id }));
+      }
+      if (!String(data.onSuccess ?? '').trim()) {
+        errors.push(t('flowEditor.valExternalGateHandlerRequired', { nodeId: node.id, handler: 'on_success' }));
+      }
+      if (!data.onRework || !String(data.onRework.transition ?? '').trim()) {
+        errors.push(t('flowEditor.valExternalGateHandlerRequired', { nodeId: node.id, handler: 'on_rework' }));
+      } else {
+        const reworkLoop = data.onRework.maxLoopCount;
+        if (reworkLoop === null || reworkLoop === undefined || reworkLoop < 1) {
+          errors.push(t('flowEditor.valExternalGateLoopRequired', { nodeId: node.id }));
+        }
+        if (typeof data.onRework.keepChanges !== 'boolean') {
+          errors.push(t('flowEditor.valExternalGateKeepChangesRequired', { nodeId: node.id }));
+        }
+        if (!String(data.onRework.sessionPolicy ?? '').trim()) {
+          errors.push(t('flowEditor.valExternalGateSessionPolicyRequired', { nodeId: node.id }));
+        }
+      }
+      const hasTimeout = (data.customHandlers ?? []).some(
+        (handler) => String(handler?.name ?? '') === 'on_timeout' && String(handler?.transition ?? '').trim(),
+      );
+      if (!hasTimeout) {
+        errors.push(t('flowEditor.valExternalGateHandlerRequired', { nodeId: node.id, handler: 'on_timeout' }));
+      }
+    }
     if (data.skillRefs && data.skillRefs.length > 0 && kind !== 'ai') {
       errors.push(t('flowEditor.valSkillRefsAiOnly', { nodeId: node.id }));
     }

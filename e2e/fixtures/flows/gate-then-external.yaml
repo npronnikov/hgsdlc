@@ -1,0 +1,60 @@
+id: e2e-gate-then-external-1
+version: "0.1"
+canonical_name: e2e-gate-then-external-1@0.1
+title: E2E human approval followed by external gate
+description: >
+  Продуктовый сценарий N2N: ai-кодинг → ревью человеком (human_approval) →
+  внешняя проверка CI (external_gate, jenkins) → терминал. Апрув гейта
+  передаёт ран внешней системе; rework любого узла возвращает к кодингу.
+start_node_id: e2e-code
+failure_node_id: terminal-done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: e2e-code
+    title: Кодинг-заглушка
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      stub: выполни задачу и заверши успешно.
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: e2e-approve
+
+  - id: e2e-approve
+    title: Ревью и апрув
+    type: human_approval
+    execution_context: []
+    instruction: |
+      Проверь изменения и апрувни: после апрува ран уходит на внешнюю
+      проверку Jenkins, которая решает — успех или возврат на доработку.
+    on_approve:
+      transition: e2e-gate
+    on_rework:
+      transition: e2e-code
+
+  - id: e2e-gate
+    title: Внешняя проверка (Jenkins)
+    type: external_gate
+    execution_context: []
+    adapter:
+      type: jenkins
+    on_success:
+      transition: terminal-done
+    on_rework:
+      transition: e2e-code
+      max_loop_count: 2
+      keep_changes: true
+      session_policy: resume_previous_session
+    on_timeout:
+      transition: terminal-done
+
+  - id: terminal-done
+    title: Complete
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

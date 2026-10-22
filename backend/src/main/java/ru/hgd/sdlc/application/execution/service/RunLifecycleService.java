@@ -78,6 +78,7 @@ public class RunLifecycleService {
     private final ProjectRepository projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
     private final AuthorizationService authorizationService;
+    private final ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService externalGateBindingService;
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
@@ -248,7 +249,8 @@ public class RunLifecycleService {
                     command.repositoryAliasMapping(),
                     command.repositoryBranchOverrides(),
                     command.runModel(),
-                    HumanApprovalContract.VERSION
+                    HumanApprovalContract.VERSION,
+                    command.externalGateBindings()
             ));
             List<String> manifestEntries = storedUserFiles.stream()
                     .flatMap(file -> file.entries().stream())
@@ -328,6 +330,19 @@ public class RunLifecycleService {
                     mcpSnapshotJson
             );
         } catch (RuntimeException e) {
+            bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+            throw e;
+        }
+        // Late binding внешних гейтов: для каждого external_gate-узла фиксируем
+        // immutable-снапшот адаптера. Провал биндинга = ран не стартовал.
+        try {
+            externalGateBindingService.bindForRun(runId, flowModel, command.externalGateBindings());
+        } catch (RuntimeException e) {
+            try {
+                runStateTxService.failRun(runId, "EXTERNAL_GATE_BINDING_FAILED", e.getMessage());
+            } catch (RuntimeException failEx) {
+                log.warn("binding-failure run cleanup failed for run_id={}", runId, failEx);
+            }
             bestEffortDeleteRunWorkspace(runWorkspaceRoot);
             throw e;
         }

@@ -266,30 +266,12 @@ function FeatureRequestControl(props: FeatureRequestControlProps): JSX.Element {
   );
 }
 
-export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
+/** Композер «задачи»: описание (feature_request) + приложенные файлы. Живёт в
+ *  блоке «Задача» (TaskSection); здесь определён, потому что контролы и
+ *  валидатор user_files — часть этого же контракта запуска. */
+export function FeatureRequestComposer({ vm }: ParamsSectionProps): JSX.Element {
   const { t } = useTranslation();
-  const {
-    requiredEnvVars,
-    publishModeSelectOptions,
-    publishModeValue,
-  } = vm;
   const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
-  // Серверное правило CreateRunValidator: publish_mode=pr + 2+ репозиториев +
-  // кастомный work_branch → 400 (PR-группа опирается на детерминированные ветки
-  // run/<runId>). Блокируем поле и очищаем значение — не даём отправить заведомо
-  // невалидную конфигурацию; выбранное приходит из RepoSection через form-поле
-  // repository_aliases (vm.selectedRepositoryAliasesValue).
-  const selectedRepositoryAliases = Array.isArray(vm.selectedRepositoryAliasesValue)
-    ? vm.selectedRepositoryAliasesValue
-    : [];
-  const workBranchBlocked = publishModeValue === 'pr' && selectedRepositoryAliases.length > 1;
-
-  useEffect(() => {
-    if (workBranchBlocked) {
-      vm.form.setFieldValue('work_branch', undefined);
-    }
-  }, [workBranchBlocked, vm.form]);
-
   return (
     <>
       <Form.Item
@@ -333,6 +315,35 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
           </Tag>
         </Form.Item>
       )}
+    </>
+  );
+}
+
+export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
+  const { t } = useTranslation();
+  const {
+    requiredEnvVars,
+    publishModeSelectOptions,
+    publishModeValue,
+  } = vm;
+  // Серверное правило CreateRunValidator: publish_mode=pr + 2+ репозиториев +
+  // кастомный work_branch → 400 (PR-группа опирается на детерминированные ветки
+  // run/<runId>). Блокируем поле и очищаем значение — не даём отправить заведомо
+  // невалидную конфигурацию; выбранное приходит из RepoSection через form-поле
+  // repository_aliases (vm.selectedRepositoryAliasesValue).
+  const selectedRepositoryAliases = Array.isArray(vm.selectedRepositoryAliasesValue)
+    ? vm.selectedRepositoryAliasesValue
+    : [];
+  const workBranchBlocked = publishModeValue === 'pr' && selectedRepositoryAliases.length > 1;
+
+  useEffect(() => {
+    if (workBranchBlocked) {
+      vm.form.setFieldValue('work_branch', undefined);
+    }
+  }, [workBranchBlocked, vm.form]);
+
+  return (
+    <>
       {requiredEnvVars.length > 0 && (
         <Card size="small" title={t('runLaunch.envVarsTitle')} style={{ marginBottom: 16 }}>
           {requiredEnvVars.map((key) => (

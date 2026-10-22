@@ -41,11 +41,17 @@ export const PROJECT_SETTINGS_SECTIONS = [
     titleKey: 'projectSettings.sectionProjectRules',
     descKey: 'projectSettings.descProjectRules',
   },
+  {
+    key: 'Launch profiles',
+    titleKey: 'projectSettings.sectionLaunchProfiles',
+    descKey: 'projectSettings.descLaunchProfiles',
+  },
 ] as const;
 
 export const REPOSITORIES_SECTION = 'Repositories';
 export const COMMIT_TEMPLATES_SECTION = 'Commit message templates';
 export const PROJECT_RULES_SECTION = 'Project rules';
+export const LAUNCH_PROFILES_SECTION = 'Launch profiles';
 
 export interface TemplateDefaultFlags {
   publish_commit_message_template: boolean;

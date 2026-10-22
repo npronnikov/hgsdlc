@@ -423,7 +423,8 @@ public class BenchJudgeService {
                 judge.model(),
                 false,
                 List.of(),
-                buildUserFiles(cell, suite, task, facts));
+                buildUserFiles(cell, suite, task, facts),
+                Map.of());
     }
 
     private String requireSingleMainAlias(UUID projectId) {

@@ -129,6 +129,25 @@ export const TESTIDS = {
     cpuBadge: 'server-state-cpu-badge', // легенда CPU: имя + текущее значение
     ramBadge: 'server-state-ram-badge', // легенда RAM: имя + used/total
   },
+
+  /** Внешние гейты (Settings → External Gates + панель в run detail). */
+  settings: {
+    externalGatesTable: 'external-gates-table', // Table адаптеров в Settings
+    externalGateCreate: 'external-gate-create', // «+» — создание адаптера
+    externalGateEdit: (id: string) => `external-gate-edit-${id}`, // Edit у строки адаптера
+    externalGateTestConnection: (id: string) => `external-gate-test-${id}`, // Test connection у строки
+    externalGateTeamSelect: 'external-gate-team-select', // фильтр по командам (ADMIN, >1 команды)
+  },
+  runDetail: {
+    externalGatePanel: 'external-gate-panel', // панель статуса внешнего гейта в NodeDetailPanel
+    externalGateRetry: 'external-gate-retry-dispatch', // Retry после DELIVERY_UNKNOWN
+    externalGateSummary: 'external-gate-summary', // сводка ответа адаптера (reason/evidence)
+    externalGateSummaryScroll: 'external-gate-summary-scroll', // скроллящийся контейнер вкладки Сводка
+  },
+  runLaunch: {
+    externalGateSection: 'run-launch-external-gates', // блок выбора адаптеров на Run Launch
+    externalGateSelect: (nodeId: string) => `run-launch-external-gate-${nodeId}`, // Select адаптера узла
+  },
 } as const;
 
 export type TestIds = typeof TESTIDS;

@@ -97,6 +97,7 @@ export interface RunLaunchFormValues {
   work_branch?: string;
   env?: RunLaunchEnvMap;
   run_model?: string;
+  external_gate_bindings?: Record<string, string>;
   user_files?: UploadFile[];
   prev_user_files?: string[];
 }
@@ -131,6 +132,7 @@ export interface RunLaunchParams {
   publish_mode: string | null;
   gate_mode: string | null;
   run_model: string | null;
+  external_gate_bindings?: Record<string, string>;
   debug_mode: boolean;
   env: Record<string, string>;
   outbound_hooks: string[];

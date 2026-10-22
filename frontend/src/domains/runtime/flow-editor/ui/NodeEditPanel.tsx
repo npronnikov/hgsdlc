@@ -31,6 +31,7 @@ const NODE_TYPE_LABEL_KEYS: Record<string, string> = {
   human_input: 'flowEditor.nodeTypeHumanInput',
   human_approval: 'flowEditor.nodeTypeHumanApproval',
   terminal: 'flowEditor.nodeTypeTerminal',
+  external_gate: 'flowEditor.nodeTypeExternalGate',
 };
 
 const INSPECTOR_TABS = [

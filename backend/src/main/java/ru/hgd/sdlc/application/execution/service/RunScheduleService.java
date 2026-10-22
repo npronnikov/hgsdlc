@@ -331,8 +331,10 @@ public class RunScheduleService {
                 schedule.getFlowRepositoryAlias(),
                 parseStringMapJson(schedule.getRepositoryBranchOverridesJson()),
                 null,
-                false
-        );
+                false,
+                List.of(),
+                List.of(),
+                Map.of());
     }
 
     private Map<String, Object> parseEnvJson(String rawEnv) {
@@ -375,8 +377,12 @@ public class RunScheduleService {
                 command.repositoryAliases(),
                 command.repositoryAliasMapping(),
                 command.flowRepositoryAlias(),
-                command.repositoryBranchOverrides()
-        ));
+                command.repositoryBranchOverrides(),
+                null,
+                false,
+                List.of(),
+                List.of(),
+                Map.of()));
         parseCron(command.cronExpr());
         parseZone(command.timezone());
         resolveOverlapStrategy(command.overlapStrategy());

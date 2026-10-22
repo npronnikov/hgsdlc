@@ -27,9 +27,11 @@ import {
   REPOSITORIES_SECTION,
   COMMIT_TEMPLATES_SECTION,
   PROJECT_RULES_SECTION,
+  LAUNCH_PROFILES_SECTION,
 } from '../hooks';
 import type { ScmProviderConfig } from '../hooks';
 import { ProjectRulesSection } from './ProjectRulesSection';
+import { LaunchProfilesSection } from './LaunchProfilesSection';
 
 const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
@@ -459,6 +461,10 @@ export function ProjectSettingsPage(): JSX.Element {
 
           {activeSection === PROJECT_RULES_SECTION ? (
             <ProjectRulesSection projectId={projectId} embedded />
+          ) : null}
+
+          {activeSection === LAUNCH_PROFILES_SECTION && projectId ? (
+            <LaunchProfilesSection projectId={projectId} />
           ) : null}
         </div>
       </div>

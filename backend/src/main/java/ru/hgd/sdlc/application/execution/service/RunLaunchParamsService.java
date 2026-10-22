@@ -44,6 +44,7 @@ public class RunLaunchParamsService {
     private final JsonPayloads jsonPayloads;
     private final CreateRunValidator createRunValidator;
     private final GateDecisionPolicyService gateDecisionPolicyService;
+    private final ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository runExternalGateBindingRepository;
 
     @Transactional(readOnly = true)
     public RunLaunchParams buildLaunchParams(UUID runId) {
@@ -77,6 +78,7 @@ public class RunLaunchParamsService {
                 snapshot.repositoryBranchOverrides() == null ? Map.of() : snapshot.repositoryBranchOverrides(),
                 snapshot.repositoryAliasMapping(),
                 snapshot.runModel(),
+                snapshot.externalGateBindings() == null ? Map.of() : snapshot.externalGateBindings(),
                 RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
@@ -125,6 +127,13 @@ public class RunLaunchParamsService {
                 branchOverrides,
                 null,
                 null,
+                // Биндинги внешних гейтов берём из рана: они авторитетны даже когда
+                // launch_params_json невалиден (старые раны до появления поля)
+                runExternalGateBindingRepository.findByRunId(runId).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity::getNodeId,
+                                ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity::getAdapterId,
+                                (left, right) -> right)),
                 RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }

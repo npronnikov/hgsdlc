@@ -62,7 +62,8 @@ class RunLaunchParamsServiceTest {
                 workflowRepository,
                 jsonPayloads,
                 createRunValidator,
-                gateDecisionPolicyService
+                gateDecisionPolicyService,
+                Mockito.mock(ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class)
         );
     }
 

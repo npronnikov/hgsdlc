@@ -9,6 +9,7 @@ import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
@@ -48,7 +49,8 @@ public class RuntimeRestMapper {
                 request.runModel(),
                 request.confirmModelReplacements(),
                 modelReplacements(request.confirmedModelReplacements()),
-                userFilePayloads(request.userFiles())
+                userFilePayloads(request.userFiles()),
+                request.externalGateBindings()
         );
     }
 
@@ -121,6 +123,7 @@ public class RuntimeRestMapper {
                 params.repositoryBranchOverrides(),
                 params.repositoryAliasMapping(),
                 params.runModel(),
+                params.externalGateBindings() == null ? Map.of() : params.externalGateBindings(),
                 params.userFiles() == null ? List.of() : params.userFiles()
         );
     }

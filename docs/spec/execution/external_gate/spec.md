@@ -1,0 +1,100 @@
+---
+version: "1.0"
+status: implemented
+last_updated: 2026-10-19
+---
+
+# Спецификация: External Gate (Внешний гейт)
+
+## Назначение
+
+Определяет, как запуск приостанавливается на узле `external_gate`, запускает внешнюю систему
+проверки (референсный провайдер — Jenkins), получает терминальный результат через устойчивый
+polling или входящий callback и продолжает Flow по одному из трёх обязательных маршрутов:
+`on_success` / `on_rework` / `on_timeout`.
+
+См. [design.md](design.md) для модели данных, классов и Jenkins-side runbook.
+
+---
+
+## Участники
+
+| Участник | Роль |
+|---------|------|
+| Оператор платформы | Настраивает конфигурации адаптеров в Settings → External Gates |
+| Flow-автор | Объявляет узел `external_gate` с `adapter.type` и тремя handler-ами |
+| Внешняя система | Выполняет проверку (Jenkins job) и/или отправляет callback |
+| Ядро внешнего гейта | Dispatch, поллинг/deadline-сканер, журнал exchange, резолюция |
+
+---
+
+## Термины
+
+| Термин | Определение |
+|--------|-----------|
+| Adapter configuration | Командная запись `type@unique_name`: YAML конфигурации + opaque secret_ref |
+| Late binding | Фиксация immutable-снапшота адаптера в `run_external_gate_binding` при старте Run |
+| Gate execution | Одна попытка узла: durable-состояние ожидания + ровно один механизм завершения |
+| Completion mode | `polling` (ядро опрашивает) или `callback` (внешняя система POST-ит результат) |
+| Exchange | Один request/response (trigger/poll/callback/evidence) с redaction секретов |
+
+---
+
+## Требования
+
+### REQ-01: Контракт Flow
+
+- Узел объявляет только `adapter.type` (например `jenkins`); config ID, режим ожидания и
+  секреты в Flow отсутствуют.
+- Обязательны ровно три handler-а: `on_success`, `on_rework`, `on_timeout`.
+- `on_rework` обязан иметь `max_loop_count >= 1`, `keep_changes`, `session_policy` —
+  независимо от статического распознавания цикла; цель — только ai/command-узел.
+- `on_timeout` считается провальным переходом: ран, вошедший в terminal по `on_timeout`,
+  завершается FAILED (не COMPLETED).
+
+### REQ-02: Late binding при запуске
+
+- Preflight (`GET /api/runs/external-gate-preflight`) возвращает по каждому узлу статус
+  `ok` (один ACTIVE-адаптер) / `choice_required` (>1) / `missing` (0).
+- При запуске: 0 адаптеров → `EXTERNAL_ADAPTER_MISSING` (ран не создаётся); 1 →
+  привязка `AUTO_SINGLE`; >1 → требуется `external_gate_bindings: {node_id: adapter_id}`
+  в теле запуска, иначе `EXTERNAL_ADAPTER_CHOICE_REQUIRED`; выбранный адаптер
+  проверяется на существование, тип и ACTIVE.
+- Снапшот (YAML + sha256) в binding неизменяем; секрет берётся актуальный из
+  adapter-строки на каждый dispatch (замена токена действует сразу).
+
+### REQ-03: Ожидание и завершение
+
+- Ран/node execution паркуются в `WAITING_EXTERNAL_GATE`; агент ACP усыпляется sweeper-ом;
+  ожидание переживает рестарт (restart-recovery трогает только RUNNING).
+- Ровно один механизм: POLLING (dispatch worker → queue poll → build poll) или CALLBACK
+  (одноразовый bearer-токен, hash в БД, expiry = deadline + grace). Polling в
+  callback-режиме не запускается.
+- Deadline-сканер — единственная точка `on_timeout` для обоих режимов.
+- `SUCCESS` → `on_success`; любой иной terminal (FAILURE/UNSTABLE/ABORTED/NOT_BUILT,
+  отменённая очередь) → `on_rework` через revisit-машину (keep_changes/session_policy,
+  счётчик циклов → `MAX_LOOP_COUNT_EXCEEDED` → implicit failure).
+- Технические ошибки (401/403, битый JSON, недоступный секрет, исчерпание dispatch)
+  → implicit failure в `failure_node_id`, а не бизнес-маршрут.
+
+### REQ-04: Безопасность
+
+- Секрет адаптера вводится write-only, хранится AES-256-GCM (master key из
+  `HGSDLC_SECRET_MASTER_KEY`, вне БД) либо in-memory без ключа; никогда не возвращается API.
+- Заголовки авторизации, callback-токены и crumb редактируются до записи в журнал.
+- Callback-endpoint публичен (permitAll), авторизация — одноразовый токен:
+  401 неверный, 404 неизвестный гейт, 410 терминальный/просроченный, 202 дубликат.
+- Retention журнала: первый exchange (TRIGGER) + последние девять.
+
+### REQ-05: Наблюдаемость
+
+- `GET /api/runs/{runId}/external-gates` — попытки; `/executions/{id}/exchanges` — журнал.
+- Аудит: `external_gate_opened/resolved/timed_out/delivery_unknown/dispatch_retried`;
+  исходящие webhook-события `EXTERNAL_GATE_WAITING/RESOLVED`.
+- `DELIVERY_UNKNOWN` (обрыв триггера после отправки) не повторяется автоматически:
+  только ручной Retry после проверки внешней системы (`POST .../retry-dispatch`).
+
+### REQ-06: Контекст рана в параметрах
+
+Триггер передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH`, `HGSDLC_REPO_<ALIAS>_BRANCH` —
+внешняя система проверяет изменения этого рана, а не дефолтную ветку.

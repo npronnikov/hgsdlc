@@ -126,6 +126,7 @@ export interface FlowNodeData {
   retryPolicy?: RetryPolicy | null;
   routingType?: AiRoutingType;
   customHandlers?: CustomHandler[];
+  adapterType?: string;
   onSuccess?: string | null;
   onSuccessMaxLoopCount?: number | null;
   onFailure?: string | null;

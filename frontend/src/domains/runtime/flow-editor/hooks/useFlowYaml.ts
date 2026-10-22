@@ -297,6 +297,13 @@ export function buildFlowYamlFromGraph(
     } else {
       lines.push('    expected_mutations: []');
     }
+    // external_gate: Flow декларирует только provider type; конфигурация и секрет
+    // выбираются late binding-ом при старте Run (adapter из rawNode не проходит
+    // passthrough только для нод, созданных в редакторе, — эмитим явно).
+    if (nodeKind === 'external_gate' && data.adapterType) {
+      lines.push('    adapter:');
+      lines.push(`      type: ${yamlScalar(data.adapterType)}`);
+    }
     // on_success эмитится для всех kind'ов: у гейтов это сервер-легальный
     // дополнительный маршрут (additionalProperties), молча терять его нельзя.
     if (data.onSuccess) {
@@ -322,6 +329,13 @@ export function buildFlowYamlFromGraph(
       && (nodeKind === 'human_approval' || nodeKind === 'human_input')) {
       lines.push('    on_rework:');
       lines.push(`      transition: ${yamlScalar(data.onRework.transition)}`);
+    }
+    if (data.onRework?.transition && nodeKind === 'external_gate') {
+      lines.push('    on_rework:');
+      lines.push(`      transition: ${yamlScalar(data.onRework.transition)}`);
+      lines.push(`      max_loop_count: ${data.onRework.maxLoopCount ?? 1}`);
+      lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+      lines.push(`      session_policy: ${yamlScalar(data.onRework.sessionPolicy || 'resume_previous_session')}`);
     }
     if (data.onRework?.transition && nodeKind === 'command') {
       lines.push('    on_rework:');

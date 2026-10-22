@@ -438,12 +438,15 @@ export class World {
     debugMode = true,
     repositoryAliases,
     flowRepositoryAlias,
+    externalGateBindings,
   }: {
     flow?: string;
     featureRequest?: string;
     debugMode?: boolean;
     repositoryAliases?: string[];
     flowRepositoryAlias?: string;
+    /** Явный выбор адаптеров внешних гейтов: node_id → adapter_id (late binding). */
+    externalGateBindings?: Record<string, string>;
   } = {}): Promise<this> {
     if (!this.projectId) throw new Error('launchRun: call withProject() first');
     if (!flow) throw new Error('launchRun: no flow (call importFlow() or pass flow=)');
@@ -457,6 +460,7 @@ export class World {
         debug_mode: debugMode,
         ...(repositoryAliases ? { repository_aliases: repositoryAliases } : {}),
         ...(flowRepositoryAlias ? { flow_repository_alias: flowRepositoryAlias } : {}),
+        ...(externalGateBindings ? { external_gate_bindings: externalGateBindings } : {}),
       },
     });
     if (!res.ok()) throw new Error(`launchRun failed: HTTP ${res.status()} ${await res.text()}`);

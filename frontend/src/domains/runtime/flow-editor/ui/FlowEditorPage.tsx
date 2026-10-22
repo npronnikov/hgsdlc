@@ -57,6 +57,7 @@ const NODE_TYPE_OPTIONS = [
   { key: 'human_input', labelKey: 'flowEditor.nodeTypeHumanInput' },
   { key: 'human_approval', labelKey: 'flowEditor.nodeTypeHumanApproval' },
   { key: 'terminal', labelKey: 'flowEditor.nodeTypeTerminal' },
+  { key: 'external_gate', labelKey: 'flowEditor.nodeTypeExternalGate' },
 ];
 
 const NODE_LIBRARY_ENTRIES: Array<{ kind: string; labelKey: string; description: string; variant: string }> = [
@@ -65,6 +66,7 @@ const NODE_LIBRARY_ENTRIES: Array<{ kind: string; labelKey: string; description:
   { kind: 'human_input', labelKey: 'flowEditor.nodeTypeHumanInput', description: 'flowEditor.libDescHumanInput', variant: 'gate input' },
   { kind: 'human_approval', labelKey: 'flowEditor.nodeTypeHumanApproval', description: 'flowEditor.libDescHumanApproval', variant: 'gate approval' },
   { kind: 'terminal', labelKey: 'flowEditor.nodeTypeTerminal', description: 'flowEditor.libDescTerminal', variant: 'terminal' },
+  { kind: 'external_gate', labelKey: 'flowEditor.nodeTypeExternalGate', description: 'flowEditor.libDescExternalGate', variant: 'gate external' },
 ];
 
 const PANEL_OPTIONS = [

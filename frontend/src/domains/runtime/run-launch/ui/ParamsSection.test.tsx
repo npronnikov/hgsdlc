@@ -4,7 +4,7 @@ import i18next from 'i18next';
 import { Form, type FormInstance, type UploadFile } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UseRunLaunchResult } from '../hooks';
-import { ParamsSection, userFilesValidator } from './ParamsSection';
+import { FeatureRequestComposer, userFilesValidator } from './ParamsSection';
 
 const t = (key: string, options?: Record<string, unknown>): string =>
   i18next.t(key, options) as string;
@@ -31,13 +31,9 @@ function renderSection() {
     formRef.current = form;
     return (
       <Form form={form} layout="vertical">
-        <ParamsSection
-          vm={{
-            form,
-            requiredEnvVars: [],
-            publishModeSelectOptions: [],
-            publishModeValue: undefined,
-          } as unknown as UseRunLaunchResult}
+        {/* композер задачи переехал в TaskSection; тестируем его напрямую */}
+        <FeatureRequestComposer
+          vm={{ form } as unknown as UseRunLaunchResult}
         />
       </Form>
     );

@@ -497,6 +497,10 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
     ...artifact,
     modifiable: false,
   }));
+  const rawAdapter = (node.adapter ?? null) as Record<string, unknown> | null;
+  const adapterType = rawAdapter && typeof rawAdapter === 'object' && typeof rawAdapter.type === 'string'
+    ? rawAdapter.type
+    : '';
   const rawRework = (node.on_rework ?? node.onRework ?? null) as Record<string, unknown> | null;
   let onRework: ReworkHandler | null = null;
   if (rawRework && typeof rawRework === 'object' && !Array.isArray(rawRework)) {
@@ -558,6 +562,7 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
     retryPolicy,
     routingType,
     customHandlers,
+    adapterType,
     skillRefs: (node.skill_refs ?? node.skillRefs ?? []) as string[],
     subagentRefs: (node.subagent_refs ?? node.subagentRefs ?? []) as string[],
     mcpRefs: (node.mcp_refs ?? node.mcpRefs ?? []) as string[],

@@ -7,14 +7,16 @@
  * WebhooksSection.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
+  canOpenTeamSettings,
   getMonacoThemeName,
   canEditMcpSettings,
+  isAdmin,
   useAuth,
   useThemeMode,
 } from '@shared/index';
@@ -29,6 +31,7 @@ import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
 import { WebhooksSettingsSection } from './WebhooksSettingsSection';
 import { ServerStateSection } from './ServerStateSection';
+import { ExternalGatesSection } from './ExternalGatesSection';
 
 const { Text } = Typography;
 
@@ -39,19 +42,37 @@ type ActiveSection =
   | 'MCP Servers'
   | 'API Keys Settings'
   | 'Webhooks Settings'
-  | 'Server State';
+  | 'Server State'
+  | 'External Gates';
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
-  const [activeSection, setActiveSection] = useState<ActiveSection>('Runtime Settings');
+  // Внешние гейты — командная настройка: ADMIN видит их вместе со всеми вкладками
+  // (и фильтр по командам внутри), FLOW_CONFIGURATOR и PRODUCT_OWNER — только эту
+  // вкладку; у PRODUCT_OWNER команда предвыбрана (фильтр не показывается).
+  const canManageExternalGates = canOpenTeamSettings(user);
+  const externalGatesOnly = canManageExternalGates && !isAdmin(user);
+  const [activeSection, setActiveSection] = useState<ActiveSection>(
+    () => (externalGatesOnly ? 'External Gates' : 'Runtime Settings'),
+  );
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
+  const sections = useMemo(() => {
+    if (externalGatesOnly) {
+      return [{ key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' }];
+    }
+    return canManageExternalGates
+      ? [...SETTINGS_SECTIONS, { key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' }]
+      : SETTINGS_SECTIONS;
+  }, [canManageExternalGates, externalGatesOnly]);
+  const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
+  const sectionMeta = sections.find((s) => s.key === effectiveSection);
 
   const settings = useSettings(isReadOnlySettings);
   const {
@@ -99,7 +120,7 @@ export function SettingsPage(): JSX.Element {
     activeSection === 'Runtime Settings' ||
     activeSection === 'Catalog Settings' ||
     activeSection === 'Git Settings';
-  const sectionMeta = SETTINGS_SECTIONS.find((s) => s.key === activeSection);
+
 
   const handleOpenProviderModal = (provider: typeof editingProvider) => {
     const defaultProviderType =
@@ -178,10 +199,10 @@ export function SettingsPage(): JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-subnav">
-          {SETTINGS_SECTIONS.map(({ key, titleKey }) => (
+          {sections.map(({ key, titleKey }) => (
             <div
               key={key}
-              className={`settings-subnav-item${activeSection === key ? ' active' : ''}`}
+              className={`settings-subnav-item${effectiveSection === key ? ' active' : ''}`}
               onClick={() => setActiveSection(key as ActiveSection)}
             >
               {t(titleKey)}
@@ -258,6 +279,10 @@ export function SettingsPage(): JSX.Element {
 
           {!isFormSection && !loading && activeSection === 'Server State' && (
             <ServerStateSection readOnly={isReadOnlySettings} />
+          )}
+
+          {!isFormSection && effectiveSection === 'External Gates' && (
+            <ExternalGatesSection readOnly={!canManageExternalGates} />
           )}
 
           {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (

@@ -7,6 +7,7 @@ public final class NodeKind {
     public static final String HUMAN_APPROVAL = "human_approval";
     public static final String TERMINAL = "terminal";
     public static final String EXTERNAL_COMMAND = "external_command";
+    public static final String EXTERNAL_GATE = "external_gate";
 
     private NodeKind() {}
 }

@@ -81,6 +81,31 @@ export function fileToBase64(file: File | Blob): Promise<string> {
   });
 }
 
+export interface ExternalGatePreflightAdapter {
+  id: string;
+  display_name: string;
+}
+
+export interface ExternalGatePreflightNode {
+  node_id: string;
+  adapter_type: string;
+  status: 'ok' | 'choice_required' | 'missing';
+  active_adapters: ExternalGatePreflightAdapter[];
+}
+
+/** GET /runs/external-gate-preflight — late binding внешних гейтов выбранного флоу. */
+export function fetchExternalGatePreflight(
+  projectId: string | null,
+  flowCanonicalName: string,
+  signal: AbortSignal,
+): Promise<ExternalGatePreflightNode[]> {
+  return apiRequest<ExternalGatePreflightNode[]>(
+    `/runs/external-gate-preflight?flow_canonical_name=${encodeURIComponent(flowCanonicalName)}`
+      + (projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''),
+    { signal },
+  );
+}
+
 export interface CreateRunArgs {
   values: RunLaunchFormValues;
   selectedFlowCanonical: string | null;
@@ -120,6 +145,7 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
     work_branch: values.work_branch?.trim() || undefined,
     env: buildEnvObject(values.env || {}),
     run_model: values.run_model,
+    external_gate_bindings: values.external_gate_bindings || undefined,
     confirm_model_replacements: Boolean(confirmModelReplacements),
     confirmed_model_replacements: confirmedModelReplacements || [],
     ...buildRepositoryLaunchPayload({

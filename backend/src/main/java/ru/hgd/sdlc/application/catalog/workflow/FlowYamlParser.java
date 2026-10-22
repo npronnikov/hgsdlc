@@ -189,6 +189,9 @@ public class FlowYamlParser {
         if (NodeKind.TERMINAL.equals(normalizedType)) {
             return "schemas/node-terminal.schema.json";
         }
+        if (NodeKind.EXTERNAL_GATE.equals(normalizedType)) {
+            return "schemas/node-external-gate.schema.json";
+        }
         return null;
     }
 

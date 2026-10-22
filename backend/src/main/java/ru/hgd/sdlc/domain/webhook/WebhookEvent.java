@@ -17,7 +17,9 @@ public enum WebhookEvent {
     PUBLISH_STARTED,
     PUBLISH_COMPLETED,
     PUBLISH_FAILED,
-    AWAITING_MERGE;
+    AWAITING_MERGE,
+    EXTERNAL_GATE_WAITING,
+    EXTERNAL_GATE_RESOLVED;
 
     public static Optional<WebhookEvent> fromAuditEvent(String eventType) {
         if (eventType == null || eventType.isBlank()) {
@@ -30,6 +32,10 @@ public enum WebhookEvent {
             case AuditEvent.RUN_CRASHED -> Optional.of(RUN_CRASHED);
             case AuditEvent.RUN_CANCELLED -> Optional.of(RUN_CANCELLED);
             case "gate_opened" -> Optional.of(GATE_WAITING);
+            // Внешний гейт: припаркован на ожидании внешней системы и терминально
+            // разрешён (успех/rework/timeout — с маршрутом в payload аудита)
+            case "external_gate_opened" -> Optional.of(EXTERNAL_GATE_WAITING);
+            case "external_gate_resolved", "external_gate_timed_out" -> Optional.of(EXTERNAL_GATE_RESOLVED);
             case AuditEvent.GATE_APPROVED, AuditEvent.GATE_INPUT_SUBMITTED,
                     AuditEvent.GATE_REWORK_REQUESTED -> Optional.of(GATE_DECIDED);
             case "run_waiting_publish" -> Optional.of(WAITING_PUBLISH);

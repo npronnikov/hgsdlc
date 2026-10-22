@@ -1,0 +1,47 @@
+id: e2e-external-gate-1
+version: "0.1"
+canonical_name: e2e-external-gate-1@0.1
+title: E2E external gate with fake Jenkins
+description: >
+  Минимальный флоу с внешним гейтом: ai-заглушка кодит, external_gate проверяет
+  внешнюю систему (fake Jenkins в тесте), rework возвращает к ai-узлу.
+start_node_id: e2e-fix-code
+failure_node_id: terminal-done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: e2e-fix-code
+    title: Кодинг-заглушка
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      stub: выполни задачу и заверши успешно.
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: e2e-gate
+
+  - id: e2e-gate
+    title: Внешняя проверка
+    type: external_gate
+    execution_context: []
+    adapter:
+      type: jenkins
+    on_success:
+      transition: terminal-done
+    on_rework:
+      transition: e2e-fix-code
+      max_loop_count: 2
+      keep_changes: true
+      session_policy: resume_previous_session
+    on_timeout:
+      transition: terminal-done
+
+  - id: terminal-done
+    title: Complete
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

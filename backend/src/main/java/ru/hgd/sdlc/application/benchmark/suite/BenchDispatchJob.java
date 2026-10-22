@@ -321,7 +321,8 @@ public class BenchDispatchJob {
                 variant.model(),
                 false,
                 List.of(),
-                userFiles);
+                userFiles,
+                Map.of());
     }
 
     /**

@@ -33,6 +33,8 @@ import {
 } from '@shared/index';
 import { useNodeDetail } from '../hooks/useNodeDetail';
 import { usePrStates } from '../hooks/usePrStates';
+import { ExternalGatePanel } from './ExternalGatePanel';
+import { AdapterSummary } from './AdapterSummary';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
   READONLY_MONACO_VIEWER_OPTIONS,
@@ -167,7 +169,9 @@ function NodeDetailPanelImpl({
     ? run.current_gate.payload
     : {};
 
-  const copyFullUserRequest = useCallback(async (): Promise<void> => {
+    const isExternalGateNode = normalizedNodeKind === 'external_gate';
+
+const copyFullUserRequest = useCallback(async (): Promise<void> => {
     if (!hasUserRequest) {
       return;
     }
@@ -391,6 +395,15 @@ function NodeDetailPanelImpl({
           <Tag color={STATUS_COLORS[status ?? ''] || 'default'}>{status}</Tag>
         </Descriptions.Item>
         <Descriptions.Item label={t('runDetail.fieldAttempt')}>{nodeExecution.attempt_no ?? '—'}</Descriptions.Item>
+        {isExternalGateNode && (
+          <Descriptions.Item label={t('runDetail.externalGateTitle')}>
+            <ExternalGatePanel
+              runId={runId}
+              nodeId={String(nodeModel?.id ?? '')}
+              active={runActive && (activeTabKey === null || activeTabKey === 'info')}
+            />
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label={t('runDetail.fieldStarted')}>
           {nodeExecution.started_at ? new Date(nodeExecution.started_at).toLocaleString() : '—'}
         </Descriptions.Item>
@@ -442,6 +455,36 @@ function NodeDetailPanelImpl({
       <Text type="secondary">{t('runDetail.noExecution')}</Text>
     </div>
   ) : (() => {
+    // Внешний гейт: сводка = человекочитаемый ответ адаптера (reason/evidence),
+    // сырой JSON свёрнут внутри карточки
+    if (isExternalGateNode) {
+      const rawSummary = nodeExecution.step_summary_json;
+      let parsed: unknown = null;
+      try {
+        parsed = typeof rawSummary === 'string'
+          ? JSON.parse(rawSummary || 'null')
+          : rawSummary ?? null;
+      } catch {
+        parsed = null;
+      }
+      const gateSummary = parsed as import('./ExternalGatePanel').StepSummary | null;
+      if (gateSummary?.reason) {
+        return (
+          <div className="node-detail-tab-scroll" data-testid="external-gate-summary-scroll">
+            <AdapterSummary
+              reason={gateSummary.reason}
+              tests={gateSummary.reason.tests ?? null}
+              summary={gateSummary}
+            />
+          </div>
+        );
+      }
+      return (
+        <div className="node-detail-tab-fill node-detail-tab-centered">
+          <Text type="secondary">{t('runDetail.summaryUnavailable')}</Text>
+        </div>
+      );
+    }
     const summary = normalizeStepSummary(nodeExecution.step_summary_json);
     if (summary.isEmpty) {
       return (
@@ -587,7 +630,9 @@ function NodeDetailPanelImpl({
     ...(isArtifactsTabEligibleNode && detail.producedArtifactRows.length > 0
       ? [{ key: 'artifacts', label: t('runDetail.tabArtifacts'), children: artifactsTab }]
       : []),
-    ...((isAiNode || isHumanGateNode) ? [{ key: 'summary', label: t('runDetail.tabSummary'), children: summaryTab }] : []),
+    ...((isAiNode || isHumanGateNode || isExternalGateNode)
+      ? [{ key: 'summary', label: t('runDetail.tabSummary'), children: summaryTab }]
+      : []),
     { key: 'log', label: t('runDetail.tabLog'), children: logTab },
     { key: 'info', label: t('runDetail.tabInfo'), children: infoTab },
     { key: 'audit', label: t('runDetail.tabAudit'), children: auditTab },

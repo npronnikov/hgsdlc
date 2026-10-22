@@ -106,6 +106,20 @@ public class NodeModel {
 
     private Boolean idempotent;
 
+    // external_gate: объявляет только provider type; конфигурация и секрет
+    // выбираются late binding-ом при старте Run
+    @JsonProperty("adapter")
+    private Map<String, Object> adapter;
+
+    @JsonIgnore
+    public String getAdapterType() {
+        if (adapter == null) {
+            return null;
+        }
+        Object type = adapter.get("type");
+        return type instanceof String s ? s : null;
+    }
+
     // Handlers: on_success, on_failure, on_submit, on_approve, on_rework, and custom on_* entries.
     // Stored as a map keyed by handler name; serialized/deserialized via @JsonAnySetter/@JsonAnyGetter.
     @JsonIgnore

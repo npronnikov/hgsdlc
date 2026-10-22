@@ -34,7 +34,13 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 public class RunGateOrchestrationService {
 
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TEAM_MEMBER.name();
-    private static final Set<String> FAILURE_TRANSITIONS = Set.of(TransitionName.ON_FAILURE, TransitionName.IMPLICIT_FAILURE);
+    // on_timeout внешнего гейта ведёт в терминал «не успели» — это провальный
+    // исход рана, а не успех: без него resolveTerminalStatus посчитает COMPLETED
+    private static final Set<String> FAILURE_TRANSITIONS = Set.of(
+            TransitionName.ON_FAILURE,
+            TransitionName.IMPLICIT_FAILURE,
+            TransitionName.ON_TIMEOUT
+    );
 
     private final HumanApprovalContract approvalContract;
     private final GateTxService gateTxService;

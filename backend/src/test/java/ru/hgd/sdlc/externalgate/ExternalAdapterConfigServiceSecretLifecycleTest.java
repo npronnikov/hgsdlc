@@ -1,0 +1,187 @@
+package ru.hgd.sdlc.externalgate;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
+import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
+import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
+import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Жизненный цикл секрета адаптера: неудачное создание/обновление не должно
+ * сиротить секрет в хранилище и не должно оставлять адаптер со ссылкой на
+ * удалённый секрет (иначе dispatch падает с SECRET_UNAVAILABLE).
+ */
+class ExternalAdapterConfigServiceSecretLifecycleTest {
+
+    private FakeConfigRepository configRepository;
+    private FakeSecretStore secretStore;
+    private ExternalAdapterConfigService service;
+
+    @BeforeEach
+    void setUp() {
+        configRepository = new FakeConfigRepository();
+        secretStore = new FakeSecretStore();
+        ExternalGateProviderPort provider = mock(ExternalGateProviderPort.class);
+        when(provider.type()).thenReturn("jenkins");
+        when(provider.parseAndValidate(anyString())).thenReturn(new TestConfig(
+                ExternalGateCompletionMode.POLLING, Duration.ofMinutes(30), Duration.ofSeconds(10)));
+        service = new ExternalAdapterConfigService(
+                configRepository,
+                mock(RunExternalGateBindingRepository.class),
+                new ExternalGateProviderRegistry(List.of(provider)),
+                mock(ExternalHttpTransportPort.class),
+                secretStore,
+                new ExternalGateProperties());
+    }
+
+    private ExternalAdapterConfigService.CreateCommand command(String id, String secret) {
+        return new ExternalAdapterConfigService.CreateCommand(
+                UUID.randomUUID(), id, "jenkins", "Display " + id, "connection: {}", secret, false);
+    }
+
+    @Test
+    void createDuplicateIdDoesNotOrphanSecret() {
+        service.create(command("jenkins@one", "secret-one"));
+        configRepository.failNextSave = true; // PK-конфликт: id уже занят
+        assertThatThrownBy(() -> service.create(command("jenkins@one", "secret-two")))
+                .isInstanceOf(ValidationException.class);
+        // адаптер не создан — и «промахнувшийся» секрет вычищен, а не копится в хранилище
+        assertThat(secretStore.secrets).containsOnlyKeys("mem://1");
+        assertThat(secretStore.secrets.get("mem://1"))
+                .isEqualTo("secret-one".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void updateFailedSaveKeepsAdapterOnOldSecret() {
+        service.create(command("jenkins@one", "secret-one"));
+        configRepository.failNextSave = true;
+        assertThatThrownBy(() -> service.update("jenkins@one",
+                        new ExternalAdapterConfigService.UpdateCommand("New name", null, "secret-two", null)))
+                .isInstanceOf(ValidationException.class);
+        // ссылка откачена на старый секрет, старый жив, новый вычищен
+        ExternalAdapterConfigEntity row = configRepository.rows.get("jenkins@one");
+        assertThat(row.getSecretRef()).isEqualTo("mem://1");
+        assertThat(secretStore.secrets).containsOnlyKeys("mem://1");
+        assertThat(service.resolveSecretValue(row)).isEqualTo("secret-one");
+    }
+
+    @Test
+    void updateSuccessDeletesReplacedSecret() {
+        service.create(command("jenkins@one", "secret-one"));
+        service.update("jenkins@one",
+                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null));
+        assertThat(secretStore.secrets).containsOnlyKeys("mem://2");
+        assertThat(service.resolveSecretValue(configRepository.rows.get("jenkins@one"))).isEqualTo("secret-two");
+    }
+
+    @Test
+    void createFailureWithoutIntegrityViolationStillCleansSecret() {
+        configRepository.failNextSaveWithRuntime = true;
+        assertThatThrownBy(() -> service.create(command("jenkins@one", "secret-one")))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(secretStore.secrets).isEmpty();
+    }
+
+    private record TestConfig(
+            ExternalGateCompletionMode completionMode,
+            Duration timeout,
+            Duration pollInterval
+    ) implements ExternalGateProviderPort.ProviderConfig {
+    }
+
+    private static final class FakeSecretStore implements SecretStorePort {
+        private final Map<String, byte[]> secrets = new HashMap<>();
+        private int seq;
+
+        @Override
+        public String store(byte[] value) {
+            String ref = "mem://" + (++seq);
+            secrets.put(ref, value);
+            return ref;
+        }
+
+        @Override
+        public byte[] resolve(String reference) {
+            byte[] value = secrets.get(reference);
+            if (value == null) {
+                throw new IllegalStateException("Secret not found: " + reference);
+            }
+            return value;
+        }
+
+        @Override
+        public void delete(String reference) {
+            secrets.remove(reference);
+        }
+    }
+
+    private static final class FakeConfigRepository implements ExternalAdapterConfigRepository {
+        private final Map<String, ExternalAdapterConfigEntity> rows = new HashMap<>();
+        private boolean failNextSave;
+        private boolean failNextSaveWithRuntime;
+
+        @Override
+        public List<ExternalAdapterConfigEntity> findByTeamId(UUID teamId) {
+            return List.copyOf(rows.values());
+        }
+
+        @Override
+        public List<ExternalAdapterConfigEntity> findActiveByTeamAndProviderType(UUID teamId, String providerType) {
+            return List.of();
+        }
+
+        @Override
+        public Optional<ExternalAdapterConfigEntity> findById(String id) {
+            return Optional.ofNullable(rows.get(id));
+        }
+
+        @Override
+        public ExternalAdapterConfigEntity save(ExternalAdapterConfigEntity entity) {
+            if (failNextSave || failNextSaveWithRuntime) {
+                boolean integrity = failNextSave;
+                failNextSave = false;
+                failNextSaveWithRuntime = false;
+                throw integrity
+                        ? new DataIntegrityViolationException("duplicate")
+                        : new IllegalStateException("boom");
+            }
+            rows.put(entity.getId(), entity);
+            return entity;
+        }
+
+        @Override
+        public void deleteById(String id) {
+            rows.remove(id);
+        }
+
+        @Override
+        public Optional<ExternalAdapterStatus> findStatusById(String id) {
+            return findById(id).map(ExternalAdapterConfigEntity::getStatus);
+        }
+    }
+}

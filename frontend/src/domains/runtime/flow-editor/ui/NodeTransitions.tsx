@@ -121,10 +121,119 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
     const targetKind = targetNode?.data?.nodeKind || targetNode?.data?.type;
     return targetKind === 'ai';
   };
+  // external_gate: ровно три маршрута; on_rework обязан вернуть ран к ai/command-узлу,
+  // on_timeout живёт в customHandlers (это «нестандартное» on_*-имя для сериализатора)
+  const isExternalGateKind = selectedNodeKind === 'external_gate';
+  const onTimeoutHandler = ((data.customHandlers as Array<Record<string, unknown>>) || [])
+    .find((handler) => String(handler?.name || '') === 'on_timeout');
+  const updateOnTimeout = (transition: string): void => {
+    const others = ((data.customHandlers as Array<Record<string, unknown>>) || [])
+      .filter((handler) => String(handler?.name || '') !== 'on_timeout');
+    updateSelectedNode({
+      customHandlers: transition
+        ? [...others, { name: 'on_timeout', transition, maxLoopCount: null, sessionPolicy: '' }]
+        : others,
+    } as never);
+  };
 
   return (
     <div className="flow-section">
       <Title level={5}>{t('flowEditor.titleTransitions')}</Title>
+      {isExternalGateKind && (
+        <>
+          <div className="transition-block">
+            <Text className="muted">{t('flowEditor.labelAdapterType')}</Text>
+            <div className="field-control">
+              <Select
+                value={(data.adapterType as string) || undefined}
+                disabled={isReadOnly}
+                options={[{ value: 'jenkins', label: 'jenkins' }]}
+                placeholder={t('flowEditor.phAdapterType')}
+                onChange={(value: string) => updateSelectedNode({ adapterType: value || '' } as never)}
+              />
+            </div>
+            <Text type="secondary" style={{ display: 'block', marginTop: 4 }}>
+              {t('flowEditor.hintAdapterLateBinding')}
+            </Text>
+          </div>
+          <div className="transition-block">
+            <Text className="muted mono">on_success</Text>
+            <div className="field-control">
+              <Select
+                value={(data.onSuccess as string) || undefined}
+                disabled={isReadOnly}
+                allowClear
+                options={nodeIdOptions}
+                placeholder={t('flowEditor.phSelectNode')}
+                onChange={(value: string) => updateSelectedNode({ onSuccess: value || '' })}
+              />
+            </div>
+          </div>
+          <div className="transition-block">
+            <Text className="muted mono">on_rework</Text>
+            <div className="field-control">
+              <Select
+                value={onRework.transition || undefined}
+                disabled={isReadOnly}
+                allowClear
+                options={nodeIdOptions}
+                placeholder={t('flowEditor.phSelectNode')}
+                title={t('flowEditor.tipOnReworkExternalGate')}
+                onChange={(value: string) => updateRework({ transition: value || '' })}
+              />
+            </div>
+            <div className="field-control" style={{ marginTop: 8 }}>
+              <InputNumber
+                min={1}
+                precision={0}
+                value={onRework.maxLoopCount ?? null}
+                disabled={isReadOnly}
+                style={{ width: '100%' }}
+                placeholder={t('flowEditor.phMaxLoopCount')}
+                onChange={(value) => {
+                  const normalized = Number.isInteger(value as number) && (value as number) > 0 ? (value as number) : null;
+                  updateRework({ maxLoopCount: normalized });
+                }}
+              />
+            </div>
+            <div className="field-control" style={{ marginTop: 8 }}>
+              <Select
+                value={onRework.keepChanges ?? undefined}
+                disabled={isReadOnly}
+                allowClear
+                options={KEEP_CHANGES_OPTIONS}
+                placeholder={t('flowEditor.phKeepChanges')}
+                onChange={(value: boolean | undefined) => {
+                  updateRework({ keepChanges: typeof value === 'boolean' ? value : null });
+                }}
+              />
+            </div>
+            <div className="field-control" style={{ marginTop: 8 }}>
+              <Select
+                value={onRework.sessionPolicy || undefined}
+                disabled={isReadOnly}
+                allowClear
+                options={SESSION_POLICY_OPTIONS}
+                placeholder={t('flowEditor.phSessionPolicy')}
+                onChange={(value: string) => updateRework({ sessionPolicy: value || '' })}
+              />
+            </div>
+          </div>
+          <div className="transition-block">
+            <Text className="muted mono">on_timeout</Text>
+            <div className="field-control">
+              <Select
+                value={(onTimeoutHandler?.transition as string) || undefined}
+                disabled={isReadOnly}
+                allowClear
+                options={nodeIdOptions}
+                placeholder={t('flowEditor.phSelectNode')}
+                onChange={(value: string) => updateOnTimeout(value || '')}
+              />
+            </div>
+          </div>
+        </>
+      )}
       {selectedNodeKind === 'ai' && (
         <div className="transition-block">
           <Text className="muted">{t('flowEditor.labelRoutingType')}</Text>

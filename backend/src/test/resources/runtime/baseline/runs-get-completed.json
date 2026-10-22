@@ -27,6 +27,7 @@
       "id" : "baseline-flow",
       "multirepository" : false,
       "nodes" : [ {
+        "adapter" : null,
         "allowed_actions" : null,
         "command_engine" : null,
         "command_spec" : null,
@@ -72,6 +73,7 @@
         "type" : "command",
         "user_instructions" : null
       }, {
+        "adapter" : null,
         "allowed_actions" : null,
         "assignee" : "TEAM_MEMBER",
         "command_engine" : null,
@@ -112,6 +114,7 @@
         "type" : "human_approval",
         "user_instructions" : null
       }, {
+        "adapter" : null,
         "allowed_actions" : null,
         "command_engine" : null,
         "command_spec" : null,

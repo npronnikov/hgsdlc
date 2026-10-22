@@ -377,6 +377,9 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
   const handleProjectChange = (value: string): void => {
     setSelectedProjectId(value);
     form.setFieldValue('project_id', value);
+    // Биндинги внешних гейтов привязаны к команде проекта: после смены проекта
+    // (в т.ч. префилл из retry-рана) прошлый выбор чужой команды невалиден
+    form.setFieldValue('external_gate_bindings', undefined);
   };
 
   const handleFlowChange = (value: string): void => {

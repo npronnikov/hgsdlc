@@ -17,7 +17,8 @@ public record RunLaunchSnapshot(
         Map<String, String> repositoryAliasMapping,
         Map<String, String> repositoryBranchOverrides,
         String runModel,
-        @com.fasterxml.jackson.annotation.JsonProperty("human_approval_contract") String humanApprovalContract
+        @com.fasterxml.jackson.annotation.JsonProperty("human_approval_contract") String humanApprovalContract,
+        Map<String, String> externalGateBindings
 ) {
     public RunLaunchSnapshot(String featureRequest, String aiSessionMode, String publishMode, String gateMode,
             boolean debugMode, Map<String, Object> env, List<UUID> outboundHookIds,
@@ -25,7 +26,7 @@ public record RunLaunchSnapshot(
             Map<String, String> repositoryBranchOverrides, String runModel) {
         this(featureRequest, aiSessionMode, publishMode, gateMode, debugMode, env,
                 outboundHookIds, repositoryAliases, flowRepositoryAlias, repositoryAliasMapping,
-                repositoryBranchOverrides, runModel, HumanApprovalContract.VERSION);
+                repositoryBranchOverrides, runModel, HumanApprovalContract.VERSION, null);
     }
 
     public RunLaunchSnapshot(
@@ -54,7 +55,8 @@ public record RunLaunchSnapshot(
                 repositoryAliasMapping,
                 repositoryBranchOverrides,
                 null,
-                HumanApprovalContract.VERSION
+                HumanApprovalContract.VERSION,
+                null
         );
     }
 }

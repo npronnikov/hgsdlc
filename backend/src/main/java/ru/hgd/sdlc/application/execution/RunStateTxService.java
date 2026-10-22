@@ -273,7 +273,8 @@ public class RunStateTxService {
 
         List<NodeExecutionEntity> cancellableExecutions = nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
                 runId,
-                List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING, NodeExecutionStatus.WAITING_GATE)
+                List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING, NodeExecutionStatus.WAITING_GATE,
+                        NodeExecutionStatus.WAITING_EXTERNAL_GATE)
         );
         for (NodeExecutionEntity execution : cancellableExecutions) {
             execution.setStatus(NodeExecutionStatus.CANCELLED);

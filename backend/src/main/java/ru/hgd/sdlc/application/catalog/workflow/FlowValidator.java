@@ -177,7 +177,8 @@ public class FlowValidator {
             errors.add("Node type is required: " + node.getId());
             return;
         }
-        if (!Set.of(NodeKind.AI, NodeKind.COMMAND, NodeKind.HUMAN_INPUT, NodeKind.HUMAN_APPROVAL, NodeKind.TERMINAL).contains(nodeKind)) {
+        if (!Set.of(NodeKind.AI, NodeKind.COMMAND, NodeKind.HUMAN_INPUT, NodeKind.HUMAN_APPROVAL, NodeKind.TERMINAL,
+                NodeKind.EXTERNAL_GATE).contains(nodeKind)) {
             errors.add("Unsupported node type: " + node.getId());
             return;
         }
@@ -202,7 +203,70 @@ public class FlowValidator {
             validateExecutor(node, nodeKind, startNodeId, nodesById, cyclicEdges, errors);
             return;
         }
+        if (NodeKind.EXTERNAL_GATE.equals(nodeKind)) {
+            validateExternalGate(node, nodesById, errors);
+            return;
+        }
         validateGate(node, nodeKind, nodesById, cyclicEdges, errors);
+    }
+
+    /**
+     * external_gate объявляет только provider type (adapter.type); конфигурация и
+     * секрет выбираются late binding-ом при старте Run. Три handler-а обязательны;
+     * on_rework — это возврат к ai/command-узлу, поэтому max_loop_count/keep_changes/
+     * session_policy нужны всегда, независимо от того, распознан ли цикл статически.
+     */
+    private void validateExternalGate(
+            NodeModel node,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
+        if (node.getAdapterType() == null || node.getAdapterType().isBlank()) {
+            errors.add("external_gate node requires adapter.type: " + node.getId());
+        }
+        requireHandler(node, TransitionName.ON_SUCCESS, nodesById, errors);
+        requireHandler(node, TransitionName.ON_TIMEOUT, nodesById, errors);
+        HandlerConfig onRework = node.getHandler(TransitionName.ON_REWORK);
+        if (onRework == null || onRework.getTransition() == null || onRework.getTransition().isBlank()) {
+            errors.add("external_gate node requires on_rework: " + node.getId());
+        } else {
+            assertTarget(node.getId(), TransitionName.ON_REWORK, onRework.getTransition(), nodesById, errors);
+            if (onRework.getMaxLoopCount() == null || onRework.getMaxLoopCount() < 1) {
+                errors.add("on_rework.max_loop_count >= 1 is required for external_gate node: " + node.getId());
+            }
+            if (onRework.getKeepChanges() == null) {
+                errors.add("keep_changes is required for on_rework handler on node: " + node.getId());
+            }
+            String sessionPolicy = onRework.getSessionPolicy();
+            if (sessionPolicy == null || sessionPolicy.isBlank()) {
+                errors.add("session_policy is required for on_rework handler on node: " + node.getId());
+            } else if (!SESSION_POLICY_VALUES.contains(sessionPolicy)) {
+                errors.add("session_policy must be new_session or resume_previous_session for handler on_rework on node: "
+                        + node.getId());
+            }
+        }
+        // Посторонние handler-ы не разрешены: маршрутов ровно три
+        for (String handlerName : node.getHandlers().keySet()) {
+            if (!TransitionName.ON_SUCCESS.equals(handlerName)
+                    && !TransitionName.ON_REWORK.equals(handlerName)
+                    && !TransitionName.ON_TIMEOUT.equals(handlerName)) {
+                errors.add("Handler " + handlerName + " is not allowed for external_gate node: " + node.getId());
+            }
+        }
+    }
+
+    private void requireHandler(
+            NodeModel node,
+            String handlerName,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
+        String target = node.getHandlerTransition(handlerName);
+        if (target == null || target.isBlank()) {
+            errors.add("external_gate node requires " + handlerName + ": " + node.getId());
+        } else {
+            assertTarget(node.getId(), handlerName, target, nodesById, errors);
+        }
     }
 
     private void validateTerminal(NodeModel node, List<String> errors) {

@@ -2077,7 +2077,15 @@ body {
   flex-direction: column;
   gap: 12px;
   margin-top: 8px;
-  overflow: hidden;
+  overflow: auto;
+}
+
+/* Вкладка с длинным контентом (сводка внешнего гейта): прокрутка всего таба */
+.node-detail-tab-scroll {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 4px;
 }
 
 .node-detail-user-request {
@@ -4317,9 +4325,51 @@ textarea.ant-input.instruction-textarea {
   margin-bottom: 0;
 }
 
+/* Поиск конфигурации — первой строкой секции «Конфигурация запуска»,
+ * сразу под заголовком (гэп задаёт grid секции) */
+.run-launch-profile-search {
+  width: 100%;
+}
+
+/* строка результата поиска конфигураций: имя — флоу — проект */
+.run-launch-profile-search-option {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.run-launch-profile-search-name {
+  font-weight: 600;
+}
+
+.run-launch-profile-search-flow {
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+}
+
+.run-launch-profile-search-project {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
 .run-launch-section .ant-form-item,
 .run-launch-section .ant-form-item:last-child {
   margin-bottom: 0;
+}
+
+/* Грид-айтемы секции не растягивают трек: длинные alert-сообщения (например,
+ * «модели недоступны» при ошибке префлайта) и селекты сжимаются с переносом,
+ * а не толкают правый край секции за пределы карточки */
+.run-launch-section > * {
+  min-width: 0;
+}
+
+.run-launch-section .ant-alert {
+  overflow-wrap: anywhere;
 }
 
 .run-launch-request-composer-item .ant-form-item-control-input {

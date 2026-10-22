@@ -101,6 +101,49 @@ public class AuthorizationService implements AuthorizeUseCase {
         return projectRepository.findByTeamIdOrderByUpdatedAtDesc(requireTeamId(user));
     }
 
+    /**
+     * Team settings: глобальные операторы (ADMIN, FLOW_CONFIGURATOR) управляют
+     * любой командой, PRODUCT_OWNER — только своей. Остальные роли доступа не имеют.
+     * (Платформенная модель: глобальная роль не привязана к команде, командная —
+     * привязана, поэтому «своя команда» есть именно у командных ролей.)
+     */
+    public void requireTeamSettingsView(UUID teamId, User user) {
+        requireTeamSettings(teamId, user, "view team settings");
+    }
+
+    public void requireTeamSettingsEdit(UUID teamId, User user) {
+        requireTeamSettings(teamId, user, "edit team settings");
+    }
+
+    private void requireTeamSettings(UUID teamId, User user, String action) {
+        requireAuthenticated(user, "Authentication is required to " + action);
+        if (isPlatformOperator(user)) {
+            return;
+        }
+        if (user.hasTeamRole(ru.hgd.sdlc.domain.auth.TeamRole.PRODUCT_OWNER)
+                && user.getTeamId() != null && user.getTeamId().equals(teamId)) {
+            return;
+        }
+        throw new ru.hgd.sdlc.domain.shared.ForbiddenException(
+                "Only ADMIN, FLOW_CONFIGURATOR and the team's PRODUCT_OWNER can " + action);
+    }
+
+    /**
+     * Команды, чьи настройки доступны: глобальным операторам — все (им нужен фильтр),
+     * PRODUCT_OWNER — своя (фильтр не нужен, команда уже выбрана).
+     */
+    public List<Team> listSettingsManageableTeams(User user) {
+        requireAuthenticated(user, "Authentication is required");
+        if (isPlatformOperator(user)) {
+            return teamRepository.findAllByOrderByNameAsc();
+        }
+        if (user.hasTeamRole(ru.hgd.sdlc.domain.auth.TeamRole.PRODUCT_OWNER)
+                && user.getTeamId() != null) {
+            return teamRepository.findById(user.getTeamId()).stream().toList();
+        }
+        return List.of();
+    }
+
     public List<Team> listAccessibleTeams(User user) {
         requireAuthenticated(user, "Authentication is required to view teams");
         if (isPlatformOperator(user)) {

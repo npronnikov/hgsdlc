@@ -27,6 +27,7 @@ const toneMap: Record<string, Tone> = {
   awaiting_assignee_decision: 'warn',
   review_in_progress: 'warn',
   awaiting_final_assignee_decision: 'warn',
+  waiting_external_gate: 'warn',
   takeover_in_progress: 'warn',
   rework_requested: 'warn',
   pending: 'warn',
