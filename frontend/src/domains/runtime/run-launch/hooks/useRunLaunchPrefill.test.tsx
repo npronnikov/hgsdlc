@@ -62,7 +62,6 @@ function buildParams(overrides: Partial<RunLaunchParams> = {}): RunLaunchParams 
     ai_session_mode: 'shared_run_session',
     publish_mode: 'local',
     gate_mode: 'require_po_gates_only',
-    pr_commit_strategy: null,
     run_model: null,
     debug_mode: false,
     env: { TEAM: 'core' },

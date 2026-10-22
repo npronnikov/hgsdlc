@@ -84,7 +84,6 @@ export interface RunLike {
   publish_error_step?: string | null;
   /** Серверный признак доступности force-publish (failed, воркспейс жив, ошибка непользовательская, не local). */
   force_publish_available?: boolean;
-  pr_commit_strategy?: string | null;
   error_code?: string | null;
   error_message?: string | null;
   current_node_id?: string;

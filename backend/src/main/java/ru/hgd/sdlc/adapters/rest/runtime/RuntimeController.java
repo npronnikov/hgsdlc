@@ -757,7 +757,6 @@ public class RuntimeController {
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("work_branch") String workBranch,
-            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode,
@@ -778,7 +777,6 @@ public class RuntimeController {
                 String publishMode,
                 String gateMode,
                 String workBranch,
-                String prCommitStrategy,
                 Map<String, Object> env,
                 List<RunOutboundHookRequest> outboundHooks,
                 Boolean debugMode,
@@ -790,7 +788,7 @@ public class RuntimeController {
                 Boolean confirmModelReplacements
         ) {
             this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    workBranch, env, outboundHooks, debugMode, repositoryAliases,
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
                     confirmModelReplacements, List.of(), List.of());
         }
@@ -803,7 +801,6 @@ public class RuntimeController {
                 String publishMode,
                 String gateMode,
                 String workBranch,
-                String prCommitStrategy,
                 Map<String, Object> env,
                 List<RunOutboundHookRequest> outboundHooks,
                 Boolean debugMode,
@@ -813,7 +810,7 @@ public class RuntimeController {
                 Map<String, String> repositoryBranchOverrides
         ) {
             this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    workBranch, env, outboundHooks, debugMode, repositoryAliases,
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
                     List.of());
         }
@@ -826,7 +823,6 @@ public class RuntimeController {
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("work_branch") String workBranch,
-            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode,
@@ -846,7 +842,6 @@ public class RuntimeController {
                 String publishMode,
                 String gateMode,
                 String workBranch,
-                String prCommitStrategy,
                 Map<String, Object> env,
                 List<RunOutboundHookRequest> outboundHooks,
                 Boolean debugMode,
@@ -858,7 +853,7 @@ public class RuntimeController {
                 Boolean confirmModelReplacements
         ) {
             this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
-                    prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    env, outboundHooks, debugMode, repositoryAliases,
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
                     confirmModelReplacements, List.of(), List.of());
         }
@@ -870,7 +865,6 @@ public class RuntimeController {
                 String publishMode,
                 String gateMode,
                 String workBranch,
-                String prCommitStrategy,
                 Map<String, Object> env,
                 List<RunOutboundHookRequest> outboundHooks,
                 Boolean debugMode,
@@ -880,7 +874,7 @@ public class RuntimeController {
                 Map<String, String> repositoryBranchOverrides
         ) {
             this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
-                    prCommitStrategy, env, outboundHooks, debugMode, repositoryAliases,
+                    env, outboundHooks, debugMode, repositoryAliases,
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
                     List.of());
         }
@@ -951,7 +945,6 @@ public class RuntimeController {
                 request.publishMode(),
                 request.gateMode(),
                 request.workBranch(),
-                request.prCommitStrategy(),
                 request.env(),
                 request.outboundHooks(),
                 request.debugMode(),
@@ -1031,7 +1024,6 @@ public class RuntimeController {
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("gate_mode") String gateMode,
-            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("debug_mode") boolean debugMode,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") List<UUID> outboundHooks,
@@ -1113,7 +1105,6 @@ public class RuntimeController {
             @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("publish_mode") String publishMode,
-            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("publish_status") String publishStatus,
             @JsonProperty("publish_error_step") String publishErrorStep,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
@@ -1190,7 +1181,6 @@ public class RuntimeController {
                     run.getTargetBranch(),
                     run.getWorkBranch(),
                     run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(),
-                    run.getPrCommitStrategy() == null ? null : run.getPrCommitStrategy().name().toLowerCase(),
                     run.getPublishStatus() == null ? null : run.getPublishStatus().name().toLowerCase(),
                     run.getPublishErrorStep(),
                     run.getFlowCanonicalName(),

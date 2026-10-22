@@ -95,7 +95,6 @@ export interface RunLaunchFormValues {
   gate_mode?: string;
   ai_session_mode?: string;
   work_branch?: string;
-  pr_commit_strategy?: string;
   env?: RunLaunchEnvMap;
   run_model?: string;
   user_files?: UploadFile[];
@@ -131,7 +130,6 @@ export interface RunLaunchParams {
   ai_session_mode: string | null;
   publish_mode: string | null;
   gate_mode: string | null;
-  pr_commit_strategy: string | null;
   run_model: string | null;
   debug_mode: boolean;
   env: Record<string, string>;

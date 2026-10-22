@@ -309,7 +309,6 @@ public class BenchDispatchJob {
                 PUBLISH_MODE_LOCAL,
                 GATE_MODE_REQUIRE_ALL,
                 BenchWorkBranches.cellWorkBranch(suite.getId(), cell.getId(), cell.getAttempt()),
-                null,
                 Map.of(),
                 List.of(),
                 false,

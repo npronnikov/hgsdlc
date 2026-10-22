@@ -75,10 +75,6 @@ public class RunEntity {
     private String workBranch = "main";
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "pr_commit_strategy", length = 32)
-    private PrCommitStrategy prCommitStrategy;
-
-    @Enumerated(EnumType.STRING)
     @Column(name = "publish_status", nullable = false, length = 32)
     @Builder.Default
     private RunPublishStatus publishStatus = RunPublishStatus.PENDING;

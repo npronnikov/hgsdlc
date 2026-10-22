@@ -37,7 +37,6 @@ function renderSection() {
             requiredEnvVars: [],
             publishModeSelectOptions: [],
             publishModeValue: undefined,
-            prModeEnabled: false,
           } as unknown as UseRunLaunchResult}
         />
       </Form>

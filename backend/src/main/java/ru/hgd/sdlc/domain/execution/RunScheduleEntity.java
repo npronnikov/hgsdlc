@@ -45,10 +45,6 @@ public class RunScheduleEntity {
     @Column(name = "work_branch", length = 255)
     private String workBranch;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "pr_commit_strategy", length = 32)
-    private PrCommitStrategy prCommitStrategy;
-
     @Column(name = "env_json", columnDefinition = "TEXT")
     private String envJson;
 

@@ -58,7 +58,6 @@ export interface UseRunLaunchFormResult {
   // derived options
   projectOptions: NamedOption[];
   flowOptions: FlowOption[];
-  prModeEnabled: boolean;
   selectedProjectMissingProvider: boolean;
   selectedProjectIsMultirepo: boolean;
   selectedFlowIsMultirepository: boolean;

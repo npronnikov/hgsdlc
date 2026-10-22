@@ -5,7 +5,6 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -90,16 +89,6 @@ public class CreateRunValidator {
         }
     }
 
-    public PrCommitStrategy resolvePrCommitStrategy(RunPublishMode publishMode, String rawStrategy) {
-        if (publishMode != RunPublishMode.PR) {
-            return null;
-        }
-        String normalized = TextUtil.normalize(TextUtil.trimToNull(rawStrategy));
-        if (normalized == null || normalized.isBlank() || "squash".equals(normalized)) {
-            return PrCommitStrategy.SQUASH;
-        }
-        throw new ValidationException("pr_commit_strategy must be squash");
-    }
 
     public AiSessionMode resolveAiSessionMode(String aiSessionModeRaw) {
         try {

@@ -9,7 +9,6 @@ public record RunLaunchSnapshot(
         String aiSessionMode,
         String publishMode,
         String gateMode,
-        String prCommitStrategy,
         boolean debugMode,
         Map<String, Object> env,
         List<UUID> outboundHookIds,
@@ -21,10 +20,10 @@ public record RunLaunchSnapshot(
         @com.fasterxml.jackson.annotation.JsonProperty("human_approval_contract") String humanApprovalContract
 ) {
     public RunLaunchSnapshot(String featureRequest, String aiSessionMode, String publishMode, String gateMode,
-            String prCommitStrategy, boolean debugMode, Map<String, Object> env, List<UUID> outboundHookIds,
+            boolean debugMode, Map<String, Object> env, List<UUID> outboundHookIds,
             List<String> repositoryAliases, String flowRepositoryAlias, Map<String, String> repositoryAliasMapping,
             Map<String, String> repositoryBranchOverrides, String runModel) {
-        this(featureRequest, aiSessionMode, publishMode, gateMode, prCommitStrategy, debugMode, env,
+        this(featureRequest, aiSessionMode, publishMode, gateMode, debugMode, env,
                 outboundHookIds, repositoryAliases, flowRepositoryAlias, repositoryAliasMapping,
                 repositoryBranchOverrides, runModel, HumanApprovalContract.VERSION);
     }
@@ -34,7 +33,6 @@ public record RunLaunchSnapshot(
             String aiSessionMode,
             String publishMode,
             String gateMode,
-            String prCommitStrategy,
             boolean debugMode,
             Map<String, Object> env,
             List<UUID> outboundHookIds,
@@ -48,7 +46,6 @@ public record RunLaunchSnapshot(
                 aiSessionMode,
                 publishMode,
                 gateMode,
-                prCommitStrategy,
                 debugMode,
                 env,
                 outboundHookIds,
@@ -56,7 +53,8 @@ public record RunLaunchSnapshot(
                 flowRepositoryAlias,
                 repositoryAliasMapping,
                 repositoryBranchOverrides,
-                null
+                null,
+                HumanApprovalContract.VERSION
         );
     }
 }

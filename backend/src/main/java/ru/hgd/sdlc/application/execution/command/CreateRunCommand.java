@@ -15,7 +15,6 @@ public record CreateRunCommand(
         String publishMode,
         String gateMode,
         String workBranch,
-        String prCommitStrategy,
         Map<String, Object> env,
         List<RunOutboundHookEntry> outboundHooks,
         Boolean debugMode,
@@ -40,7 +39,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Map<String, Object> env,
             List<RunOutboundHookEntry> outboundHooks,
             Boolean debugMode,
@@ -55,7 +53,7 @@ public record CreateRunCommand(
     ) {
         this(
                 projectId, targetBranch, flowCanonicalName, featureRequest, launchSource,
-                aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
+                aiSessionMode, publishMode, gateMode, workBranch, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
                 runModel, confirmModelReplacements, List.of(), List.of()
@@ -72,7 +70,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Map<String, Object> env,
             List<RunOutboundHookEntry> outboundHooks,
             Boolean debugMode,
@@ -85,7 +82,7 @@ public record CreateRunCommand(
     ) {
         this(
                 projectId, targetBranch, flowCanonicalName, featureRequest, launchSource,
-                aiSessionMode, publishMode, gateMode, workBranch, prCommitStrategy, env,
+                aiSessionMode, publishMode, gateMode, workBranch, env,
                 outboundHooks, debugMode, scheduleId, scheduledFor, repositoryAliases,
                 repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
                 null, false, List.of(), List.of()
@@ -102,7 +99,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Map<String, Object> env,
             List<RunOutboundHookEntry> outboundHooks,
             Boolean debugMode,
@@ -119,7 +115,6 @@ public record CreateRunCommand(
                 publishMode,
                 gateMode,
                 workBranch,
-                prCommitStrategy,
                 env,
                 outboundHooks,
                 debugMode,
@@ -146,7 +141,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Map<String, Object> env,
             Boolean debugMode,
             UUID scheduleId,
@@ -162,7 +156,6 @@ public record CreateRunCommand(
                 publishMode,
                 gateMode,
                 workBranch,
-                prCommitStrategy,
                 env,
                 List.of(),
                 debugMode,
@@ -187,7 +180,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Map<String, Object> env,
             Boolean debugMode
     ) {
@@ -201,7 +193,6 @@ public record CreateRunCommand(
                 publishMode,
                 gateMode,
                 workBranch,
-                prCommitStrategy,
                 env,
                 List.of(),
                 debugMode,
@@ -226,7 +217,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Boolean debugMode
     ) {
         this(
@@ -239,7 +229,6 @@ public record CreateRunCommand(
                 publishMode,
                 gateMode,
                 workBranch,
-                prCommitStrategy,
                 null,
                 List.of(),
                 debugMode,
@@ -263,7 +252,6 @@ public record CreateRunCommand(
             String aiSessionMode,
             String publishMode,
             String workBranch,
-            String prCommitStrategy,
             Boolean debugMode
     ) {
         this(
@@ -276,7 +264,6 @@ public record CreateRunCommand(
                 publishMode,
                 null,
                 workBranch,
-                prCommitStrategy,
                 null,
                 List.of(),
                 debugMode,
@@ -301,7 +288,6 @@ public record CreateRunCommand(
             String publishMode,
             String gateMode,
             String workBranch,
-            String prCommitStrategy,
             Map<String, Object> env,
             List<RunOutboundHookEntry> outboundHooks,
             Boolean debugMode,
@@ -321,7 +307,6 @@ public record CreateRunCommand(
                 publishMode,
                 gateMode,
                 workBranch,
-                prCommitStrategy,
                 env,
                 outboundHooks,
                 debugMode,

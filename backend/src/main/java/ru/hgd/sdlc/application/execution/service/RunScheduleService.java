@@ -21,7 +21,6 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -102,10 +101,6 @@ public class RunScheduleService {
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
-        PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(
-                publishMode,
-                command.prCommitStrategy()
-        );
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
         RunScheduleOverlapStrategy overlapStrategy = resolveOverlapStrategy(command.overlapStrategy());
         String actorId = identityPort.resolveActorId(user);
@@ -120,7 +115,6 @@ public class RunScheduleService {
                 .publishMode(publishMode)
                 .gateMode(gateMode)
                 .workBranch(workBranch)
-                .prCommitStrategy(prCommitStrategy)
                 .envJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()))
                 .outboundHooksJson(toOutboundHooksJson(command.outboundHooks()))
                 .repositoryAliasesJson(jsonPayloads.toJson(command.repositoryAliases()))
@@ -161,10 +155,6 @@ public class RunScheduleService {
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
-        PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(
-                publishMode,
-                command.prCommitStrategy()
-        );
         Instant now = clockPort.now();
 
         schedule.setProjectId(command.projectId());
@@ -175,7 +165,6 @@ public class RunScheduleService {
         schedule.setPublishMode(publishMode);
         schedule.setGateMode(gateMode);
         schedule.setWorkBranch(normalizeWorkBranch(command.workBranch(), schedule.getTargetBranch()));
-        schedule.setPrCommitStrategy(prCommitStrategy);
         schedule.setEnvJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()));
         schedule.setOutboundHooksJson(toOutboundHooksJson(command.outboundHooks()));
         schedule.setRepositoryAliasesJson(jsonPayloads.toJson(command.repositoryAliases()));
@@ -332,7 +321,6 @@ public class RunScheduleService {
                 schedule.getPublishMode() == null ? null : schedule.getPublishMode().name().toLowerCase(Locale.ROOT),
                 schedule.getGateMode() == null ? null : schedule.getGateMode().name().toLowerCase(Locale.ROOT),
                 schedule.getWorkBranch(),
-                schedule.getPrCommitStrategy() == null ? null : schedule.getPrCommitStrategy().name().toLowerCase(Locale.ROOT),
                 parseEnvJson(schedule.getEnvJson()),
                 parseOutboundHooksJson(schedule.getOutboundHooksJson()),
                 schedule.isDebugMode(),
@@ -379,7 +367,6 @@ public class RunScheduleService {
                 command.publishMode(),
                 command.gateMode(),
                 command.workBranch(),
-                command.prCommitStrategy(),
                 command.env(),
                 command.outboundHooks(),
                 command.debugMode(),

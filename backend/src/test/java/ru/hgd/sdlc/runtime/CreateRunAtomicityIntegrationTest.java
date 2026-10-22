@@ -106,7 +106,6 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
                 null,
                 RunPublishMode.LOCAL,
                 "run/" + runId,
-                null,
                 RunPublishStatus.PENDING,
                 RunPublishStatus.SKIPPED,
                 RunPublishStatus.SKIPPED,

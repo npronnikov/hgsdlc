@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -58,8 +57,6 @@ class RunScheduleServiceTest {
         Mockito.when(createRunValidator.normalizeBranch(Mockito.any())).thenReturn("main");
         Mockito.when(createRunValidator.resolvePublishMode(Mockito.any())).thenReturn(RunPublishMode.PR);
         Mockito.when(createRunValidator.resolveGateMode(Mockito.any())).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
-        Mockito.when(createRunValidator.resolvePrCommitStrategy(Mockito.any(), Mockito.any()))
-                .thenReturn(PrCommitStrategy.SQUASH);
         Mockito.when(createRunValidator.resolveAiSessionMode(Mockito.any()))
                 .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
 
@@ -87,7 +84,6 @@ class RunScheduleServiceTest {
                 "isolated_attempt_sessions",
                 "local",
                 "require_all_gates",
-                null,
                 null,
                 Map.of("ticket", "ABC-1"),
                 java.util.List.of(),
@@ -120,7 +116,6 @@ class RunScheduleServiceTest {
                 "pr",
                 "require_all_gates",
                 null,
-                "squash",
                 Map.of(),
                 java.util.List.of(),
                 false,

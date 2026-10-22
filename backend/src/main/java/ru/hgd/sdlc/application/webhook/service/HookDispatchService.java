@@ -133,9 +133,6 @@ public class HookDispatchService {
         payload.put("flowId", run.getFlowCanonicalName());
         payload.put("projectName", projectName);
         payload.put("publishMode", run.getPublishMode() == null ? null : run.getPublishMode().name());
-        if (run.getPrCommitStrategy() != null) {
-            payload.put("prCommitStrategy", run.getPrCommitStrategy().name());
-        }
         payload.put("targetBranch", run.getTargetBranch());
         payload.put("workBranch", run.getWorkBranch());
         payload.put("startedAt", run.getStartedAt());

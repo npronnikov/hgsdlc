@@ -1,0 +1,231 @@
+package ru.hgd.sdlc.runtime.application;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.analytics.AnalyticsErrorProperties;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
+import ru.hgd.sdlc.application.execution.support.*;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
+import ru.hgd.sdlc.application.publication.port.out.*;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+class RunPublishServiceGitHistoryIntegrationTest {
+    @TempDir Path tempDir;
+
+    @Test
+    void dirtyWorktreeKeepsEarlierCommitsAndAddsOneCommit() throws Exception {
+        Fixture fixture = fixture(true);
+        Files.writeString(fixture.root.resolve("dirty.txt"), "pending\n");
+        fixture.service.publishRun(fixture.run.getId());
+        Assertions.assertEquals("3", git(fixture.root, "rev-list", "--count", "main..HEAD").trim());
+        Assertions.assertEquals(fixture.commitB, git(fixture.root, "rev-parse", "HEAD~2").trim());
+        Assertions.assertEquals(fixture.commitC, git(fixture.root, "rev-parse", "HEAD~1").trim());
+        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), git(fixture.root, "rev-parse", "HEAD").trim());
+    }
+
+    @Test
+    void cleanWorktreeKeepsHeadAndRetryDoesNotAddCommit() throws Exception {
+        Fixture fixture = fixture(true);
+        fixture.service.publishRun(fixture.run.getId());
+        fixture.service.publishRun(fixture.run.getId());
+        Assertions.assertEquals("2", git(fixture.root, "rev-list", "--count", "main..HEAD").trim());
+        Assertions.assertEquals(fixture.commitC, git(fixture.root, "rev-parse", "HEAD").trim());
+        Mockito.verify(fixture.pipeline, Mockito.times(2)).markPublishCommitSucceeded(fixture.run.getId(), fixture.commitC);
+    }
+
+    @Test
+    void noChangesToPublishFailsBeforeCreatingPr() throws Exception {
+        Fixture fixture = fixture(false);
+        fixture.service.publishRun(fixture.run.getId());
+        Mockito.verify(fixture.pipeline).markPublishFailed(Mockito.eq(fixture.run.getId()), Mockito.eq("commit"),
+                Mockito.eq("NO_CHANGES_TO_PUBLISH"), Mockito.anyString());
+        Mockito.verifyNoInteractions(fixture.prService);
+    }
+
+    /**
+     * Грязный submodule: `git status` считает дерево изменённым, но `git add -A` в суперпроекте
+     * подготовить нечего — коммит упал бы с «no changes added to commit». Признак «есть что
+     * коммитить» читается из индекса, поэтому проход штатный: HEAD переиспользуется как publish SHA.
+     */
+    @Test
+    void dirtySubmoduleWithEmptyIndexIsTreatedAsCleanWorktree() throws Exception {
+        Fixture fixture = fixture(true);
+        Path inner = tempDir.resolve("inner-" + UUID.randomUUID());
+        Files.createDirectories(inner);
+        git(inner, "init", "-b", "main");
+        git(inner, "config", "user.name", "fixture");
+        git(inner, "config", "user.email", "fixture@example.com");
+        Files.writeString(inner.resolve("inner.txt"), "inner\n");
+        git(inner, "add", ".");
+        git(inner, "commit", "-m", "inner");
+        git(fixture.root, "-c", "protocol.file.allow=always", "submodule", "add", inner.toString(), "sub");
+        git(fixture.root, "commit", "-m", "add submodule");
+        String head = git(fixture.root, "rev-parse", "HEAD").trim();
+        Files.writeString(fixture.root.resolve("sub").resolve("inner.txt"), "dirty inside submodule\n");
+        Assertions.assertFalse(git(fixture.root, "status", "--porcelain").isBlank(),
+                "submodule must look dirty to git status, otherwise the test proves nothing");
+
+        fixture.service.publishRun(fixture.run.getId());
+
+        Assertions.assertEquals(head, git(fixture.root, "rev-parse", "HEAD").trim());
+        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), head);
+        Mockito.verify(fixture.pipeline, Mockito.never())
+                .markPublishFailed(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    /**
+     * Работу уже влили в target мёрдж-коммитом: SHA отличаются, но коммитов между base и head нет
+     * и хост откажется открывать PR. Проверка на равенство SHA такой случай пропускала.
+     */
+    @Test
+    void targetContainingHeadViaMergeCommitFailsAsNoChanges() throws Exception {
+        Fixture fixture = fixture(true);
+        git(fixture.root, "checkout", "main");
+        git(fixture.root, "merge", "--no-ff", "-m", "merge work", "work/test");
+        git(fixture.root, "checkout", "work/test");
+        Assertions.assertNotEquals(git(fixture.root, "rev-parse", "main").trim(), fixture.commitC);
+
+        fixture.service.publishRun(fixture.run.getId());
+
+        Mockito.verify(fixture.pipeline).markPublishFailed(Mockito.eq(fixture.run.getId()), Mockito.eq("commit"),
+                Mockito.eq("NO_CHANGES_TO_PUBLISH"), Mockito.anyString());
+        Mockito.verifyNoInteractions(fixture.prService);
+    }
+
+    /**
+     * Повтор после сбоя push, когда голова ветки сдвинулась вручную: стадия commit не переигрывается
+     * (она уже SUCCEEDED), но сохранённый publish SHA обязан стать фактическим HEAD — push отправляет
+     * именно его.
+     */
+    @Test
+    void retryAfterPushFailureRepublishesCurrentHeadSha() throws Exception {
+        Fixture fixture = fixture(true);
+        RunRepositoryEntity stored = RunRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(fixture.run.getId())
+                .alias("main")
+                .repoUrl("https://example.com/repo.git")
+                .targetBranch("main")
+                .workBranch("work/test")
+                .publishStatus(RunPublishStatus.SUCCEEDED)
+                .pushStatus(RunPublishStatus.FAILED)
+                .prStatus(RunPublishStatus.SKIPPED)
+                .publishCommitSha(fixture.commitB)
+                .build();
+        Mockito.when(fixture.repositoryStates.findByRunIdAndAlias(fixture.run.getId(), "main"))
+                .thenReturn(Optional.of(stored));
+
+        fixture.service.publishRun(fixture.run.getId());
+
+        Mockito.verify(fixture.repositoryStates).updatePublishState(fixture.run.getId(), "main",
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.FAILED, RunPublishStatus.SKIPPED,
+                fixture.commitC, null, null);
+        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), fixture.commitC);
+    }
+
+    private Fixture fixture(boolean addWorkCommits) throws Exception {
+        Path root = tempDir.resolve(UUID.randomUUID().toString());
+        Files.createDirectories(root);
+        git(root, "init", "-b", "main");
+        git(root, "config", "user.name", "fixture");
+        git(root, "config", "user.email", "fixture@example.com");
+        Files.writeString(root.resolve("initial.txt"), "A\n");
+        git(root, "add", "."); git(root, "commit", "-m", "A");
+        git(root, "checkout", "-b", "work/test");
+        String b = null;
+        String c = null;
+        if (addWorkCommits) {
+            Files.writeString(root.resolve("b.txt"), "B\n");
+            git(root, "add", "."); git(root, "commit", "-m", "B");
+            b = git(root, "rev-parse", "HEAD").trim();
+            Files.writeString(root.resolve("c.txt"), "C\n");
+            git(root, "add", "."); git(root, "commit", "-m", "C");
+            c = git(root, "rev-parse", "HEAD").trim();
+        }
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).projectId(projectId)
+                .status(RunStatus.WAITING_PUBLISH).publishMode(RunPublishMode.PR)
+                .targetBranch("main").workBranch("work/test").flowCanonicalName("flow@1.0")
+                .featureRequest("feature").createdBy("tester").workspaceRoot(root.toString()).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(runId, "main", root,
+                "https://example.com/repo.git", "main", "work/test", git(root, "rev-parse", "main").trim());
+        ExecutionRunRepository runs = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runs.findById(runId)).thenReturn(Optional.of(run));
+        ProjectRepository projects = Mockito.mock(ProjectRepository.class);
+        Project project = Project.builder().id(projectId).scmProviderId(UUID.randomUUID()).name("fixture").build();
+        Mockito.when(projects.findById(projectId)).thenReturn(Optional.of(project));
+        ScmProviderConfig provider = new ScmProviderConfig();
+        provider.setUsername("bot"); provider.setApiToken("token");
+        ScmProviderConfigService configs = Mockito.mock(ScmProviderConfigService.class);
+        Mockito.when(configs.getRequired(Mockito.any())).thenReturn(provider);
+        ScmProviderRegistry registry = Mockito.mock(ScmProviderRegistry.class);
+        Mockito.when(registry.normalizeScmProvider(Mockito.any())).thenReturn("GITHUB");
+        Mockito.when(registry.normalizeScmApiBaseUrl(Mockito.any(), Mockito.any())).thenReturn("https://api.example.com");
+        ScmPrService prService = Mockito.mock(ScmPrService.class);
+        Mockito.when(prService.createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(new PrResult("https://example.com/pr/1", 1));
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(root);
+        Mockito.when(paths.resolveRunScopeRoot(root)).thenReturn(root.resolve(".hgsdlc"));
+        Mockito.when(paths.resolveProjectRoot(run)).thenReturn(root);
+        RunRepositoryWorkspaceService workspaces = Mockito.mock(RunRepositoryWorkspaceService.class);
+        Mockito.when(workspaces.repositoriesForRun(run)).thenReturn(List.of(repository));
+        ProjectPublicationTemplateService templates = Mockito.mock(ProjectPublicationTemplateService.class);
+        Mockito.when(templates.resolveEffectiveTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(
+                projectId, "publish", "PR title", "PR body", "approval", "takeover", false, false, false, false, false));
+        StepContextResolver context = Mockito.mock(StepContextResolver.class);
+        Mockito.when(context.resolve(Mockito.any(), Mockito.any())).thenReturn(Map.of("run", Map.of("id", runId.toString())));
+        PublishPipelineTxService pipeline = Mockito.mock(PublishPipelineTxService.class);
+        RunRepositoryRepository repositoryStates = Mockito.mock(RunRepositoryRepository.class);
+        RunPublishService service = new RunPublishService(runs, projects, pipeline,
+                new DefaultProcessExecutionAdapter(runs), Mockito.mock(SettingsService.class), Runnable::run,
+                registry, prService, paths, Mockito.mock(RunBranchSyncService.class), workspaces,
+                repositoryStates, new WorkspaceFs(new DefaultWorkspaceAdapter()),
+                templates, context, new ObjectMapper(), new InstructionTemplateRenderer(),
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class),
+                configs, new RunWorkflowLockService(), new AnalyticsErrorProperties());
+        return new Fixture(root, run, service, pipeline, prService, repositoryStates, b, c);
+    }
+
+    private String git(Path root, String... args) throws Exception {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (process.waitFor() != 0) throw new IOException(String.join(" ", command) + ": " + output);
+        return output;
+    }
+
+    private record Fixture(Path root, RunEntity run, RunPublishService service,
+                           PublishPipelineTxService pipeline, ScmPrService prService,
+                           RunRepositoryRepository repositoryStates,
+                           String commitB, String commitC) {}
+}

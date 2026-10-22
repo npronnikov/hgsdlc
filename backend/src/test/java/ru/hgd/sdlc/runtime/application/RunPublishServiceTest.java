@@ -397,7 +397,7 @@ class RunPublishServiceTest {
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
             org.junit.jupiter.api.Assertions.assertNotEquals(missingMainRoot, request.workingDirectory());
-            if (request.command().contains("status")) {
+            if (request.command().contains("--cached")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "M file.txt\n", "", "stdout", "stderr");
             }
             if (request.command().contains("rev-parse")) {
@@ -456,7 +456,7 @@ class RunPublishServiceTest {
 
     @ParameterizedTest
     @EnumSource(value = RunPublishMode.class, names = {"BRANCH", "LOCAL"})
-    void publishCreatesMarkerCommitForEveryCleanRepository(RunPublishMode mode) throws Exception {
+    void publishReusesHeadForEveryCleanRepository(RunPublishMode mode) throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = baseRun(runId, mode);
         UUID projectId = run.getProjectId();
@@ -490,7 +490,7 @@ class RunPublishServiceTest {
         Mockito.when(repositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
-            if (request.command().contains("status")) {
+            if (request.command().contains("--cached")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "", "", "stdout", "stderr");
             }
             if (request.command().contains("rev-parse")) {
@@ -543,7 +543,7 @@ class RunPublishServiceTest {
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
         Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(captor.capture());
         org.junit.jupiter.api.Assertions.assertEquals(
-                2,
+                0,
                 captor.getAllValues().stream()
                         .filter(request -> request.command().contains("commit"))
                         .count()
@@ -589,6 +589,9 @@ class RunPublishServiceTest {
                 .thenReturn(new PrResult("https://example.com/pr/1", 1));
         Mockito.when(process.execute(Mockito.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("--cached")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, " M file\n", "", "stdout", "stderr");
+            }
             return new ProcessExecutionPort.ProcessExecutionResult(0,
                     request.command().contains("rev-parse") ? "abc123\n" : "", "", "stdout", "stderr");
         });
@@ -600,6 +603,17 @@ class RunPublishServiceTest {
 
         service.publishRun(runId);
         Mockito.verify(templateService, Mockito.times(1)).resolveEffectiveTemplates(run.getProjectId());
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> gitCommands =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.verify(process, Mockito.atLeastOnce()).execute(gitCommands.capture());
+        List<List<String>> executed = gitCommands.getAllValues().stream()
+                .map(ProcessExecutionPort.ProcessExecutionRequest::command).toList();
+        Assertions.assertTrue(executed.stream().noneMatch(command -> command.contains("--soft")));
+        Assertions.assertTrue(executed.stream().noneMatch(command -> command.contains("--allow-empty")));
+        Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("add") && command.contains("-A")));
+        Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("diff") && command.contains("--cached")));
+        Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("commit") && command.contains("--file")));
+        Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("rev-parse") && command.contains("HEAD")));
         Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.eq("first title"), Mockito.eq("first body"));
@@ -712,6 +726,9 @@ class RunPublishServiceTest {
         ));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("--cached")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, " M file\n", "", "stdout", "stderr");
+            }
             if (request.command().contains("rev-parse")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
             }
@@ -739,7 +756,7 @@ class RunPublishServiceTest {
         Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(captor.capture());
         List<String> commitCommand = captor.getAllValues().stream()
                 .map(ProcessExecutionPort.ProcessExecutionRequest::command)
-                .filter(command -> command.contains("commit") && command.contains("--allow-empty"))
+                .filter(command -> command.contains("commit") && command.contains("--file"))
                 .findFirst()
                 .orElseThrow();
         int fileOptionIndex = commitCommand.indexOf("--file");
@@ -779,6 +796,9 @@ class RunPublishServiceTest {
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("--cached")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, " M file\n", "", "stdout", "stderr");
+            }
             if (request.command().contains("rev-parse")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
             }
@@ -804,7 +824,7 @@ class RunPublishServiceTest {
         Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(captor.capture());
         List<String> commitCommand = captor.getAllValues().stream()
                 .map(ProcessExecutionPort.ProcessExecutionRequest::command)
-                .filter(command -> command.contains("commit") && command.contains("--allow-empty"))
+                .filter(command -> command.contains("commit") && command.contains("--file"))
                 .findFirst()
                 .orElseThrow();
         int fileOptionIndex = commitCommand.indexOf("--file");

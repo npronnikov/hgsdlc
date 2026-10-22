@@ -70,6 +70,19 @@ describe('createRun user_files payload', () => {
     expect(capturedBody?.publish_mode).toBe('local');
   });
 
+  it('sends PR publication without a commit strategy', async () => {
+    await createRun({
+      values: { project_id: 'project-1', feature_request: 'Do work', publish_mode: 'pr' },
+      selectedFlowCanonical: 'flow@1.0',
+      launchFlow: null,
+      project: null,
+      aliasMapping: {},
+    });
+
+    expect(capturedBody?.publish_mode).toBe('pr');
+    expect(capturedBody).not.toHaveProperty('pr_commit_strategy');
+  });
+
   it('sends name and non-empty base64 content per file', async () => {
     const values = {
       project_id: 'project-1',

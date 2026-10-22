@@ -85,8 +85,6 @@ function buildScheduleBody(args: CreateScheduleArgs): SchedulePayload {
     publish_mode: values.publish_mode,
     gate_mode: values.gate_mode,
     work_branch: values.work_branch?.trim() || undefined,
-    pr_commit_strategy:
-      values.publish_mode === 'pr' ? values.pr_commit_strategy || 'squash' : undefined,
     env: buildEnvObject(values.env || {}),
     debug_mode: Boolean(values.debug_mode),
     cron_expr: values.cron_expr,

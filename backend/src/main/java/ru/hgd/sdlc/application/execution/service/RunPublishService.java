@@ -337,10 +337,6 @@ public class RunPublishService {
     private Map<String, String> createFinalCommits(
             RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates
     ) {
-        boolean squash = run.getPublishMode() == RunPublishMode.PR;
-        if (squash && run.getPrCommitStrategy() != null && run.getPrCommitStrategy() != PrCommitStrategy.SQUASH) {
-            throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
-        }
         Map<String, String> commitShas = new LinkedHashMap<>();
         for (RunRepositoryWorkspace repository : repositories) {
             Optional<RunRepositoryEntity> existingRepository = Optional
@@ -352,10 +348,13 @@ public class RunPublishService {
                     .map(TextUtil::trimToNull)
                     .orElse(null);
             if (existingCommitSha != null) {
-                commitShas.put(repository.alias(), existingCommitSha);
+                commitShas.put(
+                        repository.alias(),
+                        refreshPublishedHead(run, repository, existingRepository.orElseThrow(), existingCommitSha)
+                );
                 continue;
             }
-            String commitSha = createFinalCommit(run, repository, squash, templates);
+            String commitSha = createFinalCommit(run, repository, templates);
             if (commitSha != null) {
                 commitShas.put(repository.alias(), commitSha);
                 runRepositoryRepository.updatePublishState(
@@ -376,7 +375,6 @@ public class RunPublishService {
     private String createFinalCommit(
             RunEntity run,
             RunRepositoryWorkspace repository,
-            boolean squash,
             ProjectPublicationTemplatesResult templates
     ) {
         Path root = repository.root();
@@ -387,21 +385,13 @@ public class RunPublishService {
                 gitAddAllCommand(run, root),
                 "commit"
         );
-        if (squash) {
-            // база squash — per-repo target-ветка: у репозиториев мультирепо-рана они могут
-            // различаться (repositoryBranchOverrides), run-level ветка только дефолт
-            runGitOrThrow(
-                    run,
-                    root,
-                    "final_soft_reset",
-                    List.of("git", "-C", root.toString(), "reset", "--soft", repository.targetBranch()),
-                    "commit"
-            );
+        CommandResult staged = runGitOrThrow(run, root, "final_status", gitStagedChangesCommand(run, root), "commit");
+        boolean hasChanges = TextUtil.trimToNull(staged.stdout()) != null;
+        if (hasChanges) {
+            List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
+            commitCommand.addAll(List.of("--file", writePublishCommitMessage(run, repository, templates)));
+            runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         }
-        List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
-        commitCommand.add("--allow-empty");
-        commitCommand.addAll(List.of("--file", writePublishCommitMessage(run, repository, templates)));
-        runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         CommandResult sha = runGitOrThrow(
                 run,
                 root,
@@ -413,7 +403,106 @@ public class RunPublishService {
         if (commitSha == null) {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
-        return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
+        commitSha = normalizeSha(commitSha);
+        if (run.getPublishMode() == RunPublishMode.PR && !hasChanges) {
+            ensurePrHasCommitsToPublish(run, repository, commitSha);
+        }
+        return commitSha;
+    }
+
+    /**
+     * Пустой PR ловим сами, а не ошибкой SCM-хоста. «Нечего публиковать» — это не равенство SHA,
+     * а достижимость HEAD из целевой ветки: если работу уже влили мёрдж-коммитом, SHA различаются,
+     * но коммитов между base и head нет и хост откажет. Target читаем с remote — локальный ref
+     * заморожен на момент клона (--single-branch), по нему свежий мёрдж не виден.
+     */
+    private void ensurePrHasCommitsToPublish(RunEntity run, RunRepositoryWorkspace repository, String headSha) {
+        String targetSha = resolvePublishTargetSha(run, repository);
+        if (targetSha == null) {
+            return;
+        }
+        CommandResult contained = runGit(
+                run,
+                repository.root(),
+                "final_target_ancestor",
+                List.of("git", "-C", repository.root().toString(), "merge-base", "--is-ancestor", headSha, targetSha)
+        );
+        if (contained.exitCode() == 0) {
+            throw new PublishException("commit", "NO_CHANGES_TO_PUBLISH", "Work branch has no commits to publish");
+        }
+    }
+
+    /**
+     * Сначала состояние целевой ветки на remote (fetch отдаёт FETCH_HEAD), при недоступности remote —
+     * локальные ref'ы. Деградация до прежней локальной проверки лучше, чем падение публикации из-за
+     * сети: не распознав «нечего публиковать», мы лишь вернёмся к ошибке хоста, а не сломаем рабочий PR.
+     */
+    private String resolvePublishTargetSha(RunEntity run, RunRepositoryWorkspace repository) {
+        try {
+            String fetched = TextUtil.trimToNull(
+                    runBranchSyncService.fetchBranch(run, repository, "origin", repository.targetBranch())
+            );
+            if (fetched != null) {
+                return normalizeSha(fetched);
+            }
+        } catch (RunBranchSyncService.BranchSyncException ex) {
+            log.warn("Publish target fetch failed, falling back to local ref run_id={} alias={} error={}",
+                    run.getId(), repository.alias(), ex.getMessage());
+        }
+        for (String ref : List.of("origin/" + repository.targetBranch(), repository.targetBranch())) {
+            CommandResult result = runGit(
+                    run,
+                    repository.root(),
+                    "final_target_rev_parse",
+                    List.of("git", "-C", repository.root().toString(), "rev-parse", ref)
+            );
+            String sha = TextUtil.trimToNull(result.stdout());
+            if (result.exitCode() == 0 && sha != null) {
+                return normalizeSha(sha);
+            }
+        }
+        return null;
+    }
+
+    private String normalizeSha(String rawSha) {
+        return rawSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Повтор публикации после сбоя push/PR: коммит прошлой попытки зафиксирован как SUCCEEDED,
+     * поэтому стадию commit мы не переигрываем — но сохранённый SHA мог перестать быть головой
+     * ветки (в воркспейс добавили коммит), а push отправляет именно HEAD. Синхронизируем
+     * сохранённое значение с фактическим HEAD; если HEAD не читается, оставляем прежний SHA —
+     * retry не должен падать из-за уточнения диагностики.
+     */
+    private String refreshPublishedHead(
+            RunEntity run, RunRepositoryWorkspace repository, RunRepositoryEntity stored, String storedCommitSha
+    ) {
+        CommandResult head = runGit(
+                run,
+                repository.root(),
+                "final_retry_rev_parse",
+                List.of("git", "-C", repository.root().toString(), "rev-parse", "HEAD")
+        );
+        String headSha = TextUtil.trimToNull(head.stdout());
+        if (head.exitCode() != 0 || headSha == null) {
+            return storedCommitSha;
+        }
+        headSha = normalizeSha(headSha);
+        if (headSha.equalsIgnoreCase(storedCommitSha)) {
+            return storedCommitSha;
+        }
+        runRepositoryRepository.updatePublishState(
+                run.getId(),
+                repository.alias(),
+                RunPublishStatus.SUCCEEDED,
+                stored.getPushStatus() == null ? RunPublishStatus.PENDING : stored.getPushStatus(),
+                stored.getPrStatus() == null ? RunPublishStatus.PENDING : stored.getPrStatus(),
+                headSha,
+                stored.getPrUrl(),
+                stored.getPrNumber()
+        );
+        return headSha;
     }
 
     private String writePublishCommitMessage(
@@ -957,6 +1046,19 @@ public class RunPublishService {
             return List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
         }
         return List.of("git", "-C", root.toString(), "add", "-A", "--", ".");
+    }
+
+    /**
+     * Решение «коммитить или нет» принимается по ИНДЕКСУ, а не по рабочему дереву: `git status`
+     * считает грязным и то, что `git add -A` подготовить не может (изменённое содержимое внутри
+     * submodule), и тогда `git commit` падал с «no changes added to commit». Пathspec совпадает с
+     * {@link #gitAddAllCommand}, иначе исключённое из staging попало бы в признак «есть что коммитить».
+     */
+    private List<String> gitStagedChangesCommand(RunEntity run, Path root) {
+        if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "-C", root.toString(), "diff", "--cached", "--name-only", "--", ".", ":(top,exclude).hgsdlc/**");
+        }
+        return List.of("git", "-C", root.toString(), "diff", "--cached", "--name-only", "--", ".");
     }
 
     private Path resolvePublishOperationRoot(RunEntity run) {

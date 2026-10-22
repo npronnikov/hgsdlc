@@ -1,7 +1,7 @@
 /**
  * ParamsSection — секция параметров запуска на странице RunLaunch.
  * Порт 1:1 из frontend/src/pages/RunLaunch.jsx:734-852 (feature_request, env vars,
- * publish_mode, gate_mode, work_branch, pr_commit_strategy)
+ * publish_mode, gate_mode, work_branch)
  * + user_files (приложенные файлы, docs/plans/2026-09-03-run-attachments.md §7).
  *
  * R9 DOM-контракт: классы `run-launch-control-row`, `run-launch-publish-mode-item`,
@@ -272,7 +272,6 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
     requiredEnvVars,
     publishModeSelectOptions,
     publishModeValue,
-    prModeEnabled,
   } = vm;
   const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
   // Серверное правило CreateRunValidator: publish_mode=pr + 2+ репозиториев +
@@ -366,11 +365,6 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
           >
             <Select
               options={publishModeSelectOptions}
-              onChange={(value) => {
-                if (value === 'pr' && !vm.form.getFieldValue('pr_commit_strategy')) {
-                  vm.form.setFieldValue('pr_commit_strategy', 'squash');
-                }
-              }}
             />
           </Form.Item>
         </Col>
@@ -410,16 +404,6 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
           <Tag color="warning" className="run-launch-warning-tag">
             {t('runLaunch.warningDirectPush')}
           </Tag>
-        </Form.Item>
-      )}
-      {prModeEnabled && publishModeValue === 'pr' && (
-        <Form.Item
-          label={t('runLaunch.fieldPrCommitStrategy')}
-          name="pr_commit_strategy"
-          initialValue="squash"
-          rules={[{ required: true, message: t('runLaunch.validationSelectCommitStrategy') }]}
-        >
-          <Select options={[{ value: 'squash', label: 'squash' }]} />
         </Form.Item>
       )}
     </>

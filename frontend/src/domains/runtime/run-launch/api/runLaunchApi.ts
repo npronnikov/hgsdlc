@@ -118,8 +118,6 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
     gate_mode: values.gate_mode,
     publish_mode: values.publish_mode,
     work_branch: values.work_branch?.trim() || undefined,
-    pr_commit_strategy:
-      values.publish_mode === 'pr' ? values.pr_commit_strategy || 'squash' : undefined,
     env: buildEnvObject(values.env || {}),
     run_model: values.run_model,
     confirm_model_replacements: Boolean(confirmModelReplacements),

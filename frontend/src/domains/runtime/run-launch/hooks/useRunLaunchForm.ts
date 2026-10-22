@@ -151,7 +151,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
           repository_branch_overrides: {},
           ai_session_mode: 'isolated_attempt_sessions',
           gate_mode: 'require_all_gates',
-          pr_commit_strategy: 'squash',
         });
       } catch (err) {
         message.errorFrom(err, t('runLaunch.errorLoadData'));
@@ -179,7 +178,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     const nextPublishMode = getFirstEnabledPublishMode(publishModeOptions);
     if ((!publishModeValue || !selectedMode || selectedMode.enabled === false) && nextPublishMode) {
       form.setFieldValue('publish_mode', nextPublishMode);
-      form.setFieldValue('pr_commit_strategy', undefined);
     }
   }, [form, publishModeOptions, publishModeValue]);
 
@@ -251,11 +249,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         canonicalName: flow.canonical_name || '',
       })),
     [flows],
-  );
-
-  const prModeEnabled = useMemo(
-    () => (publishModeOptions || []).some((item) => item.value === 'pr'),
-    [publishModeOptions],
   );
 
   const selectedProject = useMemo<PipelineProject | null>(
@@ -472,7 +465,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     repositoryBranchOverridesValue,
     projectOptions,
     flowOptions,
-    prModeEnabled,
     selectedProjectMissingProvider,
     selectedProjectIsMultirepo,
     selectedFlowIsMultirepository,

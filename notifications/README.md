@@ -155,7 +155,6 @@ curl --fail-with-body --request POST \
     "flowId": "release-flow@1.0.0",
     "projectName": "project1",
     "publishMode": "PR",
-    "prCommitStrategy": "SQUASH",
     "targetBranch": "main",
     "workBranch": "feature/manual-notification-test",
     "startedAt": "2026-09-02T10:00:00Z",

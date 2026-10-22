@@ -253,12 +253,6 @@ export function PublishPipeline({
               <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
             </div>
           </Col>
-          <Col xs={24} md={12}>
-            <div className="publish-meta-card">
-              <Text className="publish-meta-label">{t('runInfo.prStrategy')}</Text>
-              <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
-            </div>
-          </Col>
         </Row>
       </Card>
 
@@ -331,7 +325,6 @@ export function PublishPipeline({
                   <Descriptions.Item label={t('runInfo.publishMode')}>
                     {run?.publish_mode === 'local' ? t('publishMode.noPublication') : run?.publish_mode || '—'}
                   </Descriptions.Item>
-                  <Descriptions.Item label={t('runInfo.prCommitStrategy')}>{run?.pr_commit_strategy || '—'}</Descriptions.Item>
                   <Descriptions.Item label={t('runInfo.publishErrorStep')}>{run?.publish_error_step || '—'}</Descriptions.Item>
                 </Descriptions>
                 {/* Параметры публикации per-repo: у репозиториев мультирепо-рана они различаются

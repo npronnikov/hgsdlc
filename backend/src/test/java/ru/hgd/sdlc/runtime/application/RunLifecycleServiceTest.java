@@ -304,7 +304,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -390,7 +389,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -464,7 +462,6 @@ class RunLifecycleServiceTest {
                 "product_ui",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -546,7 +543,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -593,7 +589,7 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals("legacy", replacement.path("configured_model").asText());
         Assertions.assertEquals("model-a", replacement.path("effective_model").asText());
         Assertions.assertEquals("explicit", modelResolution.path("confirmation").asText());
-        com.fasterxml.jackson.databind.JsonNode launchParams = objectMapper.readTree((String) args[18]);
+        com.fasterxml.jackson.databind.JsonNode launchParams = objectMapper.readTree((String) args[17]);
         Assertions.assertEquals("model-a", launchParams.path("runModel").asText());
     }
 
@@ -608,7 +604,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -665,7 +660,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -750,7 +744,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of("ticket", "ABC-1"),
@@ -909,7 +902,6 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
@@ -937,7 +929,6 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.eq(RunPublishMode.LOCAL),
                 Mockito.eq("main"),
-                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -990,7 +981,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -1015,7 +1005,6 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.eq(RunPublishMode.LOCAL),
                 Mockito.eq("run/work"),
-                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1072,7 +1061,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -1144,7 +1132,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -1171,7 +1158,6 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.eq(RunPublishMode.LOCAL),
                 Mockito.eq("run/work"),
-                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1221,7 +1207,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -1257,7 +1242,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -1299,7 +1283,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -1344,7 +1327,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -1369,7 +1351,6 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.eq(RunPublishMode.LOCAL),
                 Mockito.eq("run/work"),
-                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1412,7 +1393,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -1437,7 +1417,7 @@ class RunLifecycleServiceTest {
         RuntimeException insertFailure = new IllegalStateException("insert failed");
         Mockito.when(runStateTxService.createRun(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
@@ -1456,7 +1436,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -1494,7 +1473,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -1535,7 +1513,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                null,
                 Map.of(),
                 List.of(),
                 false,
@@ -1562,7 +1539,7 @@ class RunLifecycleServiceTest {
                         && Long.valueOf(11L).equals(file.get("size_bytes"))
                         && "abc123".equals(file.get("sha256")))
         );
-        Assertions.assertTrue(((String) capturedArgs.get()[19]).contains(".hgsdlc/user_ctx/spec.md"));
+        Assertions.assertTrue(((String) capturedArgs.get()[18]).contains(".hgsdlc/user_ctx/spec.md"));
     }
 
     @Test
@@ -1594,7 +1571,6 @@ class RunLifecycleServiceTest {
                 "run_console",
                 "isolated_attempt_sessions",
                 "local",
-                null,
                 null,
                 null,
                 Map.of(),
@@ -1699,7 +1675,6 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
@@ -1727,7 +1702,6 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.eq(RunPublishMode.LOCAL),
                 Mockito.eq("main"),
-                Mockito.any(),
                 Mockito.eq(RunPublishStatus.PENDING),
                 Mockito.eq(RunPublishStatus.SKIPPED),
                 Mockito.eq(RunPublishStatus.SKIPPED),
@@ -1769,7 +1743,7 @@ class RunLifecycleServiceTest {
     ) {
         Mockito.verify(runStateTxService).createRun(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
@@ -1781,7 +1755,7 @@ class RunLifecycleServiceTest {
         java.util.concurrent.atomic.AtomicReference<Object[]> captured = new java.util.concurrent.atomic.AtomicReference<>();
         Mockito.when(runStateTxService.createRun(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
@@ -1791,7 +1765,7 @@ class RunLifecycleServiceTest {
             return RunEntity.builder()
                     .id(invocation.getArgument(0))
                     .status(RunStatus.CREATED)
-                    .mcpSnapshotJson(invocation.getArgument(29))
+                    .mcpSnapshotJson(invocation.getArgument(28))
                     .build();
         });
         return captured;
@@ -1921,7 +1895,6 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
                 Mockito.any(),
@@ -1931,7 +1904,7 @@ class RunLifecycleServiceTest {
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
                 .status(RunStatus.CREATED)
-                .mcpSnapshotJson(invocation.getArgument(29))
+                .mcpSnapshotJson(invocation.getArgument(28))
                 .build());
     }
 

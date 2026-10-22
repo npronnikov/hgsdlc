@@ -34,7 +34,6 @@ export interface SchedulePayload {
   publish_mode?: string;
   gate_mode?: string;
   work_branch?: string;
-  pr_commit_strategy?: string;
   env?: ScheduleEnvMap;
   debug_mode?: boolean;
   cron_expr?: string;
@@ -68,7 +67,6 @@ export interface ScheduleRecord {
   feature_request?: string;
   publish_mode?: string;
   work_branch?: string;
-  pr_commit_strategy?: string;
   debug_mode?: boolean;
   env_json?: string;
   queue_one_pending?: boolean;

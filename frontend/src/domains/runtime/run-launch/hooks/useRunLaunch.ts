@@ -75,7 +75,6 @@ export interface UseRunLaunchResult {
   showRepositoryAliasSummary: boolean;
   canLaunch: boolean;
   modelPreflight: UseRunModelPreflightResult;
-  prModeEnabled: boolean;
   projectIdValue: string | null | undefined;
   featureRequestValue: string | null | undefined;
   publishModeValue: string | null | undefined;
@@ -166,7 +165,6 @@ export function useRunLaunch(): UseRunLaunchResult {
     showRepositoryAliasSummary: form.showRepositoryAliasSummary,
     canLaunch: form.canLaunch && modelPreflight.ready,
     modelPreflight,
-    prModeEnabled: form.prModeEnabled,
     projectIdValue: form.projectIdValue,
     featureRequestValue: form.featureRequestValue,
     publishModeValue: form.publishModeValue,

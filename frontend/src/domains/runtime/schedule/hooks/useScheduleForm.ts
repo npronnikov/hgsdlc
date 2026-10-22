@@ -354,7 +354,6 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
       publish_mode: row.publish_mode,
       gate_mode: row.gate_mode || 'require_all_gates',
       work_branch: row.work_branch || undefined,
-      pr_commit_strategy: row.pr_commit_strategy || 'squash',
       repository_aliases: row.repository_aliases || [],
       repository_alias_mapping: row.repository_alias_mapping || {},
       flow_repository_alias: row.flow_repository_alias || undefined,

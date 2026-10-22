@@ -1,7 +1,6 @@
 /**
  * Пины body-контракта POST/PATCH /run-schedules (buildScheduleBody):
  *   - ai_session_mode зашит 'isolated_attempt_sessions';
- *   - pr_commit_strategy попадает в body только при publish_mode='pr';
  *   - work_branch тримится (пустой — не попадает), debug_mode приводится к boolean;
  *   - env фильтруется buildEnvObject (пустые ключи/значения выбрасываются);
  *   - repository-payload из project-домена мержится, branch-оверрайды фильтруются
@@ -45,7 +44,6 @@ function args(overrides: Record<string, unknown> = {}): CreateScheduleArgs {
       flow_canonical_name: 'flow@0.1',
       feature_request: 'do it',
       publish_mode: 'pr',
-      pr_commit_strategy: 'squash',
       gate_mode: 'require_all_gates',
       work_branch: '  feat/x  ',
       env: { A: ' 1 ', B: '' },
@@ -86,7 +84,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
     });
     const body = lastBody();
     expect(body.ai_session_mode).toBe('isolated_attempt_sessions');
-    expect(body.pr_commit_strategy).toBe('squash');
+    expect(body).not.toHaveProperty('pr_commit_strategy');
     expect(body.work_branch).toBe('feat/x');
     expect(body.debug_mode).toBe(true);
     expect(body.env).toEqual({ A: '1' });
@@ -95,11 +93,10 @@ describe('buildScheduleBody (via createSchedule)', () => {
     expect(body.repository_branch_overrides).toEqual({ backend: 'feat/b' });
   });
 
-  it('drops pr_commit_strategy and empty work_branch when publish_mode is not pr', async () => {
+  it('drops empty work_branch when publish_mode is not pr', async () => {
     await createSchedule(args({ publish_mode: 'none', work_branch: '   ' }));
 
     const body = lastBody();
-    expect(body.pr_commit_strategy).toBeUndefined();
     expect(body.work_branch).toBeUndefined();
   });
 });

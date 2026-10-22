@@ -38,7 +38,6 @@ last_updated: 2026-05-31
 | `publish_mode` | Режим публикации |
 | `gate_mode` | Политика гейтов |
 | `work_branch` | Шаблон рабочей ветки |
-| `pr_commit_strategy` | Стратегия коммитов PR |
 | `debug_mode` | Флаг отладки |
 | `outbound_hooks_json` | Исторический JSON-массив `[{"hookId":"<uuid>"}]`; доставка использует общий каталог хуков |
 

@@ -653,7 +653,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void launchParamsReturnsPrCommitStrategy() throws Exception {
+    void launchParamsOmitRemovedPrCommitStrategy() throws Exception {
         var flow = createPublishedFlow("ctrl-launch-params-pr-flow", terminalOnlyFlowYaml("ctrl-launch-params-pr-flow"), "complete");
 
         String body = objectMapper.writeValueAsString(Map.of(
@@ -662,8 +662,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "feature_request", "Launch params PR test",
                 "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
-                "publish_mode", "pr",
-                "pr_commit_strategy", "squash"
+                "publish_mode", "pr"
         ));
 
         MvcResult createResult = mockMvc.perform(post("/api/runs")
@@ -682,9 +681,60 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.publish_mode").value("pr"))
-                .andExpect(jsonPath("$.data.pr_commit_strategy").value("squash"))
+                .andExpect(jsonPath("$.data.pr_commit_strategy").doesNotExist())
                 .andExpect(jsonPath("$.data.repository_alias_mapping").exists())
                 .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
+    }
+
+    /**
+     * Старые снапшоты читаются ленивым ObjectMapper'ом приложения (без аннотаций на
+     * RunLaunchSnapshot), поэтому проверяем именно внедрённый бин: unit-тест собирает
+     * свой маппер и не поймал бы включение FAIL_ON_UNKNOWN_PROPERTIES в конфиге.
+     * featureRequest в снапшоте отличается от значения в строке рана — так видно, что
+     * ответ пришёл из снапшота, а не из молчаливого фолбэка reconstruct().
+     */
+    @Test
+    void launchParamsReadLegacySnapshotWithRemovedAndUnknownFields() throws Exception {
+        var flow = createPublishedFlow("ctrl-launch-params-legacy-snapshot-flow",
+                terminalOnlyFlowYaml("ctrl-launch-params-legacy-snapshot-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Entity feature request",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        MvcResult createResult = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID runId = UUID.fromString(objectMapper.readTree(createResult.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+
+        jdbcTemplate.update(
+                "UPDATE runs SET launch_params_json = ? WHERE id = ?",
+                """
+                {"featureRequest":"From legacy snapshot","aiSessionMode":"isolated_attempt_sessions",
+                 "publishMode":"local","gateMode":"require_all_gates","prCommitStrategy":"squash",
+                 "unexpectedField":true,"debugMode":false}
+                """,
+                runId
+        );
+
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.feature_request").value("From legacy snapshot"))
+                .andExpect(jsonPath("$.data.publish_mode").value("local"))
+                .andExpect(jsonPath("$.data.pr_commit_strategy").doesNotExist());
     }
 
     @Test

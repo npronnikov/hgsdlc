@@ -33,7 +33,6 @@ public class RunScheduleRestMapper {
                 request.publishMode(),
                 request.gateMode(),
                 request.workBranch(),
-                request.prCommitStrategy(),
                 request.env(),
                 request.outboundHooks() == null ? java.util.List.of() : request.outboundHooks().stream()
                         .map(hook -> new ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry(hook.hookId()))
@@ -60,7 +59,6 @@ public class RunScheduleRestMapper {
                 schedule.getPublishMode() == null ? null : schedule.getPublishMode().name().toLowerCase(Locale.ROOT),
                 schedule.getGateMode() == null ? null : schedule.getGateMode().name().toLowerCase(Locale.ROOT),
                 schedule.getWorkBranch(),
-                schedule.getPrCommitStrategy() == null ? null : schedule.getPrCommitStrategy().name().toLowerCase(Locale.ROOT),
                 schedule.getEnvJson(),
                 parseOutboundHooks(schedule.getOutboundHooksJson()),
                 schedule.isDebugMode(),

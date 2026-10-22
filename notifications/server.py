@@ -240,8 +240,6 @@ def map_payload(
     # flowId           str       Canonical flow name stored in the run.
     # projectName      str|null  Project name.
     # publishMode      str|null  Publication mode.
-    # prCommitStrategy str       PR commit strategy; this field is omitted when
-    #                            the strategy is not configured.
     # targetBranch     str|null  Target repository branch.
     # workBranch       str|null  Working repository branch.
     # startedAt        str|null  Run start timestamp in ISO-8601 format.

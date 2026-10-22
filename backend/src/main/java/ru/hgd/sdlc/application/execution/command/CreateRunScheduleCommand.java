@@ -13,7 +13,6 @@ public record CreateRunScheduleCommand(
         String publishMode,
         String gateMode,
         String workBranch,
-        String prCommitStrategy,
         Map<String, Object> env,
         List<RunOutboundHookEntry> outboundHooks,
         Boolean debugMode,

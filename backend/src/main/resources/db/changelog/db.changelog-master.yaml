@@ -201,3 +201,5 @@ databaseChangeLog:
       file: db/changelog/105-gate-general-discussions.sql
   - include:
       file: db/changelog/106-project-publication-templates.sql
+  - include:
+      file: db/changelog/107-remove-pr-commit-strategy.sql

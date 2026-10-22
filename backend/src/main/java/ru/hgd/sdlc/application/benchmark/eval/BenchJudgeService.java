@@ -411,7 +411,6 @@ public class BenchJudgeService {
                 PUBLISH_MODE_LOCAL,
                 GATE_MODE_SKIP_ALL,
                 BenchWorkBranches.judgeWorkBranch(suite.getId(), cell.getId(), judgeAttempt),
-                null,
                 Map.of(),
                 List.of(),
                 false,

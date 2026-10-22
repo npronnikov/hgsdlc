@@ -287,12 +287,6 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             />
           </Form.Item>
 
-          {publishModeValue === 'pr' && (
-            <Form.Item name="pr_commit_strategy" label={t('schedule.fieldPrCommitStrategy')} initialValue="squash">
-              <Select options={[{ value: 'squash', label: 'squash' }]} />
-            </Form.Item>
-          )}
-
           <Form.Item
             name="cron_expr"
             label={t('schedule.fieldCronExpression')}

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.application;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +50,8 @@ class RunLaunchParamsServiceTest {
         webhookRepository = Mockito.mock(WebhookRepository.class);
         projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
-        jsonPayloads = new JsonPayloads(new ObjectMapper().findAndRegisterModules());
+        jsonPayloads = new JsonPayloads(new ObjectMapper().findAndRegisterModules()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES));
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         gateDecisionPolicyService = Mockito.mock(GateDecisionPolicyService.class);
         service = new RunLaunchParamsService(
@@ -73,7 +75,6 @@ class RunLaunchParamsServiceTest {
                 "isolated_attempt_sessions",
                 "local",
                 "require_all_gates",
-                null,
                 false,
                 Map.of(),
                 List.of(),
@@ -104,6 +105,18 @@ class RunLaunchParamsServiceTest {
         RunLaunchParams params = service.buildLaunchParams(runId);
 
         Assertions.assertNull(params.runModel());
+    }
+
+    @Test
+    void oldSnapshotIgnoresUnknownFieldsAndKeepsSnapshotValues() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId);
+        run.setLaunchParamsJson("{\"featureRequest\":\"From old snapshot\",\"prCommitStrategy\":\"squash\",\"unexpectedField\":true,\"debugMode\":false}");
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        RunLaunchParams params = service.buildLaunchParams(runId);
+
+        Assertions.assertEquals("From old snapshot", params.featureRequest());
     }
 
     @Test

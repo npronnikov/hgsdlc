@@ -28,7 +28,6 @@ import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
-import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -93,7 +92,6 @@ public class RunStateTxService {
             String runSessionId,
             RunPublishMode publishMode,
             String workBranch,
-            PrCommitStrategy prCommitStrategy,
             RunPublishStatus publishStatus,
             RunPublishStatus pushStatus,
             RunPublishStatus prStatus,
@@ -125,7 +123,6 @@ public class RunStateTxService {
                 .runSessionId(runSessionId)
                 .publishMode(publishMode)
                 .workBranch(workBranch)
-                .prCommitStrategy(prCommitStrategy)
                 .publishStatus(publishStatus)
                 .status(RunStatus.CREATED)
                 .currentNodeId(currentNodeId)
@@ -163,8 +160,7 @@ public class RunStateTxService {
                         "run_session_id", runSessionId,
                         "publish_mode", publishMode == null ? null : publishMode.name().toLowerCase(Locale.ROOT),
                         "gate_mode", gateMode == null ? null : gateMode.name().toLowerCase(Locale.ROOT),
-                        "work_branch", workBranch,
-                        "pr_commit_strategy", prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT)
+                        "work_branch", workBranch
                 )
         );
         return entity;

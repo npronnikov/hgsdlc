@@ -98,6 +98,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
 
         RunEntity run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
         Assertions.assertEquals(schedule.getId(), run.getScheduleId());
+        Assertions.assertFalse(run.getLaunchParamsJson().contains("prCommitStrategy"));
         RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertEquals(run.getId(), updated.getLastRunId());
         Assertions.assertNotNull(updated.getLastRunStatus());
@@ -187,7 +188,6 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 .publishMode(RunPublishMode.LOCAL)
                 .gateMode(RunGateMode.REQUIRE_ALL_GATES)
                 .workBranch(null)
-                .prCommitStrategy(null)
                 .envJson("{}")
                 .debugMode(false)
                 .cronExpr("0 */30 * * * *")

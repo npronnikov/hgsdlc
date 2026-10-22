@@ -1,11 +1,14 @@
 package ru.hgd.sdlc.adapters.rest.external;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.adapters.rest.ApiError;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
@@ -81,7 +84,6 @@ public class ExternalRuntimeController {
                 publishMode,
                 request.gateMode(),
                 request.workBranch(),
-                request.prCommitStrategy(),
                 request.env(),
                 request.outboundHooks() == null ? java.util.List.of() : request.outboundHooks().stream()
                         .map(hook -> new ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry(hook.hookId()))
@@ -121,7 +123,6 @@ public class ExternalRuntimeController {
             @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("work_branch") String workBranch,
-            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") java.util.List<ExternalRunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode,
@@ -130,15 +131,34 @@ public class ExternalRuntimeController {
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("run_model") String runModel
-    ) {}
+    ) {
+        @JsonAnySetter
+        public void rejectUnknownField(String name, Object value) {
+            throw new UnsupportedRequestFieldException(name);
+        }
+    }
 
     record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}
 
-    @ExceptionHandler(ForbiddenException.class)
-    @ResponseStatus(HttpStatus.FORBIDDEN)
-    public ErrorResponse handleForbidden(ForbiddenException ex) {
-        return new ErrorResponse(ex.getMessage());
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiError handleUnreadable(HttpMessageNotReadableException ex) {
+        Throwable cause = ex;
+        while (cause != null) {
+            if (cause instanceof UnsupportedRequestFieldException unsupportedField) {
+                return ApiError.of("validation_error", unsupportedField.getMessage());
+            }
+            cause = cause.getCause();
+        }
+        return ApiError.of("validation_error", "Malformed request body or parameter");
     }
 
-    record ErrorResponse(@JsonProperty("error") String error) {}
+    private static final class UnsupportedRequestFieldException extends ValidationException {
+        private UnsupportedRequestFieldException(String name) {
+            super("Unsupported request field: " + name);
+        }
+    }
+
+    // ForbiddenException намеренно без локального обработчика: GlobalExceptionHandler отдаёт
+    // тот же конверт ApiError, что и остальные ошибки этого эндпоинта, и пишет access_denied
 }

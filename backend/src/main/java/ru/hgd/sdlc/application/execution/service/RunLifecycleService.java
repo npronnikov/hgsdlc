@@ -206,7 +206,6 @@ public class RunLifecycleService {
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
         String runSessionId = null;
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
-        PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
         String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), normalizedBranch, debugMode);
         // Мультирепо PR-группа опирается на детерминированные ветки run/<runId>: кастомный
         // work_branch на двух ранах дал бы общую head-ветку, и createOrFind «усыновил» бы
@@ -241,7 +240,6 @@ public class RunLifecycleService {
                     aiSessionMode.apiValue(),
                     publishMode.apiValue(),
                     gateMode.name().toLowerCase(Locale.ROOT),
-                    prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT),
                     debugMode,
                     command.env() == null ? Map.of() : command.env(),
                     command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
@@ -310,7 +308,6 @@ public class RunLifecycleService {
                     runSessionId,
                     publishMode,
                     workBranch,
-                    prCommitStrategy,
                     initialPublishStatus,
                     initialPushStatus,
                     initialPrStatus,

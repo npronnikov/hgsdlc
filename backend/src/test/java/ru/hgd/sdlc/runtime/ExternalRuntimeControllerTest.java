@@ -13,6 +13,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -142,6 +144,78 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"squash\"", "null"})
+    void launchRunRejectsRemovedStrategy(String value) throws Exception {
+        String apiKey = createApiKeyForProject(project.getId());
+        int before = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM runs", Integer.class);
+        String body = """
+                {"project_id":"%s","flow_canonical_name":"test@1.0","pr_commit_strategy":%s}
+                """.formatted(project.getId(), value);
+
+        mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value("Unsupported request field: pr_commit_strategy"));
+        Assertions.assertEquals(before, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM runs", Integer.class));
+    }
+
+    @Test
+    void launchRunRejectsOtherUnknownFieldWithSameError() throws Exception {
+        String apiKey = createApiKeyForProject(project.getId());
+        int before = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM runs", Integer.class);
+        String body = """
+                {"project_id":"%s","flow_canonical_name":"test@1.0","unknown_field":null}
+                """.formatted(project.getId());
+
+        mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value("Unsupported request field: unknown_field"));
+        Assertions.assertEquals(before, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM runs", Integer.class));
+    }
+
+    @Test
+    void launchRunMalformedJsonKeepsGenericError() throws Exception {
+        String apiKey = createApiKeyForProject(project.getId());
+
+        mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value("Malformed request body or parameter"));
+    }
+
+    // 403 проходит через GlobalExceptionHandler: конверт ApiError такой же, как у 400 этого
+    // эндпоинта — локальный обработчик отдавал плоский {"error":"..."} и ломал единообразие
+    @Test
+    void launchRunForbiddenUsesCommonErrorEnvelope() throws Exception {
+        String apiKey = createApiKeyForProject(UUID.randomUUID());
+        String body = """
+                {"project_id":"%s","flow_canonical_name":"test@1.0"}
+                """.formatted(project.getId());
+
+        mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("forbidden"))
+                .andExpect(jsonPath("$.error.message").value(containsString("not authorized for project")));
     }
 
     private String createApiKeyForProject(UUID projectId) throws Exception {

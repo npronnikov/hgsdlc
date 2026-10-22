@@ -83,7 +83,6 @@ const LAUNCH_PARAMS: RunLaunchParams = {
   ai_session_mode: 'shared_run_session',
   publish_mode: 'branch',
   gate_mode: 'require_all_gates',
-  pr_commit_strategy: null,
   run_model: null,
   debug_mode: false,
   env: { TEAM: 'core' },

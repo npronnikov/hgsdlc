@@ -91,9 +91,6 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
         message.warning(t('runLaunch.prefillPublishModeUnavailable', { mode: prefill.publish_mode }));
       }
     }
-    if (prefill.pr_commit_strategy) {
-      form.setFieldValue('pr_commit_strategy', prefill.pr_commit_strategy);
-    }
     // Лишние env-ключи безвредны: бэкенд требует только required ⊆ provided
     const env = Object.fromEntries(
       Object.entries(prefill.env || {}).map(([key, value]) => [key, value == null ? '' : String(value)]),

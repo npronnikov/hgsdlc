@@ -106,7 +106,6 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         gate_mode?: string;
         ai_session_mode?: string;
         work_branch?: string;
-        pr_commit_strategy?: string;
         env?: Record<string, string>;
         run_model?: string;
       };

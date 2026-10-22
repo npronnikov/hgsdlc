@@ -95,6 +95,76 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 Integer.class));
     }
 
+    /**
+     * Проверка против РЕАЛЬНОЙ схемы, которую подняла Liquibase из db.changelog-master.yaml:
+     * strategyRemovalMigrationKeepsPopulatedRunsAndSchedules применяет 107 вручную и остался бы
+     * зелёным, если бы include в master-чейнджлоге забыли (Hibernate в режиме validate лишнюю
+     * колонку не замечает, приложение стартует как ни в чём не бывало).
+     */
+    @Test
+    void strategyColumnsAreAbsentFromAppliedSchema() {
+        assertEquals(0, jdbcTemplate.queryForObject(
+                """
+                select count(*) from information_schema.columns
+                where lower(table_name) in ('runs', 'run_schedules')
+                  and lower(column_name) = 'pr_commit_strategy'
+                """,
+                Integer.class));
+    }
+
+    @Test
+    void strategyRemovalMigrationKeepsPopulatedRunsAndSchedules() throws Exception {
+        try (var connection = java.sql.DriverManager.getConnection(
+                "jdbc:h2:mem:strategy_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
+            UUID runId = UUID.randomUUID();
+            UUID scheduleId = UUID.randomUUID();
+            try (var statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE runs (id UUID PRIMARY KEY, pr_commit_strategy VARCHAR(32), launch_params_json CLOB)");
+                statement.execute("CREATE TABLE run_schedules (id UUID PRIMARY KEY, pr_commit_strategy VARCHAR(32))");
+            }
+            try (var insert = connection.prepareStatement(
+                    "INSERT INTO runs (id, pr_commit_strategy, launch_params_json) VALUES (?, 'SQUASH', ?)")) {
+                insert.setObject(1, runId);
+                insert.setString(2, "{\"featureRequest\":\"legacy\",\"prCommitStrategy\":\"squash\"}");
+                insert.executeUpdate();
+            }
+            try (var insert = connection.prepareStatement(
+                    "INSERT INTO run_schedules (id, pr_commit_strategy) VALUES (?, 'SQUASH')")) {
+                insert.setObject(1, scheduleId);
+                insert.executeUpdate();
+            }
+
+            var database = liquibase.database.DatabaseFactory.getInstance()
+                    .findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(connection));
+            try (var resources = new liquibase.resource.ClassLoaderResourceAccessor()) {
+                new liquibase.Liquibase("db/changelog/107-remove-pr-commit-strategy.sql", resources, database)
+                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+            }
+
+            try (var statement = connection.createStatement()) {
+                try (var run = statement.executeQuery("SELECT id, launch_params_json FROM runs")) {
+                    assertTrue(run.next());
+                    assertEquals(runId, run.getObject(1));
+                    assertTrue(run.getString(2).contains("\"prCommitStrategy\""));
+                    assertFalse(run.next());
+                }
+                try (var schedule = statement.executeQuery("SELECT id FROM run_schedules")) {
+                    assertTrue(schedule.next());
+                    assertEquals(scheduleId, schedule.getObject(1));
+                    assertFalse(schedule.next());
+                }
+                try (var columns = statement.executeQuery("""
+                        SELECT COUNT(*) FROM information_schema.columns
+                        WHERE lower(table_name) IN ('runs', 'run_schedules')
+                          AND lower(column_name) = 'pr_commit_strategy'
+                        """)) {
+                    assertTrue(columns.next());
+                    assertEquals(0, columns.getInt(1));
+                }
+            }
+        }
+    }
+
     @Test
     void reviewMigrationUpgradesExistingSchemaAndPreservesOldGate() throws Exception {
         String master;
@@ -245,9 +315,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         assertEquals(RunStatus.CREATED, created.getStatus());
@@ -269,9 +337,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         assertEquals(RunStatus.CREATED, created.getStatus());
@@ -292,9 +358,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         runStateTxService.markRunStarted(runningRun.getId(), Instant.now());
@@ -334,9 +398,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         runStateTxService.markRunStarted(runningRun.getId(), Instant.now());
@@ -362,9 +424,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         runtimeCommandService.startRun(waitingGateRun.getId());
@@ -380,9 +440,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         waitingPublishRun.setStatus(RunStatus.WAITING_PUBLISH);
@@ -413,9 +471,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         queuedRun.setStatus(RunStatus.QUEUED);
@@ -443,9 +499,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         runStateTxService.markRunStarted(runningRun.getId(), Instant.now());
@@ -521,9 +575,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
 
@@ -539,9 +591,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                                 "isolated_attempt_sessions",
                                 "local",
                                 null,
-                                null,
-                                null
-                        ),
+                                null),
                         null
                 )
         );
@@ -561,9 +611,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         publishFailedRun.setStatus(RunStatus.PUBLISH_FAILED);
@@ -581,9 +629,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                                 "isolated_attempt_sessions",
                                 "local",
                                 null,
-                                null,
-                                null
-                        ),
+                                null),
                         null
                 )
         );
@@ -608,7 +654,6 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 null,
                 RunPublishMode.LOCAL,
                 "benchmark-work-branch",
-                null,
                 RunPublishStatus.SKIPPED,
                 RunPublishStatus.SKIPPED,
                 RunPublishStatus.SKIPPED,
@@ -639,9 +684,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
 
@@ -677,9 +720,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
 
@@ -698,9 +739,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
-                        null,
-                        null
-                ),
+                        null),
                 null
         );
         assertFalse(productionRun.isDebugMode());

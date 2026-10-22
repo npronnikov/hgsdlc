@@ -34,7 +34,13 @@ Content-Type: application/json
 
 Обязательны `project_id` и `flow_canonical_name`. Если не переданы, defaults: `publish_mode=branch`, `ai_session_mode=isolated_attempt_sessions`, target branch — default branch первого репозитория Project.
 
-Дополнительно поддерживаются `work_branch`, `pr_commit_strategy`, `env`, `outbound_hooks`, multi-repository aliases/mapping/branch overrides, `flow_repository_alias` и `run_model`.
+Дополнительно поддерживаются `work_branch`, `env`, `outbound_hooks`, multi-repository aliases/mapping/branch overrides, `flow_repository_alias` и `run_model`.
+
+Неизвестные поля верхнего уровня отклоняются с HTTP 400. Ответ содержит `error.code=validation_error` и `error.message=Unsupported request field: <имя поля>`. Это относится и к удалённому полю `pr_commit_strategy`, включая значение `null`. Ошибки синтаксиса JSON возвращают общий текст `Malformed request body or parameter`.
+
+Все ошибки эндпоинта используют общий конверт платформы `{"status":"error","error":{"code","message"},"meta":{...}}`. Ранее 403 (ключ не авторизован для проекта) отдавал плоское `{"error":"<текст>"}` — теперь это `error.code=forbidden` с тем же текстом в `error.message`.
+
+Публикация PR сохраняет коммиты рабочей ветки; итоговую историю определяет способ слияния на Git-хостинге. Шаблон сообщения коммита публикации применяется, только когда перед публикацией остались незакоммиченные изменения.
 
 Используйте новый `Idempotency-Key` для нового бизнес-запроса и тот же ключ для безопасного повтора потерянного HTTP-ответа.
 
@@ -65,7 +71,7 @@ Inbound hook предварительно создается в Settings. Его
 ## Ответы и ошибки
 
 - `201` — Run создан внешним API.
-- `400` — неверный payload или отсутствует idempotency key.
+- `400` — неверный payload, неизвестное поле верхнего уровня или отсутствует idempotency key.
 - `401` — ключ отсутствует, истек, отозван или неверен.
 - `403` — ключ не разрешен для Project.
 - `404` — Project/hook не найден.

@@ -76,6 +76,7 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.id").isString())
                 .andExpect(jsonPath("$.data.flow_canonical_name").value(flow.getCanonicalName()))
                 .andExpect(jsonPath("$.data.status").value("active"))
+                .andExpect(jsonPath("$.data.pr_commit_strategy").doesNotExist())
                 .andReturn();
 
         JsonNode payload = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
@@ -162,6 +163,7 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.feature_request").value("Updated schedule launch"))
                 .andExpect(jsonPath("$.data.gate_mode").value("require_po_gates_only"))
                 .andExpect(jsonPath("$.data.cron_expr").value("0 10 22 * * *"))
+                .andExpect(jsonPath("$.data.pr_commit_strategy").doesNotExist())
                 .andExpect(jsonPath("$.data.overlap_strategy").value("queue_one"));
     }
 
@@ -173,6 +175,7 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.last_run_id").isString())
+                .andExpect(jsonPath("$.data.pr_commit_strategy").doesNotExist())
                 .andReturn();
 
         JsonNode payload = objectMapper.readTree(triggerResult.getResponse().getContentAsString()).path("data");

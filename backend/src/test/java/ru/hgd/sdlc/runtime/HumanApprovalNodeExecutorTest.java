@@ -165,7 +165,7 @@ class HumanApprovalNodeExecutorTest {
     void onlyNewLaunchSnapshotConstructorWritesContractMarker() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var snapshot = new ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot("Feature", "isolated", "local",
-                "require_all_gates", null, false, Map.of(), List.of(), List.of(), null, Map.of(), Map.of(), null);
+                "require_all_gates", false, Map.of(), List.of(), List.of(), null, Map.of(), Map.of(), null);
         Assertions.assertEquals("role_review_v1", mapper.readTree(mapper.writeValueAsString(snapshot))
                 .path("human_approval_contract").asText());
         var legacy = mapper.readValue("{}", ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot.class);

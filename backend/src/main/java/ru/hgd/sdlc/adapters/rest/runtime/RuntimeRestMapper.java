@@ -34,7 +34,6 @@ public class RuntimeRestMapper {
                 request.publishMode(),
                 request.gateMode(),
                 request.workBranch(),
-                request.prCommitStrategy(),
                 request.env(),
                 request.outboundHooks() == null ? List.of() : request.outboundHooks().stream()
                         .map(hook -> new RunOutboundHookEntry(hook.hookId()))
@@ -114,7 +113,6 @@ public class RuntimeRestMapper {
                 params.aiSessionMode(),
                 params.publishMode(),
                 params.gateMode(),
-                params.prCommitStrategy(),
                 params.debugMode(),
                 params.env(),
                 params.outboundHookIds(),
