@@ -377,3 +377,27 @@ describe('approval graph validation', () => {
     expect(issues.some(issue => issue.nodeId === 'review' && issue.message.includes('value='))).toBe(false);
   });
 });
+
+// external_gate требует on_rework (сервер: FlowValidator.validateExternalGate) — общее
+// правило «on_rework разрешён не для всех видов» не должно давать ложную ошибку.
+describe('flowValidator external_gate on_rework', () => {
+  it('does not flag external_gate on_rework as kind-not-allowed', () => {
+    const node: FlowGraphNode = {
+      id: 'ci-gate',
+      position: { x: 0, y: 0 },
+      data: {
+        type: 'external_gate',
+        adapterType: 'jenkins',
+        onSuccess: 'end',
+        onRework: { transition: 'end', maxLoopCount: 2, keepChanges: true, sessionPolicy: 'resume_previous_session' },
+        customHandlers: [{ name: 'on_timeout', transition: 'end', maxLoopCount: null, sessionPolicy: '' }],
+        executionContext: [],
+        producedArtifacts: [],
+        expectedMutations: [],
+      },
+    };
+    const errors = validateFlow([node, terminalNode()], baseMeta({ startNodeId: 'ci-gate' }), [], []);
+
+    expect(errors.some((err) => err.includes('on_rework is allowed only for'))).toBe(false);
+  });
+});

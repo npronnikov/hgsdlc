@@ -1038,7 +1038,7 @@
     "valHandlerMaxLoopCount": "AI custom handler max_loop_count must be integer >= 1: {{nodeId}} -> {{name}}",
     "valHandlerSessionPolicy": "AI custom handler session_policy must be new_session|resume_previous_session: {{nodeId}} -> {{name}}",
     "valInvalidTransition": "Invalid transition {{label}} from {{nodeId}} -> {{target}}",
-    "valOnReworkKindNotAllowed": "on_rework is allowed only for ai, command, human_input and human_approval nodes: {{nodeId}}",
+    "valOnReworkKindNotAllowed": "on_rework is allowed only for ai, command, human_input, human_approval and external_gate nodes: {{nodeId}}",
     "valTerminalNoTransitions": "Terminal node cannot have transitions: {{nodeId}}",
     "valExecutorNoOnFailure": "Executor node forbids on_failure: {{nodeId}}",
     "valExecutorRequiresOnSuccess": "Executor node requires on_success: {{nodeId}}",

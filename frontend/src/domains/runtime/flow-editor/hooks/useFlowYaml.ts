@@ -99,14 +99,15 @@ function yamlScalar(value: string | null | undefined): string {
  * Всё, чего нет в списке (command_spec, поля гейтов, будущие поля сервера), переносится
  * в выходной YAML как есть — см. passthroughRawNodeLines. model/routing_type/retry_policy
  * управляются только для ai-нод (AI_ONLY_MANAGED_KEYS) — у остальных kind'ов они
- * проходят passthrough из rawNode.
+ * проходят passthrough из rawNode. adapter эмитится явно для external_gate (см. ниже):
+ * через passthrough он дал бы второй ключ adapter и YAML, невалидный для ре-импорта.
  */
 const EMITTER_MANAGED_NODE_KEYS = new Set([
   'id', 'type', 'node_kind', 'nodeKind', 'gate_kind', 'gateKind', 'executor_kind', 'executorKind',
   'title', 'description', 'instruction',
   'execution_context', 'allowed_roles', 'allowedRoles', 'assignee', 'reviewers',
   'skill_refs', 'subagent_refs', 'mcp_refs', 'response_schema',
-  'produced_artifacts', 'expected_mutations', 'rawNode',
+  'produced_artifacts', 'expected_mutations', 'adapter', 'rawNode',
 ]);
 
 const AI_ONLY_MANAGED_KEYS = new Set(['model', 'routing_type', 'retry_policy']);
@@ -298,8 +299,8 @@ export function buildFlowYamlFromGraph(
       lines.push('    expected_mutations: []');
     }
     // external_gate: Flow декларирует только provider type; конфигурация и секрет
-    // выбираются late binding-ом при старте Run (adapter из rawNode не проходит
-    // passthrough только для нод, созданных в редакторе, — эмитим явно).
+    // выбираются late binding-ом при старте Run. adapter — managed-ключ (эмитится
+    // отсюда из data.adapterType), поэтому passthrough его не дублирует.
     if (nodeKind === 'external_gate' && data.adapterType) {
       lines.push('    adapter:');
       lines.push(`      type: ${yamlScalar(data.adapterType)}`);

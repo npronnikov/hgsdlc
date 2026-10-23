@@ -502,7 +502,10 @@ export function validateFlowIssues(
         errors.push(t('flowEditor.valInvalidTransition', { label, nodeId: node.id, target }));
       }
     });
-    if (data.onRework?.transition && !['ai', 'command', 'human_input', 'human_approval'].includes(kind)) {
+    // external_gate тоже требует on_rework (см. блок выше и FlowValidator.java) —
+    // общее ограничение вида его не должно касаться.
+    if (data.onRework?.transition
+      && !['ai', 'command', 'human_input', 'human_approval', 'external_gate'].includes(kind)) {
       errors.push(t('flowEditor.valOnReworkKindNotAllowed', { nodeId: node.id }));
     }
 

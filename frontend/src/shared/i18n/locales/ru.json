@@ -1036,7 +1036,7 @@
     "valHandlerMaxLoopCount": "max_loop_count пользовательского обработчика AI должен быть целым числом >= 1: {{nodeId}} -> {{name}}",
     "valHandlerSessionPolicy": "session_policy пользовательского обработчика AI должен быть new_session|resume_previous_session: {{nodeId}} -> {{name}}",
     "valInvalidTransition": "Недопустимый переход {{label}} из {{nodeId}} -> {{target}}",
-    "valOnReworkKindNotAllowed": "on_rework разрешён только для узлов ai, command, human_input и human_approval: {{nodeId}}",
+    "valOnReworkKindNotAllowed": "on_rework разрешён только для узлов ai, command, human_input, human_approval и external_gate: {{nodeId}}",
     "valTerminalNoTransitions": "Терминальный узел не может иметь переходов: {{nodeId}}",
     "valExecutorNoOnFailure": "узел-исполнитель запрещает on_failure: {{nodeId}}",
     "valExecutorRequiresOnSuccess": "узел-исполнитель требует on_success: {{nodeId}}",

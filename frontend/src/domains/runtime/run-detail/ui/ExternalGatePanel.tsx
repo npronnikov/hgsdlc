@@ -126,7 +126,10 @@ export function ExternalGatePanel({ runId, nodeId, active }: ExternalGatePanelPr
   }, [message, reload, t]);
 
   useEffect(() => {
-    if (!active || !execution) {
+    // Exchange-журнал грузим, когда известен execution: на активном ране execution
+    // обновляется поллингом выше (каждый тик — новый объект → эффект перезапускается),
+    // на завершённом — ровно один раз. Бэкенд отдаёт exchanges для любого рана.
+    if (!execution) {
       setExchanges([]);
       return;
     }
@@ -145,7 +148,7 @@ export function ExternalGatePanel({ runId, nodeId, active }: ExternalGatePanelPr
     return () => {
       cancelled = true;
     };
-  }, [active, execution]);
+  }, [execution]);
 
   if (!execution) {
     return null;
