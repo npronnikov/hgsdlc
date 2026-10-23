@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-10-19
+last_updated: 2026-10-23
 ---
 
 # Спецификация: External Gate (Внешний гейт)
@@ -71,11 +71,12 @@ polling или входящий callback и продолжает Flow по од�
   (одноразовый bearer-токен, hash в БД, expiry = deadline + grace). Polling в
   callback-режиме не запускается.
 - Deadline-сканер — единственная точка `on_timeout` для обоих режимов.
-- `SUCCESS` → `on_success`; любой иной terminal (FAILURE/UNSTABLE/ABORTED/NOT_BUILT,
-  отменённая очередь) → `on_rework` через revisit-машину (keep_changes/session_policy,
+- `SUCCESS` → `on_success`; FAILURE/UNSTABLE и отменённая очередь — бизнес-отказ →
+  `on_rework` через revisit-машину (keep_changes/session_policy,
   счётчик циклов → `MAX_LOOP_COUNT_EXCEEDED` → implicit failure).
-- Технические ошибки (401/403, битый JSON, недоступный секрет, исчерпание dispatch)
-  → implicit failure в `failure_node_id`, а не бизнес-маршрут.
+- ABORTED/NOT_BUILT и неизвестный результат — не бизнес-вердикт: техническая ошибка →
+  implicit failure в `failure_node_id`, а не бизнес-маршрут (едино с разделом
+  «Провайдеры»); туда же — 401/403, битый JSON, недоступный секрет, исчерпание dispatch.
 
 ### REQ-04: Безопасность
 
@@ -97,7 +98,12 @@ polling или входящий callback и продолжает Flow по од�
 ### REQ-06: Контекст рана в параметрах
 
 Триггер передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH`, `HGSDLC_REPO_<ALIAS>_BRANCH` —
-внешняя система проверяет изменения этого рана, а не дефолтную ветку.
+внешняя система проверяет изменения этого рана, а не дефолтную ветку. Платформа пушит
+рабочую ветку в remote при входе в узел `external_gate`, до запуска внешней job —
+до terminal-узла (publish) ветки в remote не существует, а внешняя job получает только
+её имя. Пуш force и идемпотентен: имя ветки при старте рана гарантированно свободно
+на remote (ветка принадлежит рану), поэтому повторный прогон узла после rework-отката
+воркспейса просто обновляет её.
 
 
 ## Провайдеры
