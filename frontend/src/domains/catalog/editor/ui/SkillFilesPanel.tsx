@@ -217,7 +217,7 @@ export function SkillFilesPanel(props: SkillFilesPanelProps): JSX.Element {
           className="dialog-input"
           value={newFilePath}
           onChange={(event) => onNewFilePathChange(event.target.value)}
-          placeholder="references/my-note.md"
+          placeholder="my-note.md"
           autoFocus
         />
       </Modal>

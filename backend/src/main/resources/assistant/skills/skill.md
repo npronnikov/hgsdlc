@@ -16,7 +16,7 @@ description: "Просматривать, авторствовать и публ
   - platform ∈ {FRONT, BACK, DATA}
   - kind ∈ {analysis, code, review, refactor, qa, ops, plan}
 - SKILL.md = YAML-фронтматтер, обрамлённый `---`, плюс Markdown-тело. Используйте источник/превью в Monaco (синхронная прокрутка), чтобы проверить рендеринг.
-- Вложения проходят через SkillFilesPanel: SKILL.md — точка входа; вспомогательные документы лежат как `references/*.md`; помечайте shell-скрипты через isExecutable.
+- Вложения проходят через SkillFilesPanel: `SKILL.md` — точка входа в корне пакета. Дополнительные файлы можно размещать рядом с ним (путь `reference.md` или `run.sh`) либо в подпапках, например `references/*.md`; помечайте shell-скрипты через isExecutable. Имя `metadata.yaml` в корне зарезервировано для служебных метаданных каталога.
 - Путь публикации фиксирован параметром Scope:
   - Team → прямая кнопка Publish
   - Organization → «Request publication» → пайплайн в стиле PR

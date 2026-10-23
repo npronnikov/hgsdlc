@@ -16,7 +16,6 @@ import {
   collectFoldersFromFiles,
   getBaseName,
   getParentPath,
-  isAllowedFile,
   isValidPath,
   normalizePath,
 } from '../model/skillPaths';
@@ -158,7 +157,7 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
   const openCreateFileDialog = useCallback((): { open: boolean; initialPath: string } => {
     if (!isEditingRef()) return { open: false, initialPath: '' };
     const baseFolder = resolveSelectedBaseFolder();
-    const suggestion = baseFolder ? `${baseFolder}/new-file.md` : 'new-folder/new-file.md';
+    const suggestion = baseFolder ? `${baseFolder}/new-file.md` : 'new-file.md';
     setNewFilePath(suggestion);
     setCreateFileModalOpen(true);
     return { open: true, initialPath: suggestion };
@@ -171,12 +170,16 @@ export function useSkillFileTree(isEditingRef: () => boolean): SkillFileTreeApi 
 
   const confirmCreateFile = useCallback((path: string): void => {
     const normalized = normalizePath(path);
-    if (!isValidPath(normalized) || !isAllowedFile(normalized)) {
+    if (!isValidPath(normalized)) {
       message.error(t('catalog.invalidFilePath'));
       return;
     }
     if (normalized === 'SKILL.md') {
       message.error(t('catalog.skillMdExists'));
+      return;
+    }
+    if (normalized === 'metadata.yaml') {
+      message.error(t('catalog.skillMetadataReserved'));
       return;
     }
     if (packageFilesRef.current.some((item) => item.path === normalized)) {

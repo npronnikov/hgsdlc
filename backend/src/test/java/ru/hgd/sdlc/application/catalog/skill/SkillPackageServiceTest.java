@@ -3,14 +3,45 @@ package ru.hgd.sdlc.application.catalog.skill;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SkillPackageServiceTest {
     private final SkillPackageService service = new SkillPackageService();
+
+    @Test
+    void prepareForSaveAllowsAdditionalFilesBesideSkillMarkdown() {
+        SkillPackageService.PreparedPackage preparedPackage = service.prepareForSave(List.of(
+                new SkillFilePayload("SKILL.md", "# Skill\n", false),
+                new SkillFilePayload("reference.md", "# Reference\n", false),
+                new SkillFilePayload("run.sh", "echo run\n", true)
+        ));
+
+        assertEquals(List.of("SKILL.md", "reference.md", "run.sh"), preparedPackage.files().stream()
+                .map(SkillPackageService.PreparedSkillFile::path)
+                .toList());
+        assertEquals(SkillFileRole.INSTRUCTION, roleOf(preparedPackage, "SKILL.md"));
+        assertEquals(SkillFileRole.ASSET, roleOf(preparedPackage, "reference.md"));
+        SkillPackageService.PreparedSkillFile rootScript = preparedPackage.files().get(2);
+        assertEquals("echo run\n", rootScript.textContent());
+        assertEquals("text/x-shellscript", rootScript.mediaType());
+        assertTrue(rootScript.executable());
+    }
+
+    @Test
+    void prepareForSaveRejectsReservedRootCatalogMetadataFile() {
+        ValidationException exception = assertThrows(ValidationException.class, () -> service.prepareForSave(List.of(
+                new SkillFilePayload("SKILL.md", "# Skill\n", false),
+                new SkillFilePayload(" metadata.yaml ", "name: attachment\n", false)
+        )));
+
+        assertEquals("metadata.yaml in the package root is reserved for catalog metadata", exception.getMessage());
+    }
 
     @Test
     void prepareForSaveAllowsMoreThanSixFiles() {

@@ -28,6 +28,9 @@ public class SkillPackageService {
                 throw new ValidationException("file item is required");
             }
             String path = normalizePath(requestFile.path());
+            if ("metadata.yaml".equals(path)) {
+                throw new ValidationException("metadata.yaml in the package root is reserved for catalog metadata");
+            }
             if (!paths.add(path)) {
                 throw new ValidationException("duplicate file path: " + path);
             }

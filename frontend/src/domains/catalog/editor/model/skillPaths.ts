@@ -31,18 +31,9 @@ function hasForbiddenSegment(path: string): boolean {
   return pathSegments(path).some((segment) => segment === '.' || segment === '..' || segment === '.git' || segment === '.svn');
 }
 
-function isAllowedFilePath(path: string): boolean {
-  return path === 'SKILL.md' || path.includes('/');
-}
-
 /** Проверка валидности пути (без ведущего /, без back-slash, без forbidden segments). */
 export function isValidPath(path: string): boolean {
   return !!path && !path.startsWith('/') && !path.includes('\\') && !hasForbiddenSegment(path);
-}
-
-/** Проверка, что путь — допустимый файл (SKILL.md или внутри папки). */
-export function isAllowedFile(path: string): boolean {
-  return isAllowedFilePath(path);
 }
 
 /** Собрать список всех родительских папок из списка файлов. */
