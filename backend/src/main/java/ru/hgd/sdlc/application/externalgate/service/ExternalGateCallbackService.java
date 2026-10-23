@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
@@ -24,6 +26,8 @@ import java.util.UUID;
  */
 @Service
 public class ExternalGateCallbackService {
+
+    private static final Logger log = LoggerFactory.getLogger(ExternalGateCallbackService.class);
 
     public enum AcceptResult {
         ACCEPTED,
@@ -118,6 +122,23 @@ public class ExternalGateCallbackService {
             outcome = provider.parseCallback(config, body, eventId);
         } catch (ValidationException ex) {
             throw new CallbackRejectedException(400, "invalid callback payload: " + ex.getMessage());
+        } catch (ExternalGateProviderPort.ProtocolException ex) {
+            // Зеркально poll-пути (ExternalGatePollingWorker): неретраебельная ошибка
+            // протокола — техническая ошибка гейта (implicit failure), ретраебельная —
+            // событие не завершает ожидание (страховка — deadline-сканер). Ни в одном
+            // случае внешняя система не должна получать 500 и бесконечно ретраить.
+            if (ex.isRetryable()) {
+                return new Accepted(AcceptResult.NON_TERMINAL, execution.getId(), null);
+            }
+            journalCallbackProtocolError(execution, body, ex);
+            try {
+                resolutionService.technicalFailure(execution.getId(), ex.code(), ex.getMessage());
+            } catch (RuntimeException failureEx) {
+                // claim мог остаться висеть в RESOLVING — его вернёт sweepStuckResolving;
+                // внешней системе уже отдан успешный приём: событие потреблено
+                log.error("external_gate_callback_technical_failure_failed gateId={}", gateId, failureEx);
+            }
+            return new Accepted(AcceptResult.ACCEPTED, execution.getId(), "technical_failure");
         }
 
         if (outcome instanceof ExternalGateProviderPort.CallbackIgnored ignored) {
@@ -179,6 +200,27 @@ public class ExternalGateCallbackService {
                     410, Map.of(), "\"accepted\":false", "LATE: " + reason, null, null));
         } catch (RuntimeException ex) {
             // журнал — best-effort: отказ журнала не должен менять код ответа
+        }
+    }
+
+    /**
+     * Журнал неретраебельной ошибки протокола (аналог journalPoll c observation
+     * ERROR в poll-пути). Без dedupe-ключа: если и сама резолюция упадёт, повторная
+     * доставка события должна снова дойти до technicalFailure, а не уйти в дубль.
+     */
+    private void journalCallbackProtocolError(
+            ExternalGateExecutionEntity execution,
+            String body,
+            ExternalGateProviderPort.ProtocolException ex
+    ) {
+        try {
+            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                    execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", null,
+                    "POST", "/api/external-gates/callback/" + execution.getProviderType(),
+                    Map.of("Authorization", "<redacted>"), body,
+                    202, Map.of(), "{\"accepted\":true}", "ERROR", ex.code(), null));
+        } catch (RuntimeException journalEx) {
+            // журнал — best-effort: отказ журнала не меняет обработку события
         }
     }
 

@@ -106,17 +106,26 @@ public class RunBranchSyncService {
     }
 
     public void pushWorkBranch(RunEntity run, RunRepositoryWorkspace repository, String remoteName) {
+        pushWorkBranch(run, repository, remoteName, run.isDebugMode());
+    }
+
+    /**
+     * Пуш рабочей ветки с явным force: ветка принадлежит одному рану (при старте
+     * имя гарантированно свободно на remote), поэтому повторный прогон узла —
+     * например, rework с откатом воркспейса — обязан обновлять её и не-fast-forward'ом.
+     */
+    public void pushWorkBranch(RunEntity run, RunRepositoryWorkspace repository, String remoteName, boolean force) {
         runGitOrThrow(
                 run,
                 repository.root(),
                 "push_work_branch",
-                buildRemoteCommand(run, repository, pushWorkBranchArgs(run, remoteName, repository.workBranch()))
+                buildRemoteCommand(run, repository, pushWorkBranchArgs(remoteName, repository.workBranch(), force))
         );
     }
 
-    private List<String> pushWorkBranchArgs(RunEntity run, String remoteName, String workBranch) {
+    private List<String> pushWorkBranchArgs(String remoteName, String workBranch, boolean force) {
         List<String> args = new ArrayList<>(List.of("push"));
-        if (run.isDebugMode()) {
+        if (force) {
             args.add("--force");
         }
         args.addAll(List.of("--set-upstream", remoteName, workBranch));

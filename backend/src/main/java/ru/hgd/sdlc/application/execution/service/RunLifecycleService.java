@@ -203,6 +203,12 @@ public class RunLifecycleService {
             }
         }
 
+        // REQ-02: адаптеры external_gate валидируются ДО createRun — EXTERNAL_ADAPTER_MISSING
+        // роняет запрос запуска, а не создаёт ран, который тут же уйдёт в FAILED;
+        // post-create bindForRun ниже остаётся защитой от удаления адаптера в окне гонки
+        externalGateBindingService.validateBindingPossible(
+                project.getTeamId(), flowModel, command.externalGateBindings());
+
         UUID runId = UUID.randomUUID();
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
         String runSessionId = null;
