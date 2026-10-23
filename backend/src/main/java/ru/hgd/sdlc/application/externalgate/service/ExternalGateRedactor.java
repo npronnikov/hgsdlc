@@ -17,6 +17,7 @@ public final class ExternalGateRedactor {
             "set-cookie",
             "x-hgsdlc-callback-token",
             "jenkins-crumb",
+            "private-token",
             "crumb");
 
     private static final String REDACTED = "<redacted>";
@@ -42,7 +43,7 @@ public final class ExternalGateRedactor {
 
     // Заголовочная форма внутри текста тела: "Authorization: <creds>" (Jenkins-логи)
     private static final java.util.regex.Pattern HEADER_IN_BODY = java.util.regex.Pattern.compile(
-            "(?im)^((?:authorization|jenkins-crumb|cookie|x-hgsdlc-callback-token)\s*:\s*).+$");
+                        "(?im)^((?:authorization|jenkins-crumb|private-token|cookie|x-hgsdlc-callback-token)\s*:\s*).+$");
 
     public static String redactBody(String body) {
         if (body == null) {

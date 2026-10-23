@@ -423,6 +423,34 @@ public class ExternalGateResolutionService {
                             execution.getId(), request.url(), ex);
                 }
             }
+            // Второй проход: провайдер мог узнать из первого (например, id упавшего
+            // job gitlab-пайплайна) URL-ы artifact/trace — догружаем тем же контуром
+            for (ExternalGateProviderPort.ExternalGateHttpRequest request :
+                    provider.buildFollowUpEvidenceRequests(config, terminal, evidence, secret)) {
+                try {
+                    ExternalGateProviderPort.ExternalGateHttpResponse response =
+                            transport.execute(request, properties.getEvidenceTimeout());
+                    evidence.put(request.url(), response);
+                    txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                            execution.getId(),
+                            ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
+                            evidenceType(request.url()),
+                            null,
+                            request.method(),
+                            request.url(),
+                            request.headers(),
+                            request.body(),
+                            response.statusCode(),
+                            response.headers(),
+                            response.body(),
+                            "TERMINAL",
+                            null,
+                            null));
+                } catch (RuntimeException ex) {
+                    log.warn("external_gate_evidence_follow_up_failed executionId={} url={}",
+                            execution.getId(), request.url(), ex);
+                }
+            }
         } catch (RuntimeException ex) {
             log.warn("external_gate_evidence_setup_failed executionId={}", execution.getId(), ex);
         }

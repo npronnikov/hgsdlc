@@ -49,12 +49,20 @@ class ExternalGateContextSmokeTest {
     private SecretStorePort secretStore;
 
     @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("jenkinsExternalGateProvider")
     private ExternalGateProviderPort jenkinsProvider;
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("gitLabExternalGateProvider")
+    private ExternalGateProviderPort gitLabProvider;
 
     @Test
     void contextBootsWithExternalGateBeansAndChangelog() {
         assertThat(providerRegistry.require("jenkins")).isSameAs(jenkinsProvider);
         assertThat(jenkinsProvider).isInstanceOf(JenkinsExternalGateProvider.class);
+        // gitlab-провайдер зарегистрирован тем же реестром
+        assertThat(providerRegistry.require("gitlab")).isSameAs(gitLabProvider);
+        assertThat(providerRegistry.supports("gitlab")).isTrue();
         // Без master key секрет-стор деградирует в in-memory, но остаётся рабочим
         String ref = secretStore.store("token".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertThat(new String(secretStore.resolve(ref), java.nio.charset.StandardCharsets.UTF_8))

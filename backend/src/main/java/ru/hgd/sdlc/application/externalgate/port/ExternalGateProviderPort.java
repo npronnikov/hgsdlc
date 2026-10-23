@@ -47,6 +47,21 @@ public interface ExternalGateProviderPort {
 
     List<ExternalGateHttpRequest> buildEvidenceRequests(ProviderConfig config, TerminalResult terminal, String secretValue);
 
+    /**
+     * Второй проход evidence: провайдеры, которым нужны данные первого прохода
+     * (gitlab узнаёт id упавшего job из списка jobs пайплайна, чтобы запросить
+     * его artifact/trace), догружают уточняющие запросы. По умолчанию — пусто
+     * (jenkins строит все URL заранее из buildUrl).
+     */
+    default List<ExternalGateHttpRequest> buildFollowUpEvidenceRequests(
+            ProviderConfig config,
+            TerminalResult terminal,
+            Map<String, ExternalGateHttpResponse> firstPassEvidence,
+            String secretValue
+    ) {
+        return List.of();
+    }
+
     GateDecision buildDecision(ProviderConfig config, TerminalResult terminal, Map<String, ExternalGateHttpResponse> evidence);
 
     Optional<ExternalGateHttpRequest> buildCancelRequest(ProviderConfig config, ProviderExecutionState state, String secretValue);

@@ -44,7 +44,7 @@ polling или входящий callback и продолжает Flow по од�
 
 ### REQ-01: Контракт Flow
 
-- Узел объявляет только `adapter.type` (например `jenkins`); config ID, режим ожидания и
+- Узел объявляет только `adapter.type` (`jenkins` или `gitlab`); config ID, режим ожидания и
   секреты в Flow отсутствуют.
 - Обязательны ровно три handler-а: `on_success`, `on_rework`, `on_timeout`.
 - `on_rework` обязан иметь `max_loop_count >= 1`, `keep_changes`, `session_policy` —
@@ -98,3 +98,34 @@ polling или входящий callback и продолжает Flow по од�
 
 Триггер передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH`, `HGSDLC_REPO_<ALIAS>_BRANCH` —
 внешняя система проверяет изменения этого рана, а не дефолтную ветку.
+
+
+## Провайдеры
+
+### jenkins (референсный)
+
+Триггер `buildWithParameters` (+crumb) → queue→build поллинг → evidence
+(артефакт `hgsdlc-gate-result.json` → testReport → console) → callback
+`{gate_id, building, result}`. SUCCESS — успех; FAILURE/UNSTABLE — бизнес-отказ
+(rework); ABORTED/NOT_BUILT/неизвестное — техническая ошибка (failure-узел).
+
+### gitlab
+
+Pipelines API v4, аутентификация `PRIVATE-TOKEN` (секрет адаптера — access
+token). Триггер `POST /projects/:id/pipelines` c переменными (ref +
+`HGSDLC_RUN_*` + callback-контекст); поллинг `GET /pipelines/:pid`; отмена —
+`POST /pipelines/:pid/cancel`. Evidence двухпроходный: сначала jobs-список
+пайплайна, затем у упавшего job — артефакт `hgsdlc-gate-result.json` и trace.
+Статусы: `success` — успех; `failed` — бизнес-отказ; `canceled/skipped` и
+неизвестные — техническая ошибка. Callback-контракт общий с jenkins
+(`{gate_id, building, result}`), контекст передаётся переменными пайплайна
+(`HGSDLC_GATE_ID/HGSDLC_CALLBACK_URL/HGSDLC_CALLBACK_TOKEN`) — GitLab не
+пробрасывает заголовки триггера в job.
+
+Конфигурация:
+
+```yaml
+connection: { baseUrl }
+project: { id, ref, variables: {...} }   # id — число или namespace/project
+completion: { mode: polling|callback, timeout, polling: { interval } }
+```

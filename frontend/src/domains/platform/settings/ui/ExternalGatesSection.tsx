@@ -4,7 +4,7 @@
  * формируется как type@name; Test connection не запускает job.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 
@@ -13,9 +13,10 @@ import { useExternalGates } from '../hooks';
 import type { ExternalAdapterConfig } from '../hooks';
 import { SettingSection } from './SettingSection';
 
-const PROVIDER_TYPE_OPTIONS = [{ value: 'jenkins', label: 'Jenkins' }];
+const PROVIDER_TYPE_OPTIONS = [{ value: 'jenkins', label: 'Jenkins' }, { value: 'gitlab', label: 'GitLab CI' }];
 
-const CONFIG_TEMPLATE = `connection:
+const CONFIG_TEMPLATES: Record<string, string> = {
+  jenkins: `connection:
   baseUrl: https://jenkins.example.internal
   username: svc-hgsdlc
 job:
@@ -27,7 +28,21 @@ completion:
   timeout: 45m
   polling:
     interval: 10s
-`;
+`,
+  gitlab: `connection:
+  baseUrl: https://gitlab.example.internal
+project:
+  id: my-group/my-project
+  ref: main
+  variables:
+    ENVIRONMENT: preview
+completion:
+  mode: polling
+  timeout: 45m
+  polling:
+    interval: 10s
+`,
+};
 
 interface AdapterFormValues {
   providerType: string;
@@ -73,6 +88,21 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ExternalAdapterConfig | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
+  // Смена типа адаптера в модалке создания подставляет шаблон нового провайдера,
+  // пока пользователь не начал править YAML (текст совпадает с одним из шаблонов)
+  useEffect(() => {
+    if (editing || !modalOpen) {
+      return;
+    }
+    const current = form.getFieldValue('configYaml');
+    const isPristine = Object.values(CONFIG_TEMPLATES).includes(current)
+      || current === undefined || current === null || current === '';
+    const template = CONFIG_TEMPLATES[watchedProviderType ?? 'jenkins'];
+    if (isPristine && template != null && template !== current) {
+      form.setFieldValue('configYaml', template);
+    }
+  }, [watchedProviderType, editing, modalOpen, form]);
+
 
   const openCreate = (): void => {
     setEditing(null);
@@ -81,7 +111,7 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       providerType: 'jenkins',
       displayName: '',
       uniqueName: '',
-      configYaml: CONFIG_TEMPLATE,
+      configYaml: CONFIG_TEMPLATES.jenkins!,
       secretInput: '',
       activate: true,
     });
