@@ -80,19 +80,20 @@ class GitLabExternalGateProviderTest {
                                 Map.of("payments", "run/abc"))));
 
         assertThat(request.method()).isEqualTo("POST");
+        // эндпоинт создания пайплайна — в единственном числе: /pipeline
         assertThat(request.url())
-                .isEqualTo("https://gitlab.preview.internal/api/v4/projects/my-group%2Fpayments/pipelines");
+                .isEqualTo("https://gitlab.preview.internal/api/v4/projects/my-group%2Fpayments/pipeline");
         assertThat(request.headers().get("PRIVATE-TOKEN")).isEqualTo("glpat-secret");
         assertThat(request.headers().get("Content-Type")).isEqualTo("application/json");
         com.fasterxml.jackson.databind.JsonNode body = new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree(request.body());
         assertThat(body.path("ref").asText()).isEqualTo("main");
-        assertThat(body.path("variables").path("ENVIRONMENT").asText()).isEqualTo("preview");
-        assertThat(body.path("variables").path("HGSDLC_RUN_BRANCH").asText()).isEqualTo("run/abc");
-        assertThat(body.path("variables").path("HGSDLC_REPO_PAYMENTS_BRANCH").asText()).isEqualTo("run/abc");
+        assertThat(triggerVariable(body, "ENVIRONMENT")).isEqualTo("preview");
+        assertThat(triggerVariable(body, "HGSDLC_RUN_BRANCH")).isEqualTo("run/abc");
+        assertThat(triggerVariable(body, "HGSDLC_REPO_PAYMENTS_BRANCH")).isEqualTo("run/abc");
         // callback-режим: контекст только переменными (GitLab не пробрасывает заголовки)
-        assertThat(body.path("variables").path("HGSDLC_GATE_ID").asText()).isEqualTo(gateId.toString());
-        assertThat(body.path("variables").path("HGSDLC_CALLBACK_TOKEN").asText()).isEqualTo("one-time-token");
+        assertThat(triggerVariable(body, "HGSDLC_GATE_ID")).isEqualTo(gateId.toString());
+        assertThat(triggerVariable(body, "HGSDLC_CALLBACK_TOKEN")).isEqualTo("one-time-token");
         assertThat(request.headers()).doesNotContainKey("X-HGSDLC-Callback-Token");
     }
 
@@ -219,5 +220,15 @@ class GitLabExternalGateProviderTest {
 
     private static ExternalGateProviderPort.ExternalGateHttpResponse response(int code, String body) {
         return new ExternalGateProviderPort.ExternalGateHttpResponse(code, Map.of(), body);
+    }
+
+    // variables уходят массивом {key, value} — эндпоинт создания пайплайна не принимает объект
+    private static String triggerVariable(com.fasterxml.jackson.databind.JsonNode body, String key) {
+        for (com.fasterxml.jackson.databind.JsonNode entry : body.path("variables")) {
+            if (entry.path("key").asText().equals(key)) {
+                return entry.path("value").asText();
+            }
+        }
+        return "";
     }
 }

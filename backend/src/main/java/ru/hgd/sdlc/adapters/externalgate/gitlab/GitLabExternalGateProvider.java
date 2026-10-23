@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -35,7 +36,8 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
     public static final int MAX_TRACE_EXCERPT_BYTES = 8192;
     /** Статусы GitLab, означающие «ещё работает» (created/waiting/preparing/pending/running/manual/scheduled). */
     private static final java.util.Set<String> RUNNING_STATUSES = java.util.Set.of(
-            "created", "waiting", "preparing", "pending", "running", "manual", "scheduled");
+            "created", "waiting", "waiting_for_resource", "preparing", "pending",
+            "running", "manual", "scheduled");
 
     private static final int CONFIG_YAML_MAX_CHARS = 16_000;
 
@@ -168,23 +170,26 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
         GitLabGateConfig cfg = (GitLabGateConfig) config;
         ObjectNode body = objectMapper.createObjectNode();
         body.put("ref", cfg.ref());
-        ObjectNode variables = body.putObject("variables");
-        cfg.userVariables().forEach(variables::put);
-        variables.put("HGSDLC_RUN_ID", context.runParams().runId() == null
+        // API создания пайплайна принимает variables МАССИВОМ {key, value}:
+        // объектом GitLab молча игнорирует переменные
+        ArrayNode variables = body.putArray("variables");
+        addVariable(variables, "HGSDLC_RUN_ID", context.runParams().runId() == null
                 ? "" : context.runParams().runId().toString());
-        variables.put("HGSDLC_RUN_BRANCH", nullToEmpty(context.runParams().workBranch()));
+        addVariable(variables, "HGSDLC_RUN_BRANCH", nullToEmpty(context.runParams().workBranch()));
         context.runParams().repoBranchesByAlias().forEach((alias, branch) ->
-                variables.put("HGSDLC_REPO_" + alias.toUpperCase().replaceAll("[^A-Z0-9_]", "_") + "_BRANCH",
+                addVariable(variables,
+                        "HGSDLC_REPO_" + alias.toUpperCase().replaceAll("[^A-Z0-9_]", "_") + "_BRANCH",
                         nullToEmpty(branch)));
         if (cfg.completionMode() == ExternalGateCompletionMode.CALLBACK) {
             // Заголовки триггера GitLab не пробрасывает в job — только переменные
-            variables.put("HGSDLC_GATE_ID", context.gateId().toString());
-            variables.put("HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
-            variables.put("HGSDLC_CALLBACK_TOKEN", nullToEmpty(context.callbackToken()));
+            addVariable(variables, "HGSDLC_GATE_ID", context.gateId().toString());
+            addVariable(variables, "HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
+            addVariable(variables, "HGSDLC_CALLBACK_TOKEN", nullToEmpty(context.callbackToken()));
         }
+        cfg.userVariables().forEach((key, value) -> addVariable(variables, key, value));
         Map<String, String> headers = authHeaders(secretValue);
         headers.put("Content-Type", "application/json");
-        return new ExternalGateHttpRequest("POST", cfg.apiUrl() + "/pipelines", headers, body.toString());
+        return new ExternalGateHttpRequest("POST", cfg.apiUrl() + "/pipeline", headers, body.toString());
     }
 
     @Override
@@ -334,7 +339,7 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
             reason.put("failed_job_id", jobId);
             reason.put("failed_job_name", failedJob.path("name").asText(""));
             String webUrl = failedJob.path("web_url").asText(null);
-            if (webUrl != null && webUrl.startsWith(trimTrailing(cfg.baseUrl()))) {
+            if (webUrl != null && sameOrigin(cfg.baseUrl(), webUrl)) {
                 reason.put("failed_job_url", webUrl);
             }
             if (artifact != null && artifact.statusCode() == 200 && artifact.body() != null
@@ -460,13 +465,56 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
 
     /** web_url из ответа валиден только на сконфигурированном GitLab-инстансе. */
     private String trustedWebUrl(GitLabGateConfig cfg, TerminalResult terminal) {
-        String base = trimTrailing(cfg.baseUrl()).toLowerCase(java.util.Locale.ROOT);
         String url = terminal.buildUrl();
-        if (url != null && !url.isBlank()
-                && trimTrailing(url).toLowerCase(java.util.Locale.ROOT).startsWith(base)) {
+        if (url != null && !url.isBlank() && sameOrigin(cfg.baseUrl(), url)) {
             return trimTrailing(url);
         }
         return null;
+    }
+
+    /**
+     * Тот же origin, что и у базового URL: scheme и host равны (регистронезависимо),
+     * порт равен с учётом дефолтов по схеме (443/80). Путь — свободный префикс.
+     * Невалидный URL — не доверяем. Строгая проверка вместо префиксной (defence
+     * in depth): startsWith пропускал https://git.company.com.evil.io — URL пока
+     * только отображается, но префиксная проверка — именно тот баг, что утечка
+     * кредитов, стоило бы URL'у когда-нибудь пойти в запрос.
+     */
+    private static boolean sameOrigin(String baseUrl, String url) {
+        try {
+            URI base = URI.create(trimTrailing(baseUrl));
+            URI candidate = URI.create(trimTrailing(url));
+            String scheme = candidate.getScheme();
+            String host = candidate.getHost();
+            if (scheme == null || host == null
+                    || !scheme.equalsIgnoreCase(base.getScheme())
+                    || !host.equalsIgnoreCase(base.getHost())) {
+                return false;
+            }
+            return effectivePort(candidate) == effectivePort(base);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    /** Порт с подстановкой дефолта по схеме: https без порта ≡ :443, http ≡ :80. */
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) {
+            return uri.getPort();
+        }
+        if ("https".equalsIgnoreCase(uri.getScheme())) {
+            return 443;
+        }
+        if ("http".equalsIgnoreCase(uri.getScheme())) {
+            return 80;
+        }
+        return -1;
+    }
+
+    private static void addVariable(ArrayNode variables, String key, String value) {
+        ObjectNode entry = variables.addObject();
+        entry.put("key", key);
+        entry.put("value", value);
     }
 
     private Map<String, String> authHeaders(String secretValue) {
