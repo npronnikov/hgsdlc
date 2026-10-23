@@ -40,7 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
     private static final Logger log = LoggerFactory.getLogger(AcpProcessManager.class);
-    private static final Duration PROCESS_TERMINATION_WAIT = Duration.ofSeconds(2);
+    /** Грейс TERM→SIGKILL: в проде 2s, в тестах короче (свойство hgsdlc.acp.termination-grace). */
+    private final Duration processTerminationWait;
     private static final Duration PROCESS_IDENTITY_START_TOLERANCE = Duration.ofSeconds(5);
 
     private final SettingsService settingsService;
@@ -61,8 +62,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             ExecutionRunRepository runRepository,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher,
-            AcpProcessLauncher processLauncher
+            AcpProcessLauncher processLauncher,
+            @org.springframework.beans.factory.annotation.Value("${hgsdlc.acp.termination-grace:2s}")
+            Duration processTerminationWait
     ) {
+        this.processTerminationWait = processTerminationWait;
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.runRepository = runRepository;
@@ -84,8 +88,21 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 runRepository,
                 objectMapper,
                 eventPublisher,
-                new AcpProcessLauncher(settingsService, objectMapper)
+                new AcpProcessLauncher(settingsService, objectMapper),
+                Duration.ofSeconds(2)
         );
+    }
+
+    public AcpProcessManager(
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ExecutionRunRepository runRepository,
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher,
+            AcpProcessLauncher processLauncher
+    ) {
+        this(settingsService, runWorkspacePaths, runRepository, objectMapper, eventPublisher,
+                processLauncher, Duration.ofSeconds(2));
     }
 
     AcpProcessManager(
@@ -396,7 +413,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     /**
      * Terminate a process and its whole descendant tree (SIGTERM then
-     * SIGKILL after {@link #PROCESS_TERMINATION_WAIT}). Exposed so the
+     * SIGKILL after processTerminationWait). Exposed so the
      * assistant session store reuses the run-path's process-tree kill
      * (fixes 0d8af47b/b20fbe76): a bare {@code process.destroy()} only
      * signals the direct {@code bash} child, which does not forward
@@ -536,7 +553,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 handle.destroy();
             }
         }
-        if (waitForExit(processTree, PROCESS_TERMINATION_WAIT)) {
+        if (waitForExit(processTree, processTerminationWait)) {
             return;
         }
         for (ProcessHandle handle : processTree) {

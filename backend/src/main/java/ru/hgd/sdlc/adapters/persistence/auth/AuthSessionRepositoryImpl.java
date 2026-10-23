@@ -21,6 +21,10 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
         return repository.findByToken(token);
     }
     @Override
+    public Optional<AuthSession> findByTokenWithUser(String token) {
+        return repository.findByTokenWithUser(token);
+    }
+    @Override
     public void delete(AuthSession session) {
         repository.delete(session);
     }

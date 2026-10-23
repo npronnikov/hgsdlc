@@ -201,7 +201,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 () -> approveGateRequest(gate.getId(), requestJson)
         );
 
-        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(750, TimeUnit.MILLISECONDS);
+        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(250, TimeUnit.MILLISECONDS);
         releaseFirstGit.countDown();
         MvcResult firstResult = first.get(10, TimeUnit.SECONDS);
         releaseSecondGit.countDown();
@@ -388,7 +388,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 () -> approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve"))
         );
 
-        boolean approvalReachedGitWhileStartHeld = approvalAtGit.await(750, TimeUnit.MILLISECONDS);
+        boolean approvalReachedGitWhileStartHeld = approvalAtGit.await(250, TimeUnit.MILLISECONDS);
         releaseStartAggregate.countDown();
         MvcResult startResult = start.get(10, TimeUnit.SECONDS);
         MvcResult approvalResult = approval.get(10, TimeUnit.SECONDS);

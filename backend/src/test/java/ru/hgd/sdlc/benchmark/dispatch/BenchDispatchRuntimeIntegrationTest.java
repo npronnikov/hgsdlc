@@ -273,7 +273,7 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
                 return true;
             }
             try {
-                Thread.sleep(300);
+                Thread.sleep(50);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 return false;

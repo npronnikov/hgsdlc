@@ -84,7 +84,7 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
         if (token == null || token.isBlank()) {
             return null;
         }
-        AuthSession session = sessionRepository.findByToken(token).orElse(null);
+        AuthSession session = sessionRepository.findByTokenWithUser(token).orElse(null);
         if (session == null) {
             return null;
         }

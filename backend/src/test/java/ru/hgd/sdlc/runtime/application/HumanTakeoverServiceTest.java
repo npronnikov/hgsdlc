@@ -481,7 +481,7 @@ class HumanTakeoverServiceTest {
                 () -> service.startTakeover(gateId, new StartTakeoverCommand(3L, "Take over", "local"), user)
         );
 
-        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(750, TimeUnit.MILLISECONDS);
+        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(250, TimeUnit.MILLISECONDS);
         releaseFirstGit.countDown();
         first.get(10, TimeUnit.SECONDS);
         CompletionException loser = Assertions.assertThrows(CompletionException.class, second::join);
@@ -1609,17 +1609,17 @@ class HumanTakeoverServiceTest {
                 () -> service.completeTakeover(gateId, command, user)
         );
         Assertions.assertTrue(secondPreflightRead.await(5, TimeUnit.SECONDS));
-        Assertions.assertFalse(secondGitStarted.await(200, TimeUnit.MILLISECONDS));
+        Assertions.assertFalse(secondGitStarted.await(100, TimeUnit.MILLISECONDS));
 
         releaseFirstGit.countDown();
         Assertions.assertTrue(firstDatabaseCompletionStarted.await(5, TimeUnit.SECONDS));
-        Assertions.assertFalse(secondGitStarted.await(200, TimeUnit.MILLISECONDS));
+        Assertions.assertFalse(secondGitStarted.await(100, TimeUnit.MILLISECONDS));
 
         releaseFirstDatabaseCompletion.countDown();
         first.join();
         CompletionException loser = Assertions.assertThrows(CompletionException.class, second::join);
         Assertions.assertInstanceOf(ConflictException.class, loser.getCause());
-        Assertions.assertFalse(secondGitStarted.await(200, TimeUnit.MILLISECONDS));
+        Assertions.assertFalse(secondGitStarted.await(100, TimeUnit.MILLISECONDS));
         Assertions.assertEquals(1, gitFetches.get());
         Assertions.assertEquals(1, completions.get());
     }

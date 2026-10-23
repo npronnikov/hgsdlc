@@ -181,7 +181,7 @@ class AcpProcessLauncherTest {
         try {
             AcpRuntimeException ex = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
                     "claude", tempDir.resolve("workspace"), UUID.randomUUID(), List.of(), Map.of(),
-                    stderrDump, Duration.ofSeconds(3)));
+                    stderrDump, Duration.ofMillis(500)));
             Assertions.assertEquals("ACP_TIMEOUT", ex.getErrorCode());
             Assertions.assertTrue(Files.readString(stderrDump).contains("fixture-started"));
             AcpShellFixture.assertStopped(fixture);

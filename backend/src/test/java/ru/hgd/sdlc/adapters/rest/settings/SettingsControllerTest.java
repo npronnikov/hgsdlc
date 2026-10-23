@@ -713,7 +713,13 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data.scm_provider_id").value(nullValue()));
     }
 
+    private static final java.util.Map<String, String> TOKEN_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
     private String loginAsTestUser() throws Exception {
+        String cached = TOKEN_CACHE.get("test");
+        if (cached != null) {
+            return cached;
+        }
         String payload = objectMapper.writeValueAsString(Map.of(
                 "username", "test",
                 "password", "test"
@@ -727,10 +733,16 @@ class SettingsControllerTest {
                 .getResponse()
                 .getContentAsString();
 
-        return objectMapper.readTree(response).path("data").path("token").asText();
+        String token = objectMapper.readTree(response).path("data").path("token").asText();
+        TOKEN_CACHE.put("test", token);
+        return token;
     }
 
     private String loginAsAdmin() throws Exception {
+        String cached = TOKEN_CACHE.get("admin");
+        if (cached != null) {
+            return cached;
+        }
         String payload = objectMapper.writeValueAsString(Map.of(
                 "username", "admin",
                 "password", "admin"
@@ -744,7 +756,9 @@ class SettingsControllerTest {
                 .getResponse()
                 .getContentAsString();
 
-        return objectMapper.readTree(response).path("data").path("token").asText();
+        String token = objectMapper.readTree(response).path("data").path("token").asText();
+        TOKEN_CACHE.put("admin", token);
+        return token;
     }
 
     private String loginAsTeamMember() throws Exception {

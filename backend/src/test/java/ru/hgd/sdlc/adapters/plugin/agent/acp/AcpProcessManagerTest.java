@@ -44,7 +44,9 @@ class AcpProcessManagerTest {
                 runWorkspacePaths,
                 runRepository,
                 new ObjectMapper(),
-                eventPublisher
+                eventPublisher,
+                new AcpProcessLauncher(settingsService, new ObjectMapper()),
+                java.time.Duration.ofMillis(300)
         );
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(64);
@@ -73,7 +75,9 @@ class AcpProcessManagerTest {
                 runWorkspacePaths,
                 runRepository,
                 new ObjectMapper(),
-                eventPublisher
+                eventPublisher,
+                new AcpProcessLauncher(settingsService, new ObjectMapper()),
+                java.time.Duration.ofMillis(300)
         );
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
 
@@ -99,7 +103,9 @@ class AcpProcessManagerTest {
                 runWorkspacePaths,
                 runRepository,
                 new ObjectMapper(),
-                eventPublisher
+                eventPublisher,
+                new AcpProcessLauncher(settingsService, new ObjectMapper()),
+                java.time.Duration.ofMillis(300)
         );
         UUID idleGateRunId = UUID.randomUUID();
         Process idleProcess = Mockito.mock(Process.class);
@@ -145,7 +151,9 @@ class AcpProcessManagerTest {
                 runWorkspacePaths,
                 runRepository,
                 new ObjectMapper(),
-                eventPublisher
+                eventPublisher,
+                new AcpProcessLauncher(settingsService, new ObjectMapper()),
+                java.time.Duration.ofMillis(300)
         );
         UUID liveRunId = UUID.randomUUID();
         Process liveProcess = Mockito.mock(Process.class);
@@ -345,7 +353,9 @@ class AcpProcessManagerTest {
                 runWorkspacePaths,
                 runRepository,
                 new ObjectMapper(),
-                eventPublisher
+                eventPublisher,
+                new AcpProcessLauncher(settingsService, new ObjectMapper()),
+                java.time.Duration.ofMillis(300)
         );
         UUID idleRunId = UUID.randomUUID();
         UUID activeRunId = UUID.randomUUID();

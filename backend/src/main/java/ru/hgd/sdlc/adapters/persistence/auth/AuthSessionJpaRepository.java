@@ -8,6 +8,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface AuthSessionJpaRepository extends JpaRepository<AuthSession, UUID> {
+    @org.springframework.data.jpa.repository.Query(
+            "select s from AuthSession s join fetch s.user u left join fetch u.roles where s.token = :token")
+    Optional<AuthSession> findByTokenWithUser(@org.springframework.data.repository.query.Param("token") String token);
+
     Optional<AuthSession> findByToken(String token);
     void deleteByToken(String token);
     void deleteByExpiresAtBefore(Instant now);
