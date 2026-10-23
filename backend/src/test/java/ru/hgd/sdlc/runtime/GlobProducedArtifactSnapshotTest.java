@@ -33,7 +33,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
-        var remoteRepo = initGitRemoteRepo();
+        var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         token = loginAsTestUser();

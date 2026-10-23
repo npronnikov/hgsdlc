@@ -118,7 +118,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
     private static SettingsService settings() {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantMaxSessions()).thenReturn(2);
-        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(3);
+        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(1);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         return settings;
     }

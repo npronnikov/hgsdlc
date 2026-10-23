@@ -46,7 +46,7 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.execute("DELETE FROM inbound_hook");
         jdbcTemplate.execute("DELETE FROM outbound_hook");
 
-        var remoteRepo = initGitRemoteRepo();
+        var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         token = loginAsTestUser();

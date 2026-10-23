@@ -122,7 +122,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void setUp() throws Exception {
         controllableTaskExecutor.acceptSubmissions();
         resetRuntimeData();
-        var remoteRepo = initGitRemoteRepo();
+        var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         token = loginAsTestUser();

@@ -59,7 +59,7 @@ class GateRoleReviewRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setup() throws Exception {
         resetRuntimeData();
-        String remote = initGitRemoteRepo().toUri().toString();
+        String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), remote);
         var team = createTeam("role-review-acceptance");
         project = createProject(remote, team.getId());

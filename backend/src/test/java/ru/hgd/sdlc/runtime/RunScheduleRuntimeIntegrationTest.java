@@ -44,7 +44,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() {
         resetRuntimeData();
-        var remoteRepo = initGitRemoteRepo();
+        var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         project = createProject(repoUrl);

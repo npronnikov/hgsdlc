@@ -37,7 +37,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
-        var remoteRepo = initGitRemoteRepo();
+        var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         token = loginAsTestUser();
@@ -160,7 +160,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andReturn());
 
-        List<java.nio.file.Path> dynamicRoots = List.of(tempDir);
+        List<java.nio.file.Path> dynamicRoots = List.of(tempDir, suiteTempDir.resolve(getClass().getSimpleName()));
         RuntimeSnapshotAssertions.assertJsonSnapshot(objectMapper, createResponse, "runtime/baseline/runs-create.json", dynamicRoots);
         RuntimeSnapshotAssertions.assertJsonSnapshot(objectMapper, runWaiting, "runtime/baseline/runs-get-waiting.json", dynamicRoots);
         RuntimeSnapshotAssertions.assertJsonSnapshot(objectMapper, runsListWaiting, "runtime/baseline/runs-list-waiting.json", dynamicRoots);

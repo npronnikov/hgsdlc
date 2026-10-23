@@ -46,7 +46,7 @@ class RunModelPreflightControllerTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
-        var remoteRepo = initGitRemoteRepo();
+        var remoteRepo = initGitRemoteRepoOnce();
         configureRuntime(tempDir.resolve("workspace"), remoteRepo.toUri().toString());
         catalogPort.reset();
         token = loginAsTestUser();

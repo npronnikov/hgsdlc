@@ -105,6 +105,25 @@ public abstract class RuntimeIntegrationTestBase {
     @TempDir
     protected Path tempDir;
 
+    /** Общий каталог класса тестов: переживает все тесты сьюта (инстансный
+     *  @TempDir JUnit удаляет после каждого теста). */
+    @TempDir
+    protected static Path suiteTempDir;
+
+    /** Bare-удалёнка — дорогой фикстурный объект (~10 git-подпроцессов);
+     *  она не мутируется тестами (раны пушат в свои ветки), поэтому создаётся
+     *  один раз на класс вместо каждого теста. */
+    private static final Map<Class<?>, Path> REMOTE_REPO_PER_CLASS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    // Токены переиспользуются всем прогоном: каждый login() — BCrypt-сверка
+    // (~десятки мс), а JUnit создаёт новый инстанс теста на каждый метод —
+    // инстансный кэш бесполезен. Токены лежат в БД (auth session), общий для
+    // всех контекстов прогона, и resetRuntimeData их не чистит.
+    private static final Map<String, String> LOGIN_TOKEN_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    // Хэш одного и того же пароля годен повторно: BCrypt-хэш самодостаточен,
+    // соли не обязаны быть уникальными в тестовых данных.
+    private static final Map<String, String> PASSWORD_HASH_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
     protected void resetRuntimeData() {
         List<String> statements = List.of(
                 // bench-таблицы раньше projects: FK benchmark_tasks.project_id
@@ -140,9 +159,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM idempotency_keys",
                 "DELETE FROM system_settings"
         );
-        for (String sql : statements) {
-            jdbcTemplate.execute(sql);
-        }
+        jdbcTemplate.batchUpdate(statements.toArray(new String[0]));
     }
 
     protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
@@ -182,6 +199,10 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected String login(String username, String password) throws Exception {
+        String cached = LOGIN_TOKEN_CACHE.get(username);
+        if (cached != null) {
+            return cached;
+        }
         String loginPayload = objectMapper.writeValueAsString(Map.of(
                 "username", username,
                 "password", password
@@ -193,7 +214,9 @@ public abstract class RuntimeIntegrationTestBase {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        return objectMapper.readTree(response).path("data").path("token").asText();
+        String token = objectMapper.readTree(response).path("data").path("token").asText();
+        LOGIN_TOKEN_CACHE.put(username, token);
+        return token;
     }
 
     protected Project createProject(String repoUrl) {
@@ -281,7 +304,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .teamId(teamId)
                 .role(legacyRole)
                 .roles(java.util.Set.of(legacyRole))
-                .passwordHash(passwordEncoder.encode(password))
+                .passwordHash(PASSWORD_HASH_CACHE.computeIfAbsent(password, passwordEncoder::encode))
                 .enabled(true)
                 .createdAt(now)
                 .build();
@@ -430,11 +453,24 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected Path initGitRemoteRepo() {
+        return initGitRemoteRepo(tempDir);
+    }
+
+    /** Один bare-репозиторий на класс: в @BeforeEach-фикстурах экономит
+     *  ~десяток git-подпроцессов на каждый тест. */
+    protected Path initGitRemoteRepoOnce() {
+        java.nio.file.Path classRoot = suiteTempDir.resolve(getClass().getSimpleName());
+        return REMOTE_REPO_PER_CLASS.computeIfAbsent(getClass(), cls -> initGitRemoteRepo(classRoot));
+    }
+
+    protected Path initGitRemoteRepo(Path root) {
         try {
-            Path seedRepo = tempDir.resolve("seed-repo");
-            Path remoteRepo = tempDir.resolve("remote-repo.git");
+            Path seedRepo = root.resolve("seed-repo-" + UUID.randomUUID());
+            // имя файла стабильно: baseline-снапшоты пинят remote-repo.git;
+            // уникальность обеспечивает каталог класса в once-варианте
+            Path remoteRepo = root.resolve("remote-repo.git");
             Files.createDirectories(seedRepo);
-            runCommand(tempDir, "git", "init", seedRepo.toAbsolutePath().toString());
+            runCommand(root, "git", "init", seedRepo.toAbsolutePath().toString());
             runCommand(seedRepo, "git", "config", "user.email", "runtime-test@example.com");
             runCommand(seedRepo, "git", "config", "user.name", "Runtime Test");
             Files.writeString(
@@ -445,7 +481,7 @@ public abstract class RuntimeIntegrationTestBase {
             runCommand(seedRepo, "git", "add", ".");
             runCommand(seedRepo, "git", "commit", "-m", "Initial commit");
             runCommand(seedRepo, "git", "branch", "-M", "main");
-            runCommand(tempDir, "git", "init", "--bare", remoteRepo.toAbsolutePath().toString());
+            runCommand(root, "git", "init", "--bare", remoteRepo.toAbsolutePath().toString());
             runCommand(seedRepo, "git", "remote", "add", "origin", remoteRepo.toAbsolutePath().toString());
             runCommand(seedRepo, "git", "push", "-u", "origin", "main");
             // Bare-репозиторий создаётся с HEAD → init.defaultBranch (на CI это часто

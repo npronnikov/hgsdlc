@@ -84,10 +84,12 @@ dependencyManagement {
 
 tasks.withType<Test> {
     useJUnitPlatform()
-    maxHeapSize = "1g"
-    // The full suite creates many distinct Spring contexts. Keep the cache bounded so
-    // evicted contexts close their HTTP clients instead of exhausting the test worker.
-    systemProperty("spring.test.context.cache.maxSize", "8")
+    maxHeapSize = "2g"
+    // The full suite creates many distinct Spring contexts. The cache must hold
+    // them all: with maxSize=8 LRU evicts live contexts and sibling suites reboot
+    // Spring from scratch (Liquibase+H2 is ~5-7s per boot); 32 keeps every
+    // distinct context alive until the run ends.
+    systemProperty("spring.test.context.cache.maxSize", "32")
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
 }
 

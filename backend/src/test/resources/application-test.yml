@@ -31,3 +31,11 @@ catalog:
 bench:
   scheduler:
     enabled: false
+
+# Прогон тестов не нуждается в INFO-шуме приложения (runtime_event, liquibase,
+# hibernate): синхронный лог на каждый чих — это заметные секунды на сьют
+logging:
+  level:
+    root: WARN
+    ru.hgd.sdlc: WARN
+    org.hibernate: WARN
