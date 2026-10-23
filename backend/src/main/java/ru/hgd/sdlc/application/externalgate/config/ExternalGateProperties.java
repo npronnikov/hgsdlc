@@ -33,6 +33,13 @@ public class ExternalGateProperties {
     /** Потолок чтения тела ответа внешней системы: защищает heap от гигантских console-tail. */
     private int maxResponseBytes = 4194304;
 
+    /**
+     * Таймаут чтения тела ответа: у java.net.http нет read-таймаута (request/connect
+     * timeout действуют только до заголовков), транспорт закрывает зависшее тело
+     * по watchdog'у — trickle-сервер не должен вешать поток опроса.
+     */
+    private Duration bodyReadTimeout = Duration.ofSeconds(30);
+
     /** Запас срока жизни callback-токена сверх deadline. */
     private Duration callbackTokenGrace = Duration.ofMinutes(5);
 
@@ -112,6 +119,14 @@ public class ExternalGateProperties {
 
     public void setMaxResponseBytes(int maxResponseBytes) {
         this.maxResponseBytes = maxResponseBytes;
+    }
+
+    public Duration getBodyReadTimeout() {
+        return bodyReadTimeout;
+    }
+
+    public void setBodyReadTimeout(Duration bodyReadTimeout) {
+        this.bodyReadTimeout = bodyReadTimeout;
     }
 
     public Duration getCallbackTokenGrace() {

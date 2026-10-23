@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -482,19 +483,54 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
      * URL билда из внешнего ответа (callback-тело / JSON опроса) валиден только
      * внутри сконфигурированного Jenkins: чужой хост иначе получил бы evidence-GET
      * с нашими Basic-кредами и ссылку в step-summary. Чужой URL отбрасываем и
-     * строим свой от номера билда.
+     * строим свой от номера билда. Origin сверяем строго (scheme+host+port):
+     * префиксная проверка пропускала https://ci.company.com.evil.io.
      */
     private static String trustedBuildUrl(JenkinsGateConfig cfg, TerminalResult terminal) {
-        String base = trimTrailing(cfg.baseUrl()).toLowerCase(java.util.Locale.ROOT);
         String url = terminal.buildUrl();
-        if (url != null && !url.isBlank()
-                && trimTrailing(url).toLowerCase(java.util.Locale.ROOT).startsWith(base)) {
+        if (url != null && !url.isBlank() && sameOrigin(cfg.baseUrl(), url)) {
             return trimTrailing(url);
         }
         if (terminal.buildNumber() == null) {
             return null;
         }
         return trimTrailing(cfg.jobUrl()) + "/" + terminal.buildNumber();
+    }
+
+    /**
+     * Тот же origin, что и у базового URL: scheme и host равны (регистронезависимо),
+     * порт равен с учётом дефолтов по схеме (443/80). Путь — свободный префикс,
+     * любые пути под CI-хостом допустимы. Невалидный URL — не доверяем.
+     */
+    private static boolean sameOrigin(String baseUrl, String url) {
+        try {
+            URI base = URI.create(trimTrailing(baseUrl));
+            URI candidate = URI.create(trimTrailing(url));
+            String scheme = candidate.getScheme();
+            String host = candidate.getHost();
+            if (scheme == null || host == null
+                    || !scheme.equalsIgnoreCase(base.getScheme())
+                    || !host.equalsIgnoreCase(base.getHost())) {
+                return false;
+            }
+            return effectivePort(candidate) == effectivePort(base);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    /** Порт с подстановкой дефолта по схеме: https без порта ≡ :443, http ≡ :80. */
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) {
+            return uri.getPort();
+        }
+        if ("https".equalsIgnoreCase(uri.getScheme())) {
+            return 443;
+        }
+        if ("http".equalsIgnoreCase(uri.getScheme())) {
+            return 80;
+        }
+        return -1;
     }
 
     private ExternalGateHttpResponse firstEvidence(Map<String, ExternalGateHttpResponse> evidence, String marker) {

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.externalgate;
 
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
@@ -20,12 +21,18 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * JDK HTTP-транспорт ядра. Классификация сбоев: таймаут ответа и обрыв после
  * отправки — requestPossiblySent (повтор триггера небезопасен), отказ соединения —
  * запрос точно не ушёл (безопасный retry). Тело ответа читается с жёстким
- * потолком: враждебный/зависший Jenkins не должен съедать heap.
+ * потолком и под watchdog'ом чтения: враждебный/зависший Jenkins не должен
+ * ни съедать heap, ни вешать поток опроса вечным чтением.
  */
 @Component
 public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
@@ -38,8 +45,27 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
+    /**
+     * Watchdog чтения тела. java.net.http не имеет read-таймаута: request/connect
+     * timeout действуют только до заголовков, а ofInputStream отдаёт тело лениво —
+     * trickle-сервер держал readNBytes вечно и клинил единственный поток
+     * PollingWorker (умирали опросы и deadline-свипы всех гейтов). Один общий
+     * демон-поток закрывает зависший стрим по bodyReadTimeout: закрытие стрима
+     * ofInputStream отменяет обмен, заблокированный read вылетает IOException.
+     */
+    private final ScheduledExecutorService bodyReadWatchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "external-gate-body-read-watchdog");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     public JdkExternalHttpTransport(ExternalGateProperties properties) {
         this.properties = properties;
+    }
+
+    @PreDestroy
+    void shutdown() {
+        bodyReadWatchdog.shutdownNow();
     }
 
     @Override
@@ -76,6 +102,10 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             throw new ExternalGateTransportException("socket timeout: " + request.url(), true, ex);
         } catch (ConnectException | UnknownHostException ex) {
             throw new ExternalGateTransportException("connection failed: " + request.url(), false, ex);
+        } catch (BodyReadTimeoutException ex) {
+            // тело зависло и наш watchdog закрыл стрим; запрос был отправлен —
+            // повтор триггера небезопасен, классифицируем как «возможно ушёл»
+            throw new ExternalGateTransportException("body read timeout: " + request.url(), true, ex);
         } catch (IOException ex) {
             throw new ExternalGateTransportException("transport failure: " + request.url(), true, ex);
         } catch (InterruptedException ex) {
@@ -86,16 +116,49 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
         }
     }
 
-    private static String readCapped(InputStream body, int maxBytes) throws IOException {
+    private String readCapped(InputStream body, int maxBytes) throws IOException {
         if (body == null) {
             return null;
         }
+        AtomicBoolean timedOut = new AtomicBoolean(false);
+        long timeoutMs = properties.getBodyReadTimeout() == null
+                ? 0
+                : properties.getBodyReadTimeout().toMillis();
+        ScheduledFuture<?> watchdog = timeoutMs > 0
+                ? bodyReadWatchdog.schedule(() -> {
+                    timedOut.set(true);
+                    try {
+                        body.close();
+                    } catch (IOException ignored) {
+                        // стрим уже мёртв — не важно
+                    }
+                }, timeoutMs, TimeUnit.MILLISECONDS)
+                : null;
         try (body) {
             byte[] raw = body.readNBytes(maxBytes + 1);
             if (raw.length > maxBytes) {
                 return new String(raw, 0, maxBytes, StandardCharsets.UTF_8) + TRUNCATED_MARKER;
             }
             return new String(raw, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            if (timedOut.get()) {
+                // стрим закрыл наш watchdog, а не сетевой сбой
+                throw new BodyReadTimeoutException(ex);
+            }
+            throw ex;
+        } finally {
+            // чтение завершилось (успех/сбой) — таймаут больше не выстрелит;
+            // уже начавшееся закрытие безвредно: close() идемпотентен
+            if (watchdog != null) {
+                watchdog.cancel(false);
+            }
+        }
+    }
+
+    /** Маркер: IOException породил watchdog-таймаут чтения тела, а не сеть. */
+    private static final class BodyReadTimeoutException extends IOException {
+        BodyReadTimeoutException(IOException cause) {
+            super(cause);
         }
     }
 }
