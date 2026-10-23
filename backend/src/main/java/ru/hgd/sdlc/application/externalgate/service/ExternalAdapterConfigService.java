@@ -110,6 +110,11 @@ public class ExternalAdapterConfigService {
         ExternalGateProviderPort.ProviderConfig config = providerRegistry.require(providerType)
                 .parseAndValidate(command.configYaml());
         validateCompletionModeAvailability(config);
+        if (configRepository.findById(id).isPresent()) {
+            // JPA save с существующим id = merge: молча перезаписал бы конфиг и
+            // секрет ЧУЖОЙ команды (teamId в command не сверяется со строкой)
+            throw new ValidationException("Adapter already exists: " + id);
+        }
 
         Instant now = Instant.now();
         String secretRef = secretStore.store(command.secretValue().getBytes(StandardCharsets.UTF_8));
