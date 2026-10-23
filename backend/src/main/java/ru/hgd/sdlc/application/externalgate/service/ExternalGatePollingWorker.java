@@ -39,7 +39,7 @@ public class ExternalGatePollingWorker {
             ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
     /** Живая резолюция укладывается в секунды (evidence-таймауты); старше — сирота после рестарта. */
     private static final java.time.Duration RESOLVING_GRACE = java.time.Duration.ofMinutes(5);
-    private static final java.time.Duration RESOLVED_ORPHAN_GRACE = java.time.Duration.ofMinutes(2);
+    private static final java.time.Duration TERMINAL_ORPHAN_GRACE = java.time.Duration.ofMinutes(2);
 
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
@@ -83,7 +83,7 @@ public class ExternalGatePollingWorker {
         sweepDeadlines();
         pollDue();
         sweepStuckResolving();
-        sweepStuckResolved();
+        sweepStuckTerminal();
         sweepRunsCancelled();
     }
 
@@ -240,18 +240,22 @@ public class ExternalGatePollingWorker {
     }
 
     /**
-     * P0: RESOLVED-гейт, чей ран застрял в WAITING_EXTERNAL_GATE (процесс умер
-     * между транзакцией статуса и транзакцией перехода). Grace 2 минуты —
-     * заведомо больше окна двух коммитов живого резолвера.
+     * P0/P1: терминальный гейт (RESOLVED/TIMED_OUT/FAILED), чей ран застрял в
+     * WAITING_EXTERNAL_GATE (процесс умер между транзакцией статуса гейта и
+     * транзакцией перехода рана: applyTimeout/technicalFailure/resolveTerminal
+     * пишут их отдельными REQUIRES_NEW). Grace 2 минуты — заведомо больше окна
+     * коммитов живого резолвера. Репозиторий подаёт только ПОСЛЕДНЮЮ попытку
+     * рана: терминальные гейты прошлых попыток/узлов игнорируются, иначе recovery
+     * терминировал бы здоровый ран, ждущий живой гейт.
      */
-    private void sweepStuckResolved() {
+    private void sweepStuckTerminal() {
         List<ExternalGateExecutionEntity> stuck = executionRepository.findResolvedWithoutTransition(
-                Instant.now().minus(RESOLVED_ORPHAN_GRACE));
+                Instant.now().minus(TERMINAL_ORPHAN_GRACE));
         for (ExternalGateExecutionEntity execution : stuck) {
             try {
-                resolutionService.recoverOrphanedResolved(execution.getId());
+                resolutionService.recoverOrphanedTerminal(execution.getId());
             } catch (RuntimeException ex) {
-                log.warn("external_gate_resolved_orphan_recovery_failed executionId={}", execution.getId(), ex);
+                log.warn("external_gate_terminal_orphan_recovery_failed executionId={}", execution.getId(), ex);
             }
         }
     }

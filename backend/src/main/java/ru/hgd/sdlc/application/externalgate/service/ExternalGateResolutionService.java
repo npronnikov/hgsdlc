@@ -1,8 +1,10 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -230,22 +232,20 @@ public class ExternalGateResolutionService {
     }
 
     /**
-     * Аварийное восстановление после сбоя резолюции. Если гейт уже терминален
-     * (RESOLVED/TIMED_OUT), ран остался бы припаркован в WAITING_EXTERNAL_GATE
-     * навсегда — deadline-сканер такие не подбирает. Возвращаем ран в строй
-     * через implicit failure. Если гейт ещё RESOLVING — откатываем claim в
-     * WAITING, deadline гарантированно завершит ожидание.
+     * Свип осиротевших терминальных гейтов: гейт RESOLVED/TIMED_OUT/FAILED, но ран
+     * остался в WAITING_EXTERNAL_GATE — процесс умер между транзакцией статуса гейта
+     * (completeResolved/markTimedOut/markFailed) и транзакцией перехода рана.
+     * Маршрут повторить небезопасно (revisit/переход могли частично примениться),
+     * поэтому детерминированно переводим ран в terminal через тот же recovery-контур,
+     * что и при пойманном сбое перехода. Свип воркера подаёт только ПОСЛЕДНЮЮ попытку
+     * рана (см. findTerminalGatesWithRunStillWaiting), поэтому markNodeExecutionFailed
+     * не задевает завершённые попытки прошлых заходов. Если гейт ещё RESOLVING
+     * (сбой пойман вживую, статус не зафиксирован) — откатываем claim в WAITING,
+     * deadline гарантированно завершит ожидание.
      */
-    /**
-     * P0-свип: гейт RESOLVED, но ран остался в WAITING_EXTERNAL_GATE — процесс
-     * умер между транзакцией статуса и транзакцией перехода. Маршрут повторить
-     * небезопасно (revisit/переход могли частично примениться), поэтому детерминированно
-     * переводим ран в terminal через тот же recovery-контур, что и при пойманном
-     * сбое перехода. Не-терминальные/чужие статусы игнорируются.
-     */
-    public void recoverOrphanedResolved(UUID executionId) {
+    public void recoverOrphanedTerminal(UUID executionId) {
         recoverFromResolutionFailure(executionId,
-                new IllegalStateException("resolved without flow transition (orphaned after restart)"));
+                new IllegalStateException("terminal gate without flow transition (orphaned after restart)"));
     }
 
     private void recoverFromResolutionFailure(UUID executionId, RuntimeException cause) {
@@ -254,13 +254,20 @@ public class ExternalGateResolutionService {
             if (current == null) {
                 return;
             }
+            // Все три статуса пишутся отдельной REQUIRES_NEW-транзакцией ДО перехода
+            // рана — любой из них может осиротеть. Не-терминальные статусы — живой
+            // или откатываемый claim.
             if (current.getStatus() != ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.RESOLVED
-                    && current.getStatus() != ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.TIMED_OUT) {
+                    && current.getStatus() != ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.TIMED_OUT
+                    && current.getStatus() != ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.FAILED) {
                 releaseClaim(executionId);
                 return;
             }
             RunEntity run = runRepository.findById(current.getRunId()).orElse(null);
-            if (run == null || run.getStatus().isTerminal()) {
+            // Действуем только на ран, всё ещё припаркованный на этом гейте. Ран,
+            // уже ушедший из WAITING_EXTERNAL_GATE (переход успел примениться,
+            // сбойнулся только хвост резолюции), recovery терминировать нельзя
+            if (run == null || run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE) {
                 return;
             }
             FlowModel flowModel = parseFlowSnapshot(run);
@@ -268,11 +275,13 @@ public class ExternalGateResolutionService {
                     "external_gate_transition_failed", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
                             "external_gate_id", executionId.toString(),
+                            "gate_status", current.getStatus().name(),
                             "route", String.valueOf(current.getRoute()),
                             "error", String.valueOf(cause.getMessage())));
             nodeExecutionTxService.markNodeExecutionFailed(run.getId(), current.getNodeExecutionId(),
                     "EXTERNAL_GATE_TRANSITION_FAILED",
-                    "Gate resolved (" + current.getRoute() + ") but flow transition failed: " + cause.getMessage(),
+                    "Gate finished (" + current.getStatus() + ", route " + current.getRoute()
+                            + ") but flow transition failed: " + cause.getMessage(),
                     "external_gate_transition_failed",
                     jsonPayloads.mapOf("external_gate_id", executionId.toString()));
             applyImplicitFailure(run, flowModel, current, "EXTERNAL_GATE_TRANSITION_FAILED",
@@ -486,20 +495,55 @@ public class ExternalGateResolutionService {
         summary.put("step_id", nodeId);
         summary.put("status", "done");
         summary.put("route", route);
+        // P2-secrets: единая точка сборки step_summary (покрывает и POLL, и CALLBACK
+        // пути — оба идут через resolveTerminal/applyTimeout сюда, а в TxService
+        // строка только хранится). Evidence-хвосты (contract/console_excerpt/
+        // trace_excerpt) несут сырые ответы внешней системы (Jenkins-лог дублирует
+        // "Authorization: ...") — прогоняем каждое строковое значение reason через
+        // redactBody до записи в БД и отдачи наружу. Программные поля (verdict/
+        // статусы/коды) шаблонами редактора не матчатся, решения провайдеров уже
+        // приняты до этой точки.
+        ObjectNode redactedReason = redactTree(reason);
         ArrayNode actions = summary.putArray("actions");
-        actions.add(reason.path("message").asText(reasonCode));
-        summary.set("reason", reason);
+        actions.add(redactedReason.path("message").asText(reasonCode));
+        summary.set("reason", redactedReason);
         String json = summary.toString();
         if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > properties.getBodyCapBytes()) {
             // Тяжёлые вложения причины (контракт-артефакт, console-выдержка) не должны
             // раздувать step_summary до мегабайт в БД и API: режем и помечаем
-            reason.remove("contract");
-            reason.remove("console_excerpt");
-            reason.remove("console_truncated");
-            reason.put("summary_truncated", true);
+            redactedReason.remove("contract");
+            redactedReason.remove("console_excerpt");
+            redactedReason.remove("console_truncated");
+            redactedReason.put("summary_truncated", true);
             json = summary.toString();
         }
         return json;
+    }
+
+    /**
+     * Копия reason с redactBody на каждом строковом листе (вложенные объекты и
+     * массивы — рекурсивно). Копия, а не мутация: reasonDetails провайдера может
+     * шарить узлы с деревом решения.
+     */
+    private ObjectNode redactTree(ObjectNode reason) {
+        return (ObjectNode) redactNode(reason);
+    }
+
+    private JsonNode redactNode(JsonNode node) {
+        if (node.isTextual()) {
+            return TextNode.valueOf(ExternalGateRedactor.redactBody(node.asText()));
+        }
+        if (node.isObject()) {
+            ObjectNode copy = objectMapper.createObjectNode();
+            node.fields().forEachRemaining(field -> copy.set(field.getKey(), redactNode(field.getValue())));
+            return copy;
+        }
+        if (node.isArray()) {
+            ArrayNode copy = objectMapper.createArrayNode();
+            node.forEach(child -> copy.add(redactNode(child)));
+            return copy;
+        }
+        return node;
     }
 
     private void releaseClaim(UUID executionId) {

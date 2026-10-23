@@ -194,10 +194,14 @@ public class ExternalGateDispatchWorker {
             }
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
             if (ex.isRequestPossiblySent()) {
-                // Триггер мог дойти: повтор небезопасен (двойной запуск job), ждём deadline
+                // Триггер мог дойти: повтор небезопасен (двойной запуск job), ждём deadline.
+                // Сначала фиксируем DELIVERY_UNKNOWN — критичное состояние, останавливающее
+                // повторный claim (до POST CAS нет). Если сначала упасть на записи журнала,
+                // execution остался бы в DISPATCH_PENDING и следующий тик запустил бы job
+                // второй раз; журнал ниже — best-effort, сбой записи не отменяет состояние
+                txService.markDeliveryUnknown(execution.getId(), ex.getMessage());
                 ExternalGateExchangeJournalHelper.appendTriggerError(txService, execution, request,
                         ex.getMessage());
-                txService.markDeliveryUnknown(execution.getId(), ex.getMessage());
             } else {
                 txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                         execution.getId(),
@@ -293,27 +297,36 @@ public class ExternalGateDispatchWorker {
             }
         }
 
+        /**
+         * Best-effort: DELIVERY_UNKNOWN уже зафиксирован до вызова, сбой записи журнала
+         * только логируется и не выкидывает execution из обработанного состояния
+         * (иначе dispatch-тик падал бы без журнала и без повторной фиксации).
+         */
         static void appendTriggerError(
                 ExternalGateTxService txService,
                 ExternalGateExecutionEntity execution,
                 ExternalGateProviderPort.ExternalGateHttpRequest request,
                 String message
         ) {
-            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
-                    execution.getId(),
-                    ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
-                    "TRIGGER",
-                    null,
-                    request.method(),
-                    request.url(),
-                    request.headers(),
-                    request.body(),
-                    null,
-                    null,
-                    message,
-                    "ERROR",
-                    "DELIVERY_UNKNOWN",
-                    null));
+            try {
+                txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                        execution.getId(),
+                        ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
+                        "TRIGGER",
+                        null,
+                        request.method(),
+                        request.url(),
+                        request.headers(),
+                        request.body(),
+                        null,
+                        null,
+                        message,
+                        "ERROR",
+                        "DELIVERY_UNKNOWN",
+                        null));
+            } catch (RuntimeException journalEx) {
+                log.warn("external_gate_trigger_journal_failed executionId={}", execution.getId(), journalEx);
+            }
         }
     }
 }

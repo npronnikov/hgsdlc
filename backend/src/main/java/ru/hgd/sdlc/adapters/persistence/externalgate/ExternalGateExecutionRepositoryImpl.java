@@ -66,7 +66,9 @@ public class ExternalGateExecutionRepositoryImpl implements ExternalGateExecutio
 
     @Override
     public List<ExternalGateExecutionEntity> findResolvedWithoutTransition(Instant finishedBefore) {
-        return repository.findResolvedWithRunStillWaiting(finishedBefore);
+        // Семантика расширена с RESOLVED на RESOLVED/TIMED_OUT/FAILED: все три статуса
+        // фиксируются отдельной транзакцией до перехода рана и могут осиротеть
+        return repository.findTerminalGatesWithRunStillWaiting(finishedBefore);
     }
 
     @Override

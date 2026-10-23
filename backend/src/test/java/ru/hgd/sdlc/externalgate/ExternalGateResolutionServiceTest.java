@@ -289,7 +289,7 @@ class ExternalGateResolutionServiceTest {
         resolved.setStatus(ExternalGateExecutionStatus.RESOLVED);
         resolved.setRoute("on_success");
 
-        service.recoverOrphanedResolved(executionId);
+        service.recoverOrphanedTerminal(executionId);
 
         verify(nodeExecutionTxService).markNodeExecutionFailed(eq(runId), eq(nodeExecutionId),
                 eq("EXTERNAL_GATE_TRANSITION_FAILED"), anyString(), anyString(), any());
