@@ -100,6 +100,11 @@ create table external_gate_exchange (
     constraint ck_external_gate_exchange_direction check (direction in ('OUTBOUND', 'INBOUND'))
 );
 create index idx_external_gate_exchange_execution on external_gate_exchange (execution_id, sequence_no);
+-- Дедупликация входящих callback-событий защищена БД: параллельные доставки
+-- одного event-id не создают две строки (catch в TxService ловит констрейнт и
+-- наращивает duplicate_count). NULL у outbound-записей проходит многократно.
+create unique index uq_external_gate_exchange_dedupe
+    on external_gate_exchange (execution_id, dedupe_key);
 
 -- changeset external-gate:103-external-gate-terminal-fk
 alter table external_gate_execution

@@ -39,6 +39,7 @@ public class ExternalGatePollingWorker {
             ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
     /** Живая резолюция укладывается в секунды (evidence-таймауты); старше — сирота после рестарта. */
     private static final java.time.Duration RESOLVING_GRACE = java.time.Duration.ofMinutes(5);
+    private static final java.time.Duration RESOLVED_ORPHAN_GRACE = java.time.Duration.ofMinutes(2);
 
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
@@ -77,9 +78,12 @@ public class ExternalGatePollingWorker {
 
     @Scheduled(fixedDelayString = "${runtime.external-gate.poll-interval-ms:5000}")
     public void tick() {
-        pollDue();
+        // deadline-свип до опроса: в пределах тика просроченный гейт должен
+        // уйти в on_timeout раньше, чем опрос увидит опоздавший результат
         sweepDeadlines();
+        pollDue();
         sweepStuckResolving();
+        sweepStuckResolved();
         sweepRunsCancelled();
     }
 
@@ -236,6 +240,23 @@ public class ExternalGatePollingWorker {
     }
 
     /**
+     * P0: RESOLVED-гейт, чей ран застрял в WAITING_EXTERNAL_GATE (процесс умер
+     * между транзакцией статуса и транзакцией перехода). Grace 2 минуты —
+     * заведомо больше окна двух коммитов живого резолвера.
+     */
+    private void sweepStuckResolved() {
+        List<ExternalGateExecutionEntity> stuck = executionRepository.findResolvedWithoutTransition(
+                Instant.now().minus(RESOLVED_ORPHAN_GRACE));
+        for (ExternalGateExecutionEntity execution : stuck) {
+            try {
+                resolutionService.recoverOrphanedResolved(execution.getId());
+            } catch (RuntimeException ex) {
+                log.warn("external_gate_resolved_orphan_recovery_failed executionId={}", execution.getId(), ex);
+            }
+        }
+    }
+
+    /**
      * Гейты ранов, ушедших в терминал (например, CANCELLED), закрываются молча:
      * cancelRun уже погасил node execution, здесь гасим execution гейта.
      */
@@ -252,6 +273,34 @@ public class ExternalGatePollingWorker {
                     log.warn("external_gate_cancel_sweep_failed executionId={}", execution.getId());
                 }
             }
+        }
+    }
+
+    /**
+     * P2: отмена рана гасит и внешнюю job (best-effort). Неудача /stop не мешает
+     * отмене: job могла уже завершиться, Jenkins может быть недоступен —
+     * внешний сайд-эффект останется, но состояние рана консистентно.
+     */
+    private void bestEffortCancelExternalJob(ExternalGateExecutionEntity execution) {
+        try {
+            if (execution.getExternalLocator() == null || execution.getExternalLocator().isBlank()) {
+                return;
+            }
+            var provider = providerRegistry.require(execution.getProviderType());
+            var config = provider.parseAndValidate(bindingRepository
+                    .findById(execution.getBindingId())
+                    .orElseThrow(() -> new IllegalStateException("Binding not found: " + execution.getBindingId()))
+                    .getConfigYaml());
+            var request = provider.buildCancelRequest(
+                    config,
+                    new ExternalGateProviderPort.ProviderExecutionState(
+                            execution.getExternalPhase(), execution.getExternalLocator()),
+                    resolveSecret(execution));
+            if (request.isPresent()) {
+                transport.execute(request.get(), properties.getHttpTimeout());
+            }
+        } catch (RuntimeException ex) {
+            log.info("external_gate_cancel_job_best_effort_failed executionId={}", execution.getId(), ex);
         }
     }
 

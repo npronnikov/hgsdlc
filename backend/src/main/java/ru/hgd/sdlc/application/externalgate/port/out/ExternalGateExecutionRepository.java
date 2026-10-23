@@ -26,5 +26,9 @@ public interface ExternalGateExecutionRepository {
 
     List<ExternalGateExecutionEntity> findStuckResolving(Instant cutoff);
 
+    /** RESOLVED-гейты, чей ран так и не ушёл из WAITING_EXTERNAL_GATE: процесс
+     *  умер между транзакцией статуса и транзакцией перехода (см. свип воркера). */
+    List<ExternalGateExecutionEntity> findResolvedWithoutTransition(Instant finishedBefore);
+
     List<ExternalGateExecutionEntity> findByRunId(UUID runId);
 }

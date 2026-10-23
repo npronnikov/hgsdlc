@@ -59,11 +59,17 @@ public final class ExternalGateRedactor {
     }
 
     public static String cap(String value, int maxBytes) {
-        if (value == null || value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= maxBytes) {
+        byte[] bytes = value == null ? new byte[0] : value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (bytes.length <= maxBytes) {
             return value;
         }
-        byte[] bytes = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        return new String(bytes, 0, maxBytes, java.nio.charset.StandardCharsets.UTF_8) + "…[truncated]";
+        // Метаданные усечения по контракту журнала: исходный размер + sha256
+        // полного тела. Маркер резервирует место внутри лимита — итог строго ≤ maxBytes
+        String marker = "…[truncated original_bytes=" + bytes.length
+                + " sha256=" + sha256Hex(value) + "]";
+        int markerBytes = marker.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int bodyBytes = Math.max(0, maxBytes - markerBytes);
+        return new String(bytes, 0, bodyBytes, java.nio.charset.StandardCharsets.UTF_8) + marker;
     }
 
     public static String sha256Hex(String value) {

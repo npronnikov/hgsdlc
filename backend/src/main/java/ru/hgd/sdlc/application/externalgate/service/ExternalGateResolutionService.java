@@ -236,6 +236,18 @@ public class ExternalGateResolutionService {
      * через implicit failure. Если гейт ещё RESOLVING — откатываем claim в
      * WAITING, deadline гарантированно завершит ожидание.
      */
+    /**
+     * P0-свип: гейт RESOLVED, но ран остался в WAITING_EXTERNAL_GATE — процесс
+     * умер между транзакцией статуса и транзакцией перехода. Маршрут повторить
+     * небезопасно (revisit/переход могли частично примениться), поэтому детерминированно
+     * переводим ран в terminal через тот же recovery-контур, что и при пойманном
+     * сбое перехода. Не-терминальные/чужие статусы игнорируются.
+     */
+    public void recoverOrphanedResolved(UUID executionId) {
+        recoverFromResolutionFailure(executionId,
+                new IllegalStateException("resolved without flow transition (orphaned after restart)"));
+    }
+
     private void recoverFromResolutionFailure(UUID executionId, RuntimeException cause) {
         try {
             ExternalGateExecutionEntity current = executionRepository.findById(executionId).orElse(null);

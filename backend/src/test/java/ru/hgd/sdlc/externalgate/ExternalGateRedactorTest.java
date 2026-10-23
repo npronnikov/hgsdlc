@@ -11,6 +11,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ExternalGateRedactorTest {
 
     @Test
+    void capKeepsOriginalSizeAndSha256Metadata() {
+        String value = "x".repeat(10_000);
+        String capped = ExternalGateRedactor.cap(value, 100);
+        assertThat(capped).contains("…[truncated original_bytes=10000 sha256=");
+        assertThat(capped).contains(ExternalGateRedactor.sha256Hex(value));
+        assertThat(capped.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThan(300);
+        // без усечения — строка не тронута
+        assertThat(ExternalGateRedactor.cap("short", 100)).isEqualTo("short");
+    }
+
+    @Test
     void redactsAuthorizationAndCallbackTokenHeaders() {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Authorization", "Basic c3ZjOnNlY3JldA==");
@@ -40,7 +51,8 @@ class ExternalGateRedactorTest {
         String big = "x".repeat(10_000);
         String capped = ExternalGateRedactor.cap(big, 100);
         assertThat(capped.length()).isLessThan(200);
-        assertThat(capped).endsWith("…[truncated]");
+        assertThat(capped).endsWith("]");
+        assertThat(capped).contains("…[truncated original_bytes=10000 sha256=");
     }
 
     @Test

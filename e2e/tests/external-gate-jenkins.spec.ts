@@ -18,7 +18,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
     test.setTimeout(240_000);
     const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
     const world = new World(request);
-    const adapterId = `jenkins@e2e_${Date.now().toString(36)}`;
+    const adapterId = `jenkins@e2e_${randomUUID().slice(0, 8)}`;
 
     await test.step('Дано: fake Jenkins, адаптер и опубликованный flow с external_gate', async () => {
       await world.withProject();

@@ -158,7 +158,11 @@ class ExternalGateCallbackServiceTest {
 
     @Test
     void duplicateEventIncrementsDuplicateCountWithoutSecondResolution() {
-        ExternalGateExecutionEntity execution = execution(ExternalGateExecutionStatus.WAITING,
+        // DELIVERY_UNKNOWN — не разрешим повторно (авто-retry запрещён) и не
+        // терминален: дубль честно отдаётся как DUPLICATE без второго разрешения.
+        // Для WAITING дубль обязан дожать разрешение (тест ниже), терминальные
+        // гейты отсекаются раньше (410).
+        ExternalGateExecutionEntity execution = execution(ExternalGateExecutionStatus.DELIVERY_UNKNOWN,
                 Instant.now().plusSeconds(60));
         when(executionRepository.findById(executionId)).thenReturn(Optional.of(execution));
         when(provider.parseCallback(any(), any(), any())).thenReturn(
@@ -183,6 +187,77 @@ class ExternalGateCallbackServiceTest {
 
         assertThat(accepted.result()).isEqualTo(ExternalGateCallbackService.AcceptResult.DUPLICATE);
         verify(resolutionService, never()).resolveTerminal(any(), any(), any(), any());
+    }
+
+    @Test
+    void callbackAfterDeadlineIs410AndJournalledAsLate() {
+        // P1/P2: результат после deadline не может обогнать on_timeout; первое
+        // позднее событие остаётся в журнале с пометкой LATE
+        ExternalGateExecutionEntity expired = ExternalGateExecutionEntity.builder()
+                .id(executionId).runId(UUID.randomUUID())
+                .nodeExecutionId(UUID.randomUUID()).nodeId("g")
+                .bindingId(bindingId).adapterId("jenkins@t").providerType("jenkins")
+                .completionMode(ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK)
+                .status(ExternalGateExecutionStatus.WAITING)
+                .deadlineAt(Instant.now().minusSeconds(1))
+                .callbackTokenHash(ExternalGateRedactor.sha256Hex(TOKEN))
+                .callbackTokenExpiresAt(Instant.now().plusSeconds(300))
+                .startedAt(Instant.now())
+                .build();
+        when(executionRepository.findById(executionId)).thenReturn(Optional.of(expired));
+
+        assertThatThrownBy(() -> service.accept("jenkins", "Bearer " + TOKEN, "evt-late", body("SUCCESS")))
+                .isInstanceOf(ExternalGateCallbackService.CallbackRejectedException.class)
+                .satisfies(ex -> assertThat(((ExternalGateCallbackService.CallbackRejectedException) ex).status())
+                        .isEqualTo(410));
+        verify(txService).appendExchange(org.mockito.ArgumentMatchers.argThat(request ->
+                request != null && "LATE: deadline passed".equals(request.observation())));
+        verify(resolutionService, never()).resolveTerminal(any(), any(), any(), any());
+    }
+
+    @Test
+    void terminalGateLateCallbackIsJournalledBefore410() {
+        // P2: поздний callback на терминальный гейт фиксируется, а не молча гасится
+        when(executionRepository.findById(executionId)).thenReturn(Optional.of(
+                execution(ExternalGateExecutionStatus.RESOLVED, Instant.now().plusSeconds(60))));
+
+        assertThatThrownBy(() -> service.accept("jenkins", "Bearer " + TOKEN, "evt-late-2", body("SUCCESS")))
+                .isInstanceOf(ExternalGateCallbackService.CallbackRejectedException.class)
+                .satisfies(ex -> assertThat(((ExternalGateCallbackService.CallbackRejectedException) ex).status())
+                        .isEqualTo(410));
+        verify(txService).appendExchange(org.mockito.ArgumentMatchers.argThat(request ->
+                request != null && request.observation() != null && request.observation().startsWith("LATE")));
+    }
+
+    @Test
+    void duplicateEventRetriesResolutionWhenGateStillUnresolved() {
+        // P1: первая доставка могла зафиксировать exchange и не доехать до
+        // разрешения — дубль обязан дожать разрешение, а не отдать DUPLICATE
+        ExternalGateExecutionEntity execution = execution(ExternalGateExecutionStatus.WAITING,
+                Instant.now().plusSeconds(60));
+        when(executionRepository.findById(executionId)).thenReturn(Optional.of(execution));
+        when(txService.appendExchange(any())).thenAnswer(invocation -> {
+            ExternalGateTxService.AppendExchangeRequest request = invocation.getArgument(0);
+            return ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity.builder()
+                    .id(UUID.randomUUID())
+                    .executionId(request.executionId())
+                    .sequenceNo(1)
+                    .duplicateCount(1)
+                    .requestMethod("POST")
+                    .requestUrl("u")
+                    .createdAt(Instant.now())
+                    .build();
+        });
+        when(provider.parseCallback(any(), any(), any())).thenReturn(
+                new ExternalGateProviderPort.CallbackTerminal(
+                        new ExternalGateProviderPort.TerminalResult(
+                                ExternalGateProviderPort.GateOutcome.SUCCESS, "SUCCESS", 9, null)));
+
+        ExternalGateCallbackService.Accepted accepted =
+                service.accept("jenkins", "Bearer " + TOKEN, "evt-dup", body("SUCCESS"));
+
+        assertThat(accepted.result()).isEqualTo(ExternalGateCallbackService.AcceptResult.ACCEPTED);
+        verify(resolutionService).resolveTerminal(eq(executionId), any(), eq("CALLBACK"), any());
     }
 
     @Test

@@ -78,7 +78,7 @@ class ExternalGateExchangeJournalTest {
         org.mockito.Mockito.verify(exchangeRepository).save(captor.capture());
         ExternalGateExchangeEntity saved = captor.getValue();
         assertThat(saved.getRequestHeadersJson().length()).isLessThanOrEqualTo(HEADERS_CAP + 32);
-        assertThat(saved.getRequestHeadersJson()).endsWith("…[truncated]");
+        assertThat(saved.getRequestHeadersJson()).contains("…[truncated original_bytes=");
         assertThat(saved.getResponseHeadersJson().length()).isLessThanOrEqualTo(HEADERS_CAP + 32);
         assertThat(saved.getRequestBody().length()).isLessThanOrEqualTo(262144 + 32);
         // токен в теле при этом не survives за пределами маски

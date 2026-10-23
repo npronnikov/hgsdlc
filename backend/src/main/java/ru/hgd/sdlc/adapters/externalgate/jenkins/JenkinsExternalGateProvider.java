@@ -41,20 +41,43 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
         return TYPE;
     }
 
+    private static final int CONFIG_YAML_MAX_CHARS = 16_000;
+
     @Override
     public ProviderConfig parseAndValidate(String configYaml) {
         if (configYaml == null || configYaml.isBlank()) {
             throw new ValidationException("Adapter config YAML is empty");
         }
+        if (configYaml.length() > CONFIG_YAML_MAX_CHARS) {
+            throw new ValidationException("Adapter config YAML exceeds " + CONFIG_YAML_MAX_CHARS + " chars");
+        }
         Object parsed;
         try {
-            Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
+            org.yaml.snakeyaml.LoaderOptions loaderOptions = new org.yaml.snakeyaml.LoaderOptions();
+            // Явные лимиты против YAML-бомб (дефолты snakeyaml меняться могут):
+            // aliases и вложенность ограничены, даже если вендор ослабит дефолт
+            loaderOptions.setMaxAliasesForCollections(50);
+            loaderOptions.setNestingDepthLimit(50);
+            loaderOptions.setCodePointLimit(CONFIG_YAML_MAX_CHARS * 4);
+            Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
             parsed = yaml.load(configYaml);
         } catch (Exception ex) {
             throw new ValidationException("Adapter config YAML is invalid: " + ex.getMessage());
         }
         if (!(parsed instanceof Map<?, ?> root)) {
             throw new ValidationException("Adapter config YAML must be a mapping");
+        }
+        // Схема строгая: посторонние корневые ключи — опечатка конфигурации,
+        // молчаливо игнорировать нельзя (P2-замечание ревью)
+        for (Map.Entry<?, ?> entry : root.entrySet()) {
+            Object key = entry.getKey();
+            if (key instanceof String rootKey
+                    && !"connection".equals(rootKey)
+                    && !"job".equals(rootKey)
+                    && !"completion".equals(rootKey)) {
+                throw new ValidationException("Unknown root key in adapter config: '" + rootKey
+                        + "' (allowed: connection, job, completion)");
+            }
         }
         Map<String, Object> connection = asMap(root.get("connection"), "connection");
         Map<String, Object> job = asMap(root.get("job"), "job");
@@ -440,8 +463,19 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
     }
 
     private TerminalResult toTerminal(String result, Integer buildNumber, String buildUrl) {
-        GateOutcome outcome = "SUCCESS".equals(result) ? GateOutcome.SUCCESS : GateOutcome.REWORK;
-        return new TerminalResult(outcome, result, buildNumber, buildUrl);
+        if ("SUCCESS".equals(result)) {
+            return new TerminalResult(GateOutcome.SUCCESS, result, buildNumber, buildUrl);
+        }
+        // FAILURE/UNSTABLE — осмысленные бизнес-исходы Jenkins (сломалась сборка /
+        // упали тесты) → rework. ABORTED/NOT_BUILT и неизвестные строки — не
+        // бизнес-вердикт: техническая ошибка гейта (failure-узел), а не rework.
+        if ("FAILURE".equals(result) || "UNSTABLE".equals(result)) {
+            return new TerminalResult(GateOutcome.REWORK, result, buildNumber, buildUrl);
+        }
+        throw new ExternalGateProviderPort.ProtocolException(
+                "JENKINS_UNKNOWN_RESULT",
+                "Jenkins build finished with unknown result '" + result + "'",
+                false);
     }
 
     /**

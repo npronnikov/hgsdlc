@@ -38,4 +38,21 @@ public interface ExternalGateExecutionJpaRepository extends JpaRepository<Extern
     List<ExternalGateExecutionEntity> findByStatusAndUpdatedAtBefore(
             ExternalGateExecutionStatus status,
             Instant cutoff);
+
+    /**
+     * P0-целостность: RESOLVED-гейт, чей ран остался в WAITING_EXTERNAL_GATE.
+     * Статус гейта и переход рана пишутся разными транзакциями; смерть процесса
+     * между ними без этого свипа оставляла ран в ожидании навсегда.
+     */
+    @org.springframework.data.jpa.repository.Query("""
+            select e from ExternalGateExecutionEntity e
+            where e.status = ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.RESOLVED
+              and e.finishedAt <= :finishedBefore
+              and exists (
+                select r.id from ru.hgd.sdlc.domain.execution.RunEntity r
+                where r.id = e.runId
+                  and r.status = ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE
+              )
+            """)
+    List<ExternalGateExecutionEntity> findResolvedWithRunStillWaiting(java.time.Instant finishedBefore);
 }

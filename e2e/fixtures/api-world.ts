@@ -587,7 +587,8 @@ export class World {
     const gate = (await this.getRun()).current_gate;
     if (!gate) throw new Error('approve: no current_gate');
     const res = await this.request.post(`/api/gates/${gate.gate_id}/approve`, {
-      headers: this.authHeaders(),
+      // master (PR #22) требует канонический UUID-ключ идемпотентности на approve
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
       data: {
         expected_gate_version: gate.resource_version ?? 0,
         comment,

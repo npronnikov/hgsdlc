@@ -65,6 +65,11 @@ public class ExternalGateExecutionRepositoryImpl implements ExternalGateExecutio
     }
 
     @Override
+    public List<ExternalGateExecutionEntity> findResolvedWithoutTransition(Instant finishedBefore) {
+        return repository.findResolvedWithRunStillWaiting(finishedBefore);
+    }
+
+    @Override
     public List<ExternalGateExecutionEntity> findByRunId(UUID runId) {
         return repository.findByRunIdOrderByStartedAtDesc(runId);
     }

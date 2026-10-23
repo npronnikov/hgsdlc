@@ -36,6 +36,41 @@ class JenkinsExternalGateProviderTest {
             """;
 
     @Test
+    void rejectsUnknownRootKeysAndOversizedConfig() {
+        String unknownRoot = VALID_POLLING_YAML + "\nextra_key:\n  something: 1\n";
+        assertThatThrownBy(() -> provider.parseAndValidate(unknownRoot))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Unknown root key")
+                .hasMessageContaining("extra_key");
+
+        assertThatThrownBy(() -> provider.parseAndValidate("x".repeat(20_000)))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("exceeds");
+    }
+
+    @Test
+    void unknownBuildResultIsTechnicalFailureNotRework() {
+        // ABORTED/NOT_BUILT/мусор — не бизнес-вердикт: ProtocolException c
+        // retryable=false ведёт в technicalFailure (failure-узел), не в rework
+        for (String result : new String[] {"ABORTED", "NOT_BUILT", "SOMETHING_ODD"}) {
+            assertThatThrownBy(() -> provider.parseCallback(
+                            provider.parseAndValidate(VALID_POLLING_YAML),
+                            "{\"building\":false,\"result\":\"" + result + "\"}", "evt"))
+                    .isInstanceOf(ExternalGateProviderPort.ProtocolException.class)
+                    .satisfies(ex -> assertThat(((ExternalGateProviderPort.ProtocolException) ex).isRetryable())
+                            .isFalse());
+        }
+        // FAILURE и UNSTABLE остаются бизнес-отказами (rework)
+        for (String result : new String[] {"FAILURE", "UNSTABLE"}) {
+            var outcome = provider.parseCallback(
+                    provider.parseAndValidate(VALID_POLLING_YAML),
+                    "{\"building\":false,\"result\":\"" + result + "\"}", "evt");
+            assertThat(((ExternalGateProviderPort.CallbackTerminal) outcome).terminal().outcome())
+                    .isEqualTo(ExternalGateProviderPort.GateOutcome.REWORK);
+        }
+    }
+
+    @Test
     void parsesAndValidatesPollingConfig() {
         var config = provider.parseAndValidate(VALID_POLLING_YAML);
         assertThat(config.completionMode()).isEqualTo(ExternalGateCompletionMode.POLLING);

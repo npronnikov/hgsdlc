@@ -93,7 +93,14 @@ public class ExternalGateCallbackService {
                 || execution.getStatus() == ExternalGateExecutionStatus.TIMED_OUT
                 || execution.getStatus() == ExternalGateExecutionStatus.FAILED
                 || execution.getStatus() == ExternalGateExecutionStatus.CANCELLED) {
+            journalLateCallback(execution, dedupeKeyOf(eventId, body), "gate already terminal");
             throw new CallbackRejectedException(410, "gate already terminal");
+        }
+        // Deadline строг: результат после него не может «обогнать» on_timeout —
+        // иначе гонка «поздний SUCCESS против сканера» решалась бы непредсказуемо.
+        if (execution.getDeadlineAt() != null && Instant.now().isAfter(execution.getDeadlineAt())) {
+            journalLateCallback(execution, dedupeKeyOf(eventId, body), "deadline passed");
+            throw new CallbackRejectedException(410, "gate deadline passed");
         }
 
         ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
@@ -104,9 +111,7 @@ public class ExternalGateCallbackService {
 
         // Колонка dedupe_key — varchar(200): чужой event-id произвольной длины не должен
         // ронять вставку констрейнтом (500 вместо идемпотентного 202)
-        String dedupeKey = eventId != null && !eventId.isBlank()
-                ? eventId.substring(0, Math.min(eventId.length(), 200))
-                : ExternalGateRedactor.sha256Hex(body == null ? "" : body);
+        String dedupeKey = dedupeKeyOf(eventId, body);
 
         ExternalGateProviderPort.CallbackOutcome outcome;
         try {
@@ -136,10 +141,45 @@ public class ExternalGateCallbackService {
                 202, Map.of(), "{\"accepted\":true}", "TERMINAL", null, null));
         boolean duplicate = exchange.getDuplicateCount() > 0;
         if (duplicate) {
+            // Первая доставка зафиксировала exchange, но могла не доехать до
+            // разрешения (сбой/рестарт между транзакциями). Гейт ещё не
+            // терминальный — повторяем разрешение; идемпотентность даёт claim-CAS.
+            ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
+            if (fresh.getStatus() == ExternalGateExecutionStatus.WAITING
+                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
+                    || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
+                resolutionService.resolveTerminal(fresh.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
+                return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
+            }
             return new Accepted(AcceptResult.DUPLICATE, execution.getId(), execution.getRoute());
         }
         resolutionService.resolveTerminal(execution.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
         return new Accepted(AcceptResult.ACCEPTED, execution.getId(), "terminal");
+    }
+
+    /** Колонка varchar(200): срезаем чужой event-id, для тела — sha256. */
+    private static String dedupeKeyOf(String eventId, String body) {
+        return eventId != null && !eventId.isBlank()
+                ? eventId.substring(0, Math.min(eventId.length(), 200))
+                : ExternalGateRedactor.sha256Hex(body == null ? "" : body);
+    }
+
+    /**
+     * P2: первое позднее событие сохраняется в журнал с пометкой LATE (не
+     * повторяя переход). Дублей не будет: дедуп-ключ тот же — счётчик растёт
+     * на существующей строке; усечение журнала может вытеснить поздние записи,
+     * но первая (терминальная) остаётся по правилу retention.
+     */
+    private void journalLateCallback(ExternalGateExecutionEntity execution, String dedupeKey, String reason) {
+        try {
+            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                    execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
+                    "POST", "/api/external-gates/callback/" + execution.getProviderType(),
+                    Map.of("Authorization", "<redacted>"), null,
+                    410, Map.of(), "\"accepted\":false", "LATE: " + reason, null, null));
+        } catch (RuntimeException ex) {
+            // журнал — best-effort: отказ журнала не должен менять код ответа
+        }
     }
 
     private static String bearerToken(String authorizationHeader) {

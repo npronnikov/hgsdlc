@@ -281,6 +281,23 @@ class ExternalGateResolutionServiceTest {
     }
 
     @Test
+    void orphanedResolvedExecutionIsRecoveredToImplicitFailure() {
+        // P0: процесс умер МЕЖДУ транзакцией статуса (RESOLVED зафиксирован) и
+        // транзакцией перехода рана — свип должен довести ран до терминала, а не
+        // оставить его в WAITING_EXTERNAL_GATE навсегда
+        ExternalGateExecutionEntity resolved = executionRepository.findById(executionId).orElseThrow();
+        resolved.setStatus(ExternalGateExecutionStatus.RESOLVED);
+        resolved.setRoute("on_success");
+
+        service.recoverOrphanedResolved(executionId);
+
+        verify(nodeExecutionTxService).markNodeExecutionFailed(eq(runId), eq(nodeExecutionId),
+                eq("EXTERNAL_GATE_TRANSITION_FAILED"), anyString(), anyString(), any());
+        verify(runStateTxService).applyTransition(eq(runId), eq(nodeExecutionId), isNull(),
+                eq("failed-terminal"), eq("implicit_failure"), any());
+    }
+
+    @Test
     void duplicateResolutionIsIdempotent() {
         when(txService.claimForResolving(executionId)).thenReturn(Optional.empty());
 
