@@ -15,7 +15,7 @@ import {
   deleteProjectLaunchProfile,
   fetchProjectLaunchProfiles,
   type ProjectLaunchProfile,
-} from '@domains/runtime/run-launch/api';
+} from '@domains/runtime/run-launch';
 
 const HEALTH_COLORS: Record<string, string> = {
   ok: 'success',

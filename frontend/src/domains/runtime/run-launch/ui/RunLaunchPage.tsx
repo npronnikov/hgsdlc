@@ -29,7 +29,13 @@ import { PlayCircleOutlined, SaveOutlined, SearchOutlined } from '@ant-design/ic
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { HeaderActionsPortal } from '@app/shell';
-import { useRunLaunch, useExternalGatePreflight } from '../hooks';
+import {
+  useRunLaunch,
+  useExternalGatePreflight,
+  useLaunchProfileSearch,
+  fetchProjectLaunchProfiles,
+  saveProjectLaunchProfile,
+} from '../hooks';
 import { TaskSection } from './TaskSection';
 import { RepoSection } from './RepoSection';
 import { FlowSection } from './FlowSection';
@@ -37,16 +43,10 @@ import { ParamsSection } from './ParamsSection';
 import { ReviewSection } from './ReviewSection';
 import { RunModelSection } from './RunModelSection';
 import { ExternalGateSection, externalGateLaunchReady } from './ExternalGateSection';
-import {
-  fetchProjectLaunchProfiles,
-  saveProjectLaunchProfile,
-  searchLaunchProfiles,
-  type ProjectLaunchProfile,
-} from '../api/launchProfilesApi';
 import { applyLaunchProfileToForm } from '../model/launchProfileForm';
+import type { ProjectLaunchProfile } from '../model/launchProfileTypes';
 
 const PROFILE_NAME_MAX = 128;
-const SEARCH_DEBOUNCE_MS = 250;
 
 export function RunLaunchPage(): JSX.Element {
   const { t } = useTranslation();
@@ -61,12 +61,9 @@ export function RunLaunchPage(): JSX.Element {
   const externalGateReady = externalGateLaunchReady(externalGatePreflight.nodes, externalGateBindings);
   const [messageApi, messageContext] = message.useMessage();
 
-  // ───────── поиск конфигураций запуска (кросс-проектный, в хедере) ─────────
-  const [searchText, setSearchText] = useState('');
-  const [searchResults, setSearchResults] = useState<ProjectLaunchProfile[]>([]);
-  const [searching, setSearching] = useState(false);
-  const searchSequenceRef = useRef(0);
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ───────── поиск конфигураций запуска (кросс-проектный) ─────────
+  // дебаунс/sequence/отмена — внутри хука; страница только потребляет результаты
+  const { searchText, setSearchText, results: searchResults, searching } = useLaunchProfileSearch();
   // конфигурация, ждущая готовности формы после переключения проекта/флоу
   const pendingProfileRef = useRef<ProjectLaunchProfile | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -76,51 +73,11 @@ export function RunLaunchPage(): JSX.Element {
 
   const canSaveProfile = Boolean(vm.selectedProjectId && vm.selectedFlowCanonical);
 
-  // ввод → дебаунс-поиск по имени конфигурации, проекту или флоу
-  const runSearch = (query: string): void => {
-    if (searchTimerRef.current) {
-      clearTimeout(searchTimerRef.current);
-    }
-    const trimmed = query.trim();
-    if (!trimmed) {
-      searchSequenceRef.current += 1;
-      setSearchResults([]);
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
-    searchTimerRef.current = setTimeout(() => {
-      const sequence = ++searchSequenceRef.current;
-      void searchLaunchProfiles(trimmed)
-        .then((items) => {
-          if (sequence === searchSequenceRef.current) {
-            setSearchResults(items);
-          }
-        })
-        .catch(() => {
-          if (sequence === searchSequenceRef.current) {
-            setSearchResults([]);
-          }
-        })
-        .finally(() => {
-          if (sequence === searchSequenceRef.current) {
-            setSearching(false);
-          }
-        });
-    }, SEARCH_DEBOUNCE_MS);
-  };
-
-  useEffect(() => () => {
-    if (searchTimerRef.current) {
-      clearTimeout(searchTimerRef.current);
-    }
-  }, []);
-
   // клик по строке результата: подставляем проект → флоу → поля; конфигурация
   // без ленивых догрузок — всё нужное уже в строке поиска
   const applySearchResult = (profile: ProjectLaunchProfile): void => {
+    // пустой ввод мгновенно чистит результаты (эффект хука)
     setSearchText('');
-    setSearchResults([]);
     if (vm.selectedProjectId !== profile.project_id) {
       vm.handleProjectChange(profile.project_id);
     }
@@ -283,10 +240,7 @@ export function RunLaunchPage(): JSX.Element {
                         </div>
                       ),
                     }))}
-                    onSearch={(value: string) => {
-                      setSearchText(value);
-                      runSearch(value);
-                    }}
+                    onSearch={(value: string) => setSearchText(value)}
                     onSelect={(_value: string, option: { profile?: ProjectLaunchProfile }) => {
                       if (option.profile) {
                         applySearchResult(option.profile);

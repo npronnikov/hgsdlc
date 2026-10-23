@@ -15,6 +15,16 @@ export {
   createRun,
   type CreateRunArgs,
 } from './api';
+// Конфигурации запуска: настройки проекта (другой домен) читают список и
+// удаляют через витрину — глубокий импорт в api запрещён (05-decision §5.6)
+export {
+  fetchProjectLaunchProfiles,
+  deleteProjectLaunchProfile,
+} from './api';
+export type {
+  ProjectLaunchProfile,
+  LaunchProfileBindingHealth,
+} from './model/launchProfileTypes';
 export type {
   RepositoryBranchOverrides,
   RepositoryAliasMapping,

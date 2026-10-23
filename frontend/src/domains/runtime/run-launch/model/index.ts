@@ -13,3 +13,8 @@ export type {
   UnavailableModelNode,
   RunModelPreflightResponse,
 } from './types';
+export type {
+  LaunchProfileBindingHealth,
+  ProjectLaunchProfile,
+  SaveLaunchProfilePayload,
+} from './launchProfileTypes';

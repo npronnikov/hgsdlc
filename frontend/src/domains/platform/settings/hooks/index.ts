@@ -5,6 +5,14 @@ export { useWorkspaceCleanup, type UseWorkspaceCleanupResult } from './useWorksp
 export { useServerStateMetrics, type UseServerStateMetricsResult } from './useServerStateMetrics';
 export { useWebhooks, type UseWebhooksResult } from './useWebhooks';
 export { useMcpServers, type UseMcpServersResult } from './useMcpServers';
+export { useExternalGates, type UseExternalGatesResult } from './useExternalGates';
+export type {
+  ExternalAdapterConfig,
+  ExternalAdapterCreatePayload,
+  ExternalAdapterUpdatePayload,
+  ManageableTeam,
+  TestConnectionResult,
+} from './useExternalGates';
 
 // Re-export api functions that UI modals call directly (GenerateKeyModal, etc.).
 // They wrap idempotent POSTs that don't fit the section-level hooks.

@@ -12,7 +12,7 @@ import { Alert, Form, Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { TESTIDS } from '@shared/testids/testids';
-import type { ExternalGatePreflightNode } from '../api';
+import type { ExternalGatePreflightNode } from '../hooks';
 
 interface ExternalGateSectionProps {
   nodes: ExternalGatePreflightNode[];

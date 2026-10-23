@@ -4,22 +4,13 @@
  * формируется как type@name; Test connection не запускает job.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, App, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { TESTIDS } from '@shared/testids/testids';
-import {
-  createExternalAdapter,
-  deleteExternalAdapter,
-  fetchManageableTeams,
-  listExternalAdapters,
-  testExternalAdapterConnection,
-  updateExternalAdapter,
-  type ExternalAdapterConfig,
-  type ManageableTeam,
-  type TestConnectionResult,
-} from '../api/externalGatesApi';
+import { useExternalGates } from '../hooks';
+import type { ExternalAdapterConfig } from '../hooks';
 import { SettingSection } from './SettingSection';
 
 const PROVIDER_TYPE_OPTIONS = [{ value: 'jenkins', label: 'Jenkins' }];
@@ -75,50 +66,13 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
   // и её закрытие меняло число хуков (React #310, fewer hooks than expected).
   const watchedProviderType = Form.useWatch('providerType', form);
   const watchedUniqueName = Form.useWatch('uniqueName', form);
-  const [adapters, setAdapters] = useState<ExternalAdapterConfig[]>([]);
-  const [loading, setLoading] = useState(false);
+  // данные и сетевые действия — в hooks (§5.6); секция владеет только UI-стейтом
+  const {
+    teams, selectedTeamId: teamId, selectTeam, adapters, loading, reload, create, update, remove, testConnection,
+  } = useExternalGates();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ExternalAdapterConfig | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
-  const [teams, setTeams] = useState<ManageableTeam[]>([]);
-  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
-  const teamId = selectedTeamId;
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchManageableTeams()
-      .then((list) => {
-        if (cancelled) return;
-        const safe = Array.isArray(list) ? list : [];
-        setTeams(safe);
-        setSelectedTeamId(safe[0]?.id ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setTeams([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const reload = useCallback(async (): Promise<void> => {
-    if (!teamId) {
-      setAdapters([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      setAdapters(await listExternalAdapters(teamId));
-    } catch {
-      setAdapters([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [teamId]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
 
   const openCreate = (): void => {
     setEditing(null);
@@ -158,14 +112,14 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
     const id = `${values.providerType}@${values.uniqueName.trim().toLowerCase()}`;
     try {
       if (editing) {
-        await updateExternalAdapter(teamId!, editing.id, {
+        await update(teamId!, editing.id, {
           displayName: values.displayName,
           configYaml: values.configYaml,
           secretInput: values.secretInput ? values.secretInput : undefined,
         });
         message.success(t('settingsPage.externalGatesSaved'));
       } else {
-        await createExternalAdapter(teamId!, {
+        await create(teamId!, {
           id,
           providerType: values.providerType,
           displayName: values.displayName,
@@ -185,7 +139,7 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
   const runTest = async (adapter: ExternalAdapterConfig): Promise<void> => {
     setTesting(adapter.id);
     try {
-      const result: TestConnectionResult = await testExternalAdapterConnection(teamId!, adapter.id);
+      const result = await testConnection(teamId!, adapter.id);
       if (result.ok) {
         message.success(t('settingsPage.externalGatesTestOk', { job: result.jobInfo ?? adapter.id }));
       } else {
@@ -203,16 +157,16 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
 
   const toggleStatus = async (adapter: ExternalAdapterConfig, next: boolean): Promise<void> => {
     try {
-      await updateExternalAdapter(teamId!, adapter.id, { status: next ? 'ACTIVE' : 'DISABLED' });
+      await update(teamId!, adapter.id, { status: next ? 'ACTIVE' : 'DISABLED' });
       await reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : String(error));
     }
   };
 
-  const remove = async (adapter: ExternalAdapterConfig): Promise<void> => {
+  const removeAdapter = async (adapter: ExternalAdapterConfig): Promise<void> => {
     try {
-      await deleteExternalAdapter(teamId!, adapter.id);
+      await remove(teamId!, adapter.id);
       message.success(t('settingsPage.externalGatesDeleted'));
       await reload();
     } catch (error) {
@@ -276,7 +230,7 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
           />
           <Popconfirm
             title={t('settingsPage.externalGatesDeleteConfirm')}
-            onConfirm={() => void remove(adapter)}
+            onConfirm={() => void removeAdapter(adapter)}
             disabled={readOnly}
           >
             <Button size="small" danger disabled={readOnly}>
@@ -304,10 +258,10 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
         <Space size={8} wrap>
           {teams.length > 1 && (
             <Select
-              value={selectedTeamId ?? undefined}
+              value={teamId ?? undefined}
               style={{ minWidth: 200 }}
               options={teams.map((team) => ({ value: team.id, label: team.name }))}
-              onChange={(value: string) => setSelectedTeamId(value)}
+              onChange={(value: string) => selectTeam(value)}
               data-testid={TESTIDS.settings.externalGateTeamSelect}
             />
           )}

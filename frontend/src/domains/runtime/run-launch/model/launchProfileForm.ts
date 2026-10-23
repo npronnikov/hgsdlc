@@ -7,7 +7,7 @@
 
 import type { FormInstance } from 'antd';
 
-import type { ProjectLaunchProfile } from '../api/launchProfilesApi';
+import type { ProjectLaunchProfile } from './launchProfileTypes';
 
 /** Какие поля формы заполнила конфигурация — для тоста «применено». */
 export function applyLaunchProfileToForm(
