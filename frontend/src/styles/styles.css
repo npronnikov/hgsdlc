@@ -6896,7 +6896,7 @@ a.publish-cube:hover {
 }
 
 /* Живой статус PR в pr-кубике (run в awaiting_merge): бейдж под #N.
-   Цвета — через темы-переменные (--status-*/--text-*), поэтому light+dark. */
+   Цвета — через темы-переменные (--status-…/--text-…), поэтому light+dark. */
 
 .publish-cube-pr-state {
   font-size: 11px;
