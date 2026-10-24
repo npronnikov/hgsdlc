@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -40,6 +41,7 @@ class CommandNodeExecutionServiceTest {
     private ProcessExecutionPort processExecutionPort;
     private SettingsService settingsService;
     private RunWorkspacePaths runWorkspacePaths;
+    private RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private WorkspaceFs workspaceFs;
     private RevisitOrchestrationService revisitOrchestrationService;
     private CommandNodeExecutionService service;
@@ -53,6 +55,7 @@ class CommandNodeExecutionServiceTest {
         processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         settingsService = Mockito.mock(SettingsService.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         workspaceFs = Mockito.mock(WorkspaceFs.class);
         revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
 
@@ -66,6 +69,7 @@ class CommandNodeExecutionServiceTest {
                 processExecutionPort,
                 settingsService,
                 runWorkspacePaths,
+                runRepositoryWorkspaceService,
                 workspaceFs,
                 revisitOrchestrationService,
                 new ObjectMapper()
@@ -206,6 +210,43 @@ class CommandNodeExecutionServiceTest {
     }
 
     @Test
+    void executeUsesPrimaryRepositoryRootByAliasInsteadOfHardcodedMainSlug() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"draft","node_kind":"command"}]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("command")
+                .instruction("echo seed > src/work/notes.md")
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "draft");
+
+        stubSharedExecutionSetup(run, node, execution);
+        // Проект из URL репозитория fixture-repo.git: клон лежит в <runRoot>/fixture-repo,
+        // а не в жёстком <runRoot>/main — рабочая директория обязана следовать alias.
+        Mockito.when(runRepositoryWorkspaceService.primaryRepositoryRoot(run))
+                .thenReturn(Path.of("/tmp/run-workspace/fixture-repo"));
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
+                .thenThrow(new IOException("stop after capture"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
+        Assertions.assertEquals(Path.of("/tmp/run-workspace/fixture-repo"), requestCaptor.getValue().workingDirectory());
+    }
+
+    @Test
     void customHandlerWithoutSessionPolicyDefaultsRevisitToNewSession() throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -265,7 +306,7 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-execution"));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-workspace"));
         Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-workspace"));
-        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/tmp/run-workspace/main"));
+        Mockito.when(runRepositoryWorkspaceService.primaryRepositoryRoot(run)).thenReturn(Path.of("/tmp/run-workspace/main"));
     }
 
     private NodeExecutionEntity commandExecution(UUID runId, String nodeId) {

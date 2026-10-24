@@ -40,6 +40,20 @@ public class RunRepositoryWorkspaceService {
                 .toList();
     }
 
+    /**
+     * Корень первичного репозитория рана по его фактическому alias:
+     * {@code <runRoot>/<alias>} вместо жёсткого slug "main" (alias может отличаться,
+     * когда проект создан из URL репозитория — alias выводится из имени репозитория).
+     * Для ранов без repo-биндингов — легаси-путь {@code <runRoot>/main}.
+     */
+    public Path primaryRepositoryRoot(RunEntity run) {
+        var repositories = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
+        if (repositories.isEmpty()) {
+            return runWorkspacePaths.resolvePrimaryRepositoryRoot(run);
+        }
+        return repositoryRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run), repositories.getFirst().getAlias());
+    }
+
     private Path repositoryRoot(Path runRoot, String alias) {
         Path primaryRoot = runRoot.resolve(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
         if (RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG.equals(alias)

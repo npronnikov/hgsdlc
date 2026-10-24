@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -46,6 +47,7 @@ public class CommandNodeExecutionService {
     private final ProcessExecutionPort processExecutionPort;
     private final SettingsService settingsService;
     private final RunWorkspacePaths runWorkspacePaths;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final WorkspaceFs workspaceFs;
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final ObjectMapper objectMapper;
@@ -60,6 +62,7 @@ public class CommandNodeExecutionService {
             ProcessExecutionPort processExecutionPort,
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             WorkspaceFs workspaceFs,
             RevisitOrchestrationService revisitOrchestrationService,
             ObjectMapper objectMapper
@@ -73,6 +76,7 @@ public class CommandNodeExecutionService {
         this.processExecutionPort = processExecutionPort;
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.workspaceFs = workspaceFs;
         this.revisitOrchestrationService = revisitOrchestrationService;
         this.objectMapper = objectMapper;
@@ -306,7 +310,10 @@ public class CommandNodeExecutionService {
         if (referencesRunWorkspace(commandText)) {
             return runRoot;
         }
-        return runWorkspacePaths.resolveProjectRoot(run);
+        // Primary-репозиторий лежит в <runRoot>/<alias>, а alias не обязан быть "main"
+        // (проект из URL репозитория получает alias из имени репозитория) — резолвим
+        // корень по фактическим repo-биндингам рана, а не по жёсткому slug.
+        return runRepositoryWorkspaceService.primaryRepositoryRoot(run);
     }
 
     private boolean referencesRunWorkspace(String commandText) {
