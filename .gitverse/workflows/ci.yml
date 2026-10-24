@@ -47,19 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Отчёт Gradle не заливаем артефактом: фейлы с трейсами и так печатаются
+      # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
       - name: Test
         run: ./gradlew test --no-daemon --stacktrace --build-cache
-
-      # Диагностические артефакты не должны красить зелёный билд: storage-квота
-      # артефактов GitVerse конечна, и её переполнение роняло upload (2026-10-24).
-      - name: Upload test report
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
-        with:
-          name: backend-test-report
-          path: backend/build/reports/tests/test
-          retention-days: 3
 
   frontend-checks:
     name: Frontend (typecheck + lint)
@@ -177,17 +168,10 @@ jobs:
           E2E_BASE_URL: http://127.0.0.1:4173
         run: npx playwright test
 
-      # Отчёты — самые тяжёлые артефакты (трейсы/видео): retention короткий,
-      # провал заливки (storage-квота) не красит билд.
-      - name: Upload Playwright report
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
-        with:
-          name: e2e-playwright-report
-          path: e2e/playwright-report
-          retention-days: 3
-
+      # Единственный диагностический артефакт CI: логи фоновых bootRun/preview,
+      # которых в логе джобы нет. Отчёты (Gradle HTML, Playwright трейсы/видео
+      # ~100MB за прогон) не заливаем — дублируют вывод джобы и исчерпали
+      # storage-квоту артефактов GitVerse (2026-10-24).
       - name: Upload stand logs
         if: failure()
         continue-on-error: true
