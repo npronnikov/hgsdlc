@@ -23,8 +23,36 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GateApproveCommitServiceTest {
+
+    @Test
+    void rejectsControlCharactersInApproverBeforeEitherCommitPathRunsGit() {
+        RunGitCommandRunner git = Mockito.mock(RunGitCommandRunner.class);
+        GateApproveCommitService service = new GateApproveCommitService(git,
+                Mockito.mock(RunWorkspacePaths.class), Mockito.mock(SettingsService.class),
+                Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
+                new ObjectMapper(), new InstructionTemplateRenderer());
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID()).build();
+        GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(runId).build();
+        var identity = new GateCommitIdentityResolver.ApprovalIdentity("runtime", "runtime@example.com",
+                "runtime", "runtime@example.com", ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL);
+
+        for (String login : List.of("legacy\nInjected-Trailer: yes", "legacy\rInjected-Trailer: yes", "legacy\u0000control")) {
+            var single = assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                    () -> service.commitApprove(run, gate, null, login));
+            assertTrue(single.getMessage().contains("Approver username"));
+            var repository = assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                    () -> service.commitApproveRepositories(run, gate, null, login, identity));
+            assertTrue(repository.getMessage().contains("Approver username"));
+            var legacyRepository = assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                    () -> service.commitApproveRepositories(run, gate, null, login));
+            assertTrue(legacyRepository.getMessage().contains("Approver username"));
+        }
+        Mockito.verifyNoInteractions(git);
+    }
 
     @Test
     void commitApproveUsesProjectHumanApprovalTemplate() throws Exception {
@@ -109,7 +137,7 @@ class GateApproveCommitServiceTest {
                 new InstructionTemplateRenderer()
         );
 
-        service.commitApprove(run, gate, "Looks good", "alice");
+        service.commitApprove(run, gate, "Looks good", "legacy-user");
 
         ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
         Mockito.verify(gitCommandRunner, Mockito.atLeastOnce()).runGitCommand(
@@ -125,7 +153,7 @@ class GateApproveCommitServiceTest {
                 .map(command -> command.get(command.indexOf("-m") + 1))
                 .findFirst()
                 .orElseThrow();
-        assertTrue(commitMessage.contains("approval(approve-change): demo-flow by alice"));
+        assertTrue(commitMessage.contains("approval(approve-change): demo-flow by legacy-user"));
         assertTrue(commitMessage.contains("Looks good"));
         assertTrue(commitMessage.lines().anyMatch((line) -> line.equals(
                 "HGSDLC-Approval-Operation: " + runId + ":" + gateId + ":direct")));

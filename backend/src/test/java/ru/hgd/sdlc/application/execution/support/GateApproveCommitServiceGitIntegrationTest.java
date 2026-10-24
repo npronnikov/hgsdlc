@@ -38,6 +38,29 @@ class GateApproveCommitServiceGitIntegrationTest {
     Path tempDir;
 
     @Test
+    void controlCharactersInApproverNeverReachGitOrCommitMessage() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("main"));
+        Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
+        String baseline = git(repository, "rev-parse", "HEAD");
+        String originalConfig = git(repository, "config", "user.name");
+        var identity = new GateCommitIdentityResolver.ApprovalIdentity("runtime", "runtime@example.com",
+                "runtime", "runtime@example.com", ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL);
+
+        for (String login : List.of("legacy\nInjected-Trailer: yes", "legacy\rInjected-Trailer: yes")) {
+            Assertions.assertThrows(ValidationException.class,
+                    () -> fixture.service().commitApprove(fixture.run(), fixture.gate(), null, login));
+            Assertions.assertThrows(ValidationException.class,
+                    () -> fixture.service().commitApproveRepositories(
+                            fixture.run(), fixture.gate(), null, login, identity));
+            Assertions.assertThrows(ValidationException.class,
+                    () -> fixture.service().commitApproveRepositories(
+                            fixture.run(), fixture.gate(), null, login));
+        }
+        Assertions.assertEquals(baseline, git(repository, "rev-parse", "HEAD"));
+        Assertions.assertEquals(originalConfig, git(repository, "config", "user.name"));
+    }
+
+    @Test
     void databaseRollbackThenRetryReusesOneRealApprovalCommit() throws Exception {
         Path repository = initializeRepository(tempDir.resolve("main"));
         String remoteHeadBeforeApproval = git(repository, "rev-parse", "HEAD").trim();

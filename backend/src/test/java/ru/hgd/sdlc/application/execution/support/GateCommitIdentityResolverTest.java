@@ -66,4 +66,18 @@ class GateCommitIdentityResolverTest {
         assertThrows(ValidationException.class,
                 () -> new GateCommitIdentityResolver(projects, settings, users).resolve(projectId, "legacy name"));
     }
+
+    @Test
+    void technicalModeAllowsLegacyHyphenButRejectsInjectedTrailerBeforeTakeoverGit() {
+        when(projects.get(projectId)).thenReturn(new ProjectCommitSettingsService.Result(GateCommitIdentityMode.TECHNICAL, 1));
+        var runtime = mock(SettingsService.RuntimeSettings.class);
+        when(runtime.localGitUsername()).thenReturn("Local Git");
+        when(runtime.localGitEmail()).thenReturn("local@example.com");
+        when(settings.getRuntimeSettings()).thenReturn(runtime);
+        var resolver = new GateCommitIdentityResolver(projects, settings, users);
+
+        assertEquals(GateCommitIdentityMode.TECHNICAL, resolver.resolve(projectId, "legacy-user").mode());
+        assertThrows(ValidationException.class,
+                () -> resolver.resolve(projectId, "legacy\nInjected-Trailer: yes"));
+    }
 }

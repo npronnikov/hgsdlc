@@ -2154,6 +2154,15 @@ class HumanTakeoverServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        ArgumentCaptor<String> events = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> payloads = ArgumentCaptor.forClass(Map.class);
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+                Mockito.eq(fixture.runId()), Mockito.eq(fixture.executionId()), Mockito.eq(fixture.gateId()),
+                events.capture(), Mockito.eq(ActorType.HUMAN), Mockito.eq("flow-configurator"), payloads.capture());
+        Assertions.assertEquals(List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED,
+                AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED), events.getAllValues());
+        Assertions.assertEquals("takeover_approval_identity_invalid", payloads.getAllValues().get(1).get("error_code"));
+        Assertions.assertEquals("approval_identity", payloads.getAllValues().get(1).get("error_category"));
     }
 
     private CompletionFixture completionFixture() {

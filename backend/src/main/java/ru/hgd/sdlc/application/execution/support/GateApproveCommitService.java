@@ -81,6 +81,7 @@ public class GateApproveCommitService {
     }
 
     public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
+        GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         Path operationRoot = operationRoot(run, gate);
         Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
         ensureGitIdentity(run.getId(), workingDirectory, operationRoot);
@@ -138,6 +139,7 @@ public class GateApproveCommitService {
             String comment,
             String approverUsername
     ) {
+        GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
         String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
         String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
@@ -156,6 +158,7 @@ public class GateApproveCommitService {
             String approverUsername,
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
     ) {
+        GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         // Task 6 applies this frozen value to the command-scoped Git environment.
         java.util.Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
         String normalizedComment = normalizeGateComment(comment);

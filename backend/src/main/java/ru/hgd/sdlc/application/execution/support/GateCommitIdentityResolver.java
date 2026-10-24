@@ -24,6 +24,7 @@ public class GateCommitIdentityResolver {
     }
 
     public ApprovalIdentity resolve(UUID projectId, String humanLogin) {
+        requireSafeApproverUsername(humanLogin);
         GateCommitIdentityMode mode = projectSettings.get(projectId).mode();
         ApprovalIdentity technical = resolveTechnical();
         if (mode == GateCommitIdentityMode.TECHNICAL || humanLogin == null) {
@@ -48,6 +49,16 @@ public class GateCommitIdentityResolver {
             throw new ValidationException("Runtime local git identity is empty");
         }
         return new ApprovalIdentity(name, email, name, email, GateCommitIdentityMode.TECHNICAL);
+    }
+
+    /** Allows legacy login characters while excluding commit-message line injection. */
+    public static void requireSafeApproverUsername(String approverUsername) {
+        if (approverUsername != null && approverUsername.codePoints().anyMatch(codePoint ->
+                Character.isISOControl(codePoint)
+                        || Character.getType(codePoint) == Character.LINE_SEPARATOR
+                        || Character.getType(codePoint) == Character.PARAGRAPH_SEPARATOR)) {
+            throw new ValidationException("Approver username contains control or line separator characters");
+        }
     }
 
     public record ApprovalIdentity(String authorName, String authorEmail,

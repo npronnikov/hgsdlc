@@ -262,10 +262,20 @@ public class HumanTakeoverService {
 
         GateCommitIdentityResolver.ApprovalIdentity approvalIdentity = null;
         if (command.completionMode().approvesGate()) {
-            if (user == null || TextUtil.trimToNull(user.getUsername()) == null) {
-                throw new ValidationException("Human approval username is required");
+            try {
+                if (user == null || TextUtil.trimToNull(user.getUsername()) == null) {
+                    throw new ValidationException("Human approval username is required");
+                }
+                approvalIdentity = gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), user.getUsername());
+            } catch (RuntimeException ex) {
+                logTakeoverStageFailure("approval_identity", ctx, null, ex);
+                appendTakeoverFailure(
+                        ctx, AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED, actorId, completionMode,
+                        metadata, List.of(), command, "takeover_approval_identity_invalid",
+                        "Approval Git identity is invalid", "approval_identity", null
+                );
+                throw sanitizedException(ex, "Approval Git identity is invalid");
             }
-            approvalIdentity = gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), user.getUsername());
         }
         List<TakeoverRepositoryCompletion> repositoryCompletions = List.of();
         if (isIdeMode(metadata.takeoverMode())) {
