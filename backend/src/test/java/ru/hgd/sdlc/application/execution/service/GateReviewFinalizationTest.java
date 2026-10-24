@@ -158,6 +158,47 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertEquals("Runtime Test", identity.getValue().authorName());
     }
 
+    @Test
+    void changedFrozenApprovalIdentityRejectsRecoveryBeforeGitEffects() throws Exception {
+        String baseline = prepareGit();
+        enablePlatformIdentity();
+        assignee.setUsername("Valid_Approver");
+        var key = UUID.randomUUID();
+        var command = new ApproveGateCommand(gate.getResourceVersion(), "approved", null);
+        doThrow(new IllegalStateException("Git unavailable")).when(commits)
+                .commitApproveRepositories(any(), any(), any(), any(), any());
+        assertThrows(IllegalStateException.class, () -> decisions.approveGate(gate.getId(), command, key, assignee));
+        reset(commits);
+
+        var loads = new java.util.concurrent.atomic.AtomicInteger();
+        var target = org.springframework.test.util.AopTestUtils
+                .<ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository>getUltimateTargetObject(guardedGates);
+        doAnswer(invocation -> {
+            @SuppressWarnings("unchecked")
+            Optional<GateInstanceEntity> current = (Optional<GateInstanceEntity>) invocation.callRealMethod();
+            if (loads.incrementAndGet() == 3) {
+                GateInstanceEntity loaded = current.orElseThrow();
+                var payload = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(loaded.getPayloadJson());
+                var frozen = (com.fasterxml.jackson.databind.node.ObjectNode) payload.path(GateFinalizationIntent.PAYLOAD_KEY);
+                ((com.fasterxml.jackson.databind.node.ObjectNode) frozen.path("approvalIdentity"))
+                        .put("authorName", "Intruder");
+                String changed = objectMapper.writeValueAsString(payload);
+                jdbcTemplate.update("update gate_instances set payload_json = ? where id = ?", changed, gate.getId());
+                loaded.setPayloadJson(changed);
+            }
+            return current;
+        }).when(target).findById(gate.getId());
+
+        assertThrows(ConflictException.class, () -> decisions.recoverFinalization(gate.getId()));
+
+        assertEquals(3, loads.get());
+        assertEquals("Intruder", objectMapper.readTree(savedGate().getPayloadJson())
+                .path(GateFinalizationIntent.PAYLOAD_KEY).path("approvalIdentity").path("authorName").asText());
+        assertEquals(baseline, git("rev-parse", "HEAD"));
+        assertEquals(0, transitionCount());
+        verify(commits, never()).commitApproveRepositories(any(), any(), any(), any(), any());
+    }
+
     private void enablePlatformIdentity() {
         commitSettings.update(run.getProjectId(), ru.hgd.sdlc.domain.project.GateCommitIdentityMode.PLATFORM_USER,
                 commitSettings.get(run.getProjectId()).resourceVersion());
