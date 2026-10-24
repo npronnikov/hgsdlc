@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.application.project;
 
+import jakarta.persistence.OptimisticLockException;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -38,7 +40,11 @@ public class ProjectCommitSettingsService {
         }
         project.setGateCommitIdentityMode(mode);
         project.setUpdatedAt(Instant.now());
-        return toResult(repository.saveAndFlush(project));
+        try {
+            return toResult(repository.saveAndFlush(project));
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            throw new ConflictException("resource_version mismatch");
+        }
     }
 
     private Project findProject(UUID projectId) {

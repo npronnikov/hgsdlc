@@ -14,11 +14,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.team.Team;
@@ -31,6 +34,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @ActiveProfiles("test")
 class ProjectControllerTest extends RuntimeIntegrationTestBase {
     @Autowired private ProjectPublicationTemplatesJpaRepository templatesRepository;
+    @SpyBean private ProjectRepository projectRepositorySpy;
 
     @Test
     void createGetAndUpdatePreserveEnvelopeContract() throws Exception {
@@ -413,6 +417,23 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.message").value("resource_version mismatch"));
+    }
+
+    @Test
+    void patchCommitSettingsMapsOptimisticSaveFailureToConflict() throws Exception {
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/commit-settings-race.git");
+        org.mockito.Mockito.doThrow(new ObjectOptimisticLockingFailureException(Project.class, project.getId()))
+                .when(projectRepositorySpy).saveAndFlush(org.mockito.ArgumentMatchers.any(Project.class));
+
+        mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "gate_commit_identity_mode", "platform_user",
+                                "resource_version", project.getResourceVersion()))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.message").value("resource_version mismatch"));
     }
