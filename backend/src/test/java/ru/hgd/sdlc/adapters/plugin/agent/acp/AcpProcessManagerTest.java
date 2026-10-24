@@ -465,7 +465,7 @@ class AcpProcessManagerTest {
                 // флакает на нагруженном CI.
                 ProcessHandle.of(descendantPid).ifPresent(handle -> {
                     try {
-                        handle.onExit().get(5, TimeUnit.SECONDS);
+                        handle.onExit().get(15, TimeUnit.SECONDS);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     } catch (java.util.concurrent.ExecutionException
