@@ -69,6 +69,31 @@ describe('commit settings authorship', () => {
     },
   );
 
+  it('places the visible settings inside the selected tab panel', async () => {
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    expect(within(screen.getByRole('tabpanel')).getByLabelText(en.projectSettings.commitMessageTemplate))
+      .toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    expect(within(screen.getByRole('tabpanel')).getByRole('radio', {
+      name: en.projectSettings.commitIdentityTechnical,
+    })).toBeChecked();
+  });
+
+  it('rejects mismatched project and commit versions before a repository save', async () => {
+    vi.mocked(loadProjectSettings).mockResolvedValue({
+      ...loaded(),
+      project: { ...loaded().project, repositories: [{ alias: 'main', repo_url: 'stale.git' }] },
+      commitSettings: { gate_commit_identity_mode: 'platform_user', resource_version: 4 },
+    });
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.saveRepositories({ repositories: [{ repo_url: 'stale.git' }] }));
+    expect(message.errorFrom).toHaveBeenCalledWith(expect.any(Error), en.projectSettings.failedLoadSettings);
+    expect(result.current.project).toBeNull();
+    expect(updateProject).not.toHaveBeenCalled();
+  });
+
   it('loads saved platform mode and keeps a separate Save for authorship', async () => {
     vi.mocked(loadProjectSettings).mockResolvedValue({ ...loaded(), commitSettings: {
       gate_commit_identity_mode: 'platform_user', resource_version: 7 },
@@ -276,7 +301,7 @@ describe('publication template reset', () => {
   it('keeps restore available while an unrelated repository save is pending', async () => {
     const repositorySave = deferred<Project>();
     vi.mocked(loadProjectSettings).mockResolvedValue({ ...loaded(),
-      project: { id: 'project-a', name: 'Project A', scm_provider_id: 'scm-1',
+      project: { id: 'project-a', name: 'Project A', resource_version: 3, scm_provider_id: 'scm-1',
         repositories: [{ alias: 'main', repo_url: 'https://github.com/acme/a.git', default_branch: 'main' }] },
       scmProviders: [{ id: 'scm-1', name: 'GitHub', enabled: true,
         scm_provider: 'github', api_base_url: 'https://api.github.com' }] });

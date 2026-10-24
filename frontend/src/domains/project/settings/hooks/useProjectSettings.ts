@@ -180,15 +180,15 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         // загрузки — не перезаписываем стейт и поля чужими данными другого проекта.
         if (isActive && !isActive()) return;
         const projectData = state.project;
-        const incomingVersion = Math.max(projectData?.resource_version ?? -1, state.commitSettings.resource_version);
+        if (!projectData || typeof projectData.resource_version !== 'number'
+          || projectData.resource_version !== state.commitSettings.resource_version) {
+          throw new Error('Project and commit settings resource_version mismatch');
+        }
+        const incomingVersion = projectData.resource_version;
         const currentProject = projectRef.current;
         if (currentProject?.id === pid && (currentProject.resource_version ?? -1) > incomingVersion) return;
-        const loadedProject = projectData && {
-          ...projectData,
-          resource_version: incomingVersion,
-        };
-        projectRef.current = loadedProject;
-        setProject(loadedProject);
+        projectRef.current = projectData;
+        setProject(projectData);
         commitIdentityBaselineRef.current = state.commitSettings.gate_commit_identity_mode;
         setCommitIdentityMode(state.commitSettings.gate_commit_identity_mode);
         setScmProviders(state.scmProviders);

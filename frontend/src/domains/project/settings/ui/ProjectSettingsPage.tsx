@@ -413,103 +413,110 @@ export function ProjectSettingsPage(): JSX.Element {
               <div style={{ minHeight: 260, display: 'grid', placeItems: 'center' }}>
                 <Spin />
               </div>
-            ) : (<>
+            ) : (
               <Tabs
                 activeKey={commitView}
                 onChange={(key) => setCommitView(key as 'templates' | 'authorship')}
                 items={[
-                  { key: 'templates', label: t('projectSettings.commitTemplatesTab'), children: null },
-                  { key: 'authorship', label: t('projectSettings.commitAuthorshipTab'), children: null },
+                  {
+                    key: 'templates',
+                    label: t('projectSettings.commitTemplatesTab'),
+                    children: (
+                      <Form
+                        form={form}
+                        component={false}
+                        onFinish={(values) => {
+                          void saveTemplates(values as Record<string, string>);
+                        }}
+                      >
+                        <SettingSection
+                          title={t('projectSettings.runtimeCommits')}
+                          desc={t('projectSettings.runtimeCommitsDesc')}
+                          last
+                        >
+                          <TemplateEditor
+                            name="publish_commit_message_template"
+                            label={t('projectSettings.commitMessageTemplate')}
+                            hint={t('projectSettings.commitMessageTemplateHint')}
+                            isDefault={defaultFlags.publish_commit_message_template}
+                            height={190}
+                            monacoTheme={monacoTheme}
+                          />
+                          <TemplateEditor
+                            name="human_approval_commit_message_template"
+                            label={t('projectSettings.humanApprovalCommitTemplate')}
+                            hint={t('projectSettings.humanApprovalCommitTemplateHint')}
+                            isDefault={defaultFlags.human_approval_commit_message_template}
+                            height={190}
+                            monacoTheme={monacoTheme}
+                          />
+                          <TemplateEditor
+                            name="takeover_snapshot_commit_message_template"
+                            label={t('projectSettings.takeoverSnapshotCommitTemplate')}
+                            hint={t('projectSettings.takeoverSnapshotCommitTemplateHint')}
+                            isDefault={defaultFlags.takeover_snapshot_commit_message_template}
+                            height={190}
+                            monacoTheme={monacoTheme}
+                          />
+                          <TemplateEditor
+                            name="publish_pr_title_template"
+                            label={t('projectSettings.prTitleTemplate')}
+                            hint={t('projectSettings.prTitleTemplateHint')}
+                            isDefault={defaultFlags.publish_pr_title_template}
+                            height={90}
+                            monacoTheme={monacoTheme}
+                          />
+                          <TemplateEditor
+                            name="publish_pr_body_template"
+                            label={t('projectSettings.prBodyTemplate')}
+                            hint={t('projectSettings.prBodyTemplateHint')}
+                            isDefault={defaultFlags.publish_pr_body_template}
+                            height={240}
+                            monacoTheme={monacoTheme}
+                          />
+                        </SettingSection>
+                      </Form>
+                    ),
+                  },
+                  {
+                    key: 'authorship',
+                    label: t('projectSettings.commitAuthorshipTab'),
+                    children: (
+                      <SettingSection
+                        title={t('projectSettings.commitAuthorshipTab')}
+                        desc={t('projectSettings.commitIdentityIntro')}
+                        last
+                      >
+                        <Radio.Group
+                          value={commitIdentityMode}
+                          onChange={(event) => setCommitIdentityMode(event.target.value as 'technical' | 'platform_user')}
+                          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+                        >
+                          <div>
+                            <Radio value="technical">{t('projectSettings.commitIdentityTechnical')}</Radio>
+                            <p style={{ margin: '4px 0 0 24px', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                              {t('projectSettings.commitIdentityTechnicalHelp')}
+                            </p>
+                          </div>
+                          <div>
+                            <Radio value="platform_user">{t('projectSettings.commitIdentityPlatformUser')}</Radio>
+                            <p style={{ margin: '4px 0 0 24px', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                              {t('projectSettings.commitIdentityPlatformUserHelp')}
+                            </p>
+                          </div>
+                        </Radio.Group>
+                        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
+                          {t('projectSettings.commitIdentityAutomaticHelp')}
+                        </p>
+                        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
+                          {t('projectSettings.commitIdentityDefaultsHelp')}
+                        </p>
+                      </SettingSection>
+                    ),
+                  },
                 ]}
               />
-              {commitView === 'authorship' ? (
-                <SettingSection
-                  title={t('projectSettings.commitAuthorshipTab')}
-                  desc={t('projectSettings.commitIdentityIntro')}
-                  last
-                >
-                  <Radio.Group
-                    value={commitIdentityMode}
-                    onChange={(event) => setCommitIdentityMode(event.target.value as 'technical' | 'platform_user')}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
-                  >
-                    <div>
-                      <Radio value="technical">{t('projectSettings.commitIdentityTechnical')}</Radio>
-                      <p style={{ margin: '4px 0 0 24px', color: 'var(--text-muted)', fontSize: 12.5 }}>
-                        {t('projectSettings.commitIdentityTechnicalHelp')}
-                      </p>
-                    </div>
-                    <div>
-                      <Radio value="platform_user">{t('projectSettings.commitIdentityPlatformUser')}</Radio>
-                      <p style={{ margin: '4px 0 0 24px', color: 'var(--text-muted)', fontSize: 12.5 }}>
-                        {t('projectSettings.commitIdentityPlatformUserHelp')}
-                      </p>
-                    </div>
-                  </Radio.Group>
-                  <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
-                    {t('projectSettings.commitIdentityAutomaticHelp')}
-                  </p>
-                  <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
-                    {t('projectSettings.commitIdentityDefaultsHelp')}
-                  </p>
-                </SettingSection>
-              ) : (
-              <Form
-                form={form}
-                component={false}
-                onFinish={(values) => {
-                  void saveTemplates(values as Record<string, string>);
-                }}
-              >
-                <SettingSection
-                  title={t('projectSettings.runtimeCommits')}
-                  desc={t('projectSettings.runtimeCommitsDesc')}
-                  last
-                >
-                  <TemplateEditor
-                    name="publish_commit_message_template"
-                    label={t('projectSettings.commitMessageTemplate')}
-                    hint={t('projectSettings.commitMessageTemplateHint')}
-                    isDefault={defaultFlags.publish_commit_message_template}
-                    height={190}
-                    monacoTheme={monacoTheme}
-                  />
-                  <TemplateEditor
-                    name="human_approval_commit_message_template"
-                    label={t('projectSettings.humanApprovalCommitTemplate')}
-                    hint={t('projectSettings.humanApprovalCommitTemplateHint')}
-                    isDefault={defaultFlags.human_approval_commit_message_template}
-                    height={190}
-                    monacoTheme={monacoTheme}
-                  />
-                  <TemplateEditor
-                    name="takeover_snapshot_commit_message_template"
-                    label={t('projectSettings.takeoverSnapshotCommitTemplate')}
-                    hint={t('projectSettings.takeoverSnapshotCommitTemplateHint')}
-                    isDefault={defaultFlags.takeover_snapshot_commit_message_template}
-                    height={190}
-                    monacoTheme={monacoTheme}
-                  />
-                  <TemplateEditor
-                    name="publish_pr_title_template"
-                    label={t('projectSettings.prTitleTemplate')}
-                    hint={t('projectSettings.prTitleTemplateHint')}
-                    isDefault={defaultFlags.publish_pr_title_template}
-                    height={90}
-                    monacoTheme={monacoTheme}
-                  />
-                  <TemplateEditor
-                    name="publish_pr_body_template"
-                    label={t('projectSettings.prBodyTemplate')}
-                    hint={t('projectSettings.prBodyTemplateHint')}
-                    isDefault={defaultFlags.publish_pr_body_template}
-                    height={240}
-                    monacoTheme={monacoTheme}
-                  />
-                </SettingSection>
-              </Form>
-              )}
-            </>)
+            )
           ) : null}
 
           {activeSection === PROJECT_RULES_SECTION ? (

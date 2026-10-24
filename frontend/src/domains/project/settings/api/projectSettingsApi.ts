@@ -58,9 +58,8 @@ export {
 
 /** Load the project, commit settings, templates, and SCM providers. */
 export async function loadProjectSettings(projectId: string): Promise<ProjectSettingsState> {
-  const [projectData, commitSettings, templates, providersData] = await Promise.all([
-    getProject(projectId),
-    getProjectCommitSettings(projectId),
+  const [{ projectData, commitSettings }, templates, providersData] = await Promise.all([
+    loadConsistentProjectAndCommitSettings(projectId),
     getProjectPublicationTemplates(projectId),
     listScmProviderConfigs().catch(() => [] as ScmProviderConfig[]),
   ]);
@@ -87,6 +86,23 @@ export async function loadProjectSettings(projectId: string): Promise<ProjectSet
       ),
     },
   };
+}
+
+async function loadConsistentProjectAndCommitSettings(projectId: string): Promise<{
+  projectData: Project;
+  commitSettings: ProjectCommitSettings;
+}> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [projectData, commitSettings] = await Promise.all([
+      getProject(projectId),
+      getProjectCommitSettings(projectId),
+    ]);
+    if (typeof projectData.resource_version === 'number'
+      && projectData.resource_version === commitSettings.resource_version) {
+      return { projectData, commitSettings };
+    }
+  }
+  throw new Error('Project and commit settings resource_version mismatch after 3 attempts');
 }
 
 export type { Project, ScmProviderConfig, ProjectCommitSettings };
