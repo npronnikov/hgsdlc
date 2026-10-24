@@ -8,12 +8,13 @@ import en from '@shared/i18n/locales/en.json';
 import { message } from '@shared/index';
 import { ProjectSettingsPage } from './ProjectSettingsPage';
 import { useProjectSettings } from '../hooks/useProjectSettings';
-import { loadProjectSettings, resetProjectPublicationTemplates, updateProject, updateProjectPublicationTemplates, updateProjectCommitSettings } from '../api';
+import { getProjectRules, loadProjectSettings, resetProjectPublicationTemplates, updateProject, updateProjectPublicationTemplates, updateProjectCommitSettings, updateProjectRules } from '../api';
 import type { Project } from '../../projects/api/projectsApi';
 
 vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api')>('../api'),
   loadProjectSettings: vi.fn(), resetProjectPublicationTemplates: vi.fn(), updateProjectPublicationTemplates: vi.fn(),
-  updateProject: vi.fn(), updateProjectCommitSettings: vi.fn() }));
+  updateProject: vi.fn(), updateProjectCommitSettings: vi.fn(),
+  getProjectRules: vi.fn(), updateProjectRules: vi.fn() }));
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useAuth: () => ({ user: null }), canUseBenchmark: () => false,
@@ -199,6 +200,62 @@ describe('commit settings authorship', () => {
     await act(async () => result.current.saveCommitSettings());
     await act(async () => result.current.saveRepositories({ repositories: [] }));
     expect(updateProject).toHaveBeenCalledWith('project-a', expect.objectContaining({ resource_version: 4 }));
+  });
+
+  it('uses the version from a saved rules edit when saving authorship in the same page', async () => {
+    vi.mocked(getProjectRules).mockResolvedValue({
+      rules_bootstrap_markdown: '# Existing rules',
+      generated_repository_rules_markdown: '',
+      resource_version: 3,
+    });
+    vi.mocked(updateProjectRules).mockResolvedValue({
+      rules_bootstrap_markdown: '# Updated rules',
+      generated_repository_rules_markdown: '',
+      resource_version: 4,
+    });
+    vi.mocked(updateProjectCommitSettings).mockImplementation(async (_projectId, payload) => {
+      if (payload.resource_version !== 4) throw new Error('resource_version conflict');
+      return { gate_commit_identity_mode: payload.gate_commit_identity_mode, resource_version: 5 };
+    });
+
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(navItem(en.projectSettings.sectionProjectRules));
+    await screen.findByDisplayValue('# Existing rules');
+    fireEvent.change(screen.getByDisplayValue('# Existing rules'), { target: { value: '# Updated rules' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectRules).toHaveBeenCalledWith('project-a', {
+      rules_bootstrap_markdown: '# Updated rules', resource_version: 3,
+    }));
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith(en.projectSettings.rulesSaved));
+
+    fireEvent.click(navItem(en.projectSettings.sectionCommitTemplates));
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    fireEvent.click(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectCommitSettings).toHaveBeenCalled());
+    expect(vi.mocked(updateProjectCommitSettings).mock.calls[0]?.[1].resource_version).toBe(4);
+    expect(message.errorFrom).not.toHaveBeenCalled();
+  });
+
+  it('does not advance stale project data with a rules version from a separate edit', async () => {
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.project?.resource_version).toBe(3));
+    act(() => result.current.onRulesSaved('project-a', 4, 5));
+    expect(result.current.project?.resource_version).toBe(3);
+  });
+
+  it('ignores a rules save response from the previous project', async () => {
+    vi.mocked(loadProjectSettings).mockImplementation(async (id) => id === 'project-a' ? loaded() : {
+      ...loaded(), project: { ...loaded().project, id: 'project-b', resource_version: 10 },
+      commitSettings: { gate_commit_identity_mode: 'technical', resource_version: 10 },
+    });
+    const { result, rerender } = renderHook(({ id }) => useProjectSettings(id), { initialProps: { id: 'project-a' } });
+    await waitFor(() => expect(result.current.project?.resource_version).toBe(3));
+    rerender({ id: 'project-b' });
+    await waitFor(() => expect(result.current.project?.id).toBe('project-b'));
+    act(() => result.current.onRulesSaved('project-a', 3, 4));
+    expect(result.current.project?.resource_version).toBe(10);
   });
 
   it('keeps a newer resource version when an earlier reload finishes late', async () => {

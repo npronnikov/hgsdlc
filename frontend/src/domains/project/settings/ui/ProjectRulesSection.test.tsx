@@ -8,7 +8,7 @@
 import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'react';
 
@@ -183,5 +183,44 @@ describe('ProjectRulesSection', () => {
       'true',
     );
     expect(screen.getByText(/backend\/AGENTS\.md/)).toBeInTheDocument();
+  });
+
+  it('ignores a saved rules response after switching to another project', async () => {
+    let finishOldSave!: (value: {
+      rules_bootstrap_markdown: string;
+      generated_repository_rules_markdown: string;
+      resource_version: number;
+    }) => void;
+    const oldSave = new Promise<{
+      rules_bootstrap_markdown: string;
+      generated_repository_rules_markdown: string;
+      resource_version: number;
+    }>((resolve) => { finishOldSave = resolve; });
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === '/projects/project-1/rules' && options?.method === 'PATCH') return oldSave;
+      if (path === '/projects/project-1/rules') return {
+        rules_bootstrap_markdown: '# First project', generated_repository_rules_markdown: '', resource_version: 3,
+      };
+      if (path === '/projects/project-2/rules') return {
+        rules_bootstrap_markdown: '# Second project', generated_repository_rules_markdown: '', resource_version: 10,
+      };
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const onRulesSaved = vi.fn();
+    const { rerender } = render(<ProjectRulesSection projectId="project-1" onRulesSaved={onRulesSaved} />);
+    const editor = await screen.findByDisplayValue('# First project');
+    fireEvent.change(editor, { target: { value: '# Changed first project' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/rules', expect.objectContaining({ method: 'PATCH' })));
+
+    rerender(<ProjectRulesSection projectId="project-2" onRulesSaved={onRulesSaved} />);
+    expect(await screen.findByDisplayValue('# Second project')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await act(async () => {
+      finishOldSave({ rules_bootstrap_markdown: '# Changed first project', generated_repository_rules_markdown: '', resource_version: 4 });
+      await oldSave;
+    });
+    expect(screen.getByDisplayValue('# Second project')).toBeInTheDocument();
+    expect(onRulesSaved).not.toHaveBeenCalled();
   });
 });

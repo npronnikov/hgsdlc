@@ -117,6 +117,7 @@ export interface ProjectSettingsHook {
   saveRepositories: (
     values: { scm_provider_id?: string; repositories: { repo_url?: string }[] },
   ) => Promise<void>;
+  onRulesSaved: (savedProjectId: string, previousVersion: number, savedVersion: number) => void;
   reload: (projectId: string) => Promise<void>;
 }
 
@@ -395,6 +396,16 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     }
   }, [commitIdentityMode, projectId]);
 
+  const onRulesSaved = useCallback((savedProjectId: string, previousVersion: number, savedVersion: number) => {
+    const currentProject = projectRef.current;
+    if (!mountedRef.current || projectIdRef.current !== savedProjectId
+      || currentProject?.id !== savedProjectId
+      || currentProject.resource_version !== previousVersion
+      || savedVersion <= previousVersion) return;
+    projectRef.current = { ...currentProject, resource_version: savedVersion };
+    setProject(projectRef.current);
+  }, []);
+
   const saveRepositories = useCallback(
     async (values: {
       scm_provider_id?: string;
@@ -467,6 +478,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     resetTemplates,
     hasUnsavedTemplateChanges,
     saveRepositories,
+    onRulesSaved,
     reload,
   };
 }

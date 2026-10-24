@@ -282,6 +282,7 @@ export function ProjectSettingsPage(): JSX.Element {
     resetTemplates,
     hasUnsavedTemplateChanges,
     saveRepositories,
+    onRulesSaved,
   } = useProjectSettingsSettings(projectId);
 
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
@@ -520,7 +521,7 @@ export function ProjectSettingsPage(): JSX.Element {
           ) : null}
 
           {activeSection === PROJECT_RULES_SECTION ? (
-            <ProjectRulesSection projectId={projectId} embedded />
+            <ProjectRulesSection projectId={projectId} embedded onRulesSaved={onRulesSaved} />
           ) : null}
 
           {activeSection === LAUNCH_PROFILES_SECTION && projectId ? (

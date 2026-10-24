@@ -23,6 +23,7 @@ import { HeaderActionsPortal } from '@app/shell';
 import {
   useProjectRules,
   PROJECT_RULES_TEMPLATE_OPTIONS,
+  type ProjectRulesSaved,
 } from '../hooks/useProjectRules';
 
 const BOOTSTRAP_EDITOR_HEIGHT = '360px';
@@ -46,9 +47,10 @@ export interface ProjectRulesSectionProps {
   projectId: string | undefined;
   /** Показывать Save в HeaderActionsPortal (встроенный режим в ProjectSettingsPage). */
   embedded?: boolean;
+  onRulesSaved?: ProjectRulesSaved;
 }
 
-export function ProjectRulesSection({ projectId, embedded = true }: ProjectRulesSectionProps): JSX.Element {
+export function ProjectRulesSection({ projectId, embedded = true, onRulesSaved }: ProjectRulesSectionProps): JSX.Element {
   const { t } = useTranslation();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -63,7 +65,7 @@ export function ProjectRulesSection({ projectId, embedded = true }: ProjectRules
     setRulesBootstrapMarkdown,
     saveProjectRules,
     loadRulesTemplate,
-  } = useProjectRules(projectId);
+  } = useProjectRules(projectId, onRulesSaved);
   const [generatedSectionOpen, setGeneratedSectionOpen] = useState<boolean>(false);
 
   return (
