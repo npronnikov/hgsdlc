@@ -27,6 +27,7 @@ class UserAccountPolicyTest {
         assertTrue(policy.isValidCommitLogin("alice_smith"));
         assertTrue(policy.isValidCommitLogin("AlIcE"));
         assertFalse(policy.isValidCommitLogin("legacy-user"));
+        assertFalse(policy.isValidCommitLogin("K"));
         assertFalse(policy.isValidCommitLogin(" alice"));
         assertFalse(policy.isValidCommitLogin(null));
     }
@@ -34,7 +35,7 @@ class UserAccountPolicyTest {
     @ParameterizedTest
     @ValueSource(strings = {" alice", "alice ", "ali ce", "алиса", "alice-smith",
             "alice@smith", ".alice", "alice.", "alice..smith", "_alice", "alice_",
-            "alice__smith", "alice._smith", "alice_.smith"})
+            "alice__smith", "alice._smith", "alice_.smith", "K", "aliKe"})
     void rejectsUnsafeNewUsername(String username) {
         assertThrows(ValidationException.class, () -> policy.normalizeUsername(username));
     }

@@ -156,7 +156,7 @@ class UserManagementControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {" alice", "alice ", "ali ce", "алиса", "alice-smith",
             "alice@smith", ".alice", "alice.", "alice..smith", "_alice", "alice_",
-            "alice__smith", "alice._smith", "alice_.smith"})
+            "alice__smith", "alice._smith", "alice_.smith", "K", "aliKe"})
     void createUserRejectsUnsafeLogin(String username) throws Exception {
         String token = loginAs("admin", "admin");
         mockMvc.perform(post("/api/admin/users")

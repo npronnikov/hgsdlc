@@ -16,18 +16,17 @@ public class UserAccountPolicy {
         if (username == null || username.isBlank()) {
             throw new ValidationException("Username is required");
         }
-        String normalized = username.toLowerCase(Locale.ROOT);
-        if (normalized.length() > MAX_USERNAME_LENGTH) {
+        if (username.length() > MAX_USERNAME_LENGTH) {
             throw new ValidationException("Username must not exceed 64 characters");
         }
-        if (BenchGatePolicyService.SYSTEM_USERNAME.equals(normalized)) {
+        if (BenchGatePolicyService.SYSTEM_USERNAME.equalsIgnoreCase(username)) {
             throw new ValidationException(
                     "Username 'benchmark-system' is reserved for the benchmark dispatcher");
         }
-        if (!isValidCommitLogin(normalized)) {
+        if (!isValidCommitLogin(username)) {
             throw new ValidationException("Username must use 1-64 ASCII letters or digits with single dots or underscores between parts");
         }
-        return normalized;
+        return username.toLowerCase(Locale.ROOT);
     }
 
     public boolean isValidCommitLogin(String username) {
