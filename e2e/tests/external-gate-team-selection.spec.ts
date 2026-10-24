@@ -26,6 +26,13 @@ test.describe('external gate adapter selection by team', () => {
     let teamBId = '';
     let projectAId = '';
     let projectBId = '';
+    // Adapter id глобально уникален (не неймспейсится командой) и не удаляется —
+    // на долгоживущем стенде суффиксуем раном, чтобы прогон был независим от прошлых.
+    const stamp = randomUUID().slice(0, 6);
+    const adapterA = `jenkins@team-a-${stamp}`;
+    const adapterB1 = `jenkins@team-b-1-${stamp}`;
+    const adapterB2 = `jenkins@team-b-2-${stamp}`;
+    const adapterB3 = `jenkins@team-b-3-${stamp}`;
     const adapterYaml = (baseUrl: string, jobPath: string): string => [
       'connection:',
       `  baseUrl: ${baseUrl}`,
@@ -53,9 +60,11 @@ test.describe('external gate adapter selection by team', () => {
       teamAId = await createTeam(`Selection Team A ${randomUUID().slice(0, 6)}`);
       teamBId = await createTeam(`Selection Team B ${randomUUID().slice(0, 6)}`);
 
-      // Черновой проект world нужен только как источник фикстурного репозитория
+      // Черновой проект world нужен только как источник фикстурного репозитория.
+      // Флоу публикуем: external-gate-preflight (как и model-preflight) работает
+      // только с PUBLISHED-флоу — черновик даёт 400 «Flow is not published».
       await world.withProject();
-      await world.importFlow('external-gate');
+      await world.publishFlow('external-gate');
       const projects = ((await (
         await request.get('/api/projects', { headers: world.authHeaders() })
       ).json()) as { data?: Array<{ id: string; repositories?: Array<{ repo_url: string; default_branch: string }> }> }).data ?? [];
@@ -93,10 +102,10 @@ test.describe('external gate adapter selection by team', () => {
         });
         expect(res.ok(), `${id}: ${await res.text()}`).toBeTruthy();
       };
-      await createAdapter(teamAId, 'jenkins@team-a', fakeA, 'team-a/gate-job');
-      await createAdapter(teamBId, 'jenkins@team-b-1', fakeB1, 'team-b-one/gate-job');
-      await createAdapter(teamBId, 'jenkins@team-b-2', fakeB2, 'team-b-two/gate-job');
-      await createAdapter(teamBId, 'jenkins@team-b-3', fakeB3, 'team-b-three/gate-job');
+      await createAdapter(teamAId, adapterA, fakeA, 'team-a/gate-job');
+      await createAdapter(teamBId, adapterB1, fakeB1, 'team-b-one/gate-job');
+      await createAdapter(teamBId, adapterB2, fakeB2, 'team-b-two/gate-job');
+      await createAdapter(teamBId, adapterB3, fakeB3, 'team-b-three/gate-job');
     });
 
     await test.step('Команда A: префлайт ok, запуск БЕЗ выбора — автоматический биндинг', async () => {
@@ -117,7 +126,7 @@ test.describe('external gate adapter selection by team', () => {
       const gates = ((await (
         await request.get(`/api/runs/${world.runId}/external-gates`, { headers: world.authHeaders() })
       ).json()) as { data?: Array<{ adapter_id: string; route: string | null }> }).data ?? [];
-      expect(gates[0]!.adapter_id).toBe('jenkins@team-a');
+      expect(gates[0]!.adapter_id).toBe(adapterA);
       expect(gates[0]!.route).toBe('on_success');
 
       // Триггер ушёл только в fake адаптера команды A
@@ -136,7 +145,7 @@ test.describe('external gate adapter selection by team', () => {
       ).json()) as { data?: Array<{ node_id: string; status: string; active_adapters: Array<{ id: string }> }> }).data ?? [];
       expect(preflight[0]!.status).toBe('choice_required');
       expect(preflight[0]!.active_adapters.map((a) => a.id).sort()).toEqual([
-        'jenkins@team-b-1', 'jenkins@team-b-2', 'jenkins@team-b-3',
+        adapterB1, adapterB2, adapterB3,
       ]);
 
       const res = await request.post(`/api/projects/${projectBId}/runs`, {
@@ -163,7 +172,7 @@ test.describe('external gate adapter selection by team', () => {
           publish_mode: 'local',
           ai_session_mode: 'isolated_attempt_sessions',
           debug_mode: true,
-          external_gate_bindings: { 'e2e-gate': 'jenkins@team-a' },
+          external_gate_bindings: { 'e2e-gate': adapterA },
         },
       });
       expect(foreign.status()).toBe(400);
@@ -172,14 +181,14 @@ test.describe('external gate adapter selection by team', () => {
       world.projectId = projectBId;
       await world.launchRun({
         flow: world.flowCanonicalName ?? undefined,
-        externalGateBindings: { 'e2e-gate': 'jenkins@team-b-2' },
+        externalGateBindings: { 'e2e-gate': adapterB2 },
       });
       await world.waitForStatus('completed', 120_000);
 
       const gates = ((await (
         await request.get(`/api/runs/${world.runId}/external-gates`, { headers: world.authHeaders() })
       ).json()) as { data?: Array<{ adapter_id: string; route: string | null }> }).data ?? [];
-      expect(gates[0]!.adapter_id).toBe('jenkins@team-b-2');
+      expect(gates[0]!.adapter_id).toBe(adapterB2);
       expect(gates[0]!.route).toBe('on_success');
 
       // Триггер получил ВЫБРАННЫЙ fake (b-2) с его job-путём; остальные молчат

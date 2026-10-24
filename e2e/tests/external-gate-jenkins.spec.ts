@@ -18,7 +18,8 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
     test.setTimeout(240_000);
     const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
     const world = new World(request);
-    const adapterId = `jenkins@e2e_${randomUUID().slice(0, 8)}`;
+    const stamp = randomUUID().slice(0, 8);
+    const adapterId = `jenkins@e2e_${stamp}`;
 
     await test.step('Дано: fake Jenkins, адаптер и опубликованный flow с external_gate', async () => {
       await world.withProject();
@@ -41,7 +42,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         data: {
           id: adapterId,
           providerType: 'jenkins',
-          displayName: 'E2E Fake Jenkins',
+          displayName: `E2E Fake Jenkins ${stamp}`,
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
@@ -111,7 +112,8 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
     test.setTimeout(240_000);
     const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
     const world = new World(request);
-    const adapterId = `jenkins@e2e_${randomUUID().slice(0, 8)}`;
+    const stamp = randomUUID().slice(0, 8);
+    const adapterId = `jenkins@e2e_${stamp}`;
 
     await test.step('Дано: fake Jenkins и flow кодинг → human_approval → external_gate', async () => {
       await world.withProject();
@@ -132,7 +134,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         data: {
           id: adapterId,
           providerType: 'jenkins',
-          displayName: 'E2E Approval Then CI',
+          displayName: `E2E Approval Then CI ${stamp}`,
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
@@ -195,7 +197,8 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
       resultForAttempt: (attempt) => results[Math.min(attempt - 1, results.length - 1)]!,
     });
     const world = new World(request);
-    const adapterId = `jenkins@e2e_${randomUUID().slice(0, 8)}`;
+    const stamp = randomUUID().slice(0, 8);
+    const adapterId = `jenkins@e2e_${stamp}`;
 
     await test.step('Дано: fake Jenkins с FAILURE→SUCCESS и адаптер', async () => {
       await world.withProject();
@@ -216,7 +219,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         data: {
           id: adapterId,
           providerType: 'jenkins',
-          displayName: 'E2E Fake Jenkins Red',
+          displayName: `E2E Fake Jenkins Red ${stamp}`,
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,

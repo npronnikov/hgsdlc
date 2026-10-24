@@ -1,10 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { World } from '../fixtures/api-world';
+import { TESTIDS } from '../../frontend/src/shared/testids/testids';
 
 const FILE_RELPATH = 'src/demo/Sample.java';
 
 test('multi-repo-changes-view: в ране мульти-репо изменённый файл открывается из списка Changes и его контент грузится по workspace-пути', async ({ request, page }) => {
   const world = new World(request);
+  // Keep-alive центральных табов (fix(runtime): keep gate rework state): после перехода
+  // на Code панель гейта остаётся смонтированной (display:none), и её workbench тоже
+  // рендерит segmented «Changes (N)» и плейсхолдер дифа — скоупим локаторы в редактор кода.
+  const codeEditor = page.getByTestId(TESTIDS.run.codeEditor);
 
   await test.step('Дано: проект с двумя репозиториями (main + secondary) и smoke-flow на первом гейте', async () => {
     await world.importFlow('smoke');
@@ -35,8 +40,8 @@ test('multi-repo-changes-view: в ране мульти-репо изменён�
     // Уведомление о гейте перекрывает Changes; наведение курсора приостанавливает его таймер.
     await page.mouse.move(0, 0);
     await expect(page.locator('.ant-notification-notice')).toHaveCount(0, { timeout: 10000 });
-    await page.getByText(/^Changes \(\d+\)/).click();
-    await page.getByRole('button', { name: /Sample\.java/ }).waitFor({ state: 'visible', timeout: 15000 });
+    await codeEditor.getByText(/^Changes \(\d+\)/).click();
+    await codeEditor.getByRole('button', { name: /Sample\.java/ }).waitFor({ state: 'visible', timeout: 15000 });
   });
 
   await test.step('Тогда: клик по файлу шлёт запрос по workspace-пути (alias/repoRelative) и получает 200 (контент грузится, плейсхолдер уходит)', async () => {
@@ -45,11 +50,11 @@ test('multi-repo-changes-view: в ране мульти-репо изменён�
         (resp) => new RegExp(`/runs/${world.runId}/(diff|file)\\?path=`).test(resp.url()),
         { timeout: 15000 },
       ),
-      page.getByRole('button', { name: /Sample\.java/ }).click(),
+      codeEditor.getByRole('button', { name: /Sample\.java/ }).click(),
     ]).then(([resp]) => resp);
     expect(fileResp.status(), 'контент файла должен грузиться (200)').toBe(200);
     const reqPath = new URL(fileResp.url()).searchParams.get('path');
     expect(reqPath, 'запрос должен уходить по workspace-пути (alias/repoRelative), не repo-relative').toBe(workspacePath);
-    await expect(page.getByText('Select a file to view its changes')).toBeHidden();
+    await expect(codeEditor.getByText('Select a file to view its changes')).toBeHidden();
   });
 });

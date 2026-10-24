@@ -135,8 +135,11 @@ public class ExternalAdapterConfigService {
         } catch (RuntimeException ex) {
             // адаптер не создан — секрет не должен переживать неудачную вставку
             deleteSecretQuietly(secretRef);
+            // уникальны и id, и (team, provider_type, display_name) — называем оба,
+            // иначе конфликт display name маскируется под «id уже занят»
             throw ex instanceof DataIntegrityViolationException
-                    ? new ValidationException("Adapter already exists: " + id)
+                    ? new ValidationException("Adapter already exists (id or team display name): "
+                    + id + " / " + entity.getDisplayName())
                     : ex;
         }
     }

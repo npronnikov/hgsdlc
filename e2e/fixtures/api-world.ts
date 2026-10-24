@@ -569,7 +569,8 @@ export class World {
     const gate = (await this.getRun()).current_gate;
     if (!gate) throw new Error('requestRework: no current_gate');
     const res = await this.request.post(`/api/gates/${gate.gate_id}/request-rework`, {
-      headers: this.authHeaders(),
+      // как и approve, request-rework требует канонический UUID-ключ идемпотентности
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
       data: {
         expected_gate_version: gate.resource_version ?? 0,
         comment,

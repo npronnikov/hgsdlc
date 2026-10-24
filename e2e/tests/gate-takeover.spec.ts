@@ -26,6 +26,9 @@ test('gate-takeover: start переводит ран в human_takeover, continue
 
   await test.step('И: возврат на вкладку Gate открывает завершение перехвата', async () => {
     await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
+    // После multireview действия approval-гейта (в т.ч. «End takeover») живут в выпадающем
+    // меню Actions — как и старт перехвата в GateConsole.takeOver(), сначала открываем меню.
+    await page.getByTestId(TESTIDS.gate.summaryCard).getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await expect(page.getByTestId(TESTIDS.gate.takeoverEnd)).toBeVisible({ timeout: 15000 });
   });
 
