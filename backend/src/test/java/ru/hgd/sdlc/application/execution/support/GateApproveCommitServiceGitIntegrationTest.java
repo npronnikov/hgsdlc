@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
@@ -25,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +38,87 @@ class GateApproveCommitServiceGitIntegrationTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void platformApprovalUsesHumanAuthorAndTechnicalCommitterOnlyForApprovalCommit() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("platform"));
+        List<ProcessExecutionPort.ProcessExecutionRequest> requests = new ArrayList<>();
+        Fixture fixture = fixture(List.of(repository), UUID.randomUUID(), delegate -> request -> {
+            requests.add(request);
+            return delegate.execute(request);
+        });
+        var identity = identity("alice", "alice@hgsdlc.com", "hgsdlc", "hgsdlc@sdlc.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("hgsdlc");
+        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("hgsdlc@sdlc.com");
+
+        fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
+
+        Assertions.assertEquals(List.of("alice", "alice@hgsdlc.com", "hgsdlc", "hgsdlc@sdlc.com"),
+                commitIdentity(repository));
+        Assertions.assertTrue(git(repository, "show", "-s", "--format=%B", "HEAD")
+                .lines().anyMatch("Approved-By: alice"::equals));
+        Assertions.assertEquals("fixture", git(repository, "config", "user.name").trim());
+        Assertions.assertEquals("fixture@example.com", git(repository, "config", "user.email").trim());
+        Assertions.assertEquals(1, requests.stream().filter(request -> request.command().contains("status")).count());
+        Assertions.assertEquals(1, requests.stream().filter(request -> request.command().contains("commit")).count());
+        Assertions.assertTrue(requests.stream().filter(request -> !request.command().contains("commit"))
+                .allMatch(request -> request.environment().isEmpty()));
+        Assertions.assertEquals(Map.of("GIT_AUTHOR_NAME", "alice", "GIT_AUTHOR_EMAIL", "alice@hgsdlc.com",
+                        "GIT_COMMITTER_NAME", "hgsdlc", "GIT_COMMITTER_EMAIL", "hgsdlc@sdlc.com"),
+                requests.stream().filter(request -> request.command().contains("commit"))
+                        .findFirst().orElseThrow().environment());
+
+        git(repository, "commit", "--allow-empty", "-m", "later unrelated commit");
+        Assertions.assertEquals(List.of("fixture", "fixture@example.com", "fixture", "fixture@example.com"),
+                commitIdentity(repository));
+    }
+
+    @Test
+    void singleRepositoryApprovalUsesPassedPlatformIdentity() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("single-platform"));
+        Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
+        var identity = identity("alice", "alice@hgsdlc.com", "hgsdlc", "hgsdlc@sdlc.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+
+        fixture.service().commitApprove(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
+
+        Assertions.assertEquals(List.of("alice", "alice@hgsdlc.com", "hgsdlc", "hgsdlc@sdlc.com"),
+                commitIdentity(repository));
+        Assertions.assertEquals("fixture", git(repository, "config", "user.name").trim());
+    }
+
+    @Test
+    void technicalApprovalUsesFrozenLocalGitIdentityForBothRoles() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("technical"));
+        Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
+        var identity = identity("technical", "technical@example.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.TECHNICAL);
+        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("changed-after-resolution");
+        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("changed@example.com");
+
+        fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
+
+        Assertions.assertEquals(List.of("technical", "technical@example.com", "technical", "technical@example.com"),
+                commitIdentity(repository));
+        Assertions.assertTrue(git(repository, "show", "-s", "--format=%B", "HEAD")
+                .lines().anyMatch("Approved-By: alice"::equals));
+    }
+
+    @Test
+    void shippedTechnicalDefaultsApplyToBothGitRoles() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("defaults"));
+        Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
+        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("hgsdlc");
+        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("hgsdlc@sdlc.com");
+
+        fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "system");
+
+        Assertions.assertEquals(List.of("hgsdlc", "hgsdlc@sdlc.com", "hgsdlc", "hgsdlc@sdlc.com"),
+                commitIdentity(repository));
+        Assertions.assertTrue(git(repository, "show", "-s", "--format=%B", "HEAD")
+                .lines().anyMatch("Approved-By: system"::equals));
+    }
 
     @Test
     void controlCharactersInApproverNeverReachGitOrCommitMessage() throws Exception {
@@ -121,15 +204,25 @@ class GateApproveCommitServiceGitIntegrationTest {
                 }
         );
 
+        var initialIdentity = identity("alice", "alice@hgsdlc.com", "technical-first", "first@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
         Assertions.assertThrows(ValidationException.class, () -> fixture.service().commitApproveRepositories(
-                fixture.run(), fixture.gate(), "Looks good", "alice"));
+                fixture.run(), fixture.gate(), "Looks good", "alice", initialIdentity));
         String firstRepositoryApprovalSha = git(mainRepository, "rev-parse", "HEAD").trim();
+        List<String> firstIdentity = commitIdentity(mainRepository);
         Assertions.assertEquals("2", git(mainRepository, "rev-list", "--count", "HEAD").trim());
         Assertions.assertEquals("1", git(frontendRepository, "rev-list", "--count", "HEAD").trim());
 
+        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("technical-new");
+        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("new@example.com");
+        git(frontendRepository, "config", "user.name", "configured-new");
+        git(frontendRepository, "config", "user.email", "configured-new@example.com");
+        var changedIdentity = identity("someone-else", "someone-else@hgsdlc.com", "technical-new",
+                "new@example.com", GateCommitIdentityMode.PLATFORM_USER);
+
         List<GateApproveCommitService.RepositoryCommitResult> retried =
                 fixture.service().commitApproveRepositories(
-                        fixture.run(), fixture.gate(), "Looks good", "alice");
+                        fixture.run(), fixture.gate(), "Looks good", "alice", changedIdentity);
 
         Assertions.assertEquals(List.of("reused", "committed_empty"),
                 retried.stream().map(GateApproveCommitService.RepositoryCommitResult::status).toList());
@@ -137,6 +230,29 @@ class GateApproveCommitServiceGitIntegrationTest {
         Assertions.assertEquals(git(frontendRepository, "rev-parse", "HEAD").trim(), retried.get(1).commitSha());
         Assertions.assertEquals("2", git(mainRepository, "rev-list", "--count", "HEAD").trim());
         Assertions.assertEquals("2", git(frontendRepository, "rev-list", "--count", "HEAD").trim());
+        Assertions.assertEquals(firstIdentity, commitIdentity(frontendRepository));
+        Assertions.assertTrue(git(frontendRepository, "show", "-s", "--format=%B", "HEAD")
+                .lines().anyMatch("Approved-By: alice"::equals));
+    }
+
+    @Test
+    void conflictingReusableIdentitiesRejectBeforeCommittingMissingRepository() throws Exception {
+        Path main = initializeRepository(tempDir.resolve("conflict-main"));
+        Path second = initializeRepository(tempDir.resolve("conflict-second"));
+        Path missing = initializeRepository(tempDir.resolve("conflict-missing"));
+        Fixture fixture = fixture(List.of(main, second, missing), UUID.randomUUID());
+        var identity = identity("alice", "alice@hgsdlc.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+        fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
+        String message = git(second, "show", "-s", "--format=%B", "HEAD");
+        git(second, "reset", "--soft", "HEAD^");
+        git(second, "-c", "user.name=conflict", "-c", "user.email=conflict@example.com",
+                "commit", "--allow-empty", "-m", message);
+        git(missing, "reset", "--hard", "HEAD^");
+
+        Assertions.assertThrows(ValidationException.class, () -> fixture.service().commitApproveRepositories(
+                fixture.run(), fixture.gate(), "Looks good", "alice", identity));
+        Assertions.assertEquals("1", git(missing, "rev-list", "--count", "HEAD").trim());
     }
 
     @Test
@@ -313,7 +429,7 @@ class GateApproveCommitServiceGitIntegrationTest {
                 "Commit ${run.id}",
                 "Title ${run.id}",
                 "Body ${run.id}",
-                "approval(${gate.node_id}): ${run.flow} by ${approver.username}\n\n${gate.comment}",
+                "approval(${gate.node_id}): ${run.flow} by ${approver.username}\n\nApproved-By: ${approver.username}\n\n${gate.comment}",
                 "Takeover ${gate.id}",
                 false,
                 false,
@@ -355,7 +471,8 @@ class GateApproveCommitServiceGitIntegrationTest {
                 service,
                 run,
                 gate,
-                runId + ":" + gateId + ":" + takeoverSessionId
+                runId + ":" + gateId + ":" + takeoverSessionId,
+                runtimeSettings
         );
     }
 
@@ -388,11 +505,22 @@ class GateApproveCommitServiceGitIntegrationTest {
         return output;
     }
 
+    private List<String> commitIdentity(Path repository) throws Exception {
+        return git(repository, "show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD")
+                .trim().lines().toList();
+    }
+
+    private GateCommitIdentityResolver.ApprovalIdentity identity(String author, String authorEmail,
+            String committer, String committerEmail, GateCommitIdentityMode mode) {
+        return new GateCommitIdentityResolver.ApprovalIdentity(author, authorEmail, committer, committerEmail, mode);
+    }
+
     private record Fixture(
             GateApproveCommitService service,
             RunEntity run,
             GateInstanceEntity gate,
-            String operationMarker
+            String operationMarker,
+            SettingsService.RuntimeSettings runtimeSettings
     ) {
     }
 

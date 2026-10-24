@@ -12,16 +12,19 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -80,11 +83,20 @@ public class GateApproveCommitService {
         );
     }
 
-    public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
+    String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
+        return commitApprove(run, gate, comment, approverUsername, technicalIdentityFromSettings());
+    }
+
+    public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
+        GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
+        Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
+        if (approvalIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
+            technicalIdentityFromSettings();
+        }
         Path operationRoot = operationRoot(run, gate);
         Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
-        ensureGitIdentity(run.getId(), workingDirectory, operationRoot);
 
         String normalizedComment = normalizeGateComment(comment);
         String operationMarker = approvalOperationMarker(run, gate);
@@ -100,6 +112,10 @@ public class GateApproveCommitService {
             return reusableSha.get();
         }
 
+        if (approvalIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
+            ensureGitIdentity(run.getId(), workingDirectory, operationRoot);
+        }
+
         ensureSuccess("git add -A", runGit(
                 run.getId(),
                 gitAddAllCommand(run, workingDirectory),
@@ -109,12 +125,13 @@ public class GateApproveCommitService {
         ));
 
         String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);
-        CommandResult commitResult = runGit(
+        CommandResult commitResult = runGitWithEnvironment(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
                 operationRoot,
-                "approve_commit"
+                "approve_commit",
+                commitEnvironment(approvalIdentity)
         );
         ensureSuccess("git commit", commitResult);
 
@@ -133,22 +150,14 @@ public class GateApproveCommitService {
         return commitSha.split("\\R", 2)[0].trim();
     }
 
-    public List<RepositoryCommitResult> commitApproveRepositories(
+    List<RepositoryCommitResult> commitApproveRepositories(
             RunEntity run,
             GateInstanceEntity gate,
             String comment,
             String approverUsername
     ) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
-        SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
-        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
-        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
-        if (name == null || email == null) {
-            throw new ValidationException("Runtime local git identity is empty");
-        }
-        return commitApproveRepositories(run, gate, comment, approverUsername,
-                new GateCommitIdentityResolver.ApprovalIdentity(name, email, name, email,
-                        ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL));
+        return commitApproveRepositories(run, gate, comment, approverUsername, technicalIdentityFromSettings());
     }
 
     public List<RepositoryCommitResult> commitApproveRepositories(
@@ -159,42 +168,70 @@ public class GateApproveCommitService {
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
     ) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
-        // Task 6 applies this frozen value to the command-scoped Git environment.
-        java.util.Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
+        Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
+        if (approvalIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
+            technicalIdentityFromSettings();
+        }
         String normalizedComment = normalizeGateComment(comment);
         String operationMarker = approvalOperationMarker(run, gate);
         String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);
-        List<RepositoryCommitResult> results = new java.util.ArrayList<>();
+        List<RepositoryCommitResult> results = new ArrayList<>();
+        List<RepositoryInspection> inspections = new ArrayList<>();
         Path operationRoot = operationRoot(run, gate);
         List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : repositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             Path workingDirectory = repository.root();
-            ensureGitIdentity(run.getId(), workingDirectory, repositoryOperationRoot);
             CommandResult statusResult = runGit(
                     run.getId(),
                     gitStatusCommand(run, workingDirectory),
                     workingDirectory,
                     repositoryOperationRoot,
-                    "approve_status"
+                    "approve_inspect_status"
             );
             ensureSuccess("git status", statusResult);
             String status = TextUtil.trimToNull(statusResult.stdout());
             Optional<String> reusableSha = status == null
-                    ? reusableApprovalHead(
+                    ? reusableApprovalHeadAfterCleanStatus(
                             run.getId(),
                             workingDirectory,
                             repositoryOperationRoot,
                             operationMarker,
                             null,
-                            gitStatusCommand(run, workingDirectory)
+                            "approve_inspect"
                     )
                     : Optional.empty();
-            if (reusableSha.isPresent()) {
-                results.add(new RepositoryCommitResult(repository.alias(), "reused", reusableSha.get()));
-            } else {
-                results.add(commitRepository(run, repository, repositoryOperationRoot, message, status == null));
+            CommitIdentity reusableIdentity = reusableSha.isPresent()
+                    ? readCommitIdentity(run.getId(), workingDirectory, repositoryOperationRoot)
+                    : null;
+            inspections.add(new RepositoryInspection(repository, repositoryOperationRoot, status == null,
+                    reusableSha, reusableIdentity));
+        }
+
+        CommitIdentity effectiveFields = null;
+        for (RepositoryInspection inspection : inspections) {
+            if (inspection.reusableIdentity() == null) {
+                continue;
             }
+            if (effectiveFields != null && !effectiveFields.equals(inspection.reusableIdentity())) {
+                throw new ValidationException("Reusable approval commits have conflicting Git identities");
+            }
+            effectiveFields = inspection.reusableIdentity();
+        }
+        GateCommitIdentityResolver.ApprovalIdentity effectiveIdentity = effectiveFields == null
+                ? approvalIdentity
+                : effectiveFields.toApprovalIdentity(approvalIdentity.mode());
+        for (RepositoryInspection inspection : inspections) {
+            if (inspection.reusableSha().isPresent()) {
+                results.add(new RepositoryCommitResult(inspection.repository().alias(), "reused",
+                        inspection.reusableSha().get()));
+                continue;
+            }
+            if (effectiveIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
+                ensureGitIdentity(run.getId(), inspection.repository().root(), inspection.operationRoot());
+            }
+            results.add(commitRepository(run, inspection.repository(), inspection.operationRoot(), message,
+                    inspection.clean(), effectiveIdentity));
         }
         return results;
     }
@@ -225,7 +262,8 @@ public class GateApproveCommitService {
             RunRepositoryWorkspace repository,
             Path repositoryOperationRoot,
             String message,
-            boolean allowEmpty
+            boolean allowEmpty,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
     ) {
         Path workingDirectory = repository.root();
         ensureSuccess("git add -A", runGit(
@@ -235,12 +273,13 @@ public class GateApproveCommitService {
                 repositoryOperationRoot,
                 "approve_add"
         ));
-        ensureSuccess("git commit", runGit(
+        ensureSuccess("git commit", runGitWithEnvironment(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
                 repositoryOperationRoot,
-                "approve_commit"
+                "approve_commit",
+                commitEnvironment(approvalIdentity)
         ));
         CommandResult shaResult = runGit(
                 run.getId(),
@@ -348,12 +387,24 @@ public class GateApproveCommitService {
         if (TextUtil.trimToNull(statusResult.stdout()) != null) {
             return Optional.empty();
         }
+        return reusableApprovalHeadAfterCleanStatus(runId, workingDirectory, operationRoot, operationMarker,
+                requiredBaseSha, "approve_reuse");
+    }
+
+    private Optional<String> reusableApprovalHeadAfterCleanStatus(
+            UUID runId,
+            Path workingDirectory,
+            Path operationRoot,
+            String operationMarker,
+            String requiredBaseSha,
+            String operationPrefix
+    ) {
         CommandResult headResult = runGit(
                 runId,
                 List.of("git", "rev-parse", "--verify", "HEAD"),
                 workingDirectory,
                 operationRoot,
-                "approve_reuse_head"
+                operationPrefix + "_head"
         );
         if (headResult.exitCode() != 0) {
             return Optional.empty();
@@ -373,7 +424,7 @@ public class GateApproveCommitService {
                 ),
                 workingDirectory,
                 operationRoot,
-                "approve_reuse_message"
+                operationPrefix + "_message"
         );
         if (messageResult.exitCode() != 0) {
             return Optional.empty();
@@ -388,7 +439,7 @@ public class GateApproveCommitService {
                     List.of("git", "rev-parse", "--verify", "HEAD^"),
                     workingDirectory,
                     operationRoot,
-                    "approve_reuse_parent"
+                    operationPrefix + "_parent"
             );
             if (parentResult.exitCode() != 0
                     || !requiredBaseSha.equalsIgnoreCase(firstLine(parentResult.stdout()))) {
@@ -396,6 +447,49 @@ public class GateApproveCommitService {
             }
         }
         return Optional.of(headSha);
+    }
+
+    private CommitIdentity readCommitIdentity(UUID runId, Path workingDirectory, Path operationRoot) {
+        CommandResult result = runGit(runId,
+                List.of("git", "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00", "HEAD"),
+                workingDirectory, operationRoot, "approve_inspect_identity");
+        ensureSuccess("git show approval identity", result);
+        String[] fields = result.stdout().split("\\u0000", -1);
+        if (fields.length != 5 || !fields[4].isBlank()) {
+            throw new ValidationException("Failed to read reusable approval Git identity");
+        }
+        return new CommitIdentity(fields[0], fields[1], fields[2], fields[3]);
+    }
+
+    private GateCommitIdentityResolver.ApprovalIdentity technicalIdentityFromSettings() {
+        SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
+        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
+        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
+        if (name == null || email == null) {
+            throw new ValidationException("Runtime local git identity is empty");
+        }
+        return new GateCommitIdentityResolver.ApprovalIdentity(name, email, name, email,
+                GateCommitIdentityMode.TECHNICAL);
+    }
+
+    private Map<String, String> commitEnvironment(GateCommitIdentityResolver.ApprovalIdentity identity) {
+        return Map.of("GIT_AUTHOR_NAME", identity.authorName(),
+                "GIT_AUTHOR_EMAIL", identity.authorEmail(),
+                "GIT_COMMITTER_NAME", identity.committerName(),
+                "GIT_COMMITTER_EMAIL", identity.committerEmail());
+    }
+
+    private record RepositoryInspection(RunRepositoryWorkspace repository, Path operationRoot, boolean clean,
+            Optional<String> reusableSha, CommitIdentity reusableIdentity) {
+    }
+
+    private record CommitIdentity(String authorName, String authorEmail, String committerName, String committerEmail) {
+        private GateCommitIdentityResolver.ApprovalIdentity toApprovalIdentity(GateCommitIdentityMode requestedMode) {
+            GateCommitIdentityMode mode = authorName.equals(committerName) && authorEmail.equals(committerEmail)
+                    ? requestedMode : GateCommitIdentityMode.PLATFORM_USER;
+            return new GateCommitIdentityResolver.ApprovalIdentity(authorName, authorEmail,
+                    committerName, committerEmail, mode);
+        }
     }
 
     private String firstLine(String value) {
@@ -419,8 +513,8 @@ public class GateApproveCommitService {
 
     private void ensureGitIdentity(UUID runId, Path workingDirectory, Path operationRoot) {
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = TextUtil.trimToNull(settings.localGitUsername());
-        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
+        String localUser = settings == null ? null : TextUtil.trimToNull(settings.localGitUsername());
+        String localEmail = settings == null ? null : TextUtil.trimToNull(settings.localGitEmail());
         if (localUser == null || localEmail == null) {
             throw new ValidationException("Runtime local git identity is empty");
         }
@@ -451,6 +545,24 @@ public class GateApproveCommitService {
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
             return gitCommandRunner.runGitCommand(runId, command, workingDirectory, stdoutPath, stderrPath);
+        } catch (IOException ex) {
+            throw new ValidationException("Approve git command failed: " + operationName);
+        }
+    }
+
+    private CommandResult runGitWithEnvironment(
+            UUID runId,
+            List<String> command,
+            Path workingDirectory,
+            Path operationRoot,
+            String operationName,
+            Map<String, String> environment
+    ) {
+        Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
+        Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
+        try {
+            return gitCommandRunner.runGitCommand(runId, command, workingDirectory, environment,
+                    settingsService.getAiTimeoutSeconds(), stdoutPath, stderrPath);
         } catch (IOException ex) {
             throw new ValidationException("Approve git command failed: " + operationName);
         }

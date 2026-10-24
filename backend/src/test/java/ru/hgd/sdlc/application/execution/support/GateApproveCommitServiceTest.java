@@ -55,6 +55,31 @@ class GateApproveCommitServiceTest {
     }
 
     @Test
+    void technicalCommitRejectsEmptyMockedRuntimeGitIdentityBeforeGitEffects() {
+        RunGitCommandRunner git = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        SettingsService settings = Mockito.mock(SettingsService.class);
+        var runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
+        Mockito.when(settings.getRuntimeSettings()).thenReturn(runtime);
+        Mockito.when(runtime.localGitUsername()).thenReturn("  ");
+        Mockito.when(runtime.localGitEmail()).thenReturn("technical@example.com");
+        GateApproveCommitService service = new GateApproveCommitService(git, paths, settings,
+                Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
+                new ObjectMapper(), new InstructionTemplateRenderer());
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID()).build();
+        GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(runId).build();
+        var identity = new GateCommitIdentityResolver.ApprovalIdentity("technical", "technical@example.com",
+                "technical", "technical@example.com", ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL);
+
+        var failure = assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.commitApproveRepositories(run, gate, "Looks good", "alice", identity));
+
+        assertTrue(failure.getMessage().contains("Runtime local git identity is empty"));
+        Mockito.verifyNoInteractions(git);
+    }
+
+    @Test
     void commitApproveUsesProjectHumanApprovalTemplate() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
@@ -126,6 +151,10 @@ class GateApproveCommitServiceTest {
                 new CommandResult(0, "", "", "", ""),
                 new CommandResult(0, "abc123\n", "", "", "")
         );
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.eq(runId), Mockito.anyList(),
+                Mockito.eq(Path.of("/workspace/project")), Mockito.anyMap(), Mockito.anyInt(),
+                Mockito.any(Path.class), Mockito.any(Path.class)))
+                .thenReturn(new CommandResult(0, "", "", "", ""));
 
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
@@ -140,13 +169,9 @@ class GateApproveCommitServiceTest {
         service.commitApprove(run, gate, "Looks good", "legacy-user");
 
         ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(gitCommandRunner, Mockito.atLeastOnce()).runGitCommand(
-                Mockito.eq(runId),
-                commandCaptor.capture(),
-                Mockito.eq(Path.of("/workspace/project")),
-                Mockito.any(Path.class),
-                Mockito.any(Path.class)
-        );
+        Mockito.verify(gitCommandRunner).runGitCommand(Mockito.eq(runId), commandCaptor.capture(),
+                Mockito.eq(Path.of("/workspace/project")), Mockito.anyMap(), Mockito.anyInt(),
+                Mockito.any(Path.class), Mockito.any(Path.class));
         String commitMessage = commandCaptor.getAllValues().stream()
                 .filter(command -> command.contains("commit"))
                 .filter(command -> command.contains("-m"))
@@ -236,6 +261,10 @@ class GateApproveCommitServiceTest {
             }
             return new CommandResult(0, "", "", "", "");
         });
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.eq(runId), Mockito.anyList(),
+                Mockito.any(Path.class), Mockito.anyMap(), Mockito.anyInt(),
+                Mockito.any(Path.class), Mockito.any(Path.class)))
+                .thenReturn(new CommandResult(0, "", "", "", ""));
 
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
@@ -331,6 +360,10 @@ class GateApproveCommitServiceTest {
             }
             return new CommandResult(0, "", "", "", "");
         });
+        Mockito.when(gitCommandRunner.runGitCommand(Mockito.eq(runId), Mockito.anyList(),
+                Mockito.any(Path.class), Mockito.anyMap(), Mockito.anyInt(),
+                Mockito.any(Path.class), Mockito.any(Path.class)))
+                .thenReturn(new CommandResult(0, "", "", "", ""));
 
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
@@ -352,13 +385,9 @@ class GateApproveCommitServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("frontend-sha", results.get(1).commitSha());
 
         ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(gitCommandRunner, Mockito.atLeastOnce()).runGitCommand(
-                Mockito.eq(runId),
-                commandCaptor.capture(),
-                Mockito.any(Path.class),
-                Mockito.any(Path.class),
-                Mockito.any(Path.class)
-        );
+        Mockito.verify(gitCommandRunner, Mockito.times(2)).runGitCommand(Mockito.eq(runId),
+                commandCaptor.capture(), Mockito.any(Path.class), Mockito.anyMap(), Mockito.anyInt(),
+                Mockito.any(Path.class), Mockito.any(Path.class));
         org.junit.jupiter.api.Assertions.assertEquals(
                 2,
                 commandCaptor.getAllValues().stream()
