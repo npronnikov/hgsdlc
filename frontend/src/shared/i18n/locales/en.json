@@ -1517,6 +1517,7 @@
     "editUser": "Edit user",
     "usernameLabel": "Username",
     "enterUsername": "Enter username",
+    "usernameFormat": "Use 1–64 characters: A–Z, 0–9, and single dots or underscores between parts.",
     "displayNameLabel": "Display name",
     "enterDisplayName": "Enter display name",
     "passwordLabel": "Password",

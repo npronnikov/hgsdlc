@@ -767,7 +767,7 @@ class SettingsControllerTest {
 
     private String loginAsTeamMember() throws Exception {
         String adminToken = loginAsAdmin();
-        String username = "settings-member-" + Instant.now().toEpochMilli();
+        String username = "settings_member_" + Instant.now().toEpochMilli();
         String password = "password123";
         String createBody = objectMapper.writeValueAsString(Map.of(
                 "username", username,

@@ -23,6 +23,42 @@ beforeEach(() => { auth.roleCatalog = serverCatalog; auth.roleCatalogError = nul
 const teamOptions = [{ value: 'team-1', label: 'Core team' }];
 
 describe('UserFormSection', () => {
+  const createProps = {
+    editingUser: null,
+    open: true,
+    submitting: false,
+    teamOptions,
+    defaultAccountType: 'team' as const,
+    defaultTeamId: 'team-1',
+    isSelf: () => false,
+    onSubmit: vi.fn(),
+    onClose: vi.fn(),
+  };
+
+  it.each(['alice', 'alice.smith', 'alice_smith', 'AlIcE_SmItH'])('allows the new login %s', async (username) => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(<UserFormSection {...createProps} onSubmit={onSubmit} />);
+    expect(screen.getByText('Use 1–64 characters: A–Z, 0–9, and single dots or underscores between parts.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: username } });
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Alice' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret1' } });
+    await userEvent.click(screen.getByLabelText('Team role'));
+    await userEvent.click(await screen.findByText('TEAM_MEMBER', { selector: '.ant-select-item-option-content' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ username })));
+  });
+
+  it.each([' alice', 'alice ', 'ali ce', 'алиса', 'alice-smith',
+    'alice@smith', '.alice', 'alice.', 'alice..smith', '_alice', 'alice_',
+    'alice__smith', 'alice._smith', 'alice_.smith', 'a'.repeat(65)])(
+    'rejects the new login %s', async (username) => {
+      render(<UserFormSection {...createProps} />);
+      fireEvent.change(screen.getByLabelText('Username'), { target: { value: username } });
+      fireEvent.blur(screen.getByLabelText('Username'));
+      expect(await screen.findByText('Use 1–64 characters: A–Z, 0–9, and single dots or underscores between parts.', { selector: '.ant-form-item-explain-error' })).toBeInTheDocument();
+    },
+  );
+
   it('clears previously entered create-user fields when opening a new create dialog', async () => {
     const user = userEvent.setup();
     const props = {

@@ -8,6 +8,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.AuthProperties;
+import ru.hgd.sdlc.application.auth.UserAccountPolicy;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
@@ -30,17 +31,20 @@ public class SeedUserInitializer implements ApplicationRunner {
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
     private final TeamRepository teamRepository;
+    private final UserAccountPolicy userAccountPolicy;
 
     public SeedUserInitializer(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             AuthProperties properties,
-            TeamRepository teamRepository
+            TeamRepository teamRepository,
+            UserAccountPolicy userAccountPolicy
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
         this.teamRepository = teamRepository;
+        this.userAccountPolicy = userAccountPolicy;
     }
 
     @Override
@@ -73,7 +77,7 @@ public class SeedUserInitializer implements ApplicationRunner {
                         })
                         .orElseGet(() -> User.builder()
                                 .id(UUID.randomUUID())
-                                .username(seed.username())
+                                .username(userAccountPolicy.normalizeUsername(seed.rawUsername()))
                                 .displayName(seed.displayName())
                                 .globalRole(seed.globalRole())
                                 .teamRole(seed.teamRole())
@@ -116,7 +120,8 @@ public class SeedUserInitializer implements ApplicationRunner {
         Team team = teamRole == null ? null : resolveDefaultTeam();
         Set<Role> roles = RoleAssignments.legacyRoles(globalRole, teamRole);
         Role primaryRole = RoleAssignments.primaryRole(roles);
-        return new SeedUser(username, displayName, globalRole, teamRole, team == null ? null : team.getId(), primaryRole, roles, password);
+        return new SeedUser(source.getUsername(), username, displayName, globalRole, teamRole,
+                team == null ? null : team.getId(), primaryRole, roles, password);
     }
 
     private Set<Role> parseRoles(List<String> roleNames) {
@@ -205,6 +210,7 @@ public class SeedUserInitializer implements ApplicationRunner {
     }
 
     private record SeedUser(
+            String rawUsername,
             String username,
             String displayName,
             GlobalRole globalRole,

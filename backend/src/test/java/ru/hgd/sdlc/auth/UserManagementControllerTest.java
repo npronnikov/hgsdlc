@@ -9,8 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,10 +21,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -36,6 +43,10 @@ class UserManagementControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     @Test
     void unauthenticatedListUsersReturns401() throws Exception {
@@ -65,7 +76,7 @@ class UserManagementControllerTest {
     @Test
     void createUserReturns201() throws Exception {
         String token = loginAs("admin", "admin");
-        String username = "usr-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String username = "usr." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "username", username,
@@ -85,8 +96,9 @@ class UserManagementControllerTest {
     }
 
     @Test
-    void createDuplicateUsernameReturns409() throws Exception {        String token = loginAs("admin", "admin");
-        String username = "dup-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    void createDuplicateUsernameReturns409() throws Exception {
+        String token = loginAs("admin", "admin");
+        String username = "dup." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "username", username,
@@ -126,10 +138,73 @@ class UserManagementControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {".", "_"})
+    void createUserNormalizesCaseAndAllowsSeparators(String separator) throws Exception {
+        String token = loginAs("admin", "admin");
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String username = "Alice" + separator + suffix.toUpperCase();
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody(username)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.username").value(username.toLowerCase()));
+        loginAs(username.toLowerCase(), "password123");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" alice", "alice ", "ali ce", "алиса", "alice-smith",
+            "alice@smith", ".alice", "alice.", "alice..smith", "_alice", "alice_",
+            "alice__smith", "alice._smith", "alice_.smith"})
+    void createUserRejectsUnsafeLogin(String username) throws Exception {
+        String token = loginAs("admin", "admin");
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody(username)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createUserRejectsLoginLongerThan64Characters() throws Exception {
+        String token = loginAs("admin", "admin");
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody("a".repeat(65))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void historicalUsernameRemainsReadableAndCanLogIn() throws Exception {
+        String username = "legacy-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        userRepository.save(User.builder()
+                .id(UUID.randomUUID())
+                .username(username)
+                .displayName("Legacy User")
+                .globalRole(GlobalRole.FLOW_CONFIGURATOR)
+                .role(Role.FLOW_CONFIGURATOR)
+                .roles(Set.of(Role.FLOW_CONFIGURATOR))
+                .passwordHash(passwordEncoder.encode("password123"))
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build());
+
+        String adminToken = loginAs("admin", "admin");
+        mockMvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.username == '" + username + "')].username").value(username));
+        String token = loginAs(username, "password123");
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.username").value(username));
+    }
+
     @Test
     void changeRoleUpdatesUser() throws Exception {
         String token = loginAs("admin", "admin");
-        String username = "role-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String username = "role." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 
         UUID userId = createUser(token, username);
 
@@ -153,7 +228,7 @@ class UserManagementControllerTest {
     @ValueSource(strings = {"PRODUCT_OWNER", "TEAM_MEMBER", "DEV", "QA", "SA"})
     void createAndUpdatePreserveExactTeamRole(String role) throws Exception {
         String token = loginAs("admin", "admin");
-        String username = "team-" + UUID.randomUUID().toString().substring(0, 10);
+        String username = "team." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
         mockMvc.perform(post("/api/admin/users")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -165,7 +240,7 @@ class UserManagementControllerTest {
                 .andExpect(jsonPath("$.data.roles.length()").value(1))
                 .andExpect(jsonPath("$.data.roles[0]").value(role))
                 .andReturn();
-        UUID updateTargetId = createUser(token, "change-" + UUID.randomUUID().toString().substring(0, 8));
+        UUID updateTargetId = createUser(token, "change." + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
         mockMvc.perform(patch("/api/admin/users/{userId}", updateTargetId)
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -183,7 +258,7 @@ class UserManagementControllerTest {
     @Test
     void invalidTeamRoleAssignmentPreservesExistingUser() throws Exception {
         String token = loginAs("admin", "admin");
-        UUID userId = createUser(token, "invalid-" + UUID.randomUUID().toString().substring(0, 8));
+        UUID userId = createUser(token, "invalid." + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
         for (Map<String, Object> assignment : List.<Map<String, Object>>of(
                 Map.of("roles", List.of("PRODUCT_OWNER", "TEAM_MEMBER"), "team_id", DEFAULT_TEAM_ID),
                 Map.of("roles", List.of("DEV", "QA"), "team_id", DEFAULT_TEAM_ID),
@@ -203,7 +278,7 @@ class UserManagementControllerTest {
     @Test
     void deleteUserReturns204() throws Exception {
         String token = loginAs("admin", "admin");
-        String username = "del-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String username = "del." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 
         UUID userId = createUser(token, username);
 
@@ -213,12 +288,7 @@ class UserManagementControllerTest {
     }
 
     private UUID createUser(String token, String username) throws Exception {
-        String body = objectMapper.writeValueAsString(Map.of(
-                "username", username,
-                "display_name", "Temp User",
-                "password", "password123",
-                "roles", List.of("FLOW_CONFIGURATOR")
-        ));
+        String body = createBody(username);
         MvcResult result = mockMvc.perform(post("/api/admin/users")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -227,6 +297,15 @@ class UserManagementControllerTest {
                 .andReturn();
         JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
         return UUID.fromString(data.path("id").asText());
+    }
+
+    private String createBody(String username) throws Exception {
+        return objectMapper.writeValueAsString(Map.of(
+                "username", username,
+                "display_name", "Temp User",
+                "password", "password123",
+                "roles", List.of("FLOW_CONFIGURATOR")
+        ));
     }
 
     private String loginAs(String username, String password) throws Exception {

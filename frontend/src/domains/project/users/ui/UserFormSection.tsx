@@ -22,6 +22,8 @@ import {
   roleOptions,
 } from '../hooks';
 
+const COMMIT_LOGIN_PATTERN = /^[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)*$/;
+
 interface UserFormSectionProps {
   editingUser: AdminUser | null;
   open: boolean;
@@ -119,7 +121,12 @@ export function UserFormSection({
           <Form.Item
             label={t('users.usernameLabel')}
             name="username"
-            rules={[{ required: true, message: t('users.enterUsername') }]}
+            extra={t('users.usernameFormat')}
+            rules={[
+              { required: true, message: t('users.enterUsername') },
+              { max: 64, message: t('users.usernameFormat') },
+              { pattern: COMMIT_LOGIN_PATTERN, message: t('users.usernameFormat') },
+            ]}
           >
             <Input prefix={<UserOutlined />} autoComplete="off" />
           </Form.Item>

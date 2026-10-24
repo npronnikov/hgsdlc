@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.auth.command.LoginCommand;
+import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.User;
@@ -23,14 +25,31 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class LocalSeedProfileIntegrationTest {
     @Autowired
     private UserRepository userRepository;
+    @Autowired
+    private SeedUserInitializer initializer;
+    @Autowired
+    private AuthCommandUseCase authCommandUseCase;
 
     @Test
-    void localProfileCreatesDevelopmentSeedUsers() {
+    void localProfileCreatesSafeSeedUsersAndReusesThemOnRerun() {
         assertEquals(
                 Set.of("admin", "flow_configurator", "product_owner", "team_member"),
                 userRepository.findAllByOrderByCreatedAtAsc().stream()
                         .map(User::getUsername)
                         .collect(Collectors.toSet())
         );
+        assertEquals("flow_configurator", authCommandUseCase
+                .login(new LoginCommand("flow_configurator", "admin"))
+                .session().getUser().getUsername());
+        User existing = userRepository.findByUsername("flow_configurator").orElseThrow();
+
+        initializer.run(new org.springframework.boot.DefaultApplicationArguments());
+        initializer.run(new org.springframework.boot.DefaultApplicationArguments());
+
+        assertEquals(existing.getId(), userRepository.findByUsername("flow_configurator").orElseThrow().getId());
+        assertEquals(4, userRepository.findAllByOrderByCreatedAtAsc().size());
+        assertEquals("flow_configurator", authCommandUseCase
+                .login(new LoginCommand("flow_configurator", "admin"))
+                .session().getUser().getUsername());
     }
 }

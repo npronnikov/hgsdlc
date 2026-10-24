@@ -5,6 +5,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
+import ru.hgd.sdlc.application.auth.UserAccountPolicy;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 
@@ -20,6 +21,7 @@ class AuthInitializerConditionTest {
             .withBean(InitialAdminBootstrapService.class, () -> mock(InitialAdminBootstrapService.class))
             .withBean(AuthBootstrapProperties.class, AuthBootstrapProperties::new)
             .withBean(PasswordSecretReader.class, PasswordSecretReader::new)
+            .withBean(UserAccountPolicy.class, UserAccountPolicy::new)
             .withUserConfiguration(SeedUserInitializer.class, InitialAdminBootstrap.class);
 
     @Test

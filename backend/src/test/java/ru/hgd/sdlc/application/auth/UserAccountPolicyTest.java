@@ -1,17 +1,42 @@
 package ru.hgd.sdlc.application.auth;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UserAccountPolicyTest {
     private final UserAccountPolicy policy = new UserAccountPolicy();
 
     @Test
     void normalizesUsername() {
-        assertEquals("owner", policy.normalizeUsername("  OwNeR  "));
+        assertEquals("alice", policy.normalizeUsername("AlIcE"));
+        assertEquals("alice.smith", policy.normalizeUsername("AlIcE.SmItH"));
+        assertEquals("alice_smith", policy.normalizeUsername("AlIcE_SmItH"));
+        assertEquals("a".repeat(64), policy.normalizeUsername("a".repeat(64)));
+    }
+
+    @Test
+    void commitLoginCheckDoesNotMutateOrAcceptUnsafeHistoricalNames() {
+        assertTrue(policy.isValidCommitLogin("alice.smith"));
+        assertTrue(policy.isValidCommitLogin("alice_smith"));
+        assertTrue(policy.isValidCommitLogin("AlIcE"));
+        assertFalse(policy.isValidCommitLogin("legacy-user"));
+        assertFalse(policy.isValidCommitLogin(" alice"));
+        assertFalse(policy.isValidCommitLogin(null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" alice", "alice ", "ali ce", "алиса", "alice-smith",
+            "alice@smith", ".alice", "alice.", "alice..smith", "_alice", "alice_",
+            "alice__smith", "alice._smith", "alice_.smith"})
+    void rejectsUnsafeNewUsername(String username) {
+        assertThrows(ValidationException.class, () -> policy.normalizeUsername(username));
     }
 
     @Test
@@ -21,15 +46,15 @@ class UserAccountPolicyTest {
     }
 
     @Test
-    void rejectsUsernameLongerThanDatabaseColumn() {
-        String oversized = "a".repeat(129);
+    void rejectsUsernameLongerThan64Characters() {
+        String oversized = "a".repeat(65);
 
         ValidationException error = assertThrows(
                 ValidationException.class,
                 () -> policy.normalizeUsername(oversized)
         );
 
-        assertEquals("Username must not exceed 128 characters", error.getMessage());
+        assertEquals("Username must not exceed 64 characters", error.getMessage());
     }
 
     @Test
