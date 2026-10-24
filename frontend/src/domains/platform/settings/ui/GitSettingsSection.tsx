@@ -104,14 +104,14 @@ export function GitSettingsSection({
       </SettingSection>
 
       <SettingSection title={t('settingsPage.localGit')} desc={t('settingsPage.localGitDesc')} last>
-        <SettingRow label={t('settingsPage.username')}>
+        <SettingRow label={t('settingsPage.gitName')}>
           <Form.Item name="local_git_username" noStyle>
             <Input style={{ width: 240 }} placeholder="hgsdlc" />
           </Form.Item>
         </SettingRow>
         <SettingRow label={t('settingsPage.email')}>
           <Form.Item name="local_git_email" noStyle>
-            <Input style={{ width: 240 }} placeholder="hgsdlc@email.com" />
+            <Input style={{ width: 240 }} placeholder="hgsdlc@sdlc.com" />
           </Form.Item>
         </SettingRow>
       </SettingSection>

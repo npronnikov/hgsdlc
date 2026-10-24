@@ -56,8 +56,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CATALOG_GIT_CERTIFICATE = "catalog.git.certificate";
     public static final String CATALOG_GIT_CERTIFICATE_KEY = "catalog.git.certificate_key";
     public static final String CATALOG_SCM_PROVIDER_ID_KEY = "catalog.scm.provider_id";
-    public static final String CATALOG_LOCAL_GIT_USERNAME_KEY = "catalog.local_git.username";
-    public static final String CATALOG_LOCAL_GIT_EMAIL_KEY = "catalog.local_git.email";
+    public static final String GIT_LOCAL_IDENTITY_NAME_KEY = "git.local_identity.name";
+    public static final String GIT_LOCAL_IDENTITY_EMAIL_KEY = "git.local_identity.email";
 
     public static final String DEFAULT_LOCAL_GIT_USERNAME = SettingsNormalizer.DEFAULT_LOCAL_GIT_USERNAME;
     public static final String DEFAULT_LOCAL_GIT_EMAIL = SettingsNormalizer.DEFAULT_LOCAL_GIT_EMAIL;

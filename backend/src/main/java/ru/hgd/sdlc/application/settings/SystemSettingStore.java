@@ -344,16 +344,16 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.CATALOG_PUBLISH_MODE_KEY);
     }
 
-    public String getCatalogLocalGitUsername() {
+    public String getLocalGitIdentityName() {
         return resolveSettingValue(
-                repository.findById(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY),
+                repository.findById(SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY),
                 SettingsService.DEFAULT_LOCAL_GIT_USERNAME
         );
     }
 
-    public String getCatalogLocalGitEmail() {
+    public String getLocalGitIdentityEmail() {
         return resolveSettingValue(
-                repository.findById(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY),
+                repository.findById(SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY),
                 SettingsService.DEFAULT_LOCAL_GIT_EMAIL
         );
     }

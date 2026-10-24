@@ -106,8 +106,8 @@ public class RuntimeSettingsAssembler {
                 strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE, ""),
                 strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE_KEY, ""),
                 uuidOrNull(str(all, SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, null)),
-                normalizer.normalizeLocalGitUsername(str(all, SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY, null)),
-                normalizer.normalizeLocalGitEmail(str(all, SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY, null)),
+                normalizer.normalizeLocalGitUsername(str(all, SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY, null)),
+                normalizer.normalizeLocalGitEmail(str(all, SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY, null)),
                 latest == null ? null : latest.getUpdatedAt(),
                 latest == null ? null : latest.getUpdatedBy()
         );
@@ -401,10 +401,10 @@ public class RuntimeSettingsAssembler {
         }
 
         String resolvedLocalGitUsername = localGitUsername == null
-                ? systemSettingStore.getCatalogLocalGitUsername()
+                ? systemSettingStore.getLocalGitIdentityName()
                 : normalizer.normalizeLocalGitUsername(localGitUsername);
         String resolvedLocalGitEmail = localGitEmail == null
-                ? systemSettingStore.getCatalogLocalGitEmail()
+                ? systemSettingStore.getLocalGitIdentityEmail()
                 : normalizer.normalizeLocalGitEmail(localGitEmail);
 
         systemSettingStore.upsert(SettingsService.CATALOG_REPO_URL_KEY,
@@ -433,9 +433,9 @@ public class RuntimeSettingsAssembler {
                 resolvedCatalogScmProviderId == null ? "" : resolvedCatalogScmProviderId.toString(),
                 actorId
         );
-        systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY,
+        systemSettingStore.upsert(SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY,
                 resolvedLocalGitUsername, actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY,
+        systemSettingStore.upsert(SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY,
                 resolvedLocalGitEmail, actorId);
 
         return readRuntimeSettingsSnapshot();

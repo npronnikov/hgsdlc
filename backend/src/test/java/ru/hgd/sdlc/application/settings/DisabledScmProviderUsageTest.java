@@ -99,8 +99,8 @@ class DisabledScmProviderUsageTest {
 
         assertDoesNotThrow(() -> updateLocalIdentity(null));
 
-        verify(settings).upsert(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY, "New Name", "admin");
-        verify(settings).upsert(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY, "new@example.com", "admin");
+        verify(settings).upsert(SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY, "New Name", "admin");
+        verify(settings).upsert(SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY, "new@example.com", "admin");
         verify(settings).upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, provider.getId().toString(), "admin");
         assertThrows(ValidationException.class, () -> service.getRequired(provider.getId()));
     }
@@ -112,7 +112,7 @@ class DisabledScmProviderUsageTest {
 
         assertDoesNotThrow(() -> updateLocalIdentity(provider.getId()));
 
-        verify(settings).upsert(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY, "New Name", "admin");
+        verify(settings).upsert(SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY, "New Name", "admin");
         assertThrows(ValidationException.class, () -> service.getRequired(provider.getId()));
     }
 

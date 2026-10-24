@@ -209,3 +209,5 @@ databaseChangeLog:
       file: db/changelog/108-project-launch-profiles.sql
   - include:
       file: db/changelog/109-project-gate-commit-identity-mode.sql
+  - include:
+      file: db/changelog/110-rename-local-git-identity-keys.sql

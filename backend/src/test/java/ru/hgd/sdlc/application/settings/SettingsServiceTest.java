@@ -28,6 +28,18 @@ class SettingsServiceTest {
     }
 
     @Test
+    void localGitIdentityUsesEffectiveDefaultsWithoutStoredRows() {
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
+        Mockito.when(repository.findAll()).thenReturn(java.util.List.of());
+
+        SettingsService.RuntimeSettings settings = newService(repository).getRuntimeSettings();
+
+        Assertions.assertEquals("hgsdlc", settings.localGitUsername());
+        Assertions.assertEquals("hgsdlc@sdlc.com", settings.localGitEmail());
+    }
+
+    @Test
     void defaultAgentLaunchCommandsStartAcpServers() {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
@@ -561,8 +573,10 @@ class SettingsServiceTest {
         Assertions.assertFalse(storage.containsKey("catalog.scm.provider"));
         Assertions.assertFalse(storage.containsKey("catalog.scm.api_base_url"));
         Assertions.assertFalse(storage.containsKey("catalog.scm.api_token"));
-        Assertions.assertEquals("local-user", storage.get(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY).getSettingValue());
-        Assertions.assertEquals("local-user@example.com", storage.get(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY).getSettingValue());
+        Assertions.assertEquals("local-user", storage.get("git.local_identity.name").getSettingValue());
+        Assertions.assertEquals("local-user@example.com", storage.get("git.local_identity.email").getSettingValue());
+        Assertions.assertFalse(storage.containsKey("catalog.local_git.username"));
+        Assertions.assertFalse(storage.containsKey("catalog.local_git.email"));
     }
 
     @Test
