@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
+import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
@@ -16,6 +17,7 @@ import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -30,6 +32,7 @@ public class ProjectController {
     private final ProjectQueryUseCase projectQueryUseCase;
     private final ProjectCommandUseCase projectCommandUseCase;
     private final ProjectPublicationTemplateService publicationTemplateService;
+    private final ProjectCommitSettingsService commitSettingsService;
     private final ProjectRestMapper mapper;
     private final AuthorizationService authorizationService;
     private final ProjectRulesTemplateService projectRulesTemplateService;
@@ -159,6 +162,29 @@ public class ProjectController {
         return ProjectPublicationTemplatesResponse.from(publicationTemplateService.resetTemplates(projectId));
     }
 
+    @GetMapping("/{projectId}/commit-settings")
+    public ProjectCommitSettingsResponse getCommitSettings(
+            @PathVariable UUID projectId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectView(projectId, user);
+        return ProjectCommitSettingsResponse.from(commitSettingsService.get(projectId));
+    }
+
+    @PatchMapping("/{projectId}/commit-settings")
+    public ProjectCommitSettingsResponse updateCommitSettings(
+            @PathVariable UUID projectId,
+            @RequestBody ProjectCommitSettingsRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectPublicationTemplateEdit(projectId, user);
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        return ProjectCommitSettingsResponse.from(commitSettingsService.update(
+                projectId, request.parsedMode(), request.resourceVersion()));
+    }
+
     @GetMapping("/{projectId}/runs")
     public List<RunSummaryResponse> runs(
             @PathVariable UUID projectId,
@@ -191,6 +217,35 @@ public class ProjectController {
                     humanApprovalCommitMessageTemplate,
                     takeoverSnapshotCommitMessageTemplate
             );
+        }
+    }
+
+    public record ProjectCommitSettingsRequest(
+            @JsonProperty("gate_commit_identity_mode") String gateCommitIdentityMode,
+            @JsonProperty("resource_version") Long resourceVersion
+    ) {
+        GateCommitIdentityMode parsedMode() {
+            if (gateCommitIdentityMode == null) {
+                throw new ValidationException("gate_commit_identity_mode is required");
+            }
+            return switch (gateCommitIdentityMode) {
+                case "technical" -> GateCommitIdentityMode.TECHNICAL;
+                case "platform_user" -> GateCommitIdentityMode.PLATFORM_USER;
+                default -> throw new ValidationException("Unsupported gate_commit_identity_mode: " + gateCommitIdentityMode);
+            };
+        }
+    }
+
+    public record ProjectCommitSettingsResponse(
+            @JsonProperty("gate_commit_identity_mode") String gateCommitIdentityMode,
+            @JsonProperty("resource_version") long resourceVersion
+    ) {
+        static ProjectCommitSettingsResponse from(ProjectCommitSettingsService.Result result) {
+            String mode = switch (result.mode()) {
+                case TECHNICAL -> "technical";
+                case PLATFORM_USER -> "platform_user";
+            };
+            return new ProjectCommitSettingsResponse(mode, result.resourceVersion());
         }
     }
 

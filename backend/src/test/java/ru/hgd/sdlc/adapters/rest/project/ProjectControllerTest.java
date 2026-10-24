@@ -337,6 +337,135 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void getCommitSettingsReturnsTechnicalDefaultForEachProject() throws Exception {
+        String token = loginAsAdmin();
+        Project first = createProject("https://example.com/commit-settings-first.git");
+        Project second = createProject("https://example.com/commit-settings-second.git");
+
+        for (Project project : List.of(first, second)) {
+            mockMvc.perform(get("/api/projects/{projectId}/commit-settings", project.getId())
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.gate_commit_identity_mode").value("technical"))
+                    .andExpect(jsonPath("$.data.resource_version").value(project.getResourceVersion()));
+        }
+    }
+
+    @Test
+    void patchCommitSettingsPersistsPlatformUserAndTemplateResetKeepsIt() throws Exception {
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/commit-settings-save.git");
+        Project other = createProject("https://example.com/commit-settings-other.git");
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "gate_commit_identity_mode", "platform_user",
+                "resource_version", project.getResourceVersion()));
+
+        String body = mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gate_commit_identity_mode").value("platform_user"))
+                .andReturn().getResponse().getContentAsString();
+        long savedVersion = objectMapper.readTree(body).path("data").path("resource_version").asLong(-1);
+        org.junit.jupiter.api.Assertions.assertTrue(savedVersion > project.getResourceVersion());
+
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "publish_commit_message_template", "Commit ${run.id}",
+                                "publish_pr_title_template", "Title ${run.id}",
+                                "publish_pr_body_template", "Body ${run.feature_request}",
+                                "human_approval_commit_message_template", "Approve ${gate.id}",
+                                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}"))))
+                .andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertTrue(templatesRepository.existsById(project.getId()));
+        mockMvc.perform(delete("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertFalse(templatesRepository.existsById(project.getId()));
+        mockMvc.perform(get("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gate_commit_identity_mode").value("platform_user"))
+                .andExpect(jsonPath("$.data.resource_version").value(savedVersion));
+        mockMvc.perform(get("/api/projects/{projectId}/commit-settings", other.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gate_commit_identity_mode").value("technical"));
+    }
+
+    @Test
+    void patchCommitSettingsRejectsStaleVersion() throws Exception {
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/commit-settings-stale.git");
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "gate_commit_identity_mode", "platform_user",
+                "resource_version", project.getResourceVersion()));
+
+        mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.message").value("resource_version mismatch"));
+    }
+
+    @Test
+    void patchCommitSettingsRequiresValidModeAndVersion() throws Exception {
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/commit-settings-invalid.git");
+        for (String mode : List.of("PLATFORM_USER", "unknown", "")) {
+            mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "gate_commit_identity_mode", mode,
+                                    "resource_version", project.getResourceVersion()))))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String payload : List.of("{}", "{\"gate_commit_identity_mode\":null}",
+                "{\"gate_commit_identity_mode\":\"platform_user\"}")) {
+            mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gate_commit_identity_mode").value("technical"));
+    }
+
+    @Test
+    void commitSettingsUsePublicationTemplatePermissions() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "product_owner_commit_settings_" + UUID.randomUUID();
+        createTeamUser(username, "admin", TeamRole.PRODUCT_OWNER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/commit-settings-forbidden.git", ownTeam.getId());
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "gate_commit_identity_mode", "platform_user",
+                "resource_version", project.getResourceVersion()));
+
+        mockMvc.perform(get("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/projects/{projectId}/commit-settings", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void updatePublicationTemplatesPersistsMarkdownOverrides() throws Exception {
         settingsService.updateWorkspaceRoot(tempDir.toAbsolutePath().toString(), "test");
         String token = loginAsAdmin();
