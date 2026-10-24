@@ -86,6 +86,41 @@ describe('commit settings authorship', () => {
     expect(updateProjectPublicationTemplates).not.toHaveBeenCalled();
   });
 
+  it('shows the persisted platform mode after saving and remounting settings', async () => {
+    let persistedMode: 'technical' | 'platform_user' = 'technical';
+    let persistedVersion = 3;
+    vi.mocked(loadProjectSettings).mockImplementation(async () => ({
+      ...loaded(),
+      project: { ...loaded().project, resource_version: persistedVersion },
+      commitSettings: {
+        gate_commit_identity_mode: persistedMode,
+        resource_version: persistedVersion,
+      },
+    }));
+    vi.mocked(updateProjectCommitSettings).mockImplementation(async (_projectId, payload) => {
+      persistedMode = payload.gate_commit_identity_mode;
+      persistedVersion = payload.resource_version + 1;
+      return { gate_commit_identity_mode: persistedMode, resource_version: persistedVersion };
+    });
+
+    const firstMount = page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    fireEvent.click(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectCommitSettings).toHaveBeenCalledWith('project-a', {
+      gate_commit_identity_mode: 'platform_user', resource_version: 3,
+    }));
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith(en.projectSettings.commitSettingsSaved));
+
+    firstMount.unmount();
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    expect(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser })).toBeChecked();
+    expect(loadProjectSettings).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps authorship mode when templates are reset', async () => {
     vi.mocked(resetProjectPublicationTemplates).mockResolvedValue(response(defaults, true));
     page();
