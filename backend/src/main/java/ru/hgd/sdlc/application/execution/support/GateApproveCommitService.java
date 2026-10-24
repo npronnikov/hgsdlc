@@ -199,11 +199,15 @@ public class GateApproveCommitService {
             CommitIdentity reusableIdentity = reusableSha.isPresent()
                     ? readCommitIdentity(run.getId(), workingDirectory, repositoryOperationRoot)
                     : null;
+            String reusableMessage = reusableSha.isPresent()
+                    ? readCommitMessage(run.getId(), workingDirectory, repositoryOperationRoot)
+                    : null;
             inspections.add(new RepositoryInspection(repository, repositoryOperationRoot, status == null,
-                    reusableSha, reusableIdentity));
+                    reusableSha, reusableIdentity, reusableMessage));
         }
 
         CommitIdentity effectiveFields = null;
+        String reusableMessage = null;
         for (RepositoryInspection inspection : inspections) {
             if (inspection.reusableIdentity() == null) {
                 continue;
@@ -211,13 +215,19 @@ public class GateApproveCommitService {
             if (effectiveFields != null && !effectiveFields.equals(inspection.reusableIdentity())) {
                 throw new ValidationException("Reusable approval commits have conflicting Git identities");
             }
+            if (reusableMessage != null && !reusableMessage.equals(inspection.reusableMessage())) {
+                throw new ValidationException("Reusable approval commits have conflicting messages");
+            }
             effectiveFields = inspection.reusableIdentity();
+            reusableMessage = inspection.reusableMessage();
         }
         GateCommitIdentityResolver.ApprovalIdentity effectiveIdentity = effectiveFields == null
                 ? approvalIdentity
                 : effectiveFields.toApprovalIdentity();
-        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername,
-                operationMarker, effectiveIdentity.mode());
+        String message = reusableMessage == null
+                ? buildApproveCommitMessage(run, gate, normalizedComment, approverUsername,
+                        operationMarker, effectiveIdentity.mode())
+                : reusableMessage;
         for (RepositoryInspection inspection : inspections) {
             if (inspection.reusableSha().isPresent()) {
                 results.add(new RepositoryCommitResult(inspection.repository().alias(), "reused",
@@ -477,6 +487,18 @@ public class GateApproveCommitService {
         return new CommitIdentity(fields[0], fields[1], fields[2], fields[3], mode);
     }
 
+    private String readCommitMessage(UUID runId, Path workingDirectory, Path operationRoot) {
+        CommandResult result = runGit(runId, List.of("git", "show", "-s", "--format=%B", "HEAD"),
+                workingDirectory, operationRoot, "approve_inspect_message");
+        ensureSuccess("git show approval message", result);
+        String message = result.stdout();
+        if (message == null || message.isEmpty()) {
+            throw new ValidationException("Failed to read reusable approval message");
+        }
+        // Git pretty format adds one newline after the raw commit body.
+        return message.endsWith("\n") ? message.substring(0, message.length() - 1) : message;
+    }
+
     private GateCommitIdentityResolver.ApprovalIdentity technicalIdentityFromSettings() {
         SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
         String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
@@ -496,7 +518,7 @@ public class GateApproveCommitService {
     }
 
     private record RepositoryInspection(RunRepositoryWorkspace repository, Path operationRoot, boolean clean,
-            Optional<String> reusableSha, CommitIdentity reusableIdentity) {
+            Optional<String> reusableSha, CommitIdentity reusableIdentity, String reusableMessage) {
     }
 
     private record CommitIdentity(String authorName, String authorEmail, String committerName, String committerEmail,

@@ -281,6 +281,30 @@ class GateApproveCommitServiceGitIntegrationTest {
     }
 
     @Test
+    void partialApprovalRetryByDifferentUserPreservesOriginalMessageAcrossRepositories() throws Exception {
+        Path first = initializeRepository(tempDir.resolve("message-first"));
+        Path second = initializeRepository(tempDir.resolve("message-second"));
+        Fixture fixture = fixtureFailingSecondCommitOnce(first, second);
+        var alice = identity("alice", "alice@hgsdlc.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+        Assertions.assertThrows(ValidationException.class, () -> fixture.service().commitApproveRepositories(
+                fixture.run(), fixture.gate(), "Alice approved", "alice", alice));
+        String originalSha = git(first, "rev-parse", "HEAD").trim();
+        String originalMessage = git(first, "show", "-s", "--format=%B", "HEAD");
+
+        var bob = identity("bob", "bob@hgsdlc.com", "new-technical", "new-technical@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+        var result = fixture.service().commitApproveRepositories(
+                fixture.run(), fixture.gate(), "Bob changed the comment", "bob", bob);
+
+        Assertions.assertEquals(List.of("reused", "committed_empty"),
+                result.stream().map(GateApproveCommitService.RepositoryCommitResult::status).toList());
+        Assertions.assertEquals(originalSha, result.getFirst().commitSha());
+        Assertions.assertEquals(originalMessage, git(second, "show", "-s", "--format=%B", "HEAD"));
+        Assertions.assertEquals(commitIdentity(first), commitIdentity(second));
+    }
+
+    @Test
     void retryPreservesPlatformModeWhenAuthorAndCommitterMatchAndRequestedModeChanges() throws Exception {
         Path first = initializeRepository(tempDir.resolve("same-platform-first"));
         Path missing = initializeRepository(tempDir.resolve("same-platform-missing"));
@@ -416,6 +440,30 @@ class GateApproveCommitServiceGitIntegrationTest {
     }
 
     @Test
+    void conflictingReusableMessagesRejectBeforeCommittingMissingRepository() throws Exception {
+        Path first = initializeRepository(tempDir.resolve("message-conflict-first"));
+        Path second = initializeRepository(tempDir.resolve("message-conflict-second"));
+        Path missing = initializeRepository(tempDir.resolve("message-conflict-missing"));
+        Fixture fixture = fixture(List.of(first, second, missing), UUID.randomUUID());
+        var identity = identity("alice", "alice@hgsdlc.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+        fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
+        String message = git(second, "show", "-s", "--format=%B", "HEAD")
+                .replace("Approved-By: alice", "Approved-By: bob");
+        git(second, "reset", "--soft", "HEAD^");
+        git(second, "-c", "user.name=technical", "-c", "user.email=technical@example.com",
+                "commit", "--allow-empty", "--author", "alice <alice@hgsdlc.com>", "-m", message);
+        git(missing, "reset", "--hard", "HEAD^");
+        Assertions.assertEquals(commitIdentity(first), commitIdentity(second));
+
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> fixture.service().commitApproveRepositories(
+                        fixture.run(), fixture.gate(), "Looks good", "alice", identity));
+        Assertions.assertTrue(error.getMessage().contains("conflicting"));
+        Assertions.assertEquals("1", git(missing, "rev-list", "--count", "HEAD").trim());
+    }
+
+    @Test
     void reusableApprovalWithoutModeTrailerRecoversAsTechnical() throws Exception {
         Path first = initializeRepository(tempDir.resolve("legacy-mode-first"));
         Path missing = initializeRepository(tempDir.resolve("legacy-mode-missing"));
@@ -437,8 +485,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         Assertions.assertEquals(List.of("legacy-technical", "legacy@example.com",
                 "legacy-technical", "legacy@example.com"), commitIdentity(missing));
         Assertions.assertEquals("legacy-technical", git(missing, "config", "user.name").trim());
-        Assertions.assertTrue(git(missing, "show", "-s", "--format=%B", "HEAD")
-                .lines().anyMatch("HGSDLC-Approval-Identity-Mode: technical"::equals));
+        Assertions.assertEquals(git(first, "show", "-s", "--format=%B", "HEAD"),
+                git(missing, "show", "-s", "--format=%B", "HEAD"));
         RunRepositoryWorkspace workspace = new RunRepositoryWorkspace(
                 fixture.run().getId(), "main", first, null, "main", "work/demo", null);
         Assertions.assertEquals(Optional.of(legacySha), fixture.service().reusableApprovalHeadOnBase(
