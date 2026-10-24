@@ -39,6 +39,11 @@ public class Project {
     @Column(nullable = false, length = 32)
     private ProjectStatus status;
 
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "gate_commit_identity_mode", nullable = false, length = 32)
+    private GateCommitIdentityMode gateCommitIdentityMode = GateCommitIdentityMode.TECHNICAL;
+
     @Column(name = "last_run_id")
     private UUID lastRunId;
 
@@ -60,6 +65,9 @@ public class Project {
     void ensureDefaults() {
         if (teamId == null) {
             teamId = DEFAULT_TEAM_ID;
+        }
+        if (gateCommitIdentityMode == null) {
+            gateCommitIdentityMode = GateCommitIdentityMode.TECHNICAL;
         }
     }
 }

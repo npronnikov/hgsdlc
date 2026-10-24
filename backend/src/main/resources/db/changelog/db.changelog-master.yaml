@@ -207,3 +207,5 @@ databaseChangeLog:
       file: db/changelog/103-external-gates.sql
   - include:
       file: db/changelog/108-project-launch-profiles.sql
+  - include:
+      file: db/changelog/109-project-gate-commit-identity-mode.sql
