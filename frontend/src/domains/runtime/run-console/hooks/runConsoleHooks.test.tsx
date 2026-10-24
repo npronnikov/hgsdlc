@@ -1,0 +1,925 @@
+// Слитный сьют: 5 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Modal } from 'antd';
+import { apiRequest } from '@shared/api/request';
+import { fetchRuntimeSettingsLookup, i18n, message } from '@shared/index';
+import { useRunPolling } from '@shared/lib/useRunPolling';
+import { isSamePollPayload } from '@domains/runtime/lib';
+import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import {
+  cancelRun, fetchProjects, fetchRun, fetchRunAuditCount, fetchRunCreators, fetchRunListCounts,
+  fetchRunNodes, fetchRuns, fetchRuntimeSettings, forcePublish, recoverRun, retryPublish, retryRun,
+} from '../api';
+import { useRunDetail } from './useRunDetail';
+import { useRunDetailActions } from './useRunDetailActions';
+import { FAILED_GROUP_STATUSES, RUN_LIST_PAGE_SIZE, useRunList } from './useRunList';
+
+// Канонический мок-харнесс run-console-хуков: '../api' и '@domains/runtime/lib' —
+// importActual-spread с делегированием реалу по умолчанию (describe переопределяет
+// семантику через mockImplementation в своём beforeEach); '@shared/index' — spread с
+// перегружаемыми message/writeLastRunId/lookup; antd — spread с перегружаемым Modal.confirm.
+// react-i18next НЕ мокается (ассерты переписаны с сырых ключей на i18n.t).
+
+const apiActual = vi.hoisted(() => ({
+  fetchRuns: null as null | typeof import('../api')['fetchRuns'],
+  fetchRunListCounts: null as null | typeof import('../api')['fetchRunListCounts'],
+  fetchRunCreators: null as null | typeof import('../api')['fetchRunCreators'],
+  fetchProjects: null as null | typeof import('../api')['fetchProjects'],
+  fetchRuntimeSettings: null as null | typeof import('../api')['fetchRuntimeSettings'],
+  fetchRun: null as null | typeof import('../api')['fetchRun'],
+  fetchRunNodes: null as null | typeof import('../api')['fetchRunNodes'],
+  fetchRunAuditCount: null as null | typeof import('../api')['fetchRunAuditCount'],
+  cancelRun: null as null | typeof import('../api')['cancelRun'],
+  retryPublish: null as null | typeof import('../api')['retryPublish'],
+  forcePublish: null as null | typeof import('../api')['forcePublish'],
+  recoverRun: null as null | typeof import('../api')['recoverRun'],
+  retryRun: null as null | typeof import('../api')['retryRun'],
+}));
+vi.mock('../api', async () => {
+  const actual = await vi.importActual<typeof import('../api')>('../api');
+  apiActual.fetchRuns = actual.fetchRuns;
+  apiActual.fetchRunListCounts = actual.fetchRunListCounts;
+  apiActual.fetchRunCreators = actual.fetchRunCreators;
+  apiActual.fetchProjects = actual.fetchProjects;
+  apiActual.fetchRuntimeSettings = actual.fetchRuntimeSettings;
+  apiActual.fetchRun = actual.fetchRun;
+  apiActual.fetchRunNodes = actual.fetchRunNodes;
+  apiActual.fetchRunAuditCount = actual.fetchRunAuditCount;
+  apiActual.cancelRun = actual.cancelRun;
+  apiActual.retryPublish = actual.retryPublish;
+  apiActual.forcePublish = actual.forcePublish;
+  apiActual.recoverRun = actual.recoverRun;
+  apiActual.retryRun = actual.retryRun;
+  return {
+    ...actual,
+    fetchRuns: vi.fn(),
+    fetchRunListCounts: vi.fn(),
+    fetchRunCreators: vi.fn(),
+    fetchProjects: vi.fn(),
+    fetchRuntimeSettings: vi.fn(),
+    fetchRun: vi.fn(),
+    fetchRunNodes: vi.fn(),
+    fetchRunAuditCount: vi.fn(),
+    cancelRun: vi.fn(),
+    retryPublish: vi.fn(),
+    forcePublish: vi.fn(),
+    recoverRun: vi.fn(),
+    retryRun: vi.fn(),
+  };
+});
+
+vi.mock('@shared/api/request', async () => ({ ...await vi.importActual('@shared/api/request'), apiRequest: vi.fn() }));
+
+vi.mock('@shared/index', async () => {
+  const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
+  return {
+    ...actual,
+    message: { ...actual.message, errorFrom: vi.fn(), success: vi.fn() },
+    writeLastRunId: vi.fn(),
+    fetchRuntimeSettingsLookup: vi.fn(),
+  };
+});
+
+// useRunPolling: дефолт файла — noop (как в исходных сьютах useRunDetail/adapter:
+// реальный планировщик делает немедленный тик и менял бы счётчики вызовов);
+// polling-describe делегирует настоящей реализации в своём beforeEach.
+const useRunPollingActual = vi.hoisted(() => ({
+  useRunPolling: null as null | typeof import('@shared/lib/useRunPolling')['useRunPolling'],
+}));
+vi.mock('@shared/lib/useRunPolling', async () => {
+  const actual = await vi.importActual<typeof import('@shared/lib/useRunPolling')>('@shared/lib/useRunPolling');
+  useRunPollingActual.useRunPolling = actual.useRunPolling;
+  return { ...actual, useRunPolling: vi.fn() };
+});
+
+// @domains/runtime/lib — чужой баррель: spread обязателен (runTransports/формatters
+// нужны настоящими); isSamePollPayload по умолчанию делегирует реалу.
+const runtimeLibActual = vi.hoisted(() => ({
+  isSamePollPayload: null as null | typeof import('@domains/runtime/lib')['isSamePollPayload'],
+}));
+vi.mock('@domains/runtime/lib', async () => {
+  const actual = await vi.importActual<typeof import('@domains/runtime/lib')>('@domains/runtime/lib');
+  runtimeLibActual.isSamePollPayload = actual.isSamePollPayload;
+  return { ...actual, isSamePollPayload: vi.fn() };
+});
+
+// antd мокается только ради Modal.confirm (usePermissionModal в useRunDetailActions
+// падает на статический Modal.confirm); остальной antd остаётся настоящим.
+const antdActual = vi.hoisted(() => ({ Modal: null as null | typeof import('antd')['Modal'] }));
+vi.mock('antd', async () => {
+  const actual = await vi.importActual<typeof import('antd')>('antd');
+  antdActual.Modal = actual.Modal;
+  return { ...actual, Modal: { ...actual.Modal, confirm: vi.fn() } };
+});
+
+// Короткие типизированные псевдонимы моков (vi.mocked — чистый каст, runtime no-op).
+const apiRequestMock = vi.mocked(apiRequest);
+const messageErrorFromMock = vi.mocked(message.errorFrom);
+const messageSuccessMock = vi.mocked(message.success);
+const fetchRuntimeSettingsLookupMock = vi.mocked(fetchRuntimeSettingsLookup);
+const useRunPollingMock = vi.mocked(useRunPolling);
+const isSamePollPayloadMock = vi.mocked(isSamePollPayload);
+const modalConfirmMock = vi.mocked(Modal.confirm);
+const fetchRunMock = vi.mocked(fetchRun);
+const fetchRunNodesMock = vi.mocked(fetchRunNodes);
+const fetchRuntimeSettingsMock = vi.mocked(fetchRuntimeSettings);
+const fetchRunAuditCountMock = vi.mocked(fetchRunAuditCount);
+const fetchRunsMock = vi.mocked(fetchRuns);
+const fetchRunListCountsMock = vi.mocked(fetchRunListCounts);
+const fetchRunCreatorsMock = vi.mocked(fetchRunCreators);
+const fetchProjectsMock = vi.mocked(fetchProjects);
+const cancelRunMock = vi.mocked(cancelRun);
+const retryPublishMock = vi.mocked(retryPublish);
+const forcePublishMock = vi.mocked(forcePublish);
+const recoverRunMock = vi.mocked(recoverRun);
+const retryRunMock = vi.mocked(retryRun);
+
+// Дефолт каждого теста — делегирование настоящим реализациям '../api' и чистых утилит
+// (adapter-сьют гоняет настоящий api-адаптер). mockReset тут не годится: он стирает
+// реализацию в noop, а не восстанавливает делегирование. useRunPolling — намеренный
+// noop-дефолт (см. комментарий у мока).
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
+  fetchRunsMock.mockImplementation((...args) => apiActual.fetchRuns!(...args));
+  fetchRunListCountsMock.mockImplementation((...args) => apiActual.fetchRunListCounts!(...args));
+  fetchRunCreatorsMock.mockImplementation((...args) => apiActual.fetchRunCreators!(...args));
+  fetchProjectsMock.mockImplementation((...args) => apiActual.fetchProjects!(...args));
+  fetchRuntimeSettingsMock.mockImplementation((...args) => apiActual.fetchRuntimeSettings!(...args));
+  fetchRunMock.mockImplementation((...args) => apiActual.fetchRun!(...args));
+  fetchRunNodesMock.mockImplementation((...args) => apiActual.fetchRunNodes!(...args));
+  fetchRunAuditCountMock.mockImplementation((...args) => apiActual.fetchRunAuditCount!(...args));
+  cancelRunMock.mockImplementation((...args) => apiActual.cancelRun!(...args));
+  retryPublishMock.mockImplementation((...args) => apiActual.retryPublish!(...args));
+  forcePublishMock.mockImplementation((...args) => apiActual.forcePublish!(...args));
+  recoverRunMock.mockImplementation((...args) => apiActual.recoverRun!(...args));
+  retryRunMock.mockImplementation((...args) => apiActual.retryRun!(...args));
+  isSamePollPayloadMock.mockImplementation((...args) => runtimeLibActual.isSamePollPayload!(...args));
+  modalConfirmMock.mockImplementation((...args) => antdActual.Modal!.confirm(...args));
+  useRunPollingMock.mockImplementation(() => undefined);
+});
+
+type Deferred<T> = {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+};
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('useRunDetail.adapter.test', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('reports a total required-data failure when optional settings is swallowed to null', async () => {
+    fetchRuntimeSettingsLookupMock.mockRejectedValue(new Error('settings unavailable'));
+    apiRequestMock.mockRejectedValue(new Error('required run data unavailable'));
+
+    const { result } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    await act(async () => {
+      await vi.waitFor(() => expect(messageErrorFromMock).toHaveBeenCalledTimes(1));
+    });
+
+    expect(fetchRuntimeSettingsLookupMock).toHaveBeenCalledTimes(1);
+    expect(result.current.run).toBeNull();
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.loading).toBe(false);
+  });
+});
+
+describe('useRunDetail.polling.test', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    // Реальный планировщик поллинга (в исходном polling-сьюте useRunPolling не мокался).
+    useRunPollingMock.mockImplementation((...args) => useRunPollingActual.useRunPolling!(...args));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('does not let a failed immediate poll invalidate the pending successful initial load', async () => {
+    const initialRun = deferred<Record<string, unknown>>();
+    const initialNodes = deferred<Array<Record<string, unknown>>>();
+    const initialSettings = deferred<Record<string, unknown>>();
+    const initialAudit = deferred<{ count: number }>();
+    const pollRun = deferred<Record<string, unknown>>();
+    const pollNodes = deferred<Array<Record<string, unknown>>>();
+    const pollAudit = deferred<{ count: number }>();
+    fetchRunMock
+      .mockReturnValueOnce(initialRun.promise)
+      .mockReturnValueOnce(pollRun.promise);
+    fetchRunNodesMock
+      .mockReturnValueOnce(initialNodes.promise)
+      .mockReturnValueOnce(pollNodes.promise);
+    fetchRuntimeSettingsMock.mockReturnValue(initialSettings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock
+      .mockReturnValueOnce(initialAudit.promise)
+      .mockReturnValueOnce(pollAudit.promise);
+
+    const { result, unmount } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    expect(fetchRunMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(fetchRunMock).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      pollRun.reject(new Error('poll run failed'));
+      pollNodes.reject(new Error('poll nodes failed'));
+      pollAudit.reject(new Error('poll audit failed'));
+      await Promise.allSettled([pollRun.promise, pollNodes.promise, pollAudit.promise]);
+      await Promise.resolve();
+    });
+
+    expect(result.current.run).toBeNull();
+    expect(result.current.loading).toBe(true);
+    expect(messageErrorFromMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      initialRun.resolve({ id: 'initial-success', status: 'running' });
+      initialNodes.resolve([{ id: 'initial-node' }]);
+      initialSettings.resolve({ owner: 'initial' });
+      initialAudit.resolve({ count: 1 });
+      await Promise.all([
+        initialRun.promise, initialNodes.promise, initialSettings.promise, initialAudit.promise,
+      ]);
+    });
+    expect(result.current.run?.id).toBe('initial-success');
+    expect(result.current.nodes).toEqual([{ id: 'initial-node' }]);
+    expect(result.current.runtimeSettings).toEqual({ owner: 'initial' });
+    expect(result.current.loading).toBe(false);
+
+    unmount();
+  });
+
+  it('does not let a nodes-only immediate poll supersede the pending initial run owner', async () => {
+    const initialRun = deferred<Record<string, unknown>>();
+    const initialNodes = deferred<Array<Record<string, unknown>>>();
+    const initialSettings = deferred<Record<string, unknown>>();
+    const initialAudit = deferred<{ count: number }>();
+    const pollRun = deferred<Record<string, unknown>>();
+    const pollNodes = deferred<Array<Record<string, unknown>>>();
+    const pollAudit = deferred<{ count: number }>();
+    fetchRunMock
+      .mockReturnValueOnce(initialRun.promise)
+      .mockReturnValueOnce(pollRun.promise);
+    fetchRunNodesMock
+      .mockReturnValueOnce(initialNodes.promise)
+      .mockReturnValueOnce(pollNodes.promise);
+    fetchRuntimeSettingsMock.mockReturnValue(initialSettings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock
+      .mockReturnValueOnce(initialAudit.promise)
+      .mockReturnValueOnce(pollAudit.promise);
+
+    const { result, unmount } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(fetchRunMock).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      pollRun.reject(new Error('poll run failed'));
+      pollNodes.resolve([{ id: 'poll-node-only' }]);
+      pollAudit.resolve({ count: 2 });
+      await Promise.allSettled([pollRun.promise, pollNodes.promise, pollAudit.promise]);
+      await Promise.resolve();
+    });
+
+    expect(result.current.run).toBeNull();
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      initialRun.resolve({ id: 'initial-success', status: 'running' });
+      initialNodes.resolve([{ id: 'initial-node' }]);
+      initialSettings.resolve({ owner: 'initial' });
+      initialAudit.resolve({ count: 1 });
+      await Promise.all([
+        initialRun.promise, initialNodes.promise, initialSettings.promise, initialAudit.promise,
+      ]);
+    });
+
+    expect(result.current.run?.id).toBe('initial-success');
+    expect(result.current.nodes).toEqual([{ id: 'initial-node' }]);
+    expect(result.current.auditEventsCount).toBe(1);
+    expect(result.current.loading).toBe(false);
+    unmount();
+  });
+
+  it('keeps pending initial nodes and audit viable after a newer terminal run-only poll', async () => {
+    const initialRun = deferred<Record<string, unknown>>();
+    const initialNodes = deferred<Array<Record<string, unknown>>>();
+    const initialSettings = deferred<Record<string, unknown>>();
+    const initialAudit = deferred<{ count: number }>();
+    const pollRun = deferred<Record<string, unknown>>();
+    const pollNodes = deferred<Array<Record<string, unknown>>>();
+    const pollAudit = deferred<{ count: number }>();
+    fetchRunMock
+      .mockReturnValueOnce(initialRun.promise)
+      .mockReturnValueOnce(pollRun.promise);
+    fetchRunNodesMock
+      .mockReturnValueOnce(initialNodes.promise)
+      .mockReturnValueOnce(pollNodes.promise);
+    fetchRuntimeSettingsMock.mockReturnValue(initialSettings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock
+      .mockReturnValueOnce(initialAudit.promise)
+      .mockReturnValueOnce(pollAudit.promise);
+
+    const { result, unmount } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    await act(async () => {
+      pollRun.resolve({ id: 'run-a', status: 'completed' });
+      pollNodes.reject(new Error('terminal poll nodes failed'));
+      pollAudit.reject(new Error('terminal poll audit failed'));
+      await Promise.allSettled([pollRun.promise, pollNodes.promise, pollAudit.promise]);
+      await Promise.resolve();
+    });
+
+    expect(result.current.run).toEqual({ id: 'run-a', status: 'completed' });
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.auditEventsCount).toBe(0);
+    expect(result.current.loading).toBe(false);
+
+    await act(async () => {
+      initialRun.resolve({ id: 'run-a', status: 'running' });
+      initialNodes.resolve([{ id: 'initial-node' }]);
+      initialSettings.resolve({ owner: 'initial' });
+      initialAudit.resolve({ count: 7 });
+      await Promise.all([
+        initialRun.promise, initialNodes.promise, initialSettings.promise, initialAudit.promise,
+      ]);
+    });
+
+    expect(result.current.run).toEqual({ id: 'run-a', status: 'completed' });
+    expect(result.current.nodes).toEqual([{ id: 'initial-node' }]);
+    expect(result.current.auditEventsCount).toBe(7);
+    expect(result.current.loading).toBe(false);
+    unmount();
+  });
+});
+
+describe('useRunDetail.test', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Семантика исходного сьюта: JSON-equality вместо реального isSamePollPayload.
+    isSamePollPayloadMock.mockImplementation((left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right));
+  });
+
+  interface RunBundle {
+    run: Deferred<Record<string, unknown>>;
+    nodes: Deferred<Array<Record<string, unknown>>>;
+    settings: Deferred<Record<string, unknown>>;
+    audit: Deferred<{ count: number }>;
+  }
+
+  function bundle(): RunBundle {
+    return {
+      run: deferred(),
+      nodes: deferred(),
+      settings: deferred(),
+      audit: deferred(),
+    };
+  }
+
+  function resolveBundle(value: RunBundle, id: string): void {
+    value.run.resolve({ id, status: 'running' });
+    value.nodes.resolve([{ id: `${id}-node` }]);
+    value.settings.resolve({ owner: id });
+    value.audit.resolve({ count: id === 'run-b' ? 2 : 1 });
+  }
+
+  it('lets route B own all state when pending route A resolves last', async () => {
+    const runA = bundle();
+    const runB = bundle();
+    fetchRunMock.mockImplementation((id: string) => id === 'run-a' ? runA.run.promise : runB.run.promise);
+    fetchRunNodesMock.mockImplementation((id: string) => id === 'run-a' ? runA.nodes.promise : runB.nodes.promise);
+    fetchRuntimeSettingsMock
+      .mockReturnValueOnce(runA.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>)
+      .mockReturnValueOnce(runB.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockImplementation((id: string) => id === 'run-a' ? runA.audit.promise : runB.audit.promise);
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunDetail({ runId }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-a', undefined));
+
+    rerender({ runId: 'run-b' });
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-b', undefined));
+    expect(result.current.run).toBeNull();
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      resolveBundle(runB, 'run-b');
+      await Promise.all([runB.run.promise, runB.nodes.promise, runB.settings.promise, runB.audit.promise]);
+    });
+    await waitFor(() => expect(result.current.run?.id).toBe('run-b'));
+    expect(result.current.nodes).toEqual([{ id: 'run-b-node' }]);
+    expect(result.current.runtimeSettings).toEqual({ owner: 'run-b' });
+    expect(result.current.auditEventsCount).toBe(2);
+
+    await act(async () => {
+      resolveBundle(runA, 'run-a');
+      await Promise.all([runA.run.promise, runA.nodes.promise, runA.settings.promise, runA.audit.promise]);
+    });
+    expect(result.current.run?.id).toBe('run-b');
+    expect(result.current.nodes).toEqual([{ id: 'run-b-node' }]);
+    expect(result.current.runtimeSettings).toEqual({ owner: 'run-b' });
+    expect(result.current.auditEventsCount).toBe(2);
+    expect(messageErrorFromMock).not.toHaveBeenCalled();
+  });
+
+  it('does not expose loaded route A data during the route B load', async () => {
+    const runA = bundle();
+    const runB = bundle();
+    fetchRunMock.mockImplementation((id: string) => id === 'run-a' ? runA.run.promise : runB.run.promise);
+    fetchRunNodesMock.mockImplementation((id: string) => id === 'run-a' ? runA.nodes.promise : runB.nodes.promise);
+    fetchRuntimeSettingsMock
+      .mockReturnValueOnce(runA.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>)
+      .mockReturnValueOnce(runB.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockImplementation((id: string) => id === 'run-a' ? runA.audit.promise : runB.audit.promise);
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunDetail({ runId }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    await act(async () => {
+      resolveBundle(runA, 'run-a');
+      await Promise.all([runA.run.promise, runA.nodes.promise, runA.settings.promise, runA.audit.promise]);
+    });
+    await waitFor(() => expect(result.current.run?.id).toBe('run-a'));
+
+    rerender({ runId: 'run-b' });
+
+    expect(result.current.run).toBeNull();
+    expect(result.current.nodes).toEqual([]);
+    expect(result.current.runtimeSettings).toBeNull();
+    expect(result.current.auditEventsCount).toBe(0);
+  });
+
+  it('lets the latest same-run reload win and suppresses the older error', async () => {
+    const initial = bundle();
+    const older = bundle();
+    const newer = bundle();
+    const queue = [initial, older, newer];
+    fetchRunMock.mockImplementation(() => queue[fetchRunMock.mock.calls.length - 1]!.run.promise);
+    fetchRunNodesMock.mockImplementation(() => queue[fetchRunNodesMock.mock.calls.length - 1]!.nodes.promise);
+    fetchRuntimeSettingsMock.mockImplementation(() => queue[fetchRuntimeSettingsMock.mock.calls.length - 1]?.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockImplementation(() => queue[fetchRunAuditCountMock.mock.calls.length - 1]!.audit.promise);
+    const { result } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    await act(async () => {
+      resolveBundle(initial, 'initial');
+      await Promise.all([initial.run.promise, initial.nodes.promise, initial.settings.promise, initial.audit.promise]);
+    });
+    await waitFor(() => expect(result.current.run?.id).toBe('initial'));
+
+    let olderCompletion!: Promise<void>;
+    let newerCompletion!: Promise<void>;
+    act(() => {
+      olderCompletion = result.current.reload();
+      newerCompletion = result.current.reload();
+    });
+    await act(async () => {
+      resolveBundle(newer, 'newest');
+      await newerCompletion;
+    });
+    expect(result.current.run?.id).toBe('newest');
+
+    await act(async () => {
+      older.run.reject(new Error('stale run error'));
+      older.nodes.reject(new Error('stale nodes error'));
+      older.settings.reject(new Error('stale settings error'));
+      older.audit.reject(new Error('stale audit error'));
+      await olderCompletion;
+    });
+    expect(result.current.run?.id).toBe('newest');
+    expect(result.current.nodes).toEqual([{ id: 'newest-node' }]);
+    expect(messageErrorFromMock).not.toHaveBeenCalled();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('suppresses completion and errors after unmount', async () => {
+    const pending = bundle();
+    fetchRunMock.mockReturnValue(pending.run.promise);
+    fetchRunNodesMock.mockReturnValue(pending.nodes.promise);
+    fetchRuntimeSettingsMock.mockReturnValue(pending.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockReturnValue(pending.audit.promise);
+    const { unmount } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledTimes(1));
+
+    unmount();
+    await act(async () => {
+      pending.run.reject(new Error('stale run error'));
+      pending.nodes.reject(new Error('stale nodes error'));
+      pending.settings.reject(new Error('stale settings error'));
+      pending.audit.reject(new Error('stale audit error'));
+      await Promise.allSettled([
+        pending.run.promise, pending.nodes.promise, pending.settings.promise, pending.audit.promise,
+      ]);
+    });
+
+    expect(messageErrorFromMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores a reload callback captured by an old route without invalidating the new route load', async () => {
+    const runA = bundle();
+    const runB = bundle();
+    fetchRunMock.mockImplementation((id: string) => id === 'run-a' ? runA.run.promise : runB.run.promise);
+    fetchRunNodesMock.mockImplementation((id: string) => id === 'run-a' ? runA.nodes.promise : runB.nodes.promise);
+    fetchRuntimeSettingsMock
+      .mockReturnValueOnce(runA.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>)
+      .mockReturnValueOnce(runB.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockImplementation((id: string) => id === 'run-a' ? runA.audit.promise : runB.audit.promise);
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunDetail({ runId }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    const staleReload = result.current.reload;
+    rerender({ runId: 'run-b' });
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-b', undefined));
+
+    let staleCompletion!: Promise<void>;
+    act(() => {
+      staleCompletion = staleReload();
+    });
+
+    await act(async () => {
+      resolveBundle(runB, 'run-b');
+      resolveBundle(runA, 'run-a');
+      await Promise.all([
+        runB.run.promise, runB.nodes.promise, runB.settings.promise, runB.audit.promise,
+        staleCompletion,
+      ]);
+    });
+    expect(fetchRunMock.mock.calls.filter(([id]) => id === 'run-a')).toHaveLength(1);
+    await waitFor(() => expect(result.current.run?.id).toBe('run-b'));
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('lets a newer silent refresh finish initial loading without losing its full settings request', async () => {
+    const initial = bundle();
+    const silent = bundle();
+    const queue = [initial, silent];
+    fetchRunMock.mockImplementation(() => queue[fetchRunMock.mock.calls.length - 1]!.run.promise);
+    fetchRunNodesMock.mockImplementation(() => queue[fetchRunNodesMock.mock.calls.length - 1]!.nodes.promise);
+    fetchRuntimeSettingsMock.mockReturnValue(initial.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockImplementation(() => queue[fetchRunAuditCountMock.mock.calls.length - 1]!.audit.promise);
+    const { result } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledTimes(1));
+
+    let silentCompletion!: Promise<void>;
+    act(() => {
+      silentCompletion = result.current.reload({ silent: true, includeRuntimeSettings: false });
+    });
+    await act(async () => {
+      resolveBundle(silent, 'silent-latest');
+      await silentCompletion;
+    });
+    expect(result.current.run?.id).toBe('silent-latest');
+    expect(result.current.loading).toBe(false);
+
+    await act(async () => {
+      resolveBundle(initial, 'initial-stale');
+      await Promise.all([initial.run.promise, initial.nodes.promise, initial.settings.promise, initial.audit.promise]);
+    });
+    expect(result.current.run?.id).toBe('silent-latest');
+    expect(result.current.runtimeSettings).toEqual({ owner: 'initial-stale' });
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('keeps a pending initial full load viable when a newer silent refresh fully fails', async () => {
+    const initial = bundle();
+    const silent = bundle();
+    const queue = [initial, silent];
+    fetchRunMock.mockImplementation(() => queue[fetchRunMock.mock.calls.length - 1]!.run.promise);
+    fetchRunNodesMock.mockImplementation(() => queue[fetchRunNodesMock.mock.calls.length - 1]!.nodes.promise);
+    fetchRuntimeSettingsMock.mockReturnValue(initial.settings.promise as unknown as ReturnType<typeof fetchRuntimeSettings>);
+    fetchRunAuditCountMock.mockImplementation(() => queue[fetchRunAuditCountMock.mock.calls.length - 1]!.audit.promise);
+    const { result } = renderHook(() => useRunDetail({ runId: 'run-a' }));
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledTimes(1));
+
+    let silentCompletion!: Promise<void>;
+    act(() => {
+      silentCompletion = result.current.reload({ silent: true, includeRuntimeSettings: false });
+    });
+    await act(async () => {
+      silent.run.reject(new Error('silent run failed'));
+      silent.nodes.reject(new Error('silent nodes failed'));
+      silent.audit.reject(new Error('silent audit failed'));
+      await silentCompletion;
+    });
+
+    expect(result.current.run).toBeNull();
+    expect(result.current.loading).toBe(true);
+    expect(messageErrorFromMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveBundle(initial, 'initial-success');
+      await Promise.all([initial.run.promise, initial.nodes.promise, initial.settings.promise, initial.audit.promise]);
+    });
+    expect(result.current.run?.id).toBe('initial-success');
+    expect(result.current.runtimeSettings).toEqual({ owner: 'initial-success' });
+    expect(result.current.loading).toBe(false);
+  });
+});
+
+describe('useRunDetailActions.test', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('does not let stale route A recovery finalize or clear route B recovery', async () => {
+    const recoveryA = deferred<unknown>();
+    const recoveryB = deferred<unknown>();
+    recoverRunMock.mockReturnValueOnce(recoveryA.promise).mockReturnValueOnce(recoveryB.promise);
+    const afterA = vi.fn();
+    const afterB = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ runId, onAfterMutation }) => useRunDetailActions({ runId, onAfterMutation }),
+      { initialProps: { runId: 'run-a', onAfterMutation: afterA } },
+    );
+    let completionA!: Promise<void>;
+    act(() => {
+      completionA = result.current.recoverRunAction();
+    });
+    expect(result.current.recovering).toBe(true);
+
+    rerender({ runId: 'run-b', onAfterMutation: afterB });
+    let completionB!: Promise<void>;
+    act(() => {
+      completionB = result.current.recoverRunAction();
+    });
+    expect(result.current.recovering).toBe(true);
+    await act(async () => {
+      recoveryA.resolve({});
+      await completionA;
+    });
+    expect(result.current.recovering).toBe(true);
+    expect(afterA).not.toHaveBeenCalled();
+    expect(afterB).not.toHaveBeenCalled();
+    expect(messageSuccessMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      recoveryB.resolve({});
+      await completionB;
+    });
+    expect(result.current.recovering).toBe(false);
+    expect(afterB).toHaveBeenCalledTimes(1);
+    expect(messageSuccessMock).toHaveBeenCalledWith(i18n.t('runConsole.runRecoveryRequested'));
+  });
+
+  it('suppresses stale cancel errors and callbacks after route change or unmount', async () => {
+    const cancellation = deferred<unknown>();
+    cancelRunMock.mockReturnValue(cancellation.promise);
+    const onAfterMutation = vi.fn();
+    const { result, rerender, unmount } = renderHook(
+      ({ runId }) => useRunDetailActions({ runId, onAfterMutation }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    let completion!: Promise<void>;
+    act(() => {
+      completion = result.current.cancelRunAction();
+    });
+    rerender({ runId: 'run-b' });
+    unmount();
+    await act(async () => {
+      cancellation.reject(new Error('stale cancel failure'));
+      await completion;
+    });
+
+    expect(messageErrorFromMock).not.toHaveBeenCalled();
+    expect(onAfterMutation).not.toHaveBeenCalled();
+  });
+
+  it('destroys a retry confirmation on route change and makes its stale onOk inert', async () => {
+    const destroy = vi.fn();
+    let options: { onOk?: () => Promise<void> } | undefined;
+    modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy } as unknown as ReturnType<typeof Modal.confirm>;
+    });
+    const onAfterMutation = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunDetailActions({ runId, onAfterMutation }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    act(() => result.current.retryNodeAction());
+
+    rerender({ runId: 'run-b' });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await options?.onOk?.();
+    });
+
+    expect(retryRunMock).not.toHaveBeenCalled();
+    expect(onAfterMutation).not.toHaveBeenCalled();
+    expect(messageSuccessMock).not.toHaveBeenCalled();
+  });
+
+  it('lets only the latest same-run publish retry own success and reload', async () => {
+    const older = deferred<unknown>();
+    const newer = deferred<unknown>();
+    retryPublishMock.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const onAfterMutation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
+    let olderCompletion!: Promise<void>;
+    let newerCompletion!: Promise<void>;
+    act(() => {
+      olderCompletion = result.current.retryPublishAction();
+      newerCompletion = result.current.retryPublishAction();
+    });
+    await act(async () => {
+      newer.resolve({});
+      await newerCompletion;
+    });
+    await waitFor(() => expect(onAfterMutation).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      older.resolve({});
+      await olderCompletion;
+    });
+
+    expect(onAfterMutation).toHaveBeenCalledTimes(1);
+    expect(messageSuccessMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('force publish asks for confirmation and reports success after mutation', async () => {
+    let options: { onOk?: () => Promise<void> } | undefined;
+    modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+    });
+    forcePublishMock.mockResolvedValue({});
+    const onAfterMutation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
+    act(() => result.current.forcePublishAction());
+
+    expect(forcePublishMock).not.toHaveBeenCalled();
+    expect(modalConfirmMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await options?.onOk?.();
+    });
+
+    expect(forcePublishMock).toHaveBeenCalledWith('run-a');
+    expect(onAfterMutation).toHaveBeenCalledTimes(1);
+    expect(messageSuccessMock).toHaveBeenCalledWith(i18n.t('runConsole.forcePublishRequested'));
+  });
+
+  it('force publish surfaces error and refetches run on failure', async () => {
+    let options: { onOk?: () => Promise<void> } | undefined;
+    modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+    });
+    forcePublishMock.mockRejectedValue(new Error('workspace cleaned'));
+    const onAfterMutation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
+    act(() => result.current.forcePublishAction());
+    await act(async () => {
+      await options?.onOk?.();
+    });
+
+    expect(messageErrorFromMock).toHaveBeenCalledWith(expect.anything(), i18n.t('runConsole.forcePublishFailed'));
+    expect(onAfterMutation).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start mutations or confirmations from callbacks captured by an old route', async () => {
+    const onAfterMutation = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunDetailActions({ runId, onAfterMutation }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    const staleCancel = result.current.cancelRunAction;
+    const stalePublish = result.current.retryPublishAction;
+    const staleForcePublish = result.current.forcePublishAction;
+    const staleRecover = result.current.recoverRunAction;
+    const staleRetryNode = result.current.retryNodeAction;
+    rerender({ runId: 'run-b' });
+
+    await act(async () => {
+      await staleCancel();
+      await stalePublish();
+      staleForcePublish();
+      await staleRecover();
+      staleRetryNode();
+    });
+
+    expect(cancelRunMock).not.toHaveBeenCalled();
+    expect(retryPublishMock).not.toHaveBeenCalled();
+    expect(forcePublishMock).not.toHaveBeenCalled();
+    expect(recoverRunMock).not.toHaveBeenCalled();
+    expect(retryRunMock).not.toHaveBeenCalled();
+    expect(modalConfirmMock).not.toHaveBeenCalled();
+    expect(onAfterMutation).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRunList.test', () => {
+  function mockHappyPath(): void {
+    fetchRunsMock.mockResolvedValue([{ run_id: 'r-1', status: 'running' }]);
+    fetchRunListCountsMock.mockResolvedValue({
+      count: 12,
+      by_status: { created: 2, running: 1, waiting_gate: 3, publish_failed: 1, completed: 5 },
+    });
+    fetchRunCreatorsMock.mockResolvedValue(['admin', 'igor']);
+    fetchProjectsMock.mockResolvedValue([]);
+  }
+
+  async function renderSettled(args?: Parameters<typeof useRunList>[0]) {
+    const rendered = renderHook(() => useRunList(args));
+    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+    return rendered;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockHappyPath();
+  });
+
+  it('loads page 0 with default size and no filters, and takes total/stats/creators from the server', async () => {
+    const { result } = await renderSettled();
+
+    expect(fetchRunsMock).toHaveBeenCalledWith({
+      page: 0,
+      size: RUN_LIST_PAGE_SIZE,
+      createdBy: null,
+      projectId: null,
+      statuses: null,
+      search: null,
+    });
+    expect(fetchRunListCountsMock).toHaveBeenCalledTimes(1);
+    expect(fetchRunCreatorsMock).toHaveBeenCalledTimes(1);
+    expect(result.current.total).toBe(12);
+    expect(result.current.creators).toEqual(['admin', 'igor']);
+    expect(result.current.stats).toEqual({
+      total: 12,
+      active: 7,
+      waitingGate: 3,
+      publishFailed: 1,
+      completed: 5,
+    });
+  });
+
+  it('expands virtual status filters into status sets and passes single filters as one-element lists', async () => {
+    const { result } = await renderSettled();
+
+    await act(async () => { result.current.applyFilters({ status: 'active' }); });
+    await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ statuses: ACTIVE_RUN_STATUSES }),
+    ));
+
+    await act(async () => { result.current.applyFilters({ status: 'failed_group' }); });
+    await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ statuses: FAILED_GROUP_STATUSES }),
+    ));
+
+    await act(async () => { result.current.applyFilters({ status: 'waiting_gate' }); });
+    await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ statuses: ['waiting_gate'] }),
+    ));
+  });
+
+  it('resets to page 0 when filters change', async () => {
+    const { result } = await renderSettled();
+
+    await act(async () => { result.current.onPageChange(3, RUN_LIST_PAGE_SIZE); });
+    await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2 }),
+    ));
+
+    await act(async () => { result.current.applyFilters({ createdBy: 'igor' }); });
+    await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 0, createdBy: 'igor' }),
+    ));
+  });
+
+  it('maps 1-based antd page to 0-based and keeps the chosen page size', async () => {
+    const { result } = await renderSettled();
+
+    await act(async () => { result.current.onPageChange(2, 50); });
+    await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, size: 50 }),
+    ));
+    expect(result.current.pageSize).toBe(50);
+  });
+
+  it('sums active stats across all active statuses from by_status', async () => {
+    fetchRunListCountsMock.mockResolvedValue({
+      count: 3,
+      by_status: Object.fromEntries(ACTIVE_RUN_STATUSES.map((status) => [status, 1])),
+    });
+    const { result } = await renderSettled();
+
+    expect(result.current.stats.active).toBe(ACTIVE_RUN_STATUSES.length);
+  });
+});

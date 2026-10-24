@@ -1,0 +1,454 @@
+// Слитный сьют: 3 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
+
+import type { ComponentType, JSX } from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { GraphCenterPanel } from './GraphCenterPanel';
+import type { GraphCenterPanelProps } from './GraphCenterPanel';
+import { RunDraftModal } from './RunDraftModal';
+import type { RunDraftModalProps } from './RunDraftModal';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import * as debugApi from '../api/flowDebugApi';
+import * as flowApi from '@domains/runtime/flow-editor/api/flowApi';
+import * as runLaunchApi from '@domains/runtime/run-launch';
+import { TESTIDS } from '@shared/index';
+import { FlowDebuggerPage } from './FlowDebuggerPage';
+import type { PolledRunLike as RunLike } from '@domains/runtime/run-detail';
+import { Form } from 'antd';
+import type { FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
+
+// Канонический мок-харнесс flow-debug/ui (конфликтные модули исходников объединены).
+// '@domains/runtime/run-detail' — union двух семантик исходников: стаб-компоненты
+// HumanGatePanel/RunCodeEditor с keep-alive-пробами (GraphCenterPanel-сьют) +
+// vi.fn(useRunPolling) с нейтральным run:null (FlowDebuggerPage-сьют через useFlowDebugger).
+// GraphCenterPanel/RunDraftModal — сменные компоненты (holder-паттерн): по умолчанию
+// заглушка для FlowDebuggerPage-сьюта; их собственные describe сбрасывают holder в null
+// и рендерят настоящий компонент.
+
+const keepAliveProbe = vi.hoisted(() => ({ humanGatePanelMounts: 0, consoleTabMounts: 0 }));
+vi.mock('@domains/runtime/run-detail', async () => {
+  const { useEffect, useState } = await import('react');
+  return {
+    HumanGatePanel: ({ runId, gateId }: { runId?: string | null; gateId?: string | null }) => {
+      useEffect(() => {
+        keepAliveProbe.humanGatePanelMounts += 1;
+      }, []);
+      // Локальный стейт как у useGateBuffer: keep-alive обязан сохранять его
+      // между табами, а не только избегать ремоунта.
+      const [draft, setDraft] = useState('');
+      return (
+        <div>
+          <div>Human gate panel {String(gateId)}</div>
+          <input
+            aria-label="gate rework draft"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <span data-testid="gate-run-id">{String(runId)}</span>
+        </div>
+      );
+    },
+    // ConsoleTab импортирует RunCodeEditor из того же модуля.
+    RunCodeEditor: () => {
+      useEffect(() => {
+        keepAliveProbe.consoleTabMounts += 1;
+      }, []);
+      return <div>Run code editor</div>;
+    },
+    useRunPolling: vi.fn(() => ({
+      run: null,
+      nodeExecutions: [],
+      isActive: false,
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+    })),
+  };
+});
+
+const graphCenterMock = vi.hoisted(() => ({ Component: null as null | ComponentType<GraphCenterPanelProps> }));
+vi.mock('./GraphCenterPanel', async () => {
+  const actual = await vi.importActual<typeof import('./GraphCenterPanel')>('./GraphCenterPanel');
+  return {
+    ...actual,
+    GraphCenterPanel: (props: GraphCenterPanelProps) => {
+      const Stub = graphCenterMock.Component ?? actual.GraphCenterPanel;
+      return <Stub {...props} />;
+    },
+  };
+});
+
+const runDraftModalMock = vi.hoisted(() => ({ Component: null as null | ComponentType<RunDraftModalProps> }));
+vi.mock('./RunDraftModal', async () => {
+  const actual = await vi.importActual<typeof import('./RunDraftModal')>('./RunDraftModal');
+  return {
+    ...actual,
+    RunDraftModal: (props: RunDraftModalProps) => {
+      const Stub = runDraftModalMock.Component ?? actual.RunDraftModal;
+      return <Stub {...props} />;
+    },
+  };
+});
+
+beforeEach(() => {
+  graphCenterMock.Component = () => <div>graph-center</div>;
+  runDraftModalMock.Component = () => <div>run-draft-modal</div>;
+});
+
+vi.mock('../api/flowDebugApi', () => ({
+  loadDebugRuns: vi.fn(),
+  startDebugRun: vi.fn(),
+  publishDraft: vi.fn(),
+  applyVersionToDraft: vi.fn(),
+}));
+vi.mock('@domains/runtime/run-console', () => ({
+  cancelRun: vi.fn(),
+  retryRun: vi.fn(),
+  recoverRun: vi.fn(),
+}));
+vi.mock('@domains/runtime/run-launch', () => ({
+  fetchProjects: vi.fn(),
+}));
+vi.mock('@domains/runtime/flow-editor/api/flowApi', () => ({
+  loadFlow: vi.fn(),
+  fetchVersions: vi.fn(),
+  fetchFlowVersion: vi.fn(),
+}));
+vi.mock('@app/shell', () => ({
+  HeaderActionsPortal: ({ children }: { children: JSX.Element | JSX.Element[] }) => <>{children}</>,
+  HeaderBreadcrumbChipsPortal: ({ children }: { children: JSX.Element | JSX.Element[] }) => <>{children}</>,
+}));
+vi.mock('@shared/index', async () => {
+  const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
+  return {
+    ...actual,
+    useThemeMode: () => ({ isDark: false }),
+    getMonacoThemeName: () => 'vs',
+    useFullscreen: () => [false, vi.fn()],
+    message: { ...actual.message, error: vi.fn(), warning: vi.fn(), success: vi.fn(), errorFrom: vi.fn() },
+  };
+});
+vi.mock('./ExecutionInfoPanel', () => ({ ExecutionInfoPanel: () => <div>info-panel</div> }));
+vi.mock('./TimelineSidePanel', () => ({ TimelineSidePanel: () => <div>timeline</div> }));
+vi.mock('@domains/runtime/flow-graph', () => ({
+  LiveGraph: () => <div>Live graph</div>,
+}));
+vi.mock('./DraftsTab', () => ({
+  DraftsTab: () => <div>Drafts tab</div>,
+}));
+vi.mock('./RunDebugTab', () => ({
+  RunDebugTab: () => <div>Run debug tab</div>,
+}));
+
+describe('FlowDebuggerPage.test', () => {
+/**
+ * FlowDebuggerPage — URL-синхронизация выборов панели: клик по рану пишет ?runId=,
+ * клик по версии пишет ?flowId=canonical@version (replace, прочие params сохраняются).
+ * Авто-выбор первого рана при загрузке URL не трогает.
+ */
+
+
+function LocationProbe({ captured }: { captured: { current: string | null } }): null {
+  const location = useLocation();
+  captured.current = location.search;
+  return null;
+}
+
+function renderPage(initialEntry: string, captured: { current: string | null }): void {
+  render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <FlowDebuggerPage />
+      <LocationProbe captured={captured} />
+    </MemoryRouter>,
+  );
+}
+
+function searchParam(captured: { current: string | null }, key: string): string | null {
+  return new URLSearchParams(captured.current || '').get(key);
+}
+
+describe('FlowDebuggerPage — URL sync of panel selections', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(flowApi.loadFlow).mockResolvedValue({ canonical_name: 'my-flow@1.0' } as never);
+    vi.mocked(flowApi.fetchVersions).mockResolvedValue([
+      { version: '1.0', status: 'published', canonical_name: 'my-flow@1.0' },
+      { version: '1.1', status: 'DRAFT', canonical_name: 'my-flow@1.1', publication_status: 'none' },
+    ] as never);
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: '' } as never);
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([] as never);
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([
+      { run_id: 'run-1', status: 'completed' },
+      { run_id: 'run-2', status: 'completed' },
+    ] as never);
+  });
+
+  it('auto-select on load does not write runId to URL; explicit run click does, keeping other params', async () => {
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow&keep=1', captured);
+    const rows = await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
+    expect(rows).toHaveLength(2);
+    // авто-выбор первого рана — URL без runId
+    expect(searchParam(captured, 'runId')).toBeNull();
+    expect(searchParam(captured, 'keep')).toBe('1');
+
+    act(() => { rows[1]!.click(); });
+    await waitFor(() => expect(searchParam(captured, 'runId')).toBe('run-2'));
+    expect(searchParam(captured, 'keep')).toBe('1');
+    expect(searchParam(captured, 'flowId')).toBe('my-flow');
+  });
+
+  it('version click writes flowId as canonical name@version without reloading flow data', async () => {
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow', captured);
+    await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
+
+    const versionItems = document.querySelectorAll<HTMLElement>('.ant-list-item');
+    // вторая строка — драфт 1.1 (клик без confirm-модалки)
+    act(() => { versionItems[1]!.click(); });
+    await waitFor(() => expect(searchParam(captured, 'flowId')).toBe('my-flow@1.1'));
+    expect(flowApi.loadFlow).toHaveBeenCalledTimes(1);
+    expect(flowApi.fetchVersions).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts with ?runId= preselected from URL', async () => {
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow&runId=run-2', captured);
+    const rows = await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
+    expect(rows[1]!.className).toContain('debugger-run-item--selected');
+    expect(searchParam(captured, 'runId')).toBe('run-2');
+  });
+});
+});
+
+describe('GraphCenterPanel.test', () => {
+// Keep-alive-проба: фактические монтирования панелей gate/code.
+
+
+function buildRun(gateId: string | null): RunLike {
+  return {
+    run_id: 'run-1',
+    status: 'waiting_gate',
+    current_node_id: 'review',
+    current_gate: gateId
+      ? { gate_id: gateId, node_id: 'review', gate_kind: 'human_approval', status: 'awaiting_decision', payload: {} }
+      : null,
+    flow_snapshot: { nodes: [] },
+    node_executions: [],
+  } as unknown as RunLike;
+}
+
+function mountPanel(centerTab: GraphCenterPanelProps['centerTab']) {
+  const baseProps: GraphCenterPanelProps = {
+    graphPanelRef: { current: null },
+    isGraphFullscreen: false,
+    toggleGraphFullscreen: async () => {},
+    onHideGraph: () => {},
+    centerTab,
+    setCenterTab: () => {},
+    tabs: [{ key: 'graph', label: 'Graph' }, { key: 'code', label: 'Code' }, { key: 'gate', label: 'Gate' }],
+    run: buildRun('gate-1'),
+    nodeExecutions: [],
+    isActive: false,
+    selectedRunId: 'run-1',
+    onNodeClick: () => {},
+    onRefreshAfterGateResolve: async () => {},
+    baseFlowId: undefined,
+    draftVersion: undefined,
+    draftContentKey: '0',
+    monacoTheme: 'vs',
+    onDraftSaved: () => {},
+    onDraftDirtyChange: () => {},
+  };
+  const view = render(<GraphCenterPanel {...baseProps} />);
+  return {
+    rerender: (nextTab: GraphCenterPanelProps['centerTab'], gateId: string | null = 'gate-1') => {
+      view.rerender(
+        <GraphCenterPanel
+          {...baseProps}
+          centerTab={nextTab}
+          run={buildRun(gateId)}
+        />,
+      );
+    },
+  };
+}
+
+describe('GraphCenterPanel gate/code keep-alive', () => {
+  beforeEach(() => {
+    // Свои сьюты тестируют настоящий компонент: сбрасываем заглушку FlowDebuggerPage-сьюта.
+    graphCenterMock.Component = null;
+    keepAliveProbe.humanGatePanelMounts = 0;
+    keepAliveProbe.consoleTabMounts = 0;
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('keeps the gate panel and its state alive across gate → code → gate switches', () => {
+    const panel = mountPanel('gate');
+
+    fireEvent.change(screen.getByLabelText('gate rework draft'), {
+      target: { value: 'rework draft' },
+    });
+
+    panel.rerender('code');
+    expect(screen.getByText('Run code editor')).toBeInTheDocument();
+
+    panel.rerender('gate');
+
+    expect(screen.getByText('Human gate panel gate-1')).toBeInTheDocument();
+    expect(screen.getByLabelText('gate rework draft')).toHaveValue('rework draft');
+    // Панели не размонтировались при смене таба — иначе гейт потерял бы rework-запросы.
+    expect(keepAliveProbe.humanGatePanelMounts).toBe(1);
+    expect(keepAliveProbe.consoleTabMounts).toBe(1);
+  });
+
+  it('remounts the gate panel when the gate changes', () => {
+    const panel = mountPanel('gate');
+    expect(screen.getByText('Human gate panel gate-1')).toBeInTheDocument();
+
+    panel.rerender('gate', 'gate-2');
+
+    // Новый gate_id — новый ключ панели: чистый ремоунт без стейта предыдущего гейта.
+    expect(screen.getByText('Human gate panel gate-2')).toBeInTheDocument();
+    expect(keepAliveProbe.humanGatePanelMounts).toBe(2);
+  });
+});
+});
+
+describe('RunDraftModal.test', () => {
+/**
+ * RunDraftModal — проект выбирается в модалке (селект с поиском, паритет со
+ * страницей запуска); жёсткие блоки — алертом и гейтят OK вместе с мягкой
+ * готовностью репо-выбора; репо-секция — только выбор репозиториев + сводка.
+ */
+
+
+const PROJECTS = [
+  { id: 'p1', name: 'Alpha Multi' },
+  { id: 'p2', name: 'Beta Single' },
+];
+
+function makeRepoSelection(overrides: Partial<RunDraftRepoSelection> = {}): RunDraftRepoSelection {
+  return {
+    projectRepositoryAliases: ['a', 'b'],
+    selectedRepositoryAliases: ['a', 'b'],
+    onSelectedRepositoryAliasesChange: vi.fn(),
+    draftIsMultirepository: false,
+    draftFlowAliases: [],
+    effectiveMapping: {},
+    missingFlowAliases: [],
+    duplicateTargets: [],
+    contextOnlyAliases: [],
+    ...overrides,
+  };
+}
+
+function ModalHost({
+  repoSelection,
+  selectedProjectId = 'p1',
+  launchBlock = null,
+  reposReady = true,
+}: {
+  repoSelection?: RunDraftRepoSelection | null;
+  selectedProjectId?: string | null;
+  launchBlock?: FlowDebugLaunchBlock | null;
+  reposReady?: boolean;
+}): JSX.Element {
+  const [form] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
+  return (
+    <RunDraftModal
+      open
+      starting={false}
+      runDraftForm={form}
+      runDraftRequiredEnvVars={[]}
+      projects={PROJECTS}
+      selectedProjectId={selectedProjectId}
+      onSelectedProjectIdChange={vi.fn()}
+      launchBlock={launchBlock}
+      reposReady={reposReady}
+      repoSelection={repoSelection}
+      onOk={vi.fn()}
+      onCancel={vi.fn()}
+    />
+  );
+}
+
+describe('RunDraftModal — выбор проекта и репо-секция', () => {
+  beforeEach(() => {
+    // Свои сьюты тестируют настоящий компонент: сбрасываем заглушку FlowDebuggerPage-сьюта.
+    runDraftModalMock.Component = null;
+    vi.clearAllMocks();
+  });
+
+  it('проект выбирается в модалке: селект с опциями проектов и предвыбранным значением', () => {
+    render(<ModalHost repoSelection={null} />);
+    const projectSelect = screen.getByTestId(TESTIDS.flowDebug.projectSelect);
+    expect(projectSelect).toBeInTheDocument();
+    expect(projectSelect).toHaveTextContent('Alpha Multi');
+  });
+
+  it('OK задизейблен, пока проект не выбран (reposReady=false)', () => {
+    render(<ModalHost repoSelection={null} selectedProjectId={null} reposReady={false} />);
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
+  });
+
+  it('жёсткий блок: алерт с причиной и OK disabled', () => {
+    render(<ModalHost
+      repoSelection={null}
+      launchBlock={{ key: 'flowDebug.hintMultirepoDraftNeedsMultirepoProject' }}
+    />);
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftLaunchBlock)).toHaveTextContent(
+      'A multirepository draft requires a project with multiple repositories',
+    );
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
+  });
+
+  it('single-repo драфт: только выбор репозиториев, без маппинга и сводки', () => {
+    render(<ModalHost repoSelection={makeRepoSelection()} />);
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftRepoSelect)).toBeInTheDocument();
+    expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingSummary)).toBeNull();
+    expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingError)).toBeNull();
+  });
+
+  it('multirepo драфт: сводка «репозиторий → псевдоним» текстом, OK активен', () => {
+    render(<ModalHost repoSelection={makeRepoSelection({
+      draftIsMultirepository: true,
+      draftFlowAliases: ['x', 'y'],
+      effectiveMapping: { x: 'a', y: 'b' },
+    })} />);
+    const summary = screen.getByTestId(TESTIDS.flowDebug.runDraftMappingSummary);
+    expect(summary).toHaveTextContent('a → x');
+    expect(summary).toHaveTextContent('b → y');
+    expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingError)).toBeNull();
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeEnabled();
+  });
+
+  it('multirepo драфт: невыбранный в таргеты репо помечается «только контекст»', () => {
+    render(<ModalHost repoSelection={makeRepoSelection({
+      draftIsMultirepository: true,
+      draftFlowAliases: ['x'],
+      effectiveMapping: { x: 'a' },
+      contextOnlyAliases: ['b'],
+    })} />);
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftMappingSummary)).toHaveTextContent('b → context only');
+  });
+
+  it('не хватает репо на алиасы драфта: ошибка видна, OK disabled', () => {
+    render(<ModalHost
+      repoSelection={makeRepoSelection({
+        draftIsMultirepository: true,
+        draftFlowAliases: ['x', 'y'],
+        effectiveMapping: { x: 'a' },
+        missingFlowAliases: ['y'],
+      })}
+      reposReady={false}
+    />);
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftMappingError)).toBeInTheDocument();
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
+  });
+});
+});
