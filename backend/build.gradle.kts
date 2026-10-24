@@ -84,6 +84,9 @@ dependencyManagement {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    // Сьют плоский (2747 тестов, топ-12 занимают 11% времени), поэтому форки дают
+    // честное ~N× ускорение. 2 форка × 2g heap + Gradle-оверхед ≈ 5G — под лимит java-раннера.
+    maxParallelForks = 2
     maxHeapSize = "2g"
     // The full suite creates many distinct Spring contexts. The cache must hold
     // them all: with maxSize=8 LRU evicts live contexts and sibling suites reboot

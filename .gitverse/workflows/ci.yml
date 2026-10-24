@@ -1,9 +1,10 @@
 name: CI
 
-# Оптимизированная версия для self-hosted раннеров (ветка ci/selfhosted-opt).
-# Джобы ci-heavy/ci-light бегут в локальном образе hgsdlc-ci:jdk21-pw1.61
-# (OpenJDK 21 + Node 22 + git + Playwright 1.61.1 headless-shell) — сетап-шагов нет.
-# Персистентные тома раннера: /root/.gradle (мультибилд-кэш + wrapper) и /root/.npm.
+# Профильные раннеры (ветка ci/5min): java (4c/5G), ui (4c/3.5G), e2e (2c/4.5G),
+# все — в локальном образе hgsdlc-ci:jdk21-pw1.61 (OpenJDK 21 + Node 22 + git +
+# Playwright 1.61.1 headless-shell), сетап-шагов нет. Персистентные тома раннера:
+# /root/.gradle (мультибилд-кэш + wrapper) и /root/.npm.
+# Цель: юнит-гейты PR ≤ 5 минут; e2e — параллельный хвост (workers:1, см. playwright.config).
 on:
   push:
     branches: [master, develop, development, experimental, bank, ci/selfhosted-opt]
@@ -25,7 +26,7 @@ permissions:
 jobs:
   backend-build:
     name: Backend (build)
-    runs-on: ci-heavy
+    runs-on: java
     defaults:
       run:
         working-directory: backend
@@ -38,7 +39,7 @@ jobs:
 
   backend-test:
     name: Backend (test)
-    runs-on: ci-heavy
+    runs-on: java
     needs: [backend-build]
     defaults:
       run:
@@ -59,7 +60,7 @@ jobs:
 
   frontend-checks:
     name: Frontend (typecheck + lint)
-    runs-on: ci-light
+    runs-on: ui
     defaults:
       run:
         working-directory: frontend
@@ -76,11 +77,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
-  # vitest не ускоряется локально (jsdom-изоляция обязательна, happy-dom/isolate
-  # ломают сотни тестов), поэтому режем сьют пополам по файлам на двух light-нодах.
-  frontend-test-a:
-    name: Frontend (vitest 1/2)
-    runs-on: ci-light
+  # Сьюты слиты по фичам в ~25 файлов (рецепт merge-suites): collect-оверхед
+  # модульных графов (52% CPU сьюта при 200 файлах) срезан, шардить больше не нужно —
+  # весь прогон на 4-ядерном ui-раннере укладывается в ~3.5 мин.
+  frontend-test:
+    name: Frontend (vitest)
+    runs-on: ui
     needs: [frontend-checks]
     defaults:
       run:
@@ -91,28 +93,14 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Test (shard 1/2)
-        run: npx vitest run --shard=1/2
+      - name: Test
+        run: npx vitest run
 
-  frontend-test-b:
-    name: Frontend (vitest 2/2)
-    runs-on: ci-light
-    needs: [frontend-checks]
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Test (shard 2/2)
-        run: npx vitest run --shard=2/2
-
+  # Сборка фронта едет на java-профиле: пик RSS vite build ≈ 3.75G
+  # (NODE_OPTIONS=--max-old-space-size=4096 зашит в script "build") — ui-слот не выдержит.
   frontend-build:
     name: Frontend (build)
-    runs-on: ci-light
+    runs-on: java
     defaults:
       run:
         working-directory: frontend
@@ -135,7 +123,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    runs-on: ci-heavy
+    runs-on: e2e
     timeout-minutes: 30
     if: >-
       ${{
