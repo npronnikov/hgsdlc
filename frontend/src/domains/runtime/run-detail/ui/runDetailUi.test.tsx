@@ -1216,7 +1216,11 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     vi.mocked(apiRequest).mockReset();
     lastSubmit = {};
   });
-  afterEach(() => { vi.clearAllMocks(); document.body.innerHTML = ''; });
+  // NB: без ручного document.body.innerHTML='' — как в rework-describe ниже: обнуление
+  // innerHTML гонится с cleanup-эффектами antd-порталов (notification/Select) на unmount
+  // и под нагрузкой роняет тесты «NotFoundError: node to be removed is not a child».
+  // Глобальный cleanup() из test-setup.js (afterEach) размонтирует дерево корректно.
+  afterEach(() => { vi.clearAllMocks(); });
 
   // NB: список файлов теперь рендерит общий CodeChangesWorkbench (ChangedFilesList),
   // который показывает ПОЛНЫЙ git-path, а не basename как старое basename-дерево гейта.
@@ -1595,10 +1599,12 @@ describe('HumanGatePanel — rework requests (behavior to preserve)', () => {
 
 describe('NodeDetailPanel.copy.test', () => {
 describe('NodeDetailPanel user request copy', () => {
+  // NB: document.body.innerHTML='' убран — гонка с antd notification-порталом
+  // (rc-notification Wrapper) давала NotFoundError под нагрузкой; глобальный
+  // cleanup() из test-setup.js размонтирует корректно.
   afterEach(() => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
-    document.body.innerHTML = '';
   });
 
   it('falls back to execCommand when Clipboard API is unavailable', async () => {
