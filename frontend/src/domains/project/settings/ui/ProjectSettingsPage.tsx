@@ -10,15 +10,12 @@ import { Button, Form, Input, Modal, Radio, Select, Space, Spin, Tabs, Tag } fro
 import { useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { TasksDirField } from '@domains/benchmark';
 import {
-  canUseBenchmark,
   configureMonacoThemes,
   getMonacoThemeName,
-  useAuth,
   useThemeMode,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
@@ -187,15 +184,42 @@ interface TemplateEditorProps {
   name: string | (string | number)[];
   label: string;
   hint: string;
+  variableScope: 'publication' | 'approval' | 'takeover';
   isDefault: boolean;
   height?: number;
   monacoTheme: string;
 }
 
+const COMMON_TEMPLATE_VARIABLES = [
+  { labelKey: 'projectSettings.templateVariablesRun', paths: ['run.id', 'run.flow', 'run.target_branch', 'run.work_branch', 'run.feature_request', 'run.created_by'] },
+  { labelKey: 'projectSettings.templateVariablesEnv', paths: ['env["KEY"]'] },
+  { labelKey: 'projectSettings.templateVariablesStep', paths: ['step["node-id"]["field"]'] },
+];
+
+const GATE_TEMPLATE_VARIABLES = [
+  { labelKey: 'projectSettings.templateVariablesGate', paths: ['gate.id', 'gate.node_id', 'gate.kind', 'gate.status'] },
+  { labelKey: 'projectSettings.templateVariablesComment', paths: ['gate.comment', 'comment'] },
+];
+
+const TEMPLATE_VARIABLES_BY_SCOPE = {
+  publication: COMMON_TEMPLATE_VARIABLES,
+  approval: [
+    ...COMMON_TEMPLATE_VARIABLES,
+    ...GATE_TEMPLATE_VARIABLES,
+    { labelKey: 'projectSettings.templateVariablesApprover', paths: ['approver.username'] },
+  ],
+  takeover: [
+    ...COMMON_TEMPLATE_VARIABLES,
+    ...GATE_TEMPLATE_VARIABLES,
+    { labelKey: 'projectSettings.templateVariablesTakeover', paths: ['takeover.username', 'takeover.comment'] },
+  ],
+} as const;
+
 function TemplateEditor({
   name,
   label,
   hint,
+  variableScope,
   isDefault,
   height = 170,
   monacoTheme,
@@ -250,6 +274,23 @@ function TemplateEditor({
           />
         </Form.Item>
       </div>
+      <details data-testid={`template-variables-${name}`} style={{ marginTop: 10, fontSize: 12.5 }}>
+        <summary style={{ cursor: 'pointer' }}>{t('projectSettings.templateVariables')}</summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8, color: 'var(--text-muted)' }}>
+          {TEMPLATE_VARIABLES_BY_SCOPE[variableScope].map(({ labelKey, paths }) => (
+            <div key={labelKey}>
+              <strong>{t(labelKey)}:</strong>{' '}
+              {paths.map((path, index) => (
+                <span key={path}>
+                  {index > 0 ? ', ' : null}
+                  <code>{'${' + path + '}'}</code>
+                </span>
+              ))}
+            </div>
+          ))}
+          <div>{t('projectSettings.templateVariablesDynamicHelp')}</div>
+        </div>
+      </details>
     </div>
   );
 }
@@ -257,7 +298,6 @@ function TemplateEditor({
 export function ProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
-  const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');
@@ -350,7 +390,7 @@ export function ProjectSettingsPage(): JSX.Element {
         </nav>
 
         <div
-          className={`settings-content${activeSection === PROJECT_RULES_SECTION ? ' project-rules-settings-content' : ''}`}
+          className={`settings-content project-settings-content${activeSection === PROJECT_RULES_SECTION ? ' project-rules-settings-content' : ''}`}
         >
           <div className="settings-section-header">
             <h1>{sectionMeta ? t(sectionMeta.titleKey) : activeSection}</h1>
@@ -378,6 +418,7 @@ export function ProjectSettingsPage(): JSX.Element {
                 <SettingSection
                   title={t('projectSettings.runtimeRepositories')}
                   desc={t('projectSettings.descRepositories')}
+                  last
                 >
                   <Form.Item
                     label={t('projectSettings.scmProvider')}
@@ -400,11 +441,6 @@ export function ProjectSettingsPage(): JSX.Element {
                     <RepositoryFormList form={repositoryForm} scmProviders={scmProviders} />
                   </Form.Item>
                 </SettingSection>
-                {canUseBenchmark(user) ? (
-                  <SettingSection title={t('bench.tasksDir.label')} last>
-                    <TasksDirField projectId={projectId} />
-                  </SettingSection>
-                ) : null}
               </Form>
             )
           ) : null}
@@ -439,6 +475,7 @@ export function ProjectSettingsPage(): JSX.Element {
                             name="publish_commit_message_template"
                             label={t('projectSettings.commitMessageTemplate')}
                             hint={t('projectSettings.commitMessageTemplateHint')}
+                            variableScope="publication"
                             isDefault={defaultFlags.publish_commit_message_template}
                             height={190}
                             monacoTheme={monacoTheme}
@@ -447,6 +484,7 @@ export function ProjectSettingsPage(): JSX.Element {
                             name="human_approval_commit_message_template"
                             label={t('projectSettings.humanApprovalCommitTemplate')}
                             hint={t('projectSettings.humanApprovalCommitTemplateHint')}
+                            variableScope="approval"
                             isDefault={defaultFlags.human_approval_commit_message_template}
                             height={190}
                             monacoTheme={monacoTheme}
@@ -455,6 +493,7 @@ export function ProjectSettingsPage(): JSX.Element {
                             name="takeover_snapshot_commit_message_template"
                             label={t('projectSettings.takeoverSnapshotCommitTemplate')}
                             hint={t('projectSettings.takeoverSnapshotCommitTemplateHint')}
+                            variableScope="takeover"
                             isDefault={defaultFlags.takeover_snapshot_commit_message_template}
                             height={190}
                             monacoTheme={monacoTheme}
@@ -463,6 +502,7 @@ export function ProjectSettingsPage(): JSX.Element {
                             name="publish_pr_title_template"
                             label={t('projectSettings.prTitleTemplate')}
                             hint={t('projectSettings.prTitleTemplateHint')}
+                            variableScope="publication"
                             isDefault={defaultFlags.publish_pr_title_template}
                             height={90}
                             monacoTheme={monacoTheme}
@@ -471,6 +511,7 @@ export function ProjectSettingsPage(): JSX.Element {
                             name="publish_pr_body_template"
                             label={t('projectSettings.prBodyTemplate')}
                             hint={t('projectSettings.prBodyTemplateHint')}
+                            variableScope="publication"
                             isDefault={defaultFlags.publish_pr_body_template}
                             height={240}
                             monacoTheme={monacoTheme}
@@ -508,6 +549,10 @@ export function ProjectSettingsPage(): JSX.Element {
                         </Radio.Group>
                         <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
                           {t('projectSettings.commitIdentityAutomaticHelp')}
+                        </p>
+                        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
+                          {t('projectSettings.commitIdentitySettingsHelp')}{' '}
+                          <Link to="/settings?section=git">{t('projectSettings.commitIdentitySettingsLink')}</Link>.
                         </p>
                         <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
                           {t('projectSettings.commitIdentityDefaultsHelp')}

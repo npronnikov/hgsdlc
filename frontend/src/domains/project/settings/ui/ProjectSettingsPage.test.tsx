@@ -67,6 +67,9 @@ describe('commit settings authorship', () => {
       expect(screen.getByRole('button', { name: /Save|Сохранить/ })).toBeDisabled();
       expect(screen.queryByRole('button', { name: labels.restoreAllTemplates })).not.toBeInTheDocument();
       expect(screen.getByText(labels.commitIdentityAutomaticHelp)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: labels.commitIdentitySettingsLink }))
+        .toHaveAttribute('href', '/settings?section=git');
+      expect(screen.getByText(labels.commitIdentityDefaultsHelp)).toBeInTheDocument();
     },
   );
 
@@ -315,11 +318,33 @@ describe('commit settings authorship', () => {
 });
 
 describe('publication template reset', () => {
-  it('shows the takeover template and its variable guidance', async () => {
+  it('shows the takeover template and its usage hint', async () => {
     page();
     expect(await screen.findByLabelText(en.projectSettings.takeoverSnapshotCommitTemplate))
       .toHaveValue('stored takeover');
     expect(screen.getByText(en.projectSettings.takeoverSnapshotCommitTemplateHint)).toBeInTheDocument();
+  });
+  it('shows the available variables for each template', async () => {
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    const scopes = [
+      ['publish_commit_message_template', false, false, false],
+      ['human_approval_commit_message_template', true, true, false],
+      ['takeover_snapshot_commit_message_template', true, false, true],
+      ['publish_pr_title_template', false, false, false],
+      ['publish_pr_body_template', false, false, false],
+    ] as const;
+    for (const [name, hasGate, hasApprover, hasTakeover] of scopes) {
+      const details = screen.getByTestId(`template-variables-${name}`);
+      fireEvent.click(within(details).getByText(en.projectSettings.templateVariables));
+      expect(details).toHaveAttribute('open');
+      for (const path of ['${run.id}', '${run.work_branch}', '${env["KEY"]}', '${step["node-id"]["field"]}']) {
+        expect(within(details).getByText(path)).toBeInTheDocument();
+      }
+      expect(Boolean(within(details).queryByText('${gate.id}'))).toBe(hasGate);
+      expect(Boolean(within(details).queryByText('${approver.username}'))).toBe(hasApprover);
+      expect(Boolean(within(details).queryByText('${takeover.username}'))).toBe(hasTakeover);
+    }
   });
   it.each([
     ['ru', ru.projectSettings],
@@ -356,22 +381,22 @@ describe('publication template reset', () => {
     const button = await screen.findByRole('button', { name: 'Restore all default templates' });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    expect(await screen.findByText(/publication commit message, approval commit message, takeover snapshot commit message, PR title, and PR body/)).toBeInTheDocument();
+    expect(await screen.findByText(en.projectSettings.restoreAllTemplatesConfirm)).toBeInTheDocument();
     expect(resetProjectPublicationTemplates).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(resetProjectPublicationTemplates).not.toHaveBeenCalled();
     fireEvent.click(button);
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     await waitFor(() => expect(resetProjectPublicationTemplates).toHaveBeenCalledWith('project-a'));
-    await waitFor(() => expect(screen.getByLabelText('Commit message template')).toHaveValue('default commit'));
-    expect(screen.getByLabelText('Takeover snapshot commit template')).toHaveValue('default takeover');
+    await waitFor(() => expect(screen.getByLabelText(en.projectSettings.commitMessageTemplate)).toHaveValue('default commit'));
+    expect(screen.getByLabelText(en.projectSettings.takeoverSnapshotCommitTemplate)).toHaveValue('default takeover');
     expect(message.success).toHaveBeenCalledWith(en.projectSettings.templatesRestored);
   });
 
   it('warns about unsaved edits and keeps them on failure', async () => {
     vi.mocked(resetProjectPublicationTemplates).mockRejectedValue(new Error('failure'));
     page();
-    const editor = await screen.findByLabelText('Commit message template');
+    const editor = await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
     fireEvent.change(editor, { target: { value: 'new draft' } });
     fireEvent.click(screen.getByRole('button', { name: 'Restore all default templates' }));
     expect(await screen.findByText('Unsaved changes in the editors will also be lost.')).toBeInTheDocument();
@@ -568,9 +593,9 @@ it('defines the same reset keys and scope in Russian and English', () => {
   const keys = ['restoreAllTemplates', 'restoreAllTemplatesConfirm', 'restoreAllTemplatesDraftWarning', 'templatesRestored', 'failedRestoreTemplates'] as const;
   for (const key of keys) { expect(ru.projectSettings[key]).toBeTruthy(); expect(en.projectSettings[key]).toBeTruthy(); }
   expect(ru.projectSettings.takeoverSnapshotCommitTemplate).toBeTruthy();
-  expect(en.projectSettings.takeoverSnapshotCommitTemplateHint).toContain('takeover.username');
-  expect(ru.projectSettings.takeoverSnapshotCommitTemplateHint).toContain('takeover.username');
+  expect(en.projectSettings.templateVariablesTakeover).toBeTruthy();
+  expect(ru.projectSettings.templateVariablesTakeover).toBeTruthy();
   expect(Object.keys(ru.projectSettings).sort()).toEqual(Object.keys(en.projectSettings).sort());
   expect(ru.projectSettings.restoreAllTemplatesConfirm).toContain('всех пяти шаблонов');
-  expect(en.projectSettings.restoreAllTemplatesConfirm).toContain('all five templates');
+  expect(en.projectSettings.restoreAllTemplatesConfirm).toContain('all five project templates');
 });

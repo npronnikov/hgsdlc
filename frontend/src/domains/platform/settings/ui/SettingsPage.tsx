@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
@@ -47,6 +48,8 @@ type ActiveSection =
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
+  const [searchParams] = useSearchParams();
+  const gitSectionRequested = searchParams.get('section') === 'git';
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -59,8 +62,11 @@ export function SettingsPage(): JSX.Element {
   // ADMIN-only (бэкенд: requireLogsView): не-админам блок не показываем.
   const canViewAppLogs = isAdmin(user);
   const [activeSection, setActiveSection] = useState<ActiveSection>(
-    () => (externalGatesOnly ? 'External Gates' : 'Runtime Settings'),
+    () => (externalGatesOnly ? 'External Gates' : gitSectionRequested ? 'Git Settings' : 'Runtime Settings'),
   );
+  useEffect(() => {
+    if (gitSectionRequested && !externalGatesOnly) setActiveSection('Git Settings');
+  }, [gitSectionRequested, externalGatesOnly]);
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);

@@ -12,9 +12,9 @@ afterEach(async () => {
 
 describe('Git settings technical identity', () => {
   it.each([
-    ['en', 'Git name', 'Name and email of the technical Git user. For gate approval commits, this user is always the committer and is also the author when technical authorship is selected or approval is automatic. These settings are also used by other local Git operations. If unset, the defaults are hgsdlc <hgsdlc@sdlc.com>.'],
-    ['ru', 'Имя в Git', 'Имя и email технического Git-пользователя. В коммитах после одобрения гейта он всегда указан как committer, а при техническом или автоматическом одобрении — также как author. Эти данные используются и для других локальных Git-операций. Если значения не заданы, используется hgsdlc <hgsdlc@sdlc.com>.'],
-  ])('shows technical role and Git name in %s', async (locale, name, description) => {
+    ['en', 'Name and email for Git', 'Git name', 'The system uses these details when working with Git. For commits created when a gate is passed, the author can be the technical user specified here or the login of a system user (configurable for each project). If the fields are empty, hgsdlc and hgsdlc@sdlc.com are used as the default values.'],
+    ['ru', 'Имя и email для Git', 'Имя в Git', 'Система использует эти данные при работе с Git. В коммитах при прохождении гейта автором может быть указанный здесь технический пользователь или логин пользователя системы (можно настроить в конкретном проекте). Если поля пусты, в качестве значений используются hgsdlc и hgsdlc@sdlc.com.'],
+  ])('shows technical role and Git name in %s', async (locale, title, name, description) => {
     await i18n.changeLanguage(locale);
     render(
       <Form>
@@ -28,6 +28,7 @@ describe('Git settings technical identity', () => {
       </Form>,
     );
 
+    expect(screen.getByText(title)).toBeInTheDocument();
     expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.getByText(description)).toBeInTheDocument();
     expect(screen.getByPlaceholderText('hgsdlc@sdlc.com')).toBeInTheDocument();

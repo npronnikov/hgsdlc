@@ -1581,6 +1581,15 @@ body {
   overflow: hidden;
 }
 
+.settings-content.project-settings-content:not(.project-rules-settings-content) {
+  min-width: 0;
+  max-width: none;
+}
+
+.project-settings-content:not(.project-rules-settings-content) > * {
+  max-width: 804px;
+}
+
 .settings-content::-webkit-scrollbar {
   display: none;
 }
@@ -7275,6 +7284,9 @@ a.publish-cube:hover {
   }
   .settings-content {
     padding: 16px;
+  }
+  .project-settings-content:not(.project-rules-settings-content) > * {
+    max-width: 828px;
   }
   .catalog-settings-grid {
     grid-template-columns: 1fr;
