@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
@@ -65,6 +66,7 @@ public class HumanTakeoverService {
     private final RunBranchSyncService runBranchSyncService;
     private final RunStateTxService runStateTxService;
     private final GateApproveCommitService gateApproveCommitService;
+    private final GateCommitIdentityResolver gateCommitIdentityResolver;
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
     private final GateTransitionService gateTransitionService;
     private final AuditTxService auditTxService;
@@ -88,6 +90,7 @@ public class HumanTakeoverService {
             RunBranchSyncService runBranchSyncService,
             RunStateTxService runStateTxService,
             GateApproveCommitService gateApproveCommitService,
+            GateCommitIdentityResolver gateCommitIdentityResolver,
             GateStepSummaryBuilder gateStepSummaryBuilder,
             GateTransitionService gateTransitionService,
             AuditTxService auditTxService,
@@ -112,6 +115,7 @@ public class HumanTakeoverService {
         this.runBranchSyncService = runBranchSyncService;
         this.runStateTxService = runStateTxService;
         this.gateApproveCommitService = gateApproveCommitService;
+        this.gateCommitIdentityResolver = gateCommitIdentityResolver;
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
         this.gateTransitionService = gateTransitionService;
         this.auditTxService = auditTxService;
@@ -256,6 +260,13 @@ public class HumanTakeoverService {
             }
         }
 
+        GateCommitIdentityResolver.ApprovalIdentity approvalIdentity = null;
+        if (command.completionMode().approvesGate()) {
+            if (user == null || TextUtil.trimToNull(user.getUsername()) == null) {
+                throw new ValidationException("Human approval username is required");
+            }
+            approvalIdentity = gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), user.getUsername());
+        }
         List<TakeoverRepositoryCompletion> repositoryCompletions = List.of();
         if (isIdeMode(metadata.takeoverMode())) {
             try {
@@ -342,7 +353,8 @@ public class HumanTakeoverService {
                     ctx.run(),
                     ctx.gate(),
                     command.comment(),
-                    user == null ? null : user.getUsername()
+                    user.getUsername(),
+                    approvalIdentity
             );
         } catch (RuntimeException ex) {
             String repositoryAlias = repositoryAlias(ex, repositoryCompletions);

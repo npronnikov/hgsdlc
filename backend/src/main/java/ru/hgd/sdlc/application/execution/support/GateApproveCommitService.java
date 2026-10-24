@@ -138,6 +138,26 @@ public class GateApproveCommitService {
             String comment,
             String approverUsername
     ) {
+        SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
+        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
+        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
+        if (name == null || email == null) {
+            throw new ValidationException("Runtime local git identity is empty");
+        }
+        return commitApproveRepositories(run, gate, comment, approverUsername,
+                new GateCommitIdentityResolver.ApprovalIdentity(name, email, name, email,
+                        ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL));
+    }
+
+    public List<RepositoryCommitResult> commitApproveRepositories(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String comment,
+            String approverUsername,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
+    ) {
+        // Task 6 applies this frozen value to the command-scoped Git environment.
+        java.util.Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
         String normalizedComment = normalizeGateComment(comment);
         String operationMarker = approvalOperationMarker(run, gate);
         String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);

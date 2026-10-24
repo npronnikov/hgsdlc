@@ -185,6 +185,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()
         );
         org.mockito.Mockito.clearInvocations(executionCommandUseCase);
@@ -218,8 +219,15 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any()
                 );
+        org.mockito.Mockito.verify(gateApproveCommitService).commitApproveRepositories(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("test"),
+                org.mockito.ArgumentMatchers.argThat(identity ->
+                        identity.mode() == ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL
+                                && "Runtime Test".equals(identity.authorName())));
 
         List<AuditEventEntity> auditEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
         Assertions.assertEquals(1L, auditEvents.stream()
@@ -321,6 +329,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()
         );
 
@@ -377,6 +386,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()
         );
 
@@ -402,6 +412,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         );
         org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.never())
                 .commitApproveRepositories(
+                        org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(),

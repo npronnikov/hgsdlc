@@ -1,0 +1,63 @@
+package ru.hgd.sdlc.application.execution.support;
+
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.auth.UserAccountPolicy;
+import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+/** Resolves the identity once, before an approval can mutate a repository. */
+@Service
+public class GateCommitIdentityResolver {
+    private final ProjectCommitSettingsService projectSettings;
+    private final SettingsService settings;
+    private final UserAccountPolicy userAccountPolicy;
+
+    public GateCommitIdentityResolver(ProjectCommitSettingsService projectSettings,
+            SettingsService settings, UserAccountPolicy userAccountPolicy) {
+        this.projectSettings = projectSettings;
+        this.settings = settings;
+        this.userAccountPolicy = userAccountPolicy;
+    }
+
+    public ApprovalIdentity resolve(UUID projectId, String humanLogin) {
+        GateCommitIdentityMode mode = projectSettings.get(projectId).mode();
+        ApprovalIdentity technical = resolveTechnical();
+        if (mode == GateCommitIdentityMode.TECHNICAL || humanLogin == null) {
+            return technical;
+        }
+        if (mode != GateCommitIdentityMode.PLATFORM_USER) {
+            throw new ValidationException("Unsupported gate commit identity mode");
+        }
+        if (!userAccountPolicy.isValidCommitLogin(humanLogin)) {
+            throw new ValidationException("Approval username is invalid for a Git commit identity");
+        }
+        return new ApprovalIdentity(humanLogin, humanLogin + "@hgsdlc.com",
+                technical.committerName(), technical.committerEmail(), GateCommitIdentityMode.PLATFORM_USER);
+    }
+
+    /** Compatibility path for intents written before approval identities were persisted. */
+    public ApprovalIdentity resolveTechnical() {
+        SettingsService.RuntimeSettings runtime = settings.getRuntimeSettings();
+        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
+        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
+        if (name == null || email == null) {
+            throw new ValidationException("Runtime local git identity is empty");
+        }
+        return new ApprovalIdentity(name, email, name, email, GateCommitIdentityMode.TECHNICAL);
+    }
+
+    public record ApprovalIdentity(String authorName, String authorEmail,
+            String committerName, String committerEmail, GateCommitIdentityMode mode) {
+        public ApprovalIdentity {
+            if (TextUtil.trimToNull(authorName) == null || TextUtil.trimToNull(authorEmail) == null
+                    || TextUtil.trimToNull(committerName) == null || TextUtil.trimToNull(committerEmail) == null
+                    || mode == null) {
+                throw new ValidationException("Approval Git identity is incomplete");
+            }
+        }
+    }
+}

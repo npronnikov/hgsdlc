@@ -9,7 +9,8 @@ import java.util.UUID;
 /** Frozen input to the existing executor, persisted before any external side effect. */
 public record GateFinalizationIntent(UUID gateId, GateStatus originPhase, GateReviewVerdict verdict,
         String commandJson, String instruction, List<UUID> includedCommentIds, GateDecisionExecution execution,
-        long runVersion, long nodeExecutionVersion, RevisitWorkspaceService.RevisitCheckpoint checkpoint, Instant reservedAt) {
+        long runVersion, long nodeExecutionVersion, RevisitWorkspaceService.RevisitCheckpoint checkpoint, Instant reservedAt,
+        GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
     public static final String PAYLOAD_KEY = "finalization_intent";
     public GateFinalizationIntent { includedCommentIds = List.copyOf(includedCommentIds); }
 }

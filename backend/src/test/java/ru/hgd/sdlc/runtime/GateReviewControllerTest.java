@@ -631,7 +631,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         prepareGit(); var suite = benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL);
         var key = UUID.randomUUID().toString(); var body = Map.<String,Object>of("expected_gate_version", gate.getResourceVersion());
         doThrow(new IllegalStateException("Git unavailable after reservation"))
-                .when(commits).commitApproveRepositories(any(), any(), any(), any());
+                .when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         assertEquals(500, write(poToken, "approve", body, key).getResponse().getStatus());
         assertEquals(1, jdbcTemplate.queryForObject("select count(*) from idempotency_keys where completed_at is null", Integer.class));
         var frozen = gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson();
@@ -639,11 +639,11 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         reset(commits);
         assertEquals(403, write(poToken, "approve", body, key).getResponse().getStatus());
         assertEquals(frozen, gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
-        verify(commits, never()).commitApproveRepositories(any(), any(), any(), any());
+        verify(commits, never()).commitApproveRepositories(any(), any(), any(), any(), any());
         verify(runtime, never()).dispatchProcessRunStep(any());
         suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL); benchmarks.saveSuite(suite);
         assertEquals(200, write(poToken, "approve", body, key).getResponse().getStatus());
-        verify(commits, times(1)).commitApproveRepositories(any(), any(), any(), any());
+        verify(commits, times(1)).commitApproveRepositories(any(), any(), any(), any(), any());
         verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
         assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys where completed_at is null", Integer.class));
     }

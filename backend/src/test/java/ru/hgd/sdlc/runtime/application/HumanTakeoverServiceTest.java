@@ -33,6 +33,7 @@ import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -83,6 +84,7 @@ class HumanTakeoverServiceTest {
     private ProjectPublicationTemplateService templateService;
     private RunStateTxService runStateTxService;
     private GateApproveCommitService gateApproveCommitService;
+    private GateCommitIdentityResolver gateCommitIdentityResolver;
     private GateStepSummaryBuilder gateStepSummaryBuilder;
     private GateTransitionService gateTransitionService;
     private AuditTxService auditTxService;
@@ -127,6 +129,14 @@ class HumanTakeoverServiceTest {
                     );
                 });
         gateApproveCommitService = Mockito.mock(GateApproveCommitService.class);
+        gateCommitIdentityResolver = Mockito.mock(GateCommitIdentityResolver.class);
+        Mockito.when(gateCommitIdentityResolver.resolve(Mockito.eq(PROJECT_ID), Mockito.anyString()))
+                .thenAnswer(invocation -> {
+                    String login = invocation.getArgument(1);
+                    return new GateCommitIdentityResolver.ApprovalIdentity(login, login + "@hgsdlc.com",
+                            "runtime", "runtime@example.com",
+                            ru.hgd.sdlc.domain.project.GateCommitIdentityMode.PLATFORM_USER);
+                });
         gateStepSummaryBuilder = Mockito.mock(GateStepSummaryBuilder.class);
         gateTransitionService = Mockito.mock(GateTransitionService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
@@ -151,6 +161,7 @@ class HumanTakeoverServiceTest {
                 Mockito.any(RunEntity.class),
                 Mockito.any(GateInstanceEntity.class),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenReturn(List.of(new GateApproveCommitService.RepositoryCommitResult(
                 "main", "committed", "approve-commit-sha"
@@ -164,6 +175,7 @@ class HumanTakeoverServiceTest {
                 runBranchSyncService,
                 runStateTxService,
                 gateApproveCommitService,
+                gateCommitIdentityResolver,
                 gateStepSummaryBuilder,
                 gateTransitionService,
                 auditTxService,
@@ -1098,6 +1110,14 @@ class HumanTakeoverServiceTest {
 
         service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE), user);
 
+        ArgumentCaptor<GateCommitIdentityResolver.ApprovalIdentity> identityCaptor =
+                ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
+        Mockito.verify(gateApproveCommitService).commitApproveRepositories(
+                Mockito.eq(run), Mockito.eq(gate), Mockito.eq("Continue"), Mockito.eq("flow-configurator"),
+                identityCaptor.capture());
+        Assertions.assertEquals("flow-configurator", identityCaptor.getValue().authorName());
+        Assertions.assertEquals("runtime", identityCaptor.getValue().committerName());
+
         ArgumentCaptor<RunStateTxService.HumanTakeoverApprovalCommand> commandCaptor =
                 ArgumentCaptor.forClass(RunStateTxService.HumanTakeoverApprovalCommand.class);
         Mockito.verify(runStateTxService).approveHumanTakeover(commandCaptor.capture());
@@ -1210,7 +1230,7 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals("return_to_gate", auditPayloadCaptor.getValue().get("completion_mode"));
         Assertions.assertEquals("awaiting_assignee_decision", auditPayloadCaptor.getValue().get("gate_status_after"));
         Assertions.assertEquals("waiting_gate", auditPayloadCaptor.getValue().get("run_status_after"));
-        Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(gateTransitionService, Mockito.never()).applyTransition(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(runStateTxService, Mockito.never()).completeHumanTakeover(Mockito.any(), Mockito.anyBoolean());
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
@@ -1998,7 +2018,8 @@ class HumanTakeoverServiceTest {
         ListAppender<ILoggingEvent> globalAppender = attachAppender(GlobalExceptionHandler.class);
         stubSuccessfulFetch(fixture, "def456");
         Mockito.when(gateApproveCommitService.commitApproveRepositories(
-                        fixture.run(), fixture.gate(), "Continue", "flow-configurator"))
+                        Mockito.eq(fixture.run()), Mockito.eq(fixture.gate()), Mockito.eq("Continue"),
+                        Mockito.eq("flow-configurator"), Mockito.any()))
                 .thenThrow(new IllegalStateException(
                         "https://alice:secret@example.com/repo.git /tmp/private/repo"
                 ));
@@ -2113,6 +2134,26 @@ class HumanTakeoverServiceTest {
         Assertions.assertFalse(failure.toString().contains("secret"));
         Assertions.assertFalse(failure.toString().contains("/tmp/private"));
         Mockito.verify(runStateTxService, Mockito.times(1)).approveHumanTakeover(Mockito.any());
+    }
+
+    @Test
+    void invalidTakeoverApprovalLoginFailsBeforeFetchAndReset() {
+        CompletionFixture fixture = completionFixture();
+        fixture.user().setUsername("legacy name");
+        Mockito.when(gateCommitIdentityResolver.resolve(PROJECT_ID, "legacy name"))
+                .thenThrow(new ValidationException("Approval username is invalid for a Git commit identity"));
+
+        Assertions.assertThrows(ValidationException.class,
+                () -> service.completeTakeover(fixture.gateId(),
+                        new CompleteTakeoverCommand(4L, "Continue", null, false,
+                                TakeoverCompletionMode.APPROVE_AND_CONTINUE), fixture.user()));
+
+        Mockito.verify(runBranchSyncService, Mockito.never()).fetchBranch(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(runBranchSyncService, Mockito.never()).resetWorkBranchToCommit(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(gateApproveCommitService, Mockito.never()).commitApproveRepositories(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     private CompletionFixture completionFixture() {

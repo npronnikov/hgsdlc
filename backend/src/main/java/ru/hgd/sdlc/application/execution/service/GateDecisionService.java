@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
@@ -70,6 +71,7 @@ public class GateDecisionService {
     private final GateSubmissionValidator gateSubmissionValidator;
     private final GateDecisionPolicyService gateDecisionPolicyService;
     private final GateApproveCommitService gateApproveCommitService;
+    private final GateCommitIdentityResolver gateCommitIdentityResolver;
     private final GateTransitionService gateTransitionService;
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final HumanTakeoverService humanTakeoverService;
@@ -94,6 +96,7 @@ public class GateDecisionService {
             GateSubmissionValidator gateSubmissionValidator,
             GateDecisionPolicyService gateDecisionPolicyService,
             GateApproveCommitService gateApproveCommitService,
+            GateCommitIdentityResolver gateCommitIdentityResolver,
             GateTransitionService gateTransitionService,
             RevisitOrchestrationService revisitOrchestrationService,
             HumanTakeoverService humanTakeoverService,
@@ -119,6 +122,7 @@ public class GateDecisionService {
         this.gateSubmissionValidator = gateSubmissionValidator;
         this.gateDecisionPolicyService = gateDecisionPolicyService;
         this.gateApproveCommitService = gateApproveCommitService;
+        this.gateCommitIdentityResolver = gateCommitIdentityResolver;
         this.gateTransitionService = gateTransitionService;
         this.revisitOrchestrationService = revisitOrchestrationService;
         this.humanTakeoverService = humanTakeoverService;
@@ -196,20 +200,25 @@ public class GateDecisionService {
     private GateActionResult approveGateLocked(UUID gateId, ApproveGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
-        return executeApprove(ctx, command, directExecution(ctx.run(), user));
+        var actor = directExecution(ctx.run(), user);
+        return executeApprove(ctx, command, actor,
+                gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)));
     }
 
-    private GateActionResult executeApprove(GateContext ctx, ApproveGateCommand command, GateDecisionExecution actor) {
+    private GateActionResult executeApprove(GateContext ctx, ApproveGateCommand command, GateDecisionExecution actor,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
         requireRunWorkspaceNotCleared(ctx);
         requireCurrentExecution(ctx);
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
         gateTransitionService.validateTransition(ctx.run(), transitionTarget, TransitionName.ON_APPROVE);
+        String approverUsername = approvalLogin(actor);
         List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
                 ctx.run(),
                 ctx.gate(),
                 command.comment(),
-                actor.actorId()
+                approverUsername == null ? actor.actorId() : approverUsername,
+                approvalIdentity
         );
         String approveCommitSha = approveCommits.stream()
                 .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
@@ -424,9 +433,11 @@ public class GateDecisionService {
             instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
             checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), ctx.node().getHandlerTransition(route), command.keepChanges());
         }
+        var approvalIdentity = verdict == GateReviewVerdict.APPROVE
+                ? gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)) : null;
         var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson, instruction,
                 included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(), actor,
-                ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now());
+                ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now(), approvalIdentity);
         var payload = jsonPayloads.parseMap(ctx.gate().getPayloadJson());
         payload.put(GateFinalizationIntent.PAYLOAD_KEY, intent);
         ctx.gate().setPayloadJson(jsonPayloads.toJson(payload));
@@ -475,7 +486,8 @@ public class GateDecisionService {
         if (intent.verdict() == GateReviewVerdict.APPROVE) {
             var initial = jsonPayloads.parse(intent.commandJson(), ApproveGateCommand.class);
             result = executeApprove(ctx, new ApproveGateCommand(gate.getResourceVersion(), initial.comment(),
-                    initial.reviewedArtifactVersionIds()), intent.execution());
+                    initial.reviewedArtifactVersionIds()), intent.execution(),
+                    intent.approvalIdentity() == null ? gateCommitIdentityResolver.resolveTechnical() : intent.approvalIdentity());
         } else {
             var initial = jsonPayloads.parse(intent.commandJson(), ReworkGateCommand.class);
             result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), initial.comment(), initial.instruction(),
@@ -501,7 +513,21 @@ public class GateDecisionService {
             return new GateDecisionExecution(ActorType.SYSTEM, BenchGatePolicyService.SYSTEM_USERNAME,
                     null, null, null, null);
         }
-        return GateDecisionExecution.human(identityPort.resolveActorId(user));
+        if (user == null || TextUtil.trimToNull(user.getUsername()) == null) {
+            throw new ValidationException("Human approval username is required");
+        }
+        return new GateDecisionExecution(ActorType.HUMAN, identityPort.resolveActorId(user),
+                null, null, user.getId(), user.getUsername());
+    }
+
+    private String approvalLogin(GateDecisionExecution actor) {
+        if (actor.actorType() == ActorType.HUMAN || actor.cycleId() != null) {
+            if (TextUtil.trimToNull(actor.initiatedByUsername()) == null) {
+                throw new ValidationException("Human approval username is required");
+            }
+            return actor.initiatedByUsername();
+        }
+        return null;
     }
 
     private void requireCurrentExecution(GateContext ctx) {

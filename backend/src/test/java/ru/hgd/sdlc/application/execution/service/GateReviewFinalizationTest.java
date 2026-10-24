@@ -21,6 +21,7 @@ import static org.mockito.Mockito.*;
 
 @org.springframework.test.context.event.RecordApplicationEvents
 class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
+    @Autowired ru.hgd.sdlc.application.project.ProjectCommitSettingsService commitSettings;
     @Autowired org.springframework.test.context.event.ApplicationEvents events;
     @Autowired GateDecisionService decisions;
     @Autowired GateReviewFinalizationService finalizer;
@@ -39,6 +40,128 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     @Autowired ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository receiptRows;
     @Autowired StepContextResolver stepContext;
     @Autowired InstructionTemplateRenderer templates;
+
+    @Test
+    void directApprovalWithoutKeyUsesLoginForTrailerAndPlatformIdentity() throws Exception {
+        prepareGit();
+        enablePlatformIdentity();
+        assignee.setUsername("Alice_QA.2");
+
+        decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), "approved", null), assignee);
+
+        assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: Alice_QA.2"));
+        var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
+        verify(commits).commitApproveRepositories(any(), any(), any(), eq("Alice_QA.2"), identity.capture());
+        assertEquals("Alice_QA.2", identity.getValue().authorName());
+        assertEquals("Alice_QA.2@hgsdlc.com", identity.getValue().authorEmail());
+        assertEquals("Runtime Test", identity.getValue().committerName());
+    }
+
+    @Test
+    void reservedApprovalFreezesIdentityAcrossProjectAndLocalGitSettingChanges() throws Exception {
+        prepareGit();
+        enablePlatformIdentity();
+        assignee.setUsername("Alice_QA.2");
+        var key = UUID.randomUUID();
+        var command = new ApproveGateCommand(gate.getResourceVersion(), "approved", null);
+        doThrow(new IllegalStateException("Git unavailable")).when(commits)
+                .commitApproveRepositories(any(), any(), any(), any(), any());
+
+        assertThrows(IllegalStateException.class, () -> decisions.approveGate(gate.getId(), command, key, assignee));
+        var frozen = objectMapper.readTree(savedGate().getPayloadJson()).path(GateFinalizationIntent.PAYLOAD_KEY);
+        assertEquals("Alice_QA.2", frozen.path("approvalIdentity").path("authorName").asText());
+        assertEquals("Runtime Test", frozen.path("approvalIdentity").path("committerName").asText());
+        var roundTrip = objectMapper.readValue(frozen.toString(), GateFinalizationIntent.class);
+        assertEquals(roundTrip, objectMapper.readValue(objectMapper.writeValueAsString(roundTrip), GateFinalizationIntent.class));
+        reset(commits);
+        commitSettings.update(run.getProjectId(), ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL,
+                commitSettings.get(run.getProjectId()).resourceVersion());
+        settingsService.updateCatalogSettings(null, null, null, null, null, null, null, null, null,
+                null, "New Local", "new@example.com", "test");
+
+        decisions.approveGate(gate.getId(), command, key, assignee);
+
+        var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
+        verify(commits).commitApproveRepositories(any(), any(), any(), eq("Alice_QA.2"), identity.capture());
+        assertEquals(roundTrip.approvalIdentity(), identity.getValue());
+        assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: Alice_QA.2"));
+    }
+
+    @Test
+    void invalidLegacyAndMissingHumanLoginFailBeforeGit() throws Exception {
+        String baseline = prepareGit();
+        enablePlatformIdentity();
+        assignee.setUsername("legacy name");
+        assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null), assignee));
+        assignee.setUsername(null);
+        assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null), assignee));
+        assertEquals(baseline, git("rev-parse", "HEAD"));
+        verify(commits, never()).commitApproveRepositories(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void reviewCycleUsesSavedInitiatorLoginInsteadOfSystemActorId() throws Exception {
+        prepareGit();
+        enablePlatformIdentity();
+        assignee.setUsername("Review_Initiator.2");
+        start(GateReviewVerdict.APPROVE);
+        reviews.reviewDecision(gate.getId(), decision(0, TeamRole.QA, GateReviewVerdict.APPROVE), actor(TeamRole.QA));
+        reviews.reviewDecision(gate.getId(), decision(1, TeamRole.SA, GateReviewVerdict.APPROVE), actor(TeamRole.SA));
+
+        var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
+        verify(commits).commitApproveRepositories(any(), any(), any(), eq("Review_Initiator.2"), identity.capture());
+        assertEquals("Review_Initiator.2", identity.getValue().authorName());
+        assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: Review_Initiator.2"));
+    }
+
+    @Test
+    void benchmarkSystemApprovalKeepsTechnicalIdentityAndSystemTrailer() throws Exception {
+        prepareGit();
+        enablePlatformIdentity();
+        run.setLaunchSource(RunLaunchSource.BENCHMARK);
+        run = runRepository.save(run);
+
+        decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null),
+                ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService.benchmarkSystemUser());
+
+        var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
+        verify(commits).commitApproveRepositories(any(), any(), any(), eq("benchmark-system"), identity.capture());
+        assertEquals(ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL, identity.getValue().mode());
+        assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: benchmark-system"));
+    }
+
+    @Test
+    void legacyReservedIntentWithoutIdentityUsesTechnicalModeAfterProjectSwitch() throws Exception {
+        prepareGit();
+        var key = UUID.randomUUID();
+        var command = new ApproveGateCommand(gate.getResourceVersion(), "approved", null);
+        doThrow(new IllegalStateException("Git unavailable")).when(commits)
+                .commitApproveRepositories(any(), any(), any(), any(), any());
+        assertThrows(IllegalStateException.class, () -> decisions.approveGate(gate.getId(), command, key, assignee));
+        var payload = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(savedGate().getPayloadJson());
+        var intent = (com.fasterxml.jackson.databind.node.ObjectNode) payload.path(GateFinalizationIntent.PAYLOAD_KEY);
+        intent.remove("approvalIdentity");
+        assertNull(objectMapper.readValue(intent.toString(), GateFinalizationIntent.class).approvalIdentity());
+        var pending = savedGate();
+        pending.setPayloadJson(objectMapper.writeValueAsString(payload));
+        gateInstanceRepository.save(pending);
+        enablePlatformIdentity();
+        reset(commits);
+
+        decisions.approveGate(gate.getId(), command, key, assignee);
+
+        var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
+        verify(commits).commitApproveRepositories(any(), any(), any(), eq(assignee.getUsername()), identity.capture());
+        assertEquals(ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL, identity.getValue().mode());
+        assertEquals("Runtime Test", identity.getValue().authorName());
+    }
+
+    private void enablePlatformIdentity() {
+        commitSettings.update(run.getProjectId(), ru.hgd.sdlc.domain.project.GateCommitIdentityMode.PLATFORM_USER,
+                commitSettings.get(run.getProjectId()).resourceVersion());
+    }
 
     @ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({
@@ -81,6 +204,9 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         }
         var frozen = objectMapper.readTree(savedGate().getPayloadJson()).path(GateFinalizationIntent.PAYLOAD_KEY);
         assertFalse(frozen.isMissingNode());
+        if (verdict == GateReviewVerdict.REWORK) {
+            assertNull(objectMapper.treeToValue(frozen, GateFinalizationIntent.class).approvalIdentity());
+        }
         assertEquals(reservedRunVersion, frozen.path("runVersion").asLong());
         assertEquals(0, transitionCount());
         String headAfterExternalEffect = git("rev-parse", "HEAD");
@@ -122,7 +248,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             return result;
         };
         if (verdict == GateReviewVerdict.APPROVE) {
-            doAnswer(updateTelemetry).when(commits).commitApproveRepositories(any(), any(), any(), any());
+            doAnswer(updateTelemetry).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
             var command = new ApproveGateCommand(gate.getResourceVersion(), "approve", null);
             replay = () -> decisions.approveGate(gate.getId(), command, key, assignee);
         } else {
@@ -345,7 +471,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             reserved.countDown();
             assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
             throw new IllegalStateException("Git unavailable");
-        }).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        }).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var finish = pool.submit(() -> assertThrows(IllegalStateException.class, () -> decisions.approveGate(gate.getId(),
                     new ApproveGateCommand(gate.getResourceVersion(), null, null), UUID.randomUUID(), assignee)));
@@ -384,7 +510,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         var sa = actor(TeamRole.SA);
         var lastCommand = decision(1, TeamRole.SA, GateReviewVerdict.APPROVE);
         doThrow(new IllegalStateException("first finalization Git failure"))
-                .when(commits).commitApproveRepositories(any(), any(), any(), any());
+                .when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         var original = reviews.reviewDecision(gate.getId(), lastCommand, sa);
         assertEquals(GateReviewCycleStatus.COMPLETED_UNANIMOUS, original.cycle().status());
         assertEquals(GateStatus.REVIEW_IN_PROGRESS, original.phase());
@@ -408,7 +534,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertEquals(completedHead, git("rev-parse", "HEAD"));
         assertEquals(1, transitionCount());
         assertEquals(1, events.stream(GateReviewFinalizationService.Finalized.class).count());
-        verify(commits, times(1)).commitApproveRepositories(any(), any(), any(), any());
+        verify(commits, times(1)).commitApproveRepositories(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -435,7 +561,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     void resumedAutoIntentRevalidatesPersistedCycleBeforeGit() throws Exception {
         String baseline = prepareGit();
         start(GateReviewVerdict.APPROVE);
-        doThrow(new IllegalStateException("Git unavailable")).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        doThrow(new IllegalStateException("Git unavailable")).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         reviews.reviewDecision(gate.getId(), decision(0, TeamRole.QA, GateReviewVerdict.APPROVE), actor(TeamRole.QA));
         reviews.reviewDecision(gate.getId(), decision(1, TeamRole.SA, GateReviewVerdict.APPROVE), actor(TeamRole.SA));
         var cycle = savedCycle();
@@ -472,7 +598,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             assertEquals(gate.getResourceVersion() + 1, savedGate().getResourceVersion());
             assertEquals(1, jdbcTemplate.queryForObject("select count(*) from idempotency_keys where completed_at is null", Integer.class));
             throw new IllegalStateException("after reservation before Git");
-        }).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        }).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         assertThrows(IllegalStateException.class, () -> decisions.approveGate(gate.getId(), command, key, assignee));
         assertEquals(initialHead, git("rev-parse", "HEAD"));
         assertThrows(ConflictException.class, () -> reviews.startReview(gate.getId(), new StartGateReviewCommand(
@@ -568,7 +694,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     void runtimeRecoveryAppliesPersistedUnanimousOutcomeWithoutNewVotes() throws Exception {
         prepareGit();
         start(GateReviewVerdict.APPROVE);
-        doThrow(new IllegalStateException("Git unavailable")).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        doThrow(new IllegalStateException("Git unavailable")).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         reviews.reviewDecision(gate.getId(), decision(0, TeamRole.QA, GateReviewVerdict.APPROVE), actor(TeamRole.QA));
         reviews.reviewDecision(gate.getId(), decision(1, TeamRole.SA, GateReviewVerdict.APPROVE), actor(TeamRole.SA));
         assertEquals(GateReviewCycleStatus.COMPLETED_UNANIMOUS, savedCycle().getStatus());
@@ -664,7 +790,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             reserved.countDown();
             assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
             return invocation.callRealMethod();
-        }).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        }).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var finish = pool.submit(() -> decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null), UUID.randomUUID(), assignee));
             assertTrue(reserved.await(10, java.util.concurrent.TimeUnit.SECONDS));
@@ -689,7 +815,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             reserved.countDown();
             assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
             return invocation.callRealMethod();
-        }).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        }).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var finish = pool.submit(() -> decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null), UUID.randomUUID(), assignee));
             assertTrue(reserved.await(10, java.util.concurrent.TimeUnit.SECONDS));
@@ -736,7 +862,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         var qa = actor(TeamRole.QA);
         var command = decision(0, TeamRole.QA, GateReviewVerdict.APPROVE);
         var response = reviews.reviewDecision(gate.getId(), command, qa);
-        doThrow(new IllegalStateException("Git unavailable")).when(commits).commitApproveRepositories(any(), any(), any(), any());
+        doThrow(new IllegalStateException("Git unavailable")).when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         reviews.reviewDecision(gate.getId(), decision(1, TeamRole.SA, GateReviewVerdict.APPROVE), actor(TeamRole.SA));
         lifecycle.cancelRun(run.getId(), assignee);
         reset(commits);
@@ -746,7 +872,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertEquals(baseline, git("rev-parse", "HEAD"));
         assertEquals(0, transitionCount());
         assertEquals(response, reviews.reviewDecision(gate.getId(), command, qa));
-        verify(commits, never()).commitApproveRepositories(any(), any(), any(), any());
+        verify(commits, never()).commitApproveRepositories(any(), any(), any(), any(), any());
     }
 
     @ParameterizedTest
