@@ -26,8 +26,8 @@ export function GateReviewCommentModal({ comments, getContainer }: GateReviewCom
       {comments.error && <Alert type="error" showIcon message={t('gate.review.comments.saveFailed')} description={comments.error.message} />}
       {comments.refreshFailed && <Alert type="error" showIcon message={t('gate.review.loadFailed')} />}
       {comments.conflict && <Typography.Paragraph>{t('gate.review.conflict')}</Typography.Paragraph>}
-      <Input.TextArea aria-label={t('gate.review.comments.body')} value={draft.body} onChange={(event) => comments.setBody(event.target.value)}
-        rows={5} disabled={comments.submitting} />
+      <Input.TextArea className="instruction-textarea" aria-label={t('gate.review.comments.body')} value={draft.body}
+        onChange={(event) => comments.setBody(event.target.value)} rows={5} disabled={comments.submitting} />
     </>}
   </Modal>;
 }
