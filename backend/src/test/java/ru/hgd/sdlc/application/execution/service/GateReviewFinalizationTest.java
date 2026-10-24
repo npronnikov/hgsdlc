@@ -55,6 +55,9 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertEquals("Alice_QA.2", identity.getValue().authorName());
         assertEquals("Alice_QA.2@hgsdlc.com", identity.getValue().authorEmail());
         assertEquals("Runtime Test", identity.getValue().committerName());
+        assertEquals(List.of(identity.getValue().authorName(), identity.getValue().authorEmail(),
+                        identity.getValue().committerName(), identity.getValue().committerEmail()),
+                git("show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD").lines().toList());
     }
 
     @Test
@@ -85,6 +88,9 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         verify(commits).commitApproveRepositories(any(), any(), any(), eq("Alice_QA.2"), identity.capture());
         assertEquals(roundTrip.approvalIdentity(), identity.getValue());
         assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: Alice_QA.2"));
+        assertEquals(List.of(identity.getValue().authorName(), identity.getValue().authorEmail(),
+                        identity.getValue().committerName(), identity.getValue().committerEmail()),
+                git("show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD").lines().toList());
     }
 
     @Test
@@ -114,6 +120,9 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         verify(commits).commitApproveRepositories(any(), any(), any(), eq("Review_Initiator.2"), identity.capture());
         assertEquals("Review_Initiator.2", identity.getValue().authorName());
         assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: Review_Initiator.2"));
+        assertEquals(List.of(identity.getValue().authorName(), identity.getValue().authorEmail(),
+                        identity.getValue().committerName(), identity.getValue().committerEmail()),
+                git("show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD").lines().toList());
     }
 
     @Test
@@ -130,6 +139,9 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         verify(commits).commitApproveRepositories(any(), any(), any(), eq("benchmark-system"), identity.capture());
         assertEquals(ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL, identity.getValue().mode());
         assertTrue(git("log", "-1", "--format=%B").contains("Approved-By: benchmark-system"));
+        assertEquals(List.of(identity.getValue().authorName(), identity.getValue().authorEmail(),
+                        identity.getValue().committerName(), identity.getValue().committerEmail()),
+                git("show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD").lines().toList());
     }
 
     @Test

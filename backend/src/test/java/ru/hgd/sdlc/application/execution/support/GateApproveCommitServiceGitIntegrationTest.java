@@ -75,6 +75,48 @@ class GateApproveCommitServiceGitIntegrationTest {
     }
 
     @Test
+    void separateGateApprovalsUseEachHumanAuthor() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("separate-gates"));
+        UUID sessionId = UUID.randomUUID();
+        Fixture fixture = fixture(List.of(repository), sessionId);
+        var firstIdentity = identity("alice_qa", "alice_qa@hgsdlc.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+        var secondIdentity = identity("bob.dev", "bob.dev@hgsdlc.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.PLATFORM_USER);
+
+        fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "First approval",
+                "alice_qa", firstIdentity);
+        String firstSha = git(repository, "rev-parse", "HEAD").trim();
+        GateInstanceEntity secondGate = GateInstanceEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(fixture.run().getId())
+                .nodeExecutionId(UUID.randomUUID())
+                .nodeId("approve-second")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                .payloadJson(new ObjectMapper().writeValueAsString(Map.of(
+                        "takeover_session_id", sessionId.toString()
+                )))
+                .openedAt(Instant.now())
+                .build();
+
+        fixture.service().commitApproveRepositories(fixture.run(), secondGate, "Second approval",
+                "bob.dev", secondIdentity);
+        String secondSha = git(repository, "rev-parse", "HEAD").trim();
+
+        Assertions.assertNotEquals(firstSha, secondSha);
+        Assertions.assertEquals(List.of("alice_qa", "alice_qa@hgsdlc.com", "technical", "technical@example.com"),
+                git(repository, "show", "-s", "--format=%an%n%ae%n%cn%n%ce", firstSha).trim().lines().toList());
+        Assertions.assertTrue(git(repository, "show", "-s", "--format=%B", firstSha)
+                .lines().anyMatch("Approved-By: alice_qa"::equals));
+        Assertions.assertEquals(List.of("bob.dev", "bob.dev@hgsdlc.com", "technical", "technical@example.com"),
+                commitIdentity(repository));
+        Assertions.assertTrue(git(repository, "show", "-s", "--format=%B", secondSha)
+                .lines().anyMatch("Approved-By: bob.dev"::equals));
+        Assertions.assertEquals("3", git(repository, "rev-list", "--count", "HEAD").trim());
+    }
+
+    @Test
     void singleRepositoryApprovalUsesPassedPlatformIdentity() throws Exception {
         Path repository = initializeRepository(tempDir.resolve("single-platform"));
         Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
@@ -210,6 +252,7 @@ class GateApproveCommitServiceGitIntegrationTest {
                 fixture.run(), fixture.gate(), "Looks good", "alice", initialIdentity));
         String firstRepositoryApprovalSha = git(mainRepository, "rev-parse", "HEAD").trim();
         List<String> firstIdentity = commitIdentity(mainRepository);
+        String firstMessage = git(mainRepository, "show", "-s", "--format=%B", "HEAD");
         Assertions.assertEquals("2", git(mainRepository, "rev-list", "--count", "HEAD").trim());
         Assertions.assertEquals("1", git(frontendRepository, "rev-list", "--count", "HEAD").trim());
 
@@ -230,6 +273,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         Assertions.assertEquals(git(frontendRepository, "rev-parse", "HEAD").trim(), retried.get(1).commitSha());
         Assertions.assertEquals("2", git(mainRepository, "rev-list", "--count", "HEAD").trim());
         Assertions.assertEquals("2", git(frontendRepository, "rev-list", "--count", "HEAD").trim());
+        Assertions.assertEquals(firstIdentity, commitIdentity(mainRepository));
+        Assertions.assertEquals(firstMessage, git(mainRepository, "show", "-s", "--format=%B", "HEAD"));
         Assertions.assertEquals(firstIdentity, commitIdentity(frontendRepository));
         Assertions.assertTrue(git(frontendRepository, "show", "-s", "--format=%B", "HEAD")
                 .lines().anyMatch("Approved-By: alice"::equals));

@@ -2,10 +2,13 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
@@ -16,12 +19,60 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 class RunBranchSyncServiceTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void takeoverEntrySnapshotKeepsTechnicalGitIdentity() throws Exception {
+        Path repositoryRoot = Files.createDirectories(tempDir.resolve("takeover-entry"));
+        Path runRoot = Files.createDirectories(tempDir.resolve("run"));
+        git(repositoryRoot, "init", "-b", "main");
+        git(repositoryRoot, "config", "user.name", "fixture");
+        git(repositoryRoot, "config", "user.email", "fixture@example.com");
+        Files.writeString(repositoryRoot.resolve("README.md"), "initial\n");
+        git(repositoryRoot, "add", "README.md");
+        git(repositoryRoot, "commit", "-m", "initial");
+
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).workspaceRoot(runRoot.toString()).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId, "main", repositoryRoot, null, "main", "run/test", null);
+        SettingsService settings = Mockito.mock(SettingsService.class);
+        SettingsService.RuntimeSettings runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
+        Mockito.when(settings.getRuntimeSettings()).thenReturn(runtime);
+        Mockito.when(settings.getAiTimeoutSeconds()).thenReturn(10);
+        Mockito.when(runtime.localGitUsername()).thenReturn("technical");
+        Mockito.when(runtime.localGitEmail()).thenReturn("technical@example.com");
+        ExecutionRunRepository runs = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runs.findById(runId)).thenReturn(Optional.of(run));
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        Mockito.when(paths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
+        RunBranchSyncService service = new RunBranchSyncService(
+                new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), settings),
+                paths, settings, Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ScmProviderConfigService.class), new ScmGitAuthService());
+
+        service.configureLocalGitIdentity(run, repository);
+        Files.writeString(repositoryRoot.resolve("README.md"), "takeover change\n");
+        service.createHandoffSnapshotCommit(run, repository, "Takeover entry");
+
+        Assertions.assertEquals(List.of("technical", "technical@example.com", "technical",
+                        "technical@example.com"),
+                git(repositoryRoot, "show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD")
+                        .trim().lines().toList());
+    }
 
     @Test
     void snapshotCommitSkipsRedundantStatusAndUsesProvidedMessage() throws Exception {
@@ -358,5 +409,16 @@ class RunBranchSyncServiceTest {
                 Mockito.mock(ScmProviderConfigService.class),
                 new ScmGitAuthService()
         );
+    }
+
+    private String git(Path root, String... arguments) throws Exception {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(arguments));
+        Process process = new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (process.waitFor() != 0) {
+            throw new IOException(String.join(" ", command) + ": " + output);
+        }
+        return output;
     }
 }

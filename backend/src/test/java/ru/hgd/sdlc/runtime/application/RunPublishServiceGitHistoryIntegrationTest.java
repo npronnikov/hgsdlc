@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 
 import java.io.IOException;
@@ -46,6 +47,9 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Assertions.assertEquals("3", git(fixture.root, "rev-list", "--count", "main..HEAD").trim());
         Assertions.assertEquals(fixture.commitB, git(fixture.root, "rev-parse", "HEAD~2").trim());
         Assertions.assertEquals(fixture.commitC, git(fixture.root, "rev-parse", "HEAD~1").trim());
+        Assertions.assertEquals(List.of("fixture", "fixture@example.com", "fixture", "fixture@example.com"),
+                git(fixture.root, "show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD")
+                        .trim().lines().toList());
         Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), git(fixture.root, "rev-parse", "HEAD").trim());
     }
 
@@ -179,7 +183,8 @@ class RunPublishServiceGitHistoryIntegrationTest {
         ExecutionRunRepository runs = Mockito.mock(ExecutionRunRepository.class);
         Mockito.when(runs.findById(runId)).thenReturn(Optional.of(run));
         ProjectRepository projects = Mockito.mock(ProjectRepository.class);
-        Project project = Project.builder().id(projectId).scmProviderId(UUID.randomUUID()).name("fixture").build();
+        Project project = Project.builder().id(projectId).scmProviderId(UUID.randomUUID()).name("fixture")
+                .gateCommitIdentityMode(GateCommitIdentityMode.PLATFORM_USER).build();
         Mockito.when(projects.findById(projectId)).thenReturn(Optional.of(project));
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setUsername("bot"); provider.setApiToken("token");

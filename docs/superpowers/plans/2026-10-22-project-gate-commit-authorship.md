@@ -91,14 +91,14 @@
 - Modify `frontend/src/domains/project/users/ui/UserFormSection.tsx` and `frontend/src/shared/i18n/locales/{ru,en}.json`.
 - Test `backend/src/test/java/ru/hgd/sdlc/application/auth/UserAccountPolicyTest.java`, `backend/src/test/java/ru/hgd/sdlc/auth/UserManagementControllerTest.java`, and `frontend/src/domains/project/users/ui/UserFormSection.test.tsx`.
 
-- [ ] Add failing policy/API/UI tests: accept `alice` and `alice.smith`, normalize case, reject spaces anywhere, Cyrillic, `_`, `-`, `@`, leading/trailing/consecutive dots, and 65-character input. Preserve the reserved `benchmark-system` rejection. Run the three focused test files; expect the new cases to fail.
-- [ ] Replace the creation rule with a 1–64 character ASCII login matching `^[a-z0-9]+(?:\.[a-z0-9]+)*$` after lowercasing. Change `MAX_USERNAME_LENGTH = 128` and the corresponding “must not exceed 128 characters” error to 64. Reject whitespace rather than silently trimming it. Expose a non-mutating `isValidCommitLogin(String)` (or equivalent) for checking existing usernames when creating approval commits. Do not call the creation validator from login/authentication or from existing-user update.
+- [ ] Add failing policy/API/UI tests: accept `alice`, `alice.smith`, and `alice_smith`, normalize case, reject spaces anywhere, Cyrillic, `-`, `@`, leading/trailing/consecutive `.` or `_`, and 65-character input. Preserve the reserved `benchmark-system` rejection. Run the three focused test files; expect the new cases to fail.
+- [ ] Replace the creation rule with a 1–64 character ASCII login matching `^[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)*$` before lowercasing. Change `MAX_USERNAME_LENGTH = 128` and the corresponding “must not exceed 128 characters” error to 64. Reject whitespace rather than silently trimming it. Check the raw login before normalization so Unicode case folding cannot turn a non-ASCII character into an allowed one. Expose a non-mutating `isValidCommitLogin(String)` (or equivalent) for checking existing usernames when creating approval commits. Do not call the creation validator from login/authentication or from existing-user update.
 - [ ] `InitialAdminBootstrapService` already delegates new-account creation to `UserAccountPolicy`. In `SeedUserInitializer`, keep the old lookup normalization for existing seeded users; call the new validator only inside the branch that creates a *new* seed user. This prevents an existing invalid seed username from making startup fail.
 - [ ] Add the same rule to the create-user form with localized help/error text. Server validation remains authoritative; editing an existing user has no username field.
 - [ ] Run the focused backend/UI tests, then `cd frontend && npm run typecheck`; expect pass.
 - [ ] Commit as `fix(auth): restrict new usernames for git identities`.
 
-**Dependency:** none. **Acceptance:** newly stored logins are safe for `login@hgsdlc.com`; existing accounts remain readable and can still log in without data migration.
+**Dependency:** none. **Acceptance:** newly stored logins are safe for `login@hgsdlc.com`, including an underscore in both the login and generated email (for example `alice_qa@hgsdlc.com`); existing accounts remain readable and can still log in without data migration.
 
 ## Task 5 — Resolve and freeze approval identity (high)
 
@@ -109,7 +109,7 @@
 - Modify `backend/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java`.
 - Test `backend/src/test/java/ru/hgd/sdlc/application/execution/service/GateReviewFinalizationTest.java`, `backend/src/test/java/ru/hgd/sdlc/runtime/application/HumanTakeoverServiceTest.java`, and `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeControllerTest.java`.
 
-- [ ] Add failing tests for both direct approval routes (with an idempotency key and without one), review-cycle approval, benchmark/system approval, takeover approval, legacy invalid login, missing human login, and a reserved decision replay after the project setting or Local Git values change. Assert for every route that the rendered `Approved-By` line and the resolved Git author name the same person, and that automatic approval still renders `Approved-By: benchmark-system`.
+- [ ] Add failing tests for both direct approval routes (with an idempotency key and without one), review-cycle approval, benchmark/system approval, takeover approval, legacy invalid login, missing human login, and a reserved decision replay after the project setting or Local Git values change. In platform mode, assert that the rendered `Approved-By` line and Git author name the same person; in technical mode, assert that `Approved-By` names the human while Git author is technical. Automatic approval still renders `Approved-By: benchmark-system`.
 - [ ] Implement one resolver with the following contract (pseudocode):
 
   ```java
@@ -135,7 +135,7 @@
 - [ ] Re-run the focused tests and `cd backend && ./gradlew compileJava`; expect pass.
 - [ ] Commit as `feat(runtime): resolve gate approval git identity`.
 
-**Dependencies:** Tasks 1–4. **Acceptance:** the person tied to the approval decision is the Git author and the same person is named by `Approved-By`, the technical user is Git committer, and neither the background recovery process nor a review-system actor becomes the author or the named approver; legacy invalid logins fail before approval commits start.
+**Dependencies:** Tasks 1–4. **Acceptance:** in platform mode the person tied to the approval decision is Git author and is named by `Approved-By`; in technical mode Git author and committer remain technical while `Approved-By` names the person. Neither the background recovery process nor a review-system actor becomes the named approver; legacy invalid logins fail before approval commits start.
 
 ## Task 6 — Apply identity to the single Git commit command (high)
 
@@ -221,10 +221,10 @@
 - [ ] Platform approval creates `login <login@hgsdlc.com>` as Git author and the effective Local Git identity as Git committer; the platform identity is scoped to that commit command.
 - [ ] Without saved Local Git values, the committer (and technical-mode author) is the existing `hgsdlc <hgsdlc@sdlc.com>` default; saving explicit values replaces that effective identity.
 - [ ] Direct approval, review-cycle approval, and takeover completion use the intended human login; automatic approval uses Local Git.
-- [ ] The `Approved-By` line and the Git author name the same person on every human route, including a review cycle; automatic approval keeps `Approved-By: benchmark-system`.
+- [ ] In platform mode, the `Approved-By` line and Git author name the same person on every human route, including a review cycle; in technical mode, `Approved-By` names the human and Git author remains technical. Automatic approval keeps `Approved-By: benchmark-system`.
 - [ ] A repeated request reuses its prior SHA and metadata; a later distinct approval uses the mode selected for that later decision.
 - [ ] Multi-repository partial retry keeps one identity across repositories and creates no duplicate approval commit.
-- [ ] New logins follow the agreed ASCII/dot rule; existing accounts are unchanged, and incompatible legacy logins yield an explicit error before approval Git mutations.
+- [ ] New logins use 1–64 ASCII letters/digits with `.` or `_` between alphanumeric groups, with no spaces or other special characters; new values are stored lowercase, existing accounts are unchanged, and incompatible legacy logins yield an explicit error before approval Git mutations.
 - [ ] Existing Local Git name/email survive the setting-key rename; new keys are generic, existing REST clients keep working, and the UI explains when the technical user is author or committer.
 - [ ] Takeover entry snapshots, final publication commits, agent commits, and historical Git commits are unaffected.
 - [ ] Full backend tests, frontend tests, typecheck, production build, and changed product-doc checks pass.
