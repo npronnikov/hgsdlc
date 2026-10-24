@@ -6,7 +6,8 @@
  * ProjectRulesSection (перенос pages/ProjectRules.jsx).
  */
 
-import { Button, Form, Input, Modal, Select, Space, Spin, Tag } from 'antd';
+import { Button, Form, Input, Modal, Radio, Select, Space, Spin, Tabs, Tag } from 'antd';
+import { useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
@@ -259,12 +260,18 @@ export function ProjectSettingsPage(): JSX.Element {
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
+  const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');
   const {
     scmProviders,
     loading,
     saving,
     templateOperationPending,
     templateResetPending,
+    commitIdentityMode,
+    hasUnsavedCommitSettings,
+    setCommitIdentityMode,
+    authorshipSaving,
+    saveCommitSettings,
     activeSection,
     setActiveSection,
     defaultFlags,
@@ -292,14 +299,19 @@ export function ProjectSettingsPage(): JSX.Element {
                 onClick={
                   isRepositoriesSection
                     ? () => repositoryForm.submit()
-                    : () => form.submit()
+                    : commitView === 'authorship'
+                      ? () => { void saveCommitSettings(); }
+                      : () => form.submit()
                 }
-                loading={saving}
-                disabled={(isRepositoriesSection && hasRepositoryMismatch) || (isCommitTemplatesSection && templateOperationPending)}
+                loading={isCommitTemplatesSection && commitView === 'authorship' ? authorshipSaving : saving}
+                disabled={(isRepositoriesSection && hasRepositoryMismatch)
+                  || (isCommitTemplatesSection && (commitView === 'authorship'
+                    ? loading || authorshipSaving || !hasUnsavedCommitSettings
+                    : templateOperationPending))}
               >
                 {t('common.save')}
               </Button>
-              {isCommitTemplatesSection && (
+              {isCommitTemplatesSection && commitView === 'templates' && (
                 <Button
                   loading={templateResetPending}
                   disabled={loading || templateOperationPending || Object.values(defaultFlags).every(Boolean)}
@@ -401,7 +413,47 @@ export function ProjectSettingsPage(): JSX.Element {
               <div style={{ minHeight: 260, display: 'grid', placeItems: 'center' }}>
                 <Spin />
               </div>
-            ) : (
+            ) : (<>
+              <Tabs
+                activeKey={commitView}
+                onChange={(key) => setCommitView(key as 'templates' | 'authorship')}
+                items={[
+                  { key: 'templates', label: t('projectSettings.commitTemplatesTab'), children: null },
+                  { key: 'authorship', label: t('projectSettings.commitAuthorshipTab'), children: null },
+                ]}
+              />
+              {commitView === 'authorship' ? (
+                <SettingSection
+                  title={t('projectSettings.commitAuthorshipTab')}
+                  desc={t('projectSettings.commitIdentityIntro')}
+                  last
+                >
+                  <Radio.Group
+                    value={commitIdentityMode}
+                    onChange={(event) => setCommitIdentityMode(event.target.value as 'technical' | 'platform_user')}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+                  >
+                    <div>
+                      <Radio value="technical">{t('projectSettings.commitIdentityTechnical')}</Radio>
+                      <p style={{ margin: '4px 0 0 24px', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                        {t('projectSettings.commitIdentityTechnicalHelp')}
+                      </p>
+                    </div>
+                    <div>
+                      <Radio value="platform_user">{t('projectSettings.commitIdentityPlatformUser')}</Radio>
+                      <p style={{ margin: '4px 0 0 24px', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                        {t('projectSettings.commitIdentityPlatformUserHelp')}
+                      </p>
+                    </div>
+                  </Radio.Group>
+                  <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
+                    {t('projectSettings.commitIdentityAutomaticHelp')}
+                  </p>
+                  <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12.5 }}>
+                    {t('projectSettings.commitIdentityDefaultsHelp')}
+                  </p>
+                </SettingSection>
+              ) : (
               <Form
                 form={form}
                 component={false}
@@ -456,7 +508,8 @@ export function ProjectSettingsPage(): JSX.Element {
                   />
                 </SettingSection>
               </Form>
-            )
+              )}
+            </>)
           ) : null}
 
           {activeSection === PROJECT_RULES_SECTION ? (

@@ -8,6 +8,8 @@
 
 import {
   getProject,
+  getProjectCommitSettings,
+  updateProjectCommitSettings,
   listScmProviderConfigs,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
@@ -18,6 +20,7 @@ import type {
   Project,
   ScmProviderConfig,
   ProjectPublicationTemplatesPayload,
+  ProjectCommitSettings,
 } from '../../projects/api/projectsApi';
 import { apiRequest } from '@shared/index';
 
@@ -25,6 +28,7 @@ export interface ProjectSettingsState {
   project: Project | null;
   scmProviders: ScmProviderConfig[];
   templates: Record<string, unknown>;
+  commitSettings: ProjectCommitSettings;
   defaultFlags: {
     publish_commit_message_template: boolean;
     publish_pr_title_template: boolean;
@@ -43,6 +47,8 @@ export interface ProjectSettingsRepositoriesValues {
 
 export {
   getProject,
+  getProjectCommitSettings,
+  updateProjectCommitSettings,
   listScmProviderConfigs,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
@@ -50,15 +56,17 @@ export {
   updateProject,
 };
 
-/** GET /projects/:id + /projects/:id/publication-templates + /settings/scm-providers. */
+/** Load the project, commit settings, templates, and SCM providers. */
 export async function loadProjectSettings(projectId: string): Promise<ProjectSettingsState> {
-  const [projectData, templates, providersData] = await Promise.all([
+  const [projectData, commitSettings, templates, providersData] = await Promise.all([
     getProject(projectId),
+    getProjectCommitSettings(projectId),
     getProjectPublicationTemplates(projectId),
     listScmProviderConfigs().catch(() => [] as ScmProviderConfig[]),
   ]);
   return {
     project: projectData,
+    commitSettings,
     scmProviders: Array.isArray(providersData) ? providersData : [],
     templates,
     defaultFlags: {
@@ -81,7 +89,7 @@ export async function loadProjectSettings(projectId: string): Promise<ProjectSet
   };
 }
 
-export type { Project, ScmProviderConfig };
+export type { Project, ScmProviderConfig, ProjectCommitSettings };
 
 // --- Project Rules: GET/PATCH /projects/:id/rules, GET /projects/:id/rules/templates/:provider ---
 // Порт из frontend/src/pages/ProjectRules.jsx:43,72,95.

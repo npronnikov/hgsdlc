@@ -8,12 +8,12 @@ import en from '@shared/i18n/locales/en.json';
 import { message } from '@shared/index';
 import { ProjectSettingsPage } from './ProjectSettingsPage';
 import { useProjectSettings } from '../hooks/useProjectSettings';
-import { loadProjectSettings, resetProjectPublicationTemplates, updateProject, updateProjectPublicationTemplates } from '../api';
+import { loadProjectSettings, resetProjectPublicationTemplates, updateProject, updateProjectPublicationTemplates, updateProjectCommitSettings } from '../api';
 import type { Project } from '../../projects/api/projectsApi';
 
 vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api')>('../api'),
   loadProjectSettings: vi.fn(), resetProjectPublicationTemplates: vi.fn(), updateProjectPublicationTemplates: vi.fn(),
-  updateProject: vi.fn() }));
+  updateProject: vi.fn(), updateProjectCommitSettings: vi.fn() }));
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useAuth: () => ({ user: null }), canUseBenchmark: () => false,
@@ -33,7 +33,8 @@ function response(values: typeof stored, flag: boolean) { return { ...values,
   publish_commit_message_is_default: flag, publish_pr_title_is_default: flag,
   publish_pr_body_is_default: flag, human_approval_commit_message_is_default: flag,
   takeover_snapshot_commit_message_is_default: flag }; }
-function loaded(values = stored, flag = false) { return { project: { id: 'project-a', name: 'Project A', repositories: [] },
+function loaded(values = stored, flag = false) { return { project: { id: 'project-a', name: 'Project A', resource_version: 3, repositories: [] },
+  commitSettings: { gate_commit_identity_mode: 'technical' as const, resource_version: 3 },
   scmProviders: [], templates: response(values, flag), defaultFlags: {
     publish_commit_message_template: flag, publish_pr_title_template: flag,
     publish_pr_body_template: flag, human_approval_commit_message_template: flag,
@@ -51,6 +52,110 @@ function page() { return render(<MemoryRouter initialEntries={['/projects/projec
 beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage('en');
   vi.mocked(loadProjectSettings).mockResolvedValue(loaded()); });
 afterEach(() => { Modal.destroyAll(); });
+
+describe('commit settings authorship', () => {
+  it.each([['en', en.projectSettings], ['ru', ru.projectSettings]] as const)(
+    'shows the outer and inner navigation in %s with technical selected', async (language, labels) => {
+      await i18n.changeLanguage(language);
+      page();
+      expect(await screen.findByLabelText(labels.commitMessageTemplate)).toBeInTheDocument();
+      expect(navItem(labels.sectionCommitTemplates)).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: labels.commitTemplatesTab })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('tab', { name: labels.commitAuthorshipTab }));
+      expect(screen.getByRole('radio', { name: labels.commitIdentityTechnical })).toBeChecked();
+      expect(screen.getByRole('button', { name: /Save|Сохранить/ })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: labels.restoreAllTemplates })).not.toBeInTheDocument();
+      expect(screen.getByText(labels.commitIdentityAutomaticHelp)).toBeInTheDocument();
+    },
+  );
+
+  it('loads saved platform mode and keeps a separate Save for authorship', async () => {
+    vi.mocked(loadProjectSettings).mockResolvedValue({ ...loaded(), commitSettings: {
+      gate_commit_identity_mode: 'platform_user', resource_version: 7 },
+      project: { ...loaded().project, resource_version: 7 } });
+    vi.mocked(updateProjectCommitSettings).mockResolvedValue({ gate_commit_identity_mode: 'technical', resource_version: 8 });
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    expect(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: en.projectSettings.commitIdentityTechnical }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectCommitSettings).toHaveBeenCalledWith('project-a', {
+      gate_commit_identity_mode: 'technical', resource_version: 7,
+    }));
+    expect(updateProjectPublicationTemplates).not.toHaveBeenCalled();
+  });
+
+  it('keeps authorship mode when templates are reset', async () => {
+    vi.mocked(resetProjectPublicationTemplates).mockResolvedValue(response(defaults, true));
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    fireEvent.click(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser }));
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitTemplatesTab }));
+    fireEvent.click(restoreButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(resetProjectPublicationTemplates).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    expect(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser })).toBeChecked();
+    expect(updateProjectCommitSettings).not.toHaveBeenCalled();
+  });
+
+  it('retains the authorship draft when saving fails', async () => {
+    vi.mocked(updateProjectCommitSettings).mockRejectedValue(new Error('conflict'));
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    fireEvent.click(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(message.errorFrom).toHaveBeenCalled());
+    expect(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser })).toBeChecked();
+  });
+
+  it('ignores an old authorship response after project switch', async () => {
+    const pending = deferred<{ gate_commit_identity_mode: 'platform_user'; resource_version: number }>();
+    vi.mocked(updateProjectCommitSettings).mockReturnValue(pending.promise);
+    vi.mocked(loadProjectSettings).mockImplementation(async (id) => id === 'project-a' ? loaded() : {
+      ...loaded(), project: { ...loaded().project, id: 'project-b', resource_version: 10 },
+      commitSettings: { gate_commit_identity_mode: 'technical', resource_version: 10 },
+    });
+    const { result, rerender } = renderHook(({ id }) => useProjectSettings(id), { initialProps: { id: 'project-a' } });
+    await waitFor(() => expect(result.current.project?.resource_version).toBe(3));
+    act(() => result.current.setCommitIdentityMode('platform_user'));
+    act(() => { void result.current.saveCommitSettings(); });
+    rerender({ id: 'project-b' });
+    await waitFor(() => expect(result.current.project?.id).toBe('project-b'));
+    await act(async () => pending.resolve({ gate_commit_identity_mode: 'platform_user', resource_version: 4 }));
+    expect(result.current.commitIdentityMode).toBe('technical');
+    expect(result.current.project?.resource_version).toBe(10);
+  });
+
+  it('uses the new resource version for a repository save immediately after authorship', async () => {
+    vi.mocked(updateProjectCommitSettings).mockResolvedValue({ gate_commit_identity_mode: 'platform_user', resource_version: 4 });
+    vi.mocked(updateProject).mockResolvedValue({ ...loaded().project, resource_version: 5 });
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.project?.resource_version).toBe(3));
+    act(() => result.current.setCommitIdentityMode('platform_user'));
+    await act(async () => result.current.saveCommitSettings());
+    await act(async () => result.current.saveRepositories({ repositories: [] }));
+    expect(updateProject).toHaveBeenCalledWith('project-a', expect.objectContaining({ resource_version: 4 }));
+  });
+
+  it('keeps a newer resource version when an earlier reload finishes late', async () => {
+    const oldReload = deferred<ReturnType<typeof loaded>>();
+    vi.mocked(loadProjectSettings).mockResolvedValueOnce(loaded()).mockReturnValueOnce(oldReload.promise);
+    vi.mocked(updateProjectCommitSettings).mockResolvedValue({ gate_commit_identity_mode: 'platform_user', resource_version: 4 });
+    const { result } = renderHook(() => useProjectSettings('project-a'));
+    await waitFor(() => expect(result.current.project?.resource_version).toBe(3));
+    let reload!: Promise<void>;
+    act(() => { reload = result.current.reload('project-a'); });
+    act(() => result.current.setCommitIdentityMode('platform_user'));
+    await act(async () => result.current.saveCommitSettings());
+    await act(async () => { oldReload.resolve(loaded()); await reload; });
+    expect(result.current.project?.resource_version).toBe(4);
+    expect(result.current.commitIdentityMode).toBe('platform_user');
+  });
+});
 
 describe('publication template reset', () => {
   it('shows the takeover template and its variable guidance', async () => {

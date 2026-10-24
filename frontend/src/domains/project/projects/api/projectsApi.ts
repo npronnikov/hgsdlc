@@ -111,6 +111,29 @@ export async function getProject(projectId: string): Promise<Project> {
   return apiRequest<Project>(`/projects/${projectId}`);
 }
 
+export type GateCommitIdentityMode = 'technical' | 'platform_user';
+
+export interface ProjectCommitSettings {
+  gate_commit_identity_mode: GateCommitIdentityMode;
+  resource_version: number;
+}
+
+/** GET /projects/:id/commit-settings. */
+export async function getProjectCommitSettings(projectId: string): Promise<ProjectCommitSettings> {
+  return apiRequest<ProjectCommitSettings>(`/projects/${projectId}/commit-settings`);
+}
+
+/** PATCH /projects/:id/commit-settings. */
+export async function updateProjectCommitSettings(
+  projectId: string,
+  payload: ProjectCommitSettings,
+): Promise<ProjectCommitSettings> {
+  return apiRequest<ProjectCommitSettings>(`/projects/${projectId}/commit-settings`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 /** POST /projects (idempotency). */
 export async function createProject(payload: CreateProjectPayload): Promise<Project> {
   return apiRequest<Project>('/projects', {

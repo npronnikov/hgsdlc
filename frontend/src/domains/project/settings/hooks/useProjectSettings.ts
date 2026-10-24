@@ -12,10 +12,12 @@ import { message } from '@shared/index';
 import {
   type Project,
   type ScmProviderConfig,
+  type ProjectCommitSettings,
   loadProjectSettings,
   updateProject,
   updateProjectPublicationTemplates,
   resetProjectPublicationTemplates,
+  updateProjectCommitSettings,
 } from '../api';
 import {
   deriveRepositoryAlias,
@@ -96,6 +98,11 @@ export interface ProjectSettingsHook {
   saving: boolean;
   templateOperationPending: boolean;
   templateResetPending: boolean;
+  commitIdentityMode: ProjectCommitSettings['gate_commit_identity_mode'];
+  hasUnsavedCommitSettings: boolean;
+  setCommitIdentityMode: (mode: ProjectCommitSettings['gate_commit_identity_mode']) => void;
+  authorshipSaving: boolean;
+  saveCommitSettings: () => Promise<void>;
   activeSection: string;
   setActiveSection: (section: string) => void;
   defaultFlags: TemplateDefaultFlags;
@@ -141,6 +148,12 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
   const [saving, setSaving] = useState(false);
   const [templateOperationPending, setTemplateOperationPending] = useState(false);
   const [templateResetPending, setTemplateResetPending] = useState(false);
+  const [commitIdentityMode, setCommitIdentityMode] = useState<ProjectCommitSettings['gate_commit_identity_mode']>('technical');
+  const [authorshipSaving, setAuthorshipSaving] = useState(false);
+  const commitIdentityBaselineRef = useRef<ProjectCommitSettings['gate_commit_identity_mode']>('technical');
+  const activeAuthorshipOperationRef = useRef(false);
+  const authorshipGenerationRef = useRef(0);
+  const projectRef = useRef<Project | null>(null);
   const baselineRef = useRef<TemplateValues | null>(null);
   const operationGenerationRef = useRef(0);
   const activeTemplateOperationRef = useRef(false);
@@ -167,7 +180,17 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         // загрузки — не перезаписываем стейт и поля чужими данными другого проекта.
         if (isActive && !isActive()) return;
         const projectData = state.project;
-        setProject(projectData);
+        const incomingVersion = Math.max(projectData?.resource_version ?? -1, state.commitSettings.resource_version);
+        const currentProject = projectRef.current;
+        if (currentProject?.id === pid && (currentProject.resource_version ?? -1) > incomingVersion) return;
+        const loadedProject = projectData && {
+          ...projectData,
+          resource_version: incomingVersion,
+        };
+        projectRef.current = loadedProject;
+        setProject(loadedProject);
+        commitIdentityBaselineRef.current = state.commitSettings.gate_commit_identity_mode;
+        setCommitIdentityMode(state.commitSettings.gate_commit_identity_mode);
         setScmProviders(state.scmProviders);
         repositoryForm.setFieldsValue({
           scm_provider_id: projectData?.scm_provider_id || undefined,
@@ -194,6 +217,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     setTemplateOperationPending(false);
     setTemplateResetPending(false);
     setSaving(false);
+    setAuthorshipSaving(false);
     if (!projectId) return () => { mountedRef.current = false; operationGenerationRef.current++; };
     let active = true;
     reload(projectId, () => active).catch(() => {
@@ -204,7 +228,10 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
       mountedRef.current = false;
       operationGenerationRef.current++;
       activeTemplateOperationRef.current = false;
+      activeAuthorshipOperationRef.current = false;
+      authorshipGenerationRef.current++;
       baselineRef.current = null;
+      projectRef.current = null;
     };
   }, [projectId, reload]);
 
@@ -333,12 +360,48 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     }
   }, [form, projectId, t]);
 
+  const saveCommitSettings = useCallback(async () => {
+    if (!projectId || !mountedRef.current || projectIdRef.current !== projectId || activeAuthorshipOperationRef.current) return;
+    const currentProject = projectRef.current;
+    if (!currentProject || currentProject.resource_version == null) return;
+    const submitted = commitIdentityMode;
+    if (submitted === commitIdentityBaselineRef.current) return;
+    const generation = ++authorshipGenerationRef.current;
+    const isCurrent = () => mountedRef.current && projectIdRef.current === projectId
+      && authorshipGenerationRef.current === generation;
+    activeAuthorshipOperationRef.current = true;
+    setAuthorshipSaving(true);
+    try {
+      const saved = await updateProjectCommitSettings(projectId, {
+        gate_commit_identity_mode: submitted,
+        resource_version: currentProject.resource_version,
+      });
+      if (!isCurrent()) return;
+      commitIdentityBaselineRef.current = saved.gate_commit_identity_mode;
+      setCommitIdentityMode((draft) => draft === submitted ? saved.gate_commit_identity_mode : draft);
+      const latest = projectRef.current;
+      if (latest && saved.resource_version > (latest.resource_version ?? -1)) {
+        projectRef.current = { ...latest, resource_version: saved.resource_version };
+        setProject(projectRef.current);
+      }
+      message.success(tRef.current('projectSettings.commitSettingsSaved'));
+    } catch (err) {
+      if (isCurrent()) message.errorFrom(err as Error, tRef.current('projectSettings.failedSaveCommitSettings'));
+    } finally {
+      if (isCurrent()) {
+        activeAuthorshipOperationRef.current = false;
+        setAuthorshipSaving(false);
+      }
+    }
+  }, [commitIdentityMode, projectId]);
+
   const saveRepositories = useCallback(
     async (values: {
       scm_provider_id?: string;
       repositories: { repo_url?: string }[];
     }) => {
-      if (!projectId || !project) return;
+      const currentProject = projectRef.current;
+      if (!projectId || !currentProject || projectIdRef.current !== projectId) return;
       const repositories = normalizeRepositories({
         repositories: values.repositories as {
           alias?: string;
@@ -350,28 +413,34 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
       setSaving(true);
       try {
         const saved = await updateProject(projectId, {
-          name: project.name,
-          description: project.description || '',
+          name: currentProject.name,
+          description: currentProject.description || '',
           repo_url: primaryRepository?.repo_url || '',
           default_branch: primaryRepository?.default_branch || 'main',
-          team_id: project.team_id || undefined,
+          team_id: currentProject.team_id || undefined,
           scm_provider_id: values.scm_provider_id || undefined,
-          resource_version: project.resource_version ?? null,
+          resource_version: currentProject.resource_version ?? null,
           repositories,
         });
-        setProject(saved);
+        if (!mountedRef.current || projectIdRef.current !== projectId) return;
+        if ((saved.resource_version ?? -1) >= (projectRef.current?.resource_version ?? -1)) {
+          projectRef.current = saved;
+          setProject(saved);
+        }
         repositoryForm.setFieldsValue({
           scm_provider_id: saved?.scm_provider_id || undefined,
           repositories: repositoriesForForm(saved),
         });
         message.success(t('projectSettings.repositoriesSaved'));
       } catch (err) {
-        message.errorFrom(err as Error, t('projectSettings.failedSaveRepositories'));
+        if (mountedRef.current && projectIdRef.current === projectId) {
+          message.errorFrom(err as Error, t('projectSettings.failedSaveRepositories'));
+        }
       } finally {
-        setSaving(false);
+        if (mountedRef.current && projectIdRef.current === projectId) setSaving(false);
       }
     },
-    [project, projectId, repositoryForm, t],
+    [projectId, repositoryForm, t],
   );
 
   return {
@@ -381,6 +450,11 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     saving,
     templateOperationPending,
     templateResetPending,
+    commitIdentityMode,
+    hasUnsavedCommitSettings: commitIdentityMode !== commitIdentityBaselineRef.current,
+    setCommitIdentityMode,
+    authorshipSaving,
+    saveCommitSettings,
     activeSection,
     setActiveSection,
     defaultFlags,
