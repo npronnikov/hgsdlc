@@ -1,10 +1,17 @@
 name: CI
 
+# Оптимизированная версия для self-hosted раннеров (ветка ci/selfhosted-opt).
+# Контракт с раннерами (сервер 192.168.3.135, 3x ci-heavy 6g/4cpu + 2x ci-light 3.5g/2cpu):
+#   - образ gitverse/runner-image:ubuntu-latest уже содержит git/curl/JDK25/node24/python3;
+#   - Gradle сам докачивает JDK 21 (toolchain + foojay-resolver в settings.gradle)
+#     в GRADLE_USER_HOME=/root/.gradle — том, персистентный между прогонами;
+#   - ~/.npm и ~/.cache/ms-playwright тоже тома: npm ci и playwright install
+#     после первого прогона идут по тёплому кэшу;
+#   - поэтому здесь НЕТ setup-java/setup-node/actions/cache — они делали
+#     ту же работу второй раз поверх образа.
 on:
   push:
-    # Все долгоживущие ветки: прямые коммиты в development разрешены contributing-гайдом (§1.2),
-    # поэтому они обязаны проходить CI наравне с PR.
-    branches: [master, bank, development, experimental]
+    branches: [master, develop, development, experimental, bank, ci/selfhosted-opt]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -13,7 +20,6 @@ on:
         type: boolean
         default: true
 
-# Отменяем устаревшие прогоны на том же ref, чтобы не расходовать раннеры впустую.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -21,72 +27,29 @@ concurrency:
 permissions:
   contents: read
 
-# Двухслойный конвейер: сначала дешёвые гейты (сборка + typecheck + lint),
-# затем тесты. Каждый тест ждёт только свой гейт (пайплайн, не барьер):
-#
-#   backend-build ──┬─→ backend-test
-#   frontend-checks ┼─→ frontend-test
-#   frontend-build ─┴─→ e2e
-#
-# Падение сборки/линта отсекает дорогие прогоны, а e2e не ждёт юнит-тесты —
-# стартует сразу после сборки. Компиляция не дублируется бустом: setup-gradle
-# `actions/cache` переносит Gradle cache между job'ами, `--build-cache` даёт cache-hit на class'ах.
-# Цена параллельности — npm ci в каждом frontend-job'е (~15-25s с кэшем setup-node).
 jobs:
   backend-build:
     name: Backend (build)
-    runs-on: ubuntu-latest
+    runs-on: ci-heavy
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache Gradle
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('backend/**/*.gradle*', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      # Компиляция main + test и jar; сами тесты — в backend-test.
+      # JDK 21 докачивает toolchain-resolver в /root/.gradle/jdks (том) — только первый прогон.
       - name: Build (no tests)
         run: ./gradlew assemble testClasses -PskipFrontend=true --no-daemon --stacktrace --build-cache
 
   backend-test:
     name: Backend (test)
-    runs-on: ubuntu-latest
+    runs-on: ci-heavy
     needs: [backend-build]
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache Gradle
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('backend/**/*.gradle*', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
 
       - name: Test
         run: ./gradlew test --no-daemon --stacktrace --build-cache
@@ -101,20 +64,14 @@ jobs:
 
   frontend-checks:
     name: Frontend (typecheck + lint)
-    runs-on: ubuntu-latest
+    runs-on: ci-light
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
+      # node 24 уже в образе; ~/.npm — том, npm ci идёт по тёплому кэшу.
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
@@ -126,20 +83,13 @@ jobs:
 
   frontend-test:
     name: Frontend (vitest)
-    runs-on: ubuntu-latest
+    runs-on: ci-light
     needs: [frontend-checks]
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -149,28 +99,20 @@ jobs:
 
   frontend-build:
     name: Frontend (build)
-    runs-on: ubuntu-latest
+    runs-on: ci-light
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      # NODE_OPTIONS зашит в сам script "build" (monaco/reactflow/antd не влезают в 2GB heap).
+      # NODE_OPTIONS зашит в сам script "build" (monico/reactflow/antd не влезают в 2GB heap).
       - name: Build
         run: npm run build
 
-      # Готовый dist переиспользуется job'ом e2e (vite preview без повторной сборки).
       - name: Upload dist artifact
         uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
         with:
@@ -180,75 +122,29 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    runs-on: ubuntu-latest
-    # Фоновый bootRun + vite preview + Playwright — страхуемся от зависаний (иначе дефолт 6ч).
+    runs-on: ci-heavy
     timeout-minutes: 30
-    # Постоянный регресс: бежит на push в долгоживущие ветки и на каждый PR.
-    # На workflow_dispatch — по флагу run_e2e (по умолчанию вкл).
     if: >-
       ${{
         github.event_name == 'push'
         || github.event_name == 'pull_request'
         || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
       }}
-    # Гейт на сборку и линт (не на юнит-тесты): e2e идёт параллельно с
-    # backend-test и frontend-test — свой результат даёт независимо от них.
     needs: [backend-build, frontend-checks, frontend-build]
-    # Стенд: backend поднимается bootRun'ом (профиль e2e → стаб claude-агента);
-    # dist приходит артефактом из frontend-build — НЕ пересобирается.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache Gradle
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('backend/**/*.gradle*', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            e2e/package-lock.json
-
-      # Chromium (~150MB) кэшируется между прогонами; ключ — lockfile e2e (версия Playwright).
-      - name: Cache Playwright browsers
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
 
       # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
       - name: Start backend (H2, e2e profile)
         working-directory: backend
         run: SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon --build-cache > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
 
-      # Готовый dist приходит артефактом из frontend-build (без повторной сборки).
-      # Кладём его по тому же пути, где его ждёт vite.config (frontend/dist),
-      # чтобы `vite preview` поднял именно ту сборку, которую мы только что собрали.
       - name: Download frontend dist
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
         with:
           name: frontend-dist
           path: frontend/dist
 
-      # node_modules нужен: vite preview — это vite-CLI, который запускается из локального
-      # node_modules. npm ci кэшируется через setup-node → быстро. VITE_PREVIEW_PORT
-      # задаёт порт preview-сервера; --strictPort — чтобы при коллизии упасть,
-      # а не тихо занять соседний порт (тогда wait-for повиснет на базовом URL).
       - name: Install frontend deps (for vite preview CLI) & start preview
         working-directory: frontend
         env:
@@ -263,7 +159,8 @@ jobs:
           e2e/scripts/wait-for.sh http://127.0.0.1:8080/api/flows 180
           e2e/scripts/wait-for.sh http://127.0.0.1:4173 60
 
-      # install идемпотентен: при попадании кэша браузеров шаг сводится к системным deps.
+      # ~/.cache/ms-playwright — том: chromium скачивается один раз; --with-deps
+      # остаётся до проверки, что системные библиотеки уже есть в runner-image.
       - name: Install e2e deps + browser
         working-directory: e2e
         run: |
@@ -272,7 +169,6 @@ jobs:
 
       - name: Run Playwright
         working-directory: e2e
-        # E2E_BASE_URL переключает playwright.config.js (`baseURL`) на тестируемый фронтенд.
         env:
           E2E_BASE_URL: http://127.0.0.1:4173
         run: npx playwright test
