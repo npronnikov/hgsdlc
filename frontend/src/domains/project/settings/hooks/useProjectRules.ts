@@ -55,6 +55,7 @@ export function useProjectRules(
   const currentProjectIdRef = useRef(projectId);
   currentProjectIdRef.current = projectId;
   const mountedRef = useRef(false);
+  const projectSessionRef = useRef(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [templateLoading, setTemplateLoading] = useState<boolean>(false);
@@ -68,6 +69,10 @@ export function useProjectRules(
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  useEffect(() => {
+    projectSessionRef.current += 1;
+  }, [projectId]);
 
   useEffect(() => {
     setSaving(false);
@@ -101,6 +106,9 @@ export function useProjectRules(
 
   const saveProjectRules = useCallback(async (): Promise<void> => {
     if (!projectId) return;
+    const session = projectSessionRef.current;
+    const isCurrentSession = () => mountedRef.current && currentProjectIdRef.current === projectId
+      && projectSessionRef.current === session;
     setSaving(true);
     try {
       const state = await updateProjectRules(projectId, {
@@ -110,17 +118,17 @@ export function useProjectRules(
       if (currentProjectIdRef.current === projectId) {
         onRulesSaved?.(projectId, resourceVersion, state.resource_version);
       }
-      if (!mountedRef.current || currentProjectIdRef.current !== projectId) return;
+      if (!isCurrentSession()) return;
       setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
       setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown);
       setResourceVersion(state.resource_version);
       message.success(t('projectSettings.rulesSaved'));
     } catch (err) {
-      if (mountedRef.current && currentProjectIdRef.current === projectId) {
+      if (isCurrentSession()) {
         message.errorFrom(err, t('projectSettings.failedSaveRules'));
       }
     } finally {
-      if (mountedRef.current && currentProjectIdRef.current === projectId) setSaving(false);
+      if (isCurrentSession()) setSaving(false);
     }
   }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown, onRulesSaved, t]);
 

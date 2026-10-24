@@ -223,4 +223,50 @@ describe('ProjectRulesSection', () => {
     expect(screen.getByDisplayValue('# Second project')).toBeInTheDocument();
     expect(onRulesSaved).not.toHaveBeenCalled();
   });
+
+  it('keeps a fresh rules draft after switching away and back before an old save resolves', async () => {
+    let finishOldSave!: (value: {
+      rules_bootstrap_markdown: string;
+      generated_repository_rules_markdown: string;
+      resource_version: number;
+    }) => void;
+    const oldSave = new Promise<{
+      rules_bootstrap_markdown: string;
+      generated_repository_rules_markdown: string;
+      resource_version: number;
+    }>((resolve) => { finishOldSave = resolve; });
+    let firstProjectLoads = 0;
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === '/projects/project-1/rules' && options?.method === 'PATCH') return oldSave;
+      if (path === '/projects/project-1/rules') {
+        firstProjectLoads += 1;
+        return {
+          rules_bootstrap_markdown: firstProjectLoads === 1 ? '# First project' : '# Reopened project',
+          generated_repository_rules_markdown: '', resource_version: 3,
+        };
+      }
+      if (path === '/projects/project-2/rules') return {
+        rules_bootstrap_markdown: '# Second project', generated_repository_rules_markdown: '', resource_version: 10,
+      };
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const onRulesSaved = vi.fn();
+    const { rerender } = render(<ProjectRulesSection projectId="project-1" onRulesSaved={onRulesSaved} />);
+    fireEvent.change(await screen.findByDisplayValue('# First project'), { target: { value: '# Old saved draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/rules', expect.objectContaining({ method: 'PATCH' })));
+
+    rerender(<ProjectRulesSection projectId="project-2" onRulesSaved={onRulesSaved} />);
+    await screen.findByDisplayValue('# Second project');
+    rerender(<ProjectRulesSection projectId="project-1" onRulesSaved={onRulesSaved} />);
+    fireEvent.change(await screen.findByDisplayValue('# Reopened project'), { target: { value: '# Fresh unsaved draft' } });
+    await act(async () => {
+      finishOldSave({ rules_bootstrap_markdown: '# Old saved draft', generated_repository_rules_markdown: '', resource_version: 4 });
+      await oldSave;
+    });
+
+    expect(screen.getByDisplayValue('# Fresh unsaved draft')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(onRulesSaved).toHaveBeenCalledWith('project-1', 3, 4);
+  });
 });
