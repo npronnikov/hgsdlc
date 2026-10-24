@@ -238,6 +238,46 @@ describe('commit settings authorship', () => {
     expect(message.errorFrom).not.toHaveBeenCalled();
   });
 
+  it('uses a pending rules save version after leaving the rules section', async () => {
+    const pendingRulesSave = deferred<{
+      rules_bootstrap_markdown: string;
+      generated_repository_rules_markdown: string;
+      resource_version: number;
+    }>();
+    vi.mocked(getProjectRules).mockResolvedValue({
+      rules_bootstrap_markdown: '# Existing rules', generated_repository_rules_markdown: '', resource_version: 3,
+    });
+    vi.mocked(updateProjectRules).mockReturnValue(pendingRulesSave.promise);
+    vi.mocked(updateProjectCommitSettings).mockImplementation(async (_projectId, payload) => {
+      if (payload.resource_version !== 4) throw new Error('resource_version conflict');
+      return { gate_commit_identity_mode: payload.gate_commit_identity_mode, resource_version: 5 };
+    });
+
+    page();
+    await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+    fireEvent.click(navItem(en.projectSettings.sectionProjectRules));
+    await screen.findByDisplayValue('# Existing rules');
+    fireEvent.change(screen.getByDisplayValue('# Existing rules'), { target: { value: '# Updated rules' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectRules).toHaveBeenCalled());
+
+    fireEvent.click(navItem(en.projectSettings.sectionCommitTemplates));
+    fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
+    await act(async () => {
+      pendingRulesSave.resolve({
+        rules_bootstrap_markdown: '# Updated rules', generated_repository_rules_markdown: '', resource_version: 4,
+      });
+      await pendingRulesSave.promise;
+    });
+    expect(message.success).not.toHaveBeenCalledWith(en.projectSettings.rulesSaved);
+
+    fireEvent.click(screen.getByRole('radio', { name: en.projectSettings.commitIdentityPlatformUser }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateProjectCommitSettings).toHaveBeenCalled());
+    expect(vi.mocked(updateProjectCommitSettings).mock.calls[0]?.[1].resource_version).toBe(4);
+    expect(message.errorFrom).not.toHaveBeenCalled();
+  });
+
   it('does not advance stale project data with a rules version from a separate edit', async () => {
     const { result } = renderHook(() => useProjectSettings('project-a'));
     await waitFor(() => expect(result.current.project?.resource_version).toBe(3));

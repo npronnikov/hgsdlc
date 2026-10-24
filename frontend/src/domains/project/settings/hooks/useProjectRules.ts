@@ -107,11 +107,13 @@ export function useProjectRules(
         rules_bootstrap_markdown: rulesBootstrapMarkdown,
         resource_version: resourceVersion,
       });
+      if (currentProjectIdRef.current === projectId) {
+        onRulesSaved?.(projectId, resourceVersion, state.resource_version);
+      }
       if (!mountedRef.current || currentProjectIdRef.current !== projectId) return;
       setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
       setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown);
       setResourceVersion(state.resource_version);
-      onRulesSaved?.(projectId, resourceVersion, state.resource_version);
       message.success(t('projectSettings.rulesSaved'));
     } catch (err) {
       if (mountedRef.current && currentProjectIdRef.current === projectId) {
