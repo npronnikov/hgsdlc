@@ -35,7 +35,7 @@ permissions:
 jobs:
   backend-build:
     name: Backend (build)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: backend
@@ -64,7 +64,7 @@ jobs:
 
   backend-test:
     name: Backend (test)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     needs: [backend-build]
     defaults:
       run:
@@ -101,7 +101,7 @@ jobs:
 
   frontend-checks:
     name: Frontend (typecheck + lint)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
@@ -126,7 +126,7 @@ jobs:
 
   frontend-test:
     name: Frontend (vitest)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     needs: [frontend-checks]
     defaults:
       run:
@@ -149,7 +149,7 @@ jobs:
 
   frontend-build:
     name: Frontend (build)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
@@ -180,7 +180,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     # Фоновый bootRun + vite preview + Playwright — страхуемся от зависаний (иначе дефолт 6ч).
     timeout-minutes: 30
     # Постоянный регресс: бежит на push в долгоживущие ветки и на каждый PR.
