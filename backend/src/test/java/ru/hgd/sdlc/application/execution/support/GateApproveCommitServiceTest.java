@@ -55,7 +55,7 @@ class GateApproveCommitServiceTest {
     }
 
     @Test
-    void technicalCommitRejectsEmptyMockedRuntimeGitIdentityBeforeGitEffects() {
+    void legacyTechnicalCommitRejectsEmptyMockedRuntimeGitIdentityBeforeGitEffects() {
         RunGitCommandRunner git = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
         SettingsService settings = Mockito.mock(SettingsService.class);
@@ -69,11 +69,8 @@ class GateApproveCommitServiceTest {
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID()).build();
         GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(runId).build();
-        var identity = new GateCommitIdentityResolver.ApprovalIdentity("technical", "technical@example.com",
-                "technical", "technical@example.com", ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL);
-
         var failure = assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
-                () -> service.commitApproveRepositories(run, gate, "Looks good", "alice", identity));
+                () -> service.commitApproveRepositories(run, gate, "Looks good", "alice"));
 
         assertTrue(failure.getMessage().contains("Runtime local git identity is empty"));
         Mockito.verifyNoInteractions(git);

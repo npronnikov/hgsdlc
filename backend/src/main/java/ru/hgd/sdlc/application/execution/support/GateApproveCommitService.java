@@ -31,6 +31,7 @@ import java.util.UUID;
 public class GateApproveCommitService {
     private static final int MAX_GATE_COMMENT_LENGTH = 400;
     private static final String APPROVAL_OPERATION_TRAILER = "HGSDLC-Approval-Operation";
+    private static final String APPROVAL_IDENTITY_MODE_TRAILER = "HGSDLC-Approval-Identity-Mode";
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -92,9 +93,6 @@ public class GateApproveCommitService {
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
-        if (approvalIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
-            technicalIdentityFromSettings();
-        }
         Path operationRoot = operationRoot(run, gate);
         Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
 
@@ -113,7 +111,7 @@ public class GateApproveCommitService {
         }
 
         if (approvalIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
-            ensureGitIdentity(run.getId(), workingDirectory, operationRoot);
+            ensureGitIdentity(run.getId(), workingDirectory, operationRoot, approvalIdentity);
         }
 
         ensureSuccess("git add -A", runGit(
@@ -124,7 +122,8 @@ public class GateApproveCommitService {
                 "approve_add"
         ));
 
-        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);
+        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername,
+                operationMarker, approvalIdentity.mode());
         CommandResult commitResult = runGitWithEnvironment(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
@@ -169,12 +168,8 @@ public class GateApproveCommitService {
     ) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
-        if (approvalIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
-            technicalIdentityFromSettings();
-        }
         String normalizedComment = normalizeGateComment(comment);
         String operationMarker = approvalOperationMarker(run, gate);
-        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername, operationMarker);
         List<RepositoryCommitResult> results = new ArrayList<>();
         List<RepositoryInspection> inspections = new ArrayList<>();
         Path operationRoot = operationRoot(run, gate);
@@ -220,7 +215,9 @@ public class GateApproveCommitService {
         }
         GateCommitIdentityResolver.ApprovalIdentity effectiveIdentity = effectiveFields == null
                 ? approvalIdentity
-                : effectiveFields.toApprovalIdentity(approvalIdentity.mode());
+                : effectiveFields.toApprovalIdentity();
+        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername,
+                operationMarker, effectiveIdentity.mode());
         for (RepositoryInspection inspection : inspections) {
             if (inspection.reusableSha().isPresent()) {
                 results.add(new RepositoryCommitResult(inspection.repository().alias(), "reused",
@@ -228,7 +225,8 @@ public class GateApproveCommitService {
                 continue;
             }
             if (effectiveIdentity.mode() == GateCommitIdentityMode.TECHNICAL) {
-                ensureGitIdentity(run.getId(), inspection.repository().root(), inspection.operationRoot());
+                ensureGitIdentity(run.getId(), inspection.repository().root(), inspection.operationRoot(),
+                        effectiveIdentity);
             }
             results.add(commitRepository(run, inspection.repository(), inspection.operationRoot(), message,
                     inspection.clean(), effectiveIdentity));
@@ -458,7 +456,25 @@ public class GateApproveCommitService {
         if (fields.length != 5 || !fields[4].isBlank()) {
             throw new ValidationException("Failed to read reusable approval Git identity");
         }
-        return new CommitIdentity(fields[0], fields[1], fields[2], fields[3]);
+        CommandResult modeResult = runGit(runId,
+                List.of("git", "show", "-s",
+                        "--format=%(trailers:key=" + APPROVAL_IDENTITY_MODE_TRAILER + ",valueonly)", "HEAD"),
+                workingDirectory, operationRoot, "approve_inspect_identity_mode");
+        ensureSuccess("git show approval identity mode", modeResult);
+        List<String> modeValues = modeResult.stdout().lines().map(String::trim).filter(value -> !value.isEmpty()).toList();
+        GateCommitIdentityMode mode;
+        if (modeValues.isEmpty()) {
+            mode = GateCommitIdentityMode.TECHNICAL;
+        } else if (modeValues.size() == 1) {
+            mode = switch (modeValues.getFirst()) {
+                case "technical" -> GateCommitIdentityMode.TECHNICAL;
+                case "platform_user" -> GateCommitIdentityMode.PLATFORM_USER;
+                default -> throw new ValidationException("Reusable approval Git identity mode is invalid");
+            };
+        } else {
+            throw new ValidationException("Reusable approval Git identity mode is invalid");
+        }
+        return new CommitIdentity(fields[0], fields[1], fields[2], fields[3], mode);
     }
 
     private GateCommitIdentityResolver.ApprovalIdentity technicalIdentityFromSettings() {
@@ -483,10 +499,9 @@ public class GateApproveCommitService {
             Optional<String> reusableSha, CommitIdentity reusableIdentity) {
     }
 
-    private record CommitIdentity(String authorName, String authorEmail, String committerName, String committerEmail) {
-        private GateCommitIdentityResolver.ApprovalIdentity toApprovalIdentity(GateCommitIdentityMode requestedMode) {
-            GateCommitIdentityMode mode = authorName.equals(committerName) && authorEmail.equals(committerEmail)
-                    ? requestedMode : GateCommitIdentityMode.PLATFORM_USER;
+    private record CommitIdentity(String authorName, String authorEmail, String committerName, String committerEmail,
+            GateCommitIdentityMode mode) {
+        private GateCommitIdentityResolver.ApprovalIdentity toApprovalIdentity() {
             return new GateCommitIdentityResolver.ApprovalIdentity(authorName, authorEmail,
                     committerName, committerEmail, mode);
         }
@@ -511,23 +526,18 @@ public class GateApproveCommitService {
         return List.of("git", "status", "--porcelain");
     }
 
-    private void ensureGitIdentity(UUID runId, Path workingDirectory, Path operationRoot) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = settings == null ? null : TextUtil.trimToNull(settings.localGitUsername());
-        String localEmail = settings == null ? null : TextUtil.trimToNull(settings.localGitEmail());
-        if (localUser == null || localEmail == null) {
-            throw new ValidationException("Runtime local git identity is empty");
-        }
+    private void ensureGitIdentity(UUID runId, Path workingDirectory, Path operationRoot,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
         ensureSuccess("git config user.name", runGit(
                 runId,
-                List.of("git", "config", "user.name", localUser),
+                List.of("git", "config", "user.name", approvalIdentity.committerName()),
                 workingDirectory,
                 operationRoot,
                 "approve_config_user_name"
         ));
         ensureSuccess("git config user.email", runGit(
                 runId,
-                List.of("git", "config", "user.email", localEmail),
+                List.of("git", "config", "user.email", approvalIdentity.committerEmail()),
                 workingDirectory,
                 operationRoot,
                 "approve_config_user_email"
@@ -587,7 +597,8 @@ public class GateApproveCommitService {
             GateInstanceEntity gate,
             String normalizedComment,
             String approverUsername,
-            String operationMarker
+            String operationMarker,
+            GateCommitIdentityMode identityMode
     ) {
         String template = projectPublicationTemplateService
                 .resolveEffectiveTemplates(run.getProjectId())
@@ -601,7 +612,9 @@ public class GateApproveCommitService {
             if (rendered.isBlank()) {
                 throw new ValidationException("Human approval commit message template rendered an empty message");
             }
-            return rendered + "\n\n" + APPROVAL_OPERATION_TRAILER + ": " + operationMarker;
+            return rendered + "\n\n" + APPROVAL_OPERATION_TRAILER + ": " + operationMarker
+                    + "\n" + APPROVAL_IDENTITY_MODE_TRAILER + ": "
+                    + identityMode.name().toLowerCase(Locale.ROOT);
         } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
             throw new ValidationException("Human approval commit message template failed: " + ex.getMessage());
         }
