@@ -13,7 +13,7 @@ describe('SCM provider availability', () => {
           { id: 'active', name: 'Active provider', scm_provider: 'github', enabled: true },
           { id: 'disabled', name: 'Disabled provider', scm_provider: 'gitea', enabled: false },
           { id: 'unspecified', name: 'Unspecified provider', scm_provider: 'bitbucket' },
-        ]} />
+        ]} readOnly={false} saving={false} onRepairCatalog={() => undefined} />
       </Form>,
     );
     fireEvent.mouseDown(screen.getByRole('combobox'));

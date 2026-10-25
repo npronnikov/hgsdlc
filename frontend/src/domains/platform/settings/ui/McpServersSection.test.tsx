@@ -106,14 +106,16 @@ describe('McpServersSection', () => {
     });
   });
 
-  it('renders the constructor modal from the header add action', async () => {
+  it('opens the constructor from the server definitions section', async () => {
     const user = userEvent.setup();
     render(<McpServersSection readOnly={false} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    const createButton = await screen.findByRole('button', { name: 'New MCP server' });
+    expect(createButton.parentElement).toContainElement(screen.getByRole('heading', { name: 'Server Definitions' }));
+    expect(document.getElementById('hg-header-actions-root')).not.toContainElement(createButton);
+    await user.click(createButton);
     const dialog = await screen.findByRole('dialog');
 
-    expect(screen.getByRole('button', { name: 'Add MCP server' }).closest('.page-header-controls')).not.toBeNull();
     expect(within(dialog).getByLabelText('Server name')).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Connection type')).toBeInTheDocument();
     expect(within(dialog).getByText('STDIO')).toBeInTheDocument();
@@ -133,7 +135,7 @@ describe('McpServersSection', () => {
     const user = userEvent.setup();
     render(<McpServersSection readOnly={false} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
     await user.click(screen.getByRole('button', { name: /Add argument/ }));
     await user.click(screen.getByRole('button', { name: /Add env/ }));
     await user.click(screen.getByRole('button', { name: /Add field/ }));
@@ -149,7 +151,7 @@ describe('McpServersSection', () => {
     const user = userEvent.setup();
     render(<McpServersSection readOnly={false} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
     const preview = await screen.findByLabelText('Generated JSON preview');
 
     const lineNumbers = within(screen.getByTestId('mcp-json-preview-line-numbers')).getAllByText(/^\d+$/);
@@ -176,7 +178,7 @@ describe('McpServersSection', () => {
     });
     render(<McpServersSection readOnly={false} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
     await user.clear(screen.getByLabelText('Server name'));
     await user.type(screen.getByLabelText('Server name'), 'filesystem');
     await user.clear(screen.getByLabelText('Command'));
@@ -226,7 +228,7 @@ describe('McpServersSection', () => {
     const user = userEvent.setup();
     render(<McpServersSection readOnly={false} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
     const preview = await screen.findByLabelText('Generated JSON preview');
 
     fireEvent.change(preview, { target: { value: JSON.stringify({
@@ -294,7 +296,7 @@ describe('McpServersSection', () => {
     });
     render(<McpServersSection readOnly={false} />);
 
-    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
     await user.clear(screen.getByLabelText('Server name'));
     await user.type(screen.getByLabelText('Server name'), 'filesystem');
     await user.clear(screen.getByLabelText('Command'));

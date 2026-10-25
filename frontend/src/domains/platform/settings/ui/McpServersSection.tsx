@@ -10,7 +10,6 @@ import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
-import { HeaderActionsPortal } from '@app/shell';
 import { isFormValidationError } from '@shared/index';
 import { useMcpServers } from '../hooks';
 import {
@@ -233,17 +232,19 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
 
   return (
     <>
-      <HeaderActionsPortal>
-        <div className="page-header page-header-controls">
-          <Button onClick={() => openModal()} disabled={readOnly}>
-            {t('settingsPage.addMcpServer')}
-          </Button>
-        </div>
-      </HeaderActionsPortal>
-
       <SettingSection
         title={t('settingsPage.serverDefinitions')}
         desc={t('settingsPage.serverDefinitionsDesc')}
+        extra={(
+          <Button
+            icon={<PlusOutlined />}
+            aria-label={t('settingsPage.mcpServerCreateAction')}
+            onClick={() => openModal()}
+            disabled={readOnly}
+          >
+            {t('settingsPage.mcpServerCreateAction')}
+          </Button>
+        )}
         last
       >
         <Table<McpServer>

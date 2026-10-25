@@ -5,9 +5,9 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Select, Space, Table, Tag } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip } from 'antd';
+import { LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { HeaderActionsPortal } from '@app/shell';
 
 import { TESTIDS } from '@shared/testids/testids';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
@@ -217,12 +217,6 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       key: 'display_name',
     },
     {
-      title: t('settingsPage.externalGatesColStatus'),
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: string) => <Tag color={statusTone(status)}>{status}</Tag>,
-    },
-    {
       title: t('settingsPage.externalGatesColSecret'),
       dataIndex: 'secret_configured',
       key: 'secret_configured',
@@ -234,86 +228,91 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       title: t('common.actions'),
       key: 'actions',
       render: (_: unknown, adapter: ExternalAdapterConfig) => (
-        <Space direction="vertical" size={4}>
-          <Space size={4}>
+        <Space size={4} style={{ whiteSpace: 'nowrap' }}>
+          <Tooltip title={t('settingsPage.externalGatesTest')}>
             <Button
               size="small"
+              icon={<LinkOutlined />}
+              aria-label={t('settingsPage.externalGatesTest')}
               loading={testing === adapter.id}
               disabled={readOnly}
               onClick={() => void runTest(adapter)}
               data-testid={TESTIDS.settings.externalGateTestConnection(adapter.id)}
-            >
-              {t('settingsPage.externalGatesTest')}
-            </Button>
-            <Button
-              size="small"
-              disabled={readOnly}
-              onClick={() => openEdit(adapter)}
-              data-testid={TESTIDS.settings.externalGateEdit(adapter.id)}
-            >
-              {t('common.edit')}
-            </Button>
-          </Space>
-          <Space size={4}>
-            <Button
-              size="small"
-              disabled={readOnly}
-              onClick={() => void toggleStatus(adapter, adapter.status !== 'active')}
-            >
-              {adapter.status === 'active' ? t('common.disable') : t('common.enable')}
-            </Button>
-            <Button
-              size="small"
-              danger
-              disabled={readOnly}
-              onClick={() => {
-                modal.confirm({
-                  title: t('settingsPage.externalGatesDeleteTitle'),
-                  content: t('settingsPage.externalGatesDeleteConfirm', {
-                    name: adapter.display_name || adapter.id,
-                  }),
-                  okText: t('common.delete'),
-                  okButtonProps: { danger: true },
-                  onOk: () => removeAdapter(adapter),
-                });
-              }}
-            >
-              {t('common.delete')}
-            </Button>
-          </Space>
+            />
+          </Tooltip>
+          <Button
+            size="small"
+            disabled={readOnly}
+            onClick={() => openEdit(adapter)}
+            data-testid={TESTIDS.settings.externalGateEdit(adapter.id)}
+          >
+            {t('common.edit')}
+          </Button>
+          <Button
+            size="small"
+            disabled={readOnly}
+            onClick={() => void toggleStatus(adapter, adapter.status !== 'active')}
+          >
+            {adapter.status === 'active' ? t('common.disable') : t('common.enable')}
+          </Button>
+          <Button
+            size="small"
+            danger
+            disabled={readOnly}
+            onClick={() => {
+              modal.confirm({
+                title: t('settingsPage.externalGatesDeleteTitle'),
+                content: t('settingsPage.externalGatesDeleteConfirm', {
+                  name: adapter.display_name || adapter.id,
+                }),
+                okText: t('common.delete'),
+                okButtonProps: { danger: true },
+                onOk: () => removeAdapter(adapter),
+              });
+            }}
+          >
+            {t('common.delete')}
+          </Button>
         </Space>
       ),
+    },
+    {
+      title: t('settingsPage.externalGatesColStatus'),
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string) => <Tag color={statusTone(status)}>{status}</Tag>,
     },
   ], [t, readOnly, testing, teamId]);
 
   return (
     <>
-      <HeaderActionsPortal>
-        {!readOnly && teamId && (
+      <SettingSection
+        title={t('settingsPage.externalGatesConfigsTitle')}
+        desc={t('settingsPage.externalGatesConfigsDesc')}
+        extra={!readOnly && teamId ? (
           <Button
-            type="primary"
-            size="small"
+            icon={<PlusOutlined />}
+            aria-label={t('settingsPage.externalGatesAdd')}
             onClick={openCreate}
             data-testid={TESTIDS.settings.externalGateCreate}
           >
             {t('settingsPage.externalGatesAdd')}
           </Button>
-        )}
-      </HeaderActionsPortal>
-
-      <SettingSection
-        title={t('settingsPage.externalGatesConfigsTitle')}
-        extra={teams.length > 1 ? (
-          <Select
-            value={teamId ?? undefined}
-            style={{ minWidth: 200 }}
-            options={teams.map((team) => ({ value: team.id, label: team.name }))}
-            onChange={(value: string) => selectTeam(value)}
-            data-testid={TESTIDS.settings.externalGateTeamSelect}
-          />
         ) : undefined}
         last
       >
+        {teams.length > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: 8 }}>
+            <Select
+              value={teamId ?? undefined}
+              aria-label={t('settingsPage.externalGatesTeamLabel')}
+              style={{ minWidth: 200 }}
+              options={teams.map((team) => ({ value: team.id, label: team.name }))}
+              onChange={(value: string) => selectTeam(value)}
+              data-testid={TESTIDS.settings.externalGateTeamSelect}
+            />
+          </div>
+        )}
         {/* Пока команды грузятся — та же таблица со спиннером (без мигания
             no-team веткой); Alert — только для настоящего «нет команд» */}
         {!teamsLoading && !teamId ? (
@@ -327,6 +326,7 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
             columns={columns}
             dataSource={adapters}
             pagination={false}
+            scroll={{ x: 'max-content' }}
             data-testid={TESTIDS.settings.externalGatesTable}
           />
           <Modal

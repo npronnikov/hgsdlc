@@ -69,7 +69,6 @@ export function SettingsPage(): JSX.Element {
   }, [gitSectionRequested, externalGatesOnly]);
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
-  const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
   const sections = useMemo(() => {
@@ -158,23 +157,6 @@ export function SettingsPage(): JSX.Element {
         {isFormSection && (
           <div className="page-header page-header-controls">
             <Space>
-              {activeSection === 'Catalog Settings' && (
-                <Button
-                  onClick={() => setRepairModalOpen(true)}
-                  loading={saving}
-                  disabled={isReadOnlySettings}
-                >
-                  {t('settingsPage.repairCatalog')}
-                </Button>
-              )}
-              {activeSection === 'Git Settings' && (
-                <Button
-                  onClick={() => handleOpenProviderModal(null)}
-                  disabled={isReadOnlySettings || scmProviderOptions.length === 0}
-                >
-                  {t('settingsPage.addScmProvider')}
-                </Button>
-              )}
               <Button
                 type="primary"
                 onClick={() => {
@@ -190,17 +172,6 @@ export function SettingsPage(): JSX.Element {
                 {t('common.save')}
               </Button>
             </Space>
-          </div>
-        )}
-        {activeSection === 'API Keys Settings' && (
-          <div className="page-header page-header-controls">
-            <Button
-              type="primary"
-              onClick={() => setApiKeyCreateOpen(true)}
-              disabled={isReadOnlySettings}
-            >
-              {t('settingsPage.generateApiKey')}
-            </Button>
           </div>
         )}
       </HeaderActionsPortal>
@@ -245,7 +216,12 @@ export function SettingsPage(): JSX.Element {
               )}
 
               {activeSection === 'Catalog Settings' && (
-                <CatalogSettingsSection scmProviderConfigs={scmProviderConfigs} />
+                <CatalogSettingsSection
+                  scmProviderConfigs={scmProviderConfigs}
+                  readOnly={isReadOnlySettings}
+                  saving={saving}
+                  onRepairCatalog={() => setRepairModalOpen(true)}
+                />
               )}
 
               {activeSection === 'Git Settings' && (
@@ -278,11 +254,7 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {!isFormSection && !loading && activeSection === 'API Keys Settings' && (
-            <ApiKeysSection
-              readOnly={isReadOnlySettings}
-              createOpen={apiKeyCreateOpen}
-              onCloseCreate={() => setApiKeyCreateOpen(false)}
-            />
+            <ApiKeysSection readOnly={isReadOnlySettings} />
           )}
 
           {!isFormSection && !loading && activeSection === 'Server State' && (

@@ -4,6 +4,7 @@
  */
 
 import { Button, Descriptions, Form, Input, Space, Tag } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { ScmProviderConfig, ScmProviderOption } from '../model';
 import { SettingRow, SettingSection } from './SettingSection';
@@ -29,6 +30,16 @@ export function GitSettingsSection({
       <SettingSection
         title={t('settingsPage.scmProviders')}
         desc={t('settingsPage.scmProvidersDesc')}
+        extra={(
+          <Button
+            icon={<PlusOutlined />}
+            aria-label={t('settingsPage.scmProviderCreateAction')}
+            onClick={() => onEditProvider(null)}
+            disabled={readOnly || scmProviderOptions.length === 0}
+          >
+            {t('settingsPage.scmProviderCreateAction')}
+          </Button>
+        )}
       >
         {scmProviderConfigs.length === 0 ? (
           <div className="card-muted">{t('settingsPage.noScmProviders')}</div>

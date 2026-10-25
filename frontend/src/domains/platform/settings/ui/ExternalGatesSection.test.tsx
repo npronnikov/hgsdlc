@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { App } from 'antd';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
@@ -55,6 +55,29 @@ describe('ExternalGatesSection', () => {
     await waitForTableIdle();
     expect(screen.getByTestId('external-gates-table')).toBeInTheDocument();
     expect(screen.getAllByText('No data').length).toBeGreaterThan(0);
+  });
+
+  it('places the team filter below the description with space before the table', async () => {
+    (fetchManageableTeams as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: TEAM, name: 'Own Team' },
+      { id: '22222222-2222-2222-2222-222222222222', name: 'Team Two' },
+    ]);
+    (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    render(<App><ExternalGatesSection readOnly={false} /></App>);
+
+    const button = await screen.findByTestId('external-gate-create');
+    const filter = screen.getByTestId('external-gate-team-select');
+    const description = screen.getByText('External gate nodes use the selected team\'s adapters; a configuration of the required type is chosen at launch.');
+    expect(headerActionsRoot).not.toContainElement(button);
+    expect(button.parentElement?.parentElement).toContainElement(screen.getByRole('heading', { name: 'Adapter configurations' }));
+    expect(button.parentElement).not.toContainElement(filter);
+    expect(description.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(filter.compareDocumentPosition(screen.getByTestId('external-gates-table')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(filter.parentElement).toHaveStyle({ justifyContent: 'flex-start', marginBottom: '8px' });
+    expect(within(filter.parentElement!).queryByText('Team', { exact: true })).not.toBeInTheDocument();
+    expect(filter).toHaveAttribute('aria-label', 'Team');
+    fireEvent.click(button);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('lists adapters with status and masked secret fact', async () => {

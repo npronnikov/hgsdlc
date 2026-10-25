@@ -6,33 +6,32 @@
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useState } from 'react';
 import { Button, Space, Switch, Table, Tag, Tooltip } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { useApiKeys } from '../hooks';
 import type { ApiKey } from '../model';
 import { GenerateKeyModal } from './GenerateKeyModal';
 import { NewKeyRevealModal } from './NewKeyRevealModal';
+import { SettingSection } from './SettingSection';
 
 interface ApiKeysSectionProps {
-  createOpen: boolean;
-  onCloseCreate: () => void;
   readOnly: boolean;
 }
 
 export function ApiKeysSection({
-  createOpen,
-  onCloseCreate,
   readOnly,
 }: ApiKeysSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
   const { keys, keysLoading, projectsById, revoking, load, revoke } = useApiKeys();
+  const [createOpen, setCreateOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
   const [newPlaintext, setNewPlaintext] = useState('');
   const [showRevoked, setShowRevoked] = useState(false);
 
   const handleCreated = (plaintext: string): void => {
-    onCloseCreate();
+    setCreateOpen(false);
     setNewPlaintext(plaintext);
     setRevealOpen(true);
     void load();
@@ -104,7 +103,7 @@ export function ApiKeysSection({
       render: (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : t('settingsPage.neverUsed')),
     },
     {
-      title: '',
+      title: t('common.actions'),
       key: 'actions',
       width: 90,
       render: (_value: unknown, record: ApiKey) =>
@@ -148,29 +147,44 @@ export function ApiKeysSection({
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16, gap: 8 }}>
-        <Switch
+      <SettingSection
+        title={t('settingsPage.apiKeysList')}
+        extra={(
+          <Button
+            icon={<PlusOutlined />}
+            aria-label={t('settingsPage.apiKeyCreateAction')}
+            onClick={() => setCreateOpen(true)}
+            disabled={readOnly}
+          >
+            {t('settingsPage.apiKeyCreateAction')}
+          </Button>
+        )}
+        last
+      >
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16, gap: 8 }}>
+          <Switch
+            size="small"
+            checked={showRevoked}
+            onChange={setShowRevoked}
+            disabled={readOnly}
+          />
+          <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+            {t('settingsPage.showRevoked')}{revokedCount > 0 ? ` (${revokedCount})` : ''}
+          </span>
+        </div>
+        <Table<ApiKey>
+          dataSource={visibleKeys}
+          columns={columns}
+          rowKey="id"
+          loading={keysLoading}
+          pagination={false}
           size="small"
-          checked={showRevoked}
-          onChange={setShowRevoked}
-          disabled={readOnly}
+          locale={{ emptyText: t('settingsPage.noApiKeys') }}
         />
-        <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-          {t('settingsPage.showRevoked')}{revokedCount > 0 ? ` (${revokedCount})` : ''}
-        </span>
-      </div>
-      <Table<ApiKey>
-        dataSource={visibleKeys}
-        columns={columns}
-        rowKey="id"
-        loading={keysLoading}
-        pagination={false}
-        size="small"
-        locale={{ emptyText: t('settingsPage.noApiKeys') }}
-      />
+      </SettingSection>
       <GenerateKeyModal
         open={createOpen}
-        onClose={onCloseCreate}
+        onClose={() => setCreateOpen(false)}
         onCreated={handleCreated}
         readOnly={readOnly}
       />
