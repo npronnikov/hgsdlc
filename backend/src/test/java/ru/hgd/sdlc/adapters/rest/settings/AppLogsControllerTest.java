@@ -175,7 +175,7 @@ class AppLogsControllerTest {
 
     private String loginAsTeamMember() throws Exception {
         String adminToken = loginAsAdmin();
-        String username = "app-logs-member-" + Instant.now().toEpochMilli();
+        String username = "app_logs_member_" + Instant.now().toEpochMilli();
         String password = "password123";
         String createBody = objectMapper.writeValueAsString(Map.of(
                 "username", username,
