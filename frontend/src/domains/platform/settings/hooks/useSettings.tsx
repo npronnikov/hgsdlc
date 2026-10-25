@@ -224,7 +224,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       await updateCatalogSettings({
         catalog_repo_url: values.catalog_repo_url,
         catalog_default_branch: values.catalog_default_branch,
-        catalog_verify_checksum: values.catalog_verify_checksum ?? true,
+        catalog_verify_checksum: values.catalog_verify_checksum,
         catalog_scm_provider_id: values.catalog_scm_provider_id || undefined,
         local_git_username: values.local_git_username,
         local_git_email: values.local_git_email,

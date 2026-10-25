@@ -94,7 +94,7 @@ export function updateCatalogSettings(payload: Partial<SettingsFormValues>): Pro
     body: JSON.stringify({
       catalog_repo_url: payload.catalog_repo_url,
       catalog_default_branch: payload.catalog_default_branch,
-      catalog_verify_checksum: payload.catalog_verify_checksum ?? true,
+      catalog_verify_checksum: payload.catalog_verify_checksum,
       catalog_scm_provider_id: payload.catalog_scm_provider_id || null,
       local_git_username: payload.local_git_username,
       local_git_email: payload.local_git_email,

@@ -12,7 +12,7 @@ vi.mock('@shared/index', () => ({
 }));
 
 import { apiRequest } from '@shared/index';
-import { getServerStateMetrics } from './settingsApi';
+import { getServerStateMetrics, updateCatalogSettings } from './settingsApi';
 
 const requestMock = vi.mocked(apiRequest);
 
@@ -36,5 +36,21 @@ describe('getServerStateMetrics', () => {
     await getServerStateMetrics('2026-08-20T10:00:00Z', '2026-08-20T11:00:00Z', controller.signal);
 
     expect(requestMock).toHaveBeenCalledWith(expect.any(String), { signal: controller.signal });
+  });
+});
+
+describe('updateCatalogSettings', () => {
+  beforeEach(() => {
+    requestMock.mockReset();
+    requestMock.mockResolvedValue({} as never);
+  });
+
+  it('leaves checksum unchanged when saving only the Git identity', async () => {
+    await updateCatalogSettings({ local_git_username: 'git-bot', local_git_email: 'git@example.com' });
+
+    const [, options] = requestMock.mock.calls[0]!;
+    const body = JSON.parse(String(options?.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({ local_git_username: 'git-bot', local_git_email: 'git@example.com' });
+    expect(body).not.toHaveProperty('catalog_verify_checksum');
   });
 });
