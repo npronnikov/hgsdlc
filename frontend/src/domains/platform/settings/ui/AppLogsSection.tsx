@@ -1,0 +1,82 @@
+/**
+ * AppLogsSection — живой хвост лога приложения («Журнал сервера» — нижний блок
+ * секции «Состояние сервера», ADMIN-only: блок показывает только isAdmin,
+ * бэкенд режет не-админов по requireLogsView).
+ * Секция state-less: транспорт и буфер — useAppLogStream (SSE, без preflight),
+ * слежение за концом — общий useMonacoLogFollowing.
+ */
+
+import { ArrowDownOutlined } from '@ant-design/icons';
+import { Alert, Button, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+import Editor from '@monaco-editor/react';
+import { configureMonacoThemes, useMonacoLogFollowing } from '@shared/index';
+import { useAppLogStream } from '../hooks';
+import { formatBytes } from '../lib';
+import { SettingSection } from './SettingSection';
+
+// Копия READONLY_MONACO_VIEWER_OPTIONS из run-detail/model/runDetailUtils.ts:
+// 8-строчный общий viewer-примитив; ради одной константы тянуть витрину чужого
+// домена (или её расширять) — дороже дублирования.
+const READONLY_MONACO_VIEWER_OPTIONS = {
+  readOnly: true,
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  wordWrap: 'on',
+} as const;
+
+interface AppLogsSectionProps {
+  monacoTheme: string;
+}
+
+export function AppLogsSection({ monacoTheme }: AppLogsSectionProps): JSX.Element {
+  const { t } = useTranslation();
+  const { content, status, trimmedBytes } = useAppLogStream();
+  const { onMount, showJump, scrollbarWidth, jumpToLatest } = useMonacoLogFollowing(content);
+
+  return (
+    <SettingSection
+      title={t('settingsPage.serverJournal')}
+      last
+      >
+        {status === 'disabled' ? (
+          <Alert
+            type="info"
+            showIcon
+            message={t('settingsPage.logsDisabledTitle')}
+            description={t('settingsPage.logsDisabledDesc')}
+          />
+        ) : (
+          <>
+            <div style={{ position: 'relative' }}>
+              <Editor
+                height={480}
+                language="plaintext"
+                value={content}
+                onMount={onMount}
+                beforeMount={configureMonacoThemes}
+                theme={monacoTheme}
+                options={READONLY_MONACO_VIEWER_OPTIONS}
+              />
+              {showJump && (
+                <Button
+                  size="small"
+                  icon={<ArrowDownOutlined aria-hidden />}
+                  style={{ position: 'absolute', right: scrollbarWidth + 12, bottom: 8 }}
+                  onClick={jumpToLatest}
+                  data-testid="app-logs-jump"
+                >
+                  {t('settingsPage.logsJumpToLatest')}
+                </Button>
+              )}
+            </div>
+            {trimmedBytes > 0 && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('settingsPage.logsTrimmedNote', { bytes: formatBytes(trimmedBytes) })}
+              </Typography.Text>
+            )}
+          </>
+        )}
+      </SettingSection>
+  );
+}

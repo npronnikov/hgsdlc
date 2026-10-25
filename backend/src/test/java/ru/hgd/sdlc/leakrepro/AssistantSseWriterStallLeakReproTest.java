@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import ru.hgd.sdlc.adapters.rest.SseStreamHub;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantProposalController;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
@@ -87,21 +88,31 @@ class AssistantSseWriterStallLeakReproTest {
     private volatile long originalStallTimeoutMillis;
     private final List<SseEmitter> ownedEmitters = new ArrayList<>();
 
+    // Реальный контроллер с реальным eventBus (Spring не нужен); SSE-механика — в
+    // именованном хабе "assistant", общем на JVM (тот же, что у Spring-контекста).
+    private AssistantEventBus eventBus;
+    private AssistantProposalController controller;
+    private SseStreamHub hub;
+
     @BeforeEach
-    void injectShortStallDeadline() throws Exception {
-        originalStallTimeoutMillis = stallTimeoutField().getLong(null);
-        stallTimeoutField().setLong(null, INJECTED_STALL_DEADLINE_MILLIS);
+    void createControllerAndInjectShortStallDeadline() throws Exception {
+        eventBus = new AssistantEventBus();
+        controller = new AssistantProposalController(
+                mock(AssistantProposalService.class), eventBus, new ObjectMapper());
+        hub = hubOf(controller);
+        originalStallTimeoutMillis = stallTimeoutField().getLong(hub);
+        stallTimeoutField().setLong(hub, INJECTED_STALL_DEADLINE_MILLIS);
     }
 
     /**
-     * SSE_WRITER и watchdog — static и общие на JVM: их НЕ shutdown'им (нужны другим
+     * Writer и watchdog хаба — static и общие на JVM: их НЕ shutdown'им (нужны другим
      * тестам). Только возвращаем дедлайн, отпускаем стопорящий send, закрываем свои
      * connection'ы (отмена heartbeat + снятие подписчика, идемпотентно) и даём очереди
      * стечь, чтобы не маскировать упавший assert cleanup-ошибкой.
      */
     @AfterEach
     void restoreAndDrainSharedWriter() throws Exception {
-        stallTimeoutField().setLong(null, originalStallTimeoutMillis);
+        stallTimeoutField().setLong(hub, originalStallTimeoutMillis);
         CountDownLatch latch = stallLatch;
         if (latch != null) {
             latch.countDown();
@@ -118,10 +129,6 @@ class AssistantSseWriterStallLeakReproTest {
 
     @Test
     void watchdogForceCompletesStalledSendAndOtherUsersRecover() throws Exception {
-        // --- производство: реальный контроллер с реальным eventBus (Spring не нужен) ---
-        AssistantEventBus eventBus = new AssistantEventBus();
-        AssistantProposalController controller = new AssistantProposalController(
-                mock(AssistantProposalService.class), eventBus, new ObjectMapper());
 
         User alice = user("alice");
         User bob = user("bob");
@@ -282,17 +289,23 @@ class AssistantSseWriterStallLeakReproTest {
                 .build();
     }
 
+    private static SseStreamHub hubOf(AssistantProposalController controller) throws Exception {
+        Field field = AssistantProposalController.class.getDeclaredField("sse");
+        field.setAccessible(true);
+        return (SseStreamHub) field.get(controller);
+    }
+
     private static Field stallTimeoutField() throws Exception {
-        Field field = AssistantProposalController.class.getDeclaredField("sendStallTimeoutMillis");
+        Field field = SseStreamHub.class.getDeclaredField("sendStallTimeoutMillis");
         field.setAccessible(true);
         return field;
     }
 
     @SuppressWarnings("unchecked")
-    private static ConcurrentMap<SseEmitter, Object> connections() throws Exception {
-        Field field = AssistantProposalController.class.getDeclaredField("CONNECTIONS");
+    private ConcurrentMap<SseEmitter, Object> connections() throws Exception {
+        Field field = SseStreamHub.class.getDeclaredField("connections");
         field.setAccessible(true);
-        return (ConcurrentMap<SseEmitter, Object>) field.get(null);
+        return (ConcurrentMap<SseEmitter, Object>) field.get(hub);
     }
 
     @SuppressWarnings("unchecked")
@@ -309,13 +322,12 @@ class AssistantSseWriterStallLeakReproTest {
         return method.invoke(controller, emitter, userId);
     }
 
-    private static void closeConnectionOf(SseEmitter emitter) throws Exception {
+    private void closeConnectionOf(SseEmitter emitter) throws Exception {
         Object connection = connections().get(emitter);
         if (connection != null) {
-            Method method = AssistantProposalController.class
-                    .getDeclaredMethod("close", connection.getClass());
+            Method method = SseStreamHub.class.getDeclaredMethod("close", connection.getClass());
             method.setAccessible(true);
-            method.invoke(null, connection);
+            method.invoke(hub, connection);
         }
     }
 
@@ -326,9 +338,9 @@ class AssistantSseWriterStallLeakReproTest {
         return heartbeat != null && heartbeat.isCancelled();
     }
 
-    private static ScheduledExecutorService sseWriter() throws Exception {
-        Field field = AssistantProposalController.class.getDeclaredField("SSE_WRITER");
+    private ScheduledExecutorService sseWriter() throws Exception {
+        Field field = SseStreamHub.class.getDeclaredField("writer");
         field.setAccessible(true);
-        return (ScheduledExecutorService) field.get(null);
+        return (ScheduledExecutorService) field.get(hub);
     }
 }

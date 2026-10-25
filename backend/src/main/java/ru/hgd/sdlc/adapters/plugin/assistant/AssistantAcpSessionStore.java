@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
@@ -62,6 +63,7 @@ public class AssistantAcpSessionStore {
     private final SkillMaterializerPort skillMaterializer;
     private final SettingsService settingsService;
     private final AcpProcessManager processManager;
+    private final AppLogTailService appLogTailService;
 
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
@@ -122,6 +124,38 @@ public class AssistantAcpSessionStore {
                         .map(m -> new AssistantChatModels.Model(m.modelId(), m.name(), m.description()))
                         .toList(),
                 s.getCurrentModelId());
+    }
+
+    /**
+     * Админ-артефакты в воркспейс живой сессии: свежий срез лога приложения и
+     * admin-only скиллы (гейт canViewAppLogs — на контроллере; поэтому же они не
+     * материализуются при создании сессии — респавн из ask-пути не знает прав
+     * пользователя). Нет сессии, соединение мертво или ошибка записи — тихий
+     * no-op: артефакты вспомогательные и не должны ронять user-turn.
+     */
+    public void refreshAdminArtifacts(String sessionKey) {
+        Session s = sessionKey == null ? null : sessions.get(sessionKey);
+        if (s == null || !s.getConnection().isAlive()) {
+            log.debug("assistant admin artifacts refresh skipped: no live session for {}", sessionKey);
+            return;
+        }
+        try {
+            appLogTailService.writeWorkspaceSnapshot(s.getWorkspace());
+            skillMaterializer.materializeAdminSkillsInto(skillsDir(s.getWorkspace()));
+        } catch (RuntimeException ex) {
+            log.debug("assistant admin artifacts refresh failed: {}", ex.toString());
+        }
+    }
+
+    private Path skillsDir(Path workspace) {
+        return workspace.resolve("." + agentName()).resolve("skills");
+    }
+
+    private String agentName() {
+        String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
+        return codingAgent == null
+                ? "claude"
+                : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
     }
 
     // Gate-path semantics (AcpRuntimeAdapter.selectModel): apply only a KNOWN model — an
@@ -268,13 +302,12 @@ public class AssistantAcpSessionStore {
         AcpClientSideConnection connection = null;
         Path workspace = null;
         try {
-            String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
-            String agent = codingAgent == null
-                    ? "claude"
-                    : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
+            String agent = agentName();
             workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
             try {
-                skillMaterializer.materializeInto(workspace.resolve("." + agent).resolve("skills"));
+                // admin-only скиллы сюда не входят: они приезжают per-turn через
+                // refreshAdminArtifacts под гейтом canViewAppLogs
+                skillMaterializer.materializeInto(skillsDir(workspace));
             } catch (RuntimeException ex) {
                 log.debug("assistant page-skill materialize failed: {}", ex.toString());
             }

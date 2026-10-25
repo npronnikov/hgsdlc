@@ -46,7 +46,8 @@ public class PromptAssembler {
             RunContextFetcher.Authorized authorized,
             Map<UUID, GateInstanceEntity> gateByRun,
             StringBuilder blocks,
-            ContextDedup dedup
+            ContextDedup dedup,
+            boolean includeAdminOnly
     ) {
         AssistantScreen screen = (context != null && context.ui() != null && context.ui().screen() != null)
                 ? context.ui().screen() : AssistantScreen.UNKNOWN;
@@ -71,7 +72,7 @@ public class PromptAssembler {
 
         appendHistory(out, history);
 
-        List<String> skillStems = skillMaterializer.stemsForScreen(screen);
+        List<String> skillStems = skillMaterializer.stemsForScreen(screen, includeAdminOnly);
         if (!skillStems.isEmpty()) {
             out.append("Relevant skills for THIS screen (").append(screen.name()).append("): ")
                     .append(String.join(", ", skillStems)).append('\n');

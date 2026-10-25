@@ -4,13 +4,34 @@ import type { editor } from 'monaco-editor';
 
 type Owner = { editor: editor.IStandaloneCodeEditor; monaco: Monaco };
 
-/** Keep user intent separate from the geometry changed by readonly setValue. */
-export function useNodeLogFollowing(identity: string, value: string, running: boolean) {
+export interface MonacoLogFollowingOptions {
+  /** Смена лога (нода/источник): сбрасывает following и геометрию. Опущен — один бесконечный лог. */
+  identity?: string;
+  /**
+   * false — завершённый лог: прыжок к концу однократный, доскролл до дна не
+   * возобновляет слежение (нечего ждать). По умолчанию true — живой стрим.
+   */
+  followWhile?: boolean;
+}
+
+/**
+ * Follow-tail монако-вьюера лога: слежение за концом, пока пользователь у дна,
+ * пауза при скролле вверх, возобновление только у самого дна, jumpToLatest и
+ * showJump по геометрии редактора.
+ *
+ * @monaco-editor/react заменяет readonly-контент в дочернем passive-effect
+ * (каждый аппенд меняет value): вью-стейт снимается до замены и
+ * восстанавливается после, а синтетические scroll-события замены
+ * игнорируются — интент пользователя отделён от геометрии setValue.
+ */
+export function useMonacoLogFollowing(value: string, options: MonacoLogFollowingOptions = {}) {
+  const identity = options.identity;
+  const followWhile = options.followWhile !== false;
   const [owner, setOwner] = useState<Owner | null>(null);
   const currentOwner = useRef<Owner | null>(null);
   const currentIdentity = useRef(identity);
   const followingRef = useRef(true);
-  const runningRef = useRef(running);
+  const runningRef = useRef(followWhile);
   const [showJump, setShowJump] = useState(false);
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
   const updating = useRef(false);
@@ -19,7 +40,7 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
   const snapshot = useRef<editor.ICodeEditorViewState | null>(null);
   const previousScrollTop = useRef(0);
 
-  useLayoutEffect(() => { runningRef.current = running; }, [running]);
+  useLayoutEffect(() => { runningRef.current = followWhile; }, [followWhile]);
 
   const updateGeometry = useCallback(() => {
     const instance = currentOwner.current?.editor;
@@ -54,7 +75,7 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
         previousScrollTop.current = instance.getScrollTop();
         moving.current = false;
         updateGeometry();
-        // Opening or jumping in a completed log is a one-time movement.
+        // Открытие/прыжок в завершённом логе — движение однократное.
         if (!runningRef.current) followingRef.current = false;
       }
     });
@@ -74,18 +95,18 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
       instance.onDidScrollChange(event => {
         const top = instance.getScrollTop();
         const delta = top - previousScrollTop.current;
-        // Even ignored programmatic events establish the next movement's origin.
+        // Даже игнорируемые программные события задают точку отсчёта следующего движения.
         previousScrollTop.current = top;
         updateGeometry();
         const layout = instance.getLayoutInfo();
         const resized = layout.height !== previousLayout.height || layout.width !== previousLayout.width;
         previousLayout = layout;
-        // Model resets and layout-induced clamping are not a manual scroll.
-        // Monaco's public scroll event omits viewport heightChanged.
+        // Сбросы модели и клампинг от layout — не ручной скролл. Публичный scroll-event
+        // монако не сообщает heightChanged вьюпорта.
         if (resized || updating.current || moving.current || event.scrollHeightChanged || !event.scrollTopChanged) return;
         const height = layout.height;
         if (height <= 0 || delta === 0) return;
-        // Reaching the actual end may resume live following, but never snaps.
+        // Доскролл до самого конца может возобновить слежение, но никогда не прыгает.
         const follow = runningRef.current && delta > 0 && instance.getScrollHeight() - top - height <= 0;
         followingRef.current = follow;
         cancel();
@@ -97,8 +118,8 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
       instance.onDidLayoutChange(() => {
         updateGeometry();
         requestTail();
-        // Layout and its clamped scroll are delivered in the same batch. Keep
-        // the old dimensions until that batch ends, but not until the next user scroll.
+        // Layout и его клампнутый скролл приходят одним батчем. Держим старые
+        // размеры до конца батча, но не до следующего скролла пользователя.
         queueMicrotask(() => {
           if (currentOwner.current === owner) {
             previousLayout = instance.getLayoutInfo();
@@ -121,11 +142,11 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
     };
   }, [owner, cancel, requestTail, updateGeometry]);
 
-  // @monaco-editor/react replaces readonly content in a child passive effect.
-  // Capture before it, restore after it, and ignore its synthetic scroll events.
+  // @monaco-editor/react заменяет readonly-контент в дочернем passive-effect.
+  // Снимаем вью-стейт до, восстанавливаем после, синтетический скролл игнорируем.
   useLayoutEffect(() => {
     cancel();
-    if (currentIdentity.current !== identity) {
+    if (identity !== undefined && currentIdentity.current !== identity) {
       currentIdentity.current = identity;
       previousScrollTop.current = currentOwner.current?.editor.getScrollTop() ?? 0;
       followingRef.current = true;
@@ -133,7 +154,7 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
     }
     updating.current = true;
     snapshot.current = !followingRef.current ? currentOwner.current?.editor.saveViewState() ?? null : null;
-  }, [identity, value, owner, running, cancel]);
+  }, [identity, value, owner, followWhile, cancel]);
 
   useEffect(() => {
     try {
@@ -145,7 +166,7 @@ export function useNodeLogFollowing(identity: string, value: string, running: bo
       updateGeometry();
     }
     requestTail();
-  }, [identity, value, owner, running, requestTail, updateGeometry]);
+  }, [identity, value, owner, followWhile, requestTail, updateGeometry]);
 
   const focusEditor = useCallback(() => { currentOwner.current?.editor.focus(); }, []);
 

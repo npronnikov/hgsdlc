@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,15 +34,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>{@code _global.md} guidance is exposed separately and is non-empty;</li>
  *   <li>{@code materializeInto} writes one frontmatter {@code <stem>/SKILL.md}
- *       per non-underscore skill (and never for {@code _global}/{@code _default});</li>
+ *       per non-underscore skill except the {@link PageSkillResolver#ADMIN_ONLY_STEMS}
+ *       (and never for {@code _global}/{@code _default});</li>
  *   <li>{@code materializeRunSkills} writes exactly the five
  *       {@link PageSkillResolver#RUN_SKILL_STEMS} subdirs and nothing else.</li>
  * </ul>
  */
 class PageSkillResolverTest {
 
-    /** NON-underscore {@code .md} files in src/main/resources/assistant/skills/. */
-    private static final int EXPECTED_ALL_SKILL_COUNT = 24;
+    /** NON-underscore {@code .md} skills minus the one admin-only stem (app-logs). */
+    private static final int EXPECTED_COMMON_SKILL_COUNT = 24;
 
     private static final Set<String> RUN_STEMS = Set.of(
             "run", "run-status-triage", "run-node-error-codes",
@@ -59,16 +61,16 @@ class PageSkillResolverTest {
 
     @Test
     void stemsForRunConsoleAreTheRunSkillSubset() {
-        List<String> stems = resolver.stemsForScreen(AssistantScreen.RUN_CONSOLE);
+        List<String> stems = resolver.stemsForScreen(AssistantScreen.RUN_CONSOLE, false);
         assertEquals(RUN_STEMS, Set.copyOf(stems),
                 "RUN_CONSOLE must hint exactly the five run stems, got " + stems);
     }
 
     @Test
     void stemsForScreenWithoutDedicatedSkillIsEmpty() {
-        assertTrue(resolver.stemsForScreen(AssistantScreen.UNKNOWN).isEmpty(),
+        assertTrue(resolver.stemsForScreen(AssistantScreen.UNKNOWN, false).isEmpty(),
                 "UNKNOWN has no dedicated skill -> empty hint");
-        assertTrue(resolver.stemsForScreen(null).isEmpty(),
+        assertTrue(resolver.stemsForScreen(null, false).isEmpty(),
                 "null screen -> empty hint");
     }
 
@@ -81,6 +83,7 @@ class PageSkillResolverTest {
         Path tmp = Files.createTempDirectory("page-skill-stems-check");
         try {
             resolver.materializeInto(tmp);
+            resolver.materializeAdminSkillsInto(tmp);
             try (Stream<Path> children = Files.list(tmp)) {
                 available = children.filter(Files::isDirectory)
                         .map(p -> p.getFileName().toString())
@@ -90,7 +93,8 @@ class PageSkillResolverTest {
             deleteRecursively(tmp);
         }
         for (AssistantScreen screen : AssistantScreen.values()) {
-            for (String stem : resolver.stemsForScreen(screen)) {
+            // с флагом true проверяем ВСЕ стемы подсказок, включая админские
+            for (String stem : resolver.stemsForScreen(screen, true)) {
                 assertTrue(available.contains(stem),
                         "hinted stem " + stem + " for " + screen + " has no skill file, available=" + available);
             }
@@ -109,8 +113,8 @@ class PageSkillResolverTest {
                         .map(p -> p.getFileName().toString())
                         .collect(Collectors.toSet());
             }
-            assertEquals(EXPECTED_ALL_SKILL_COUNT, materialized.size(),
-                    "one subdir per non-underscore skill, got " + materialized);
+            assertEquals(EXPECTED_COMMON_SKILL_COUNT, materialized.size(),
+                    "one subdir per non-underscore non-admin skill, got " + materialized);
 
             for (String stem : materialized) {
                 assertSkillFileHasFrontmatter(tmp.resolve(stem), stem);
@@ -150,6 +154,36 @@ class PageSkillResolverTest {
             }
         } finally {
             deleteRecursively(tmp);
+        }
+    }
+
+    @Test
+    void stemsForScreenFiltersAdminOnlyStemsByFlag() {
+        // SETTINGS hints settings + app-logs for an admin, settings only for everyone else.
+        assertEquals(List.of("settings", "app-logs"), resolver.stemsForScreen(AssistantScreen.SETTINGS, true));
+        assertEquals(List.of("settings"), resolver.stemsForScreen(AssistantScreen.SETTINGS, false));
+        assertTrue(resolver.stemsForScreen(AssistantScreen.UNKNOWN, false).isEmpty());
+    }
+
+    @Test
+    void adminOnlySkillsMaterializeOnlyThroughTheAdminCall() throws IOException {
+        // Skill files are materialized read-only, so each run needs its own dir.
+        Path common = Files.createTempDirectory("page-skill-admin-split");
+        Path admin = Files.createTempDirectory("page-skill-admin-split-admin");
+        try {
+            resolver.materializeInto(common);
+            try (Stream<Path> children = Files.list(common)) {
+                for (Path child : children.toList()) {
+                    assertNotEquals("app-logs", child.getFileName().toString(),
+                            "admin-only skill must not land in the common session set");
+                }
+            }
+            resolver.materializeAdminSkillsInto(admin);
+            assertTrue(Files.isDirectory(admin.resolve("app-logs")),
+                    "the admin call must materialize the app-logs skill");
+        } finally {
+            deleteRecursively(common);
+            deleteRecursively(admin);
         }
     }
 

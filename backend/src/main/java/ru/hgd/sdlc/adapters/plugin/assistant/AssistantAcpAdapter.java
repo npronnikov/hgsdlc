@@ -54,4 +54,9 @@ public class AssistantAcpAdapter implements AssistantAcpPort {
     public void releaseUserTurn(String userId) {
         sessionStore.releaseUserTurn(userId);
     }
+
+    @Override
+    public void refreshAdminArtifacts(String sessionKey) {
+        sessionStore.refreshAdminArtifacts(sessionKey);
+    }
 }

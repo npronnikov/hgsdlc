@@ -10,6 +10,7 @@ import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -41,7 +42,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
             return null;
         }).when(manager).destroyProcessTree(any());
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
         try {
             assertFailedCreation(store, skills, manager);
             AcpShellFixture.assertStopped(tempDir);
@@ -64,7 +65,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
                 .thenThrow(new AcpRuntimeException("ACP_PROCESS_START_FAILED", "fixture launch failure"));
         AcpProcessManager manager = mock(AcpProcessManager.class);
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
         try {
             assertFailedCreation(store, skills, manager);
             verify(manager, never()).destroyProcessTree(any());
@@ -89,7 +90,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
             doThrow(new IllegalStateException("fixture cleanup failure")).when(manager).destroyProcessTree(process);
         }
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
         try {
             assertFailedCreation(store, skills, manager);
             var order = inOrder(manager, connection);

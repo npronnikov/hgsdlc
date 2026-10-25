@@ -68,6 +68,11 @@ public class AuthorizationService implements AuthorizeUseCase {
         requireGlobalRole(user, GlobalRole.ADMIN, "MCP settings require admin access");
     }
 
+    /** Логи приложения: в хвосте могут быть пути/секреты окружения — только админ. */
+    public void requireLogsView(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "Application logs require admin access");
+    }
+
     public void requireCatalogEdit(User user) {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit catalog");
     }
@@ -434,6 +439,11 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     public boolean canViewAnalytics(User user) {
         return isActive(user) && (isPlatformOperator(user) || user.isTeamUser());
+    }
+
+    /** Гейт для среза лога в воркспейс ассистента: не-админ не получает логи платформы. */
+    public boolean canViewAppLogs(User user) {
+        return isActive(user) && user.hasGlobalRole(GlobalRole.ADMIN);
     }
 
     public Map<String, Boolean> permissions(User user) {

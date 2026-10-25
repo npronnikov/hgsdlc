@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
@@ -74,7 +75,8 @@ class AssistantAcpSessionStoreLifecycleTest {
                 mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
-                processManager) {
+                processManager,
+                mock(AppLogTailService.class)) {
             @Override
             RawSession createSession(String key) throws Exception {
                 return spawn.create(key);
@@ -308,7 +310,8 @@ class AssistantAcpSessionStoreLifecycleTest {
                 mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
-                pm) {
+                pm,
+                mock(AppLogTailService.class)) {
             @Override
             RawSession createSession(String key) throws Exception {
                 return raw(connection(true, false));

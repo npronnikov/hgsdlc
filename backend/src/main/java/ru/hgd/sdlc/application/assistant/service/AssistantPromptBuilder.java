@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.assistant.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
@@ -25,6 +26,7 @@ public class AssistantPromptBuilder {
     private final RunContextFetcher runContextFetcher;
     private final PromptAssembler promptAssembler;
     private final AssistantPageContextService pageContextService;
+    private final AuthorizationService authorizationService;
 
     public String build(List<AssistantChatMessageEntity> history, ChatContext context, User user) {
         return buildWithCounts(history, context, user, null).prompt();
@@ -133,6 +135,7 @@ public class AssistantPromptBuilder {
             }
         }
 
-        return promptAssembler.assemble(history, context, authorized, gateByRun, blocks, dedup);
+        return promptAssembler.assemble(history, context, authorized, gateByRun, blocks, dedup,
+                authorizationService.canViewAppLogs(user));
     }
 }

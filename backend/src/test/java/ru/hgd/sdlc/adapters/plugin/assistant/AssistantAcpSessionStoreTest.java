@@ -4,6 +4,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
@@ -24,7 +25,8 @@ class AssistantAcpSessionStoreTest {
                 mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
-                mock(AcpProcessManager.class));
+                mock(AcpProcessManager.class),
+                mock(AppLogTailService.class));
     }
 
     @Test

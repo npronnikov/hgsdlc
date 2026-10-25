@@ -2552,7 +2552,12 @@
     "externalGatesIdPreview": "Adapter ID: {{id}}",
     "externalGatesConfigYaml": "Configuration YAML",
     "externalGatesSecret": "API token",
-    "externalGatesSecretKeep": "Leave empty to keep the current token"
+    "externalGatesSecretKeep": "Leave empty to keep the current token",
+    "serverJournal": "Server journal",
+    "logsDisabledTitle": "Application logs are disabled",
+    "logsDisabledDesc": "File logging is not configured (logging.file.name is empty) — the stream is unavailable.",
+    "logsJumpToLatest": "Jump to latest",
+    "logsTrimmedNote": "Showing the log tail ({{bytes}} trimmed) — older lines are unavailable."
   },
   "audit": {
     "addRunIdAgent": "Add runId: /audit-agent?runId=...",

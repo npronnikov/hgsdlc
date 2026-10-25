@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
@@ -54,7 +55,8 @@ class AssistantDedupOffsetsRetainedLeakReproTest {
                 mock(AcpProcessLauncher.class),
                 mock(SkillMaterializerPort.class),
                 settings,
-                mock(AcpProcessManager.class));
+                mock(AcpProcessManager.class),
+                mock(AppLogTailService.class));
     }
 
     // dedupStates (private) -> SessionDedupState (package-private) -> offsets (package-private)

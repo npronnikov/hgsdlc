@@ -18,10 +18,14 @@ public interface AssistantAcpPort {
     void evict(String sessionKey);
 
     // Atomically resolve-or-create; freshlyCreated is the single cold-session signal.
+    // Admin-only skill materialization is NOT here: it rides refreshAdminArtifacts under canViewAppLogs.
     TurnContext acquire(String sessionKey);
 
     // Caller MUST pair a true result with releaseUserTurn in a finally.
     boolean tryAcquireUserTurn(String userId);
 
     void releaseUserTurn(String userId);
+
+    // Свежий срез лога приложения в воркспейс сессии; тихий no-op без живой сессии.
+    void refreshAdminArtifacts(String sessionKey);
 }

@@ -45,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -78,7 +79,7 @@ class AssistantPromptBuilderTest {
         RunContextFetcher fetcher = new RunContextFetcher(authorizationService, runtimeQueryService,
                 nodeExecutionRepository, objectMapper);
         PromptAssembler assembler = new PromptAssembler(pageSkillResolver, settingsService);
-        builder = new AssistantPromptBuilder(fetcher, assembler, pageContextService);
+        builder = new AssistantPromptBuilder(fetcher, assembler, pageContextService, authorizationService);
     }
 
     // -------------------- THE IDOR INVARIANT --------------------
@@ -140,7 +141,7 @@ class AssistantPromptBuilderTest {
                 .thenReturn(new NodeLogResult("token=sk-ant-abcdefghijklmnopqrstuvwxyz", 0L, false));
 
         // a change whose JSON carries a secret -> must be redacted too.
-        when(pageSkillResolver.stemsForScreen(AssistantScreen.RUN_CONSOLE)).thenReturn(List.of(
+        when(pageSkillResolver.stemsForScreen(eq(AssistantScreen.RUN_CONSOLE), anyBoolean())).thenReturn(List.of(
                 "run", "run-status-triage", "run-node-error-codes", "run-publish-codes", "run-actions-and-symptoms"));
         ChatContext context = new ChatContext(
                 "why did the run pause?",

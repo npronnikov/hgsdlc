@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -48,6 +49,7 @@ public class AssistantController {
     private final AssistantAcpPort assistantAcpPort;
     private final AssistantChatService chatService;
     private final AssistantStreamHandler streamHandler;
+    private final AuthorizationService authorizationService;
 
     // -------------------- conversation CRUD --------------------
 
@@ -168,7 +170,8 @@ public class AssistantController {
         long started = System.nanoTime();
         AssistantScreen screen = screenOf(context);
         try {
-            Warmth warmth = resolveWarmth(id.toString());
+            Warmth warmth = resolveWarmth(id.toString(), user);
+            refreshAdminArtifacts(user, id.toString());
             String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
             String reply = assistantAcpPort.ask(id.toString(), composed, context.model());
             String persisted = chatService.saveAgentReply(id, reply, idemKey);
@@ -248,7 +251,8 @@ public class AssistantController {
                     streamHandler.emitCachedReply(out, raced.get());
                     return;
                 }
-                Warmth warmth = resolveWarmth(sessionKey);
+                Warmth warmth = resolveWarmth(sessionKey, user);
+                refreshAdminArtifacts(user, sessionKey);
                 String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
                 // streamTurn owns its terminal line and never rethrows; only the pre-stream phases above
                 // need the catch below to preserve exactly-one-terminal over the committed 200/NDJSON.
@@ -293,9 +297,19 @@ public class AssistantController {
     // -------------------- helpers --------------------
 
     // Warmth is derived from the same acquire() that resolves the session, narrowing the TOCTOU to the acquire→ask window (#6).
-    private Warmth resolveWarmth(String sessionKey) {
+    private Warmth resolveWarmth(String sessionKey, User user) {
         TurnContext turnContext = assistantAcpPort.acquire(sessionKey);
         return new Warmth(turnContext.freshlyCreated(), turnContext.dedup());
+    }
+
+    // Свежесть админ-артефактов в воркспейсе ассистента (срез лога + admin-only скилл):
+    // обновляется перед каждым user-turn, строго под гейтом canViewAppLogs — иначе
+    // не-админ получит логи платформы через ассистента (канал повышения привилегий).
+    // Ошибки глушатся в SessionStore.
+    private void refreshAdminArtifacts(User user, String sessionKey) {
+        if (authorizationService.canViewAppLogs(user)) {
+            assistantAcpPort.refreshAdminArtifacts(sessionKey);
+        }
     }
 
     private static String normalizeKey(String raw) {

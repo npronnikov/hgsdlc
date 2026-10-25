@@ -9,10 +9,9 @@ import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Editor from '@monaco-editor/react';
-import { configureMonacoThemes } from '@shared/index';
+import { configureMonacoThemes, useMonacoLogFollowing } from '@shared/index';
 import { READONLY_MONACO_VIEWER_OPTIONS } from '../model';
 import { useNodeExecutionLog } from '../hooks/useNodeExecutionLog';
-import { useNodeLogFollowing } from '../hooks/useNodeLogFollowing';
 import { NodeLogJumpControl } from './NodeLogJumpControl';
 
 export interface NodeLogViewerProps {
@@ -39,8 +38,8 @@ export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme, controlsCon
   const active = source === 'stderr' ? stderrLog : stdoutLog;
   const value = active.content || (active.running ? t('runInfo.waitingForLog') : t('runInfo.noLog'));
   const identity = JSON.stringify([runId, nodeExecutionId, source]);
-  const { onMount, showJump, scrollbarWidth, jumpToLatest, focusEditor } = useNodeLogFollowing(
-    identity, value, active.running,
+  const { onMount, showJump, scrollbarWidth, jumpToLatest, focusEditor } = useMonacoLogFollowing(
+    value, { identity, followWhile: active.running },
   );
 
   const controls = active.running || hasStderr ? (

@@ -40,8 +40,8 @@ public class PageSkillResolver implements SkillMaterializerPort {
             Map.entry(AssistantScreen.RUN_LAUNCH, List.of("run")),
             Map.entry(AssistantScreen.FLOW_DEBUG, List.of(
                     "flow", "run", "run-status-triage", "run-node-error-codes", "run-actions-and-symptoms")),
-            Map.entry(AssistantScreen.HUMAN_GATE, List.of("gate", "run-status-triage", "run-actions-and-symptoms")),
-            Map.entry(AssistantScreen.GATES_INBOX, List.of("gate", "run-actions-and-symptoms")),
+            Map.entry(AssistantScreen.HUMAN_GATE, List.of("gate", "run-status-triage", "run-actions-and-symptoms", "app-logs")),
+            Map.entry(AssistantScreen.GATES_INBOX, List.of("gate", "run-actions-and-symptoms", "app-logs")),
             Map.entry(AssistantScreen.FLOW_EDITOR, List.of("flow", "flow-yaml", "flow-validation", "proposals")),
             Map.entry(AssistantScreen.FLOWS, List.of("flow", "flow-yaml", "flow-validation", "proposals")),
             Map.entry(AssistantScreen.SKILL_EDITOR, List.of("skill")),
@@ -57,7 +57,7 @@ public class PageSkillResolver implements SkillMaterializerPort {
             Map.entry(AssistantScreen.PROJECTS, List.of("project")),
             Map.entry(AssistantScreen.PROJECT_SETTINGS, List.of("project")),
             Map.entry(AssistantScreen.AUTONOMY, List.of("project")),
-            Map.entry(AssistantScreen.SETTINGS, List.of("settings")),
+            Map.entry(AssistantScreen.SETTINGS, List.of("settings", "app-logs")),
             Map.entry(AssistantScreen.USERS, List.of("users")),
             Map.entry(AssistantScreen.REQUESTS, List.of("requests")),
             Map.entry(AssistantScreen.BENCHMARK, List.of("benchmark")),
@@ -65,32 +65,48 @@ public class PageSkillResolver implements SkillMaterializerPort {
             Map.entry(AssistantScreen.PROMPT_PACKAGE, List.of("prompt-package")),
             Map.entry(AssistantScreen.SCHEDULE, List.of("schedule")));
 
-    /** Stems for the screen hint; never null, empty when no hint. Does NOT materialize. */
-    @Override
-    public List<String> stemsForScreen(AssistantScreen screen) {
+    /** Screen-hint stems; never null, empty when no hint. Does NOT materialize. */
+    private List<String> screenStems(AssistantScreen screen) {
         if (screen == null) {
             return List.of();
         }
         return STEMS_BY_SCREEN.getOrDefault(screen, List.of());
     }
 
+    // Skills carrying admin-only data (the platform log tail); never materialized or
+    // hinted for users without canViewAppLogs — the skill text alone would leak nothing,
+    // but promising it to a non-admin invites fabricated "log readings".
+    public static final Set<String> ADMIN_ONLY_STEMS = Set.of("app-logs");
+
+    @Override
+    public List<String> stemsForScreen(AssistantScreen screen, boolean includeAdminOnly) {
+        List<String> stems = screenStems(screen);
+        return includeAdminOnly ? stems : stems.stream().filter(s -> !ADMIN_ONLY_STEMS.contains(s)).toList();
+    }
+
     private final WorkspacePort workspacePort;
     private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
 
-    /** Write {@code <stem>/SKILL.md} per non-underscore skill under {@code skillsDir}. */
+    /** Write {@code <stem>/SKILL.md} per non-underscore skill; admin-only stems NOT included. */
     @Override
     public void materializeInto(Path skillsDir) {
-        materialize(skillsDir, null);
+        materialize(skillsDir, null, false);
+    }
+
+    /** Materialize only the {@linkplain #ADMIN_ONLY_STEMS admin-only stems} under {@code skillsDir}. */
+    @Override
+    public void materializeAdminSkillsInto(Path skillsDir) {
+        materialize(skillsDir, ADMIN_ONLY_STEMS, true);
     }
 
     /** Materialize only the {@linkplain #RUN_SKILL_STEMS run-tab stems} under {@code skillsDir}. */
     @Override
     public void materializeRunSkills(Path skillsDir) {
-        materialize(skillsDir, RUN_SKILL_STEMS);
+        materialize(skillsDir, RUN_SKILL_STEMS, false);
     }
 
     // stems == null -> all non-underscore skills; else only matching stems.
-    private void materialize(Path skillsDir, Set<String> stems) {
+    private void materialize(Path skillsDir, Set<String> stems, boolean includeAdminOnly) {
         Resource[] resources;
         try {
             resources = new PathMatchingResourcePatternResolver().getResources(SKILLS_PATTERN);
@@ -107,6 +123,9 @@ public class PageSkillResolver implements SkillMaterializerPort {
                 continue; // _global is guidance, not a materialized skill
             }
             if (stems != null && !stems.contains(stem)) {
+                continue;
+            }
+            if (!includeAdminOnly && ADMIN_ONLY_STEMS.contains(stem)) {
                 continue;
             }
             String body = load(stem);

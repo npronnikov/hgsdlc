@@ -13,6 +13,11 @@ export type {
   ManageableTeam,
   TestConnectionResult,
 } from './useExternalGates';
+export {
+  useAppLogStream,
+  type AppLogStreamStatus,
+  type UseAppLogStreamResult,
+} from './useAppLogStream';
 
 // Re-export api functions that UI modals call directly (GenerateKeyModal, etc.).
 // They wrap idempotent POSTs that don't fit the section-level hooks.

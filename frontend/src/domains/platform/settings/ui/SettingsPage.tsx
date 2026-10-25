@@ -55,6 +55,9 @@ export function SettingsPage(): JSX.Element {
   // вкладку; у PRODUCT_OWNER команда предвыбрана (фильтр не показывается).
   const canManageExternalGates = canOpenTeamSettings(user);
   const externalGatesOnly = canManageExternalGates && !isAdmin(user);
+  // «Журнал сервера» — нижний блок вкладки «Состояние сервера», платформенный
+  // ADMIN-only (бэкенд: requireLogsView): не-админам блок не показываем.
+  const canViewAppLogs = isAdmin(user);
   const [activeSection, setActiveSection] = useState<ActiveSection>(
     () => (externalGatesOnly ? 'External Gates' : 'Runtime Settings'),
   );
@@ -277,7 +280,11 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {!isFormSection && !loading && activeSection === 'Server State' && (
-            <ServerStateSection readOnly={isReadOnlySettings} />
+            <ServerStateSection
+              readOnly={isReadOnlySettings}
+              showAppLogs={canViewAppLogs}
+              monacoTheme={monacoTheme}
+            />
           )}
 
           {!isFormSection && effectiveSection === 'External Gates' && (

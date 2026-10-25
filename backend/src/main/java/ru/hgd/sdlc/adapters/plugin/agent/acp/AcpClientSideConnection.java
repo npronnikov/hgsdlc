@@ -228,8 +228,11 @@ public class AcpClientSideConnection implements AutoCloseable {
     private Object handlePermission(JsonNode params) {
         TurnScope scope = requireActiveTurn();
         RequestPermissionParams request = objectMapper.convertValue(params, RequestPermissionParams.class);
-        boolean askAgent = scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT;
-        if (askAgent) {
+        if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
+            // Ask-агент отвечает текстом и не меняет файлы; разрешение на инструмент выдать
+            // нельзя и точечно: toolCall не несёт пути, а «read» у агентских Read/Grep читает
+            // хост целиком (процесс без песочницы). Воркспейс-файлы ассистент читает через
+            // отдельный колбэк fs/read_text_file — он проверяется guarded_path.
             return RequestPermissionResult.cancelled();
         }
         return request.options().stream()

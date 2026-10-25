@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -87,7 +88,7 @@ class AssistantControllerTest {
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         streamHandler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
                 proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
-        controller = new AssistantController(adapter, chatService, streamHandler);
+        controller = new AssistantController(adapter, chatService, streamHandler, mock(AuthorizationService.class));
 
         userId = UUID.randomUUID();
         user = User.builder().id(userId).build();

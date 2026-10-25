@@ -2556,7 +2556,12 @@
     "externalGatesIdPreview": "ID адаптера: {{id}}",
     "externalGatesConfigYaml": "YAML конфигурации",
     "externalGatesSecret": "API-токен",
-    "externalGatesSecretKeep": "Оставьте пустым, чтобы сохранить текущий токен"
+    "externalGatesSecretKeep": "Оставьте пустым, чтобы сохранить текущий токен",
+    "serverJournal": "Журнал сервера",
+    "logsDisabledTitle": "Логи приложения отключены",
+    "logsDisabledDesc": "Файловый лог не настроен (logging.file.name пуст) — стрим недоступен.",
+    "logsJumpToLatest": "К последним строкам",
+    "logsTrimmedNote": "Показан хвост лога (обрезано {{bytes}}) — более старые строки недоступны."
   },
   "audit": {
     "addRunIdAgent": "Добавьте runId: /audit-agent?runId=...",

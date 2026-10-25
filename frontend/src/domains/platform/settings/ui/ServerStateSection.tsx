@@ -3,6 +3,7 @@
  * (окно 60/15 мин, авто-рефреш на текущем окне) и блок «Workspace cleanup» ниже
  * (свободное место, 6 настроек — Save в хедере через HeaderActionsPortal, локальная
  * Form вне родительской Form SettingsPage, паттерн webhooks), лог очисток и ручной запуск.
+ * Внизу — «Журнал сервера» (AppLogsSection, ADMIN-only: showAppLogs).
  */
 
 import { useEffect, useRef } from 'react';
@@ -20,6 +21,7 @@ import type {
   ServerStateWindowMinutes,
   WorkspaceCleanupLogEntry,
 } from '../model';
+import { AppLogsSection } from './AppLogsSection';
 import { ServerStateChart } from './ServerStateChart';
 import { SettingRow, SettingSection } from './SettingSection';
 
@@ -27,9 +29,16 @@ const { Text } = Typography;
 
 interface ServerStateSectionProps {
   readOnly: boolean;
+  /** Показать нижний блок «Журнал сервера» (ADMIN-only, бэкенд: requireLogsView) */
+  showAppLogs?: boolean;
+  monacoTheme?: string;
 }
 
-export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.Element {
+export function ServerStateSection({
+  readOnly,
+  showAppLogs = false,
+  monacoTheme = 'vs',
+}: ServerStateSectionProps): JSX.Element {
   const { t } = useTranslation();
   const {
     status,
@@ -206,7 +215,7 @@ export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.E
       <SettingSection
         title={t('settingsPage.workspaceCleanup')}
         desc={t('settingsPage.workspaceCleanupDesc')}
-        last
+        last={!showAppLogs}
       >
       {status && (
         <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
@@ -326,6 +335,7 @@ export function ServerStateSection({ readOnly }: ServerStateSectionProps): JSX.E
         />
       </div>
       </SettingSection>
+      {showAppLogs && <AppLogsSection monacoTheme={monacoTheme} />}
     </>
   );
 }

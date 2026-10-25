@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.support.AcpShellFixture;
@@ -46,7 +47,7 @@ class AssistantAcpSessionStoreLaunchTest {
             return null;
         }).when(manager).destroyProcessTree(any());
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
         try {
             store.acquire("conversation-not-a-uuid");
             store.acquire("conversation-not-a-uuid");
@@ -64,6 +65,8 @@ class AssistantAcpSessionStoreLaunchTest {
             assertDoesNotThrow(() -> UUID.fromString(environment.get(0)));
             Path workspace = Path.of(sessionRequest.path("params").path("cwd").asText());
             assertEquals(workspace, Path.of(environment.get(1)));
+            // при создании сессии материализуются только обычные скиллы: админские
+            // приезжают per-turn через refreshAdminArtifacts под гейтом canViewAppLogs
             verify(skills).materializeInto(workspace.resolve(".claude/skills"));
             verify(manager).incrementAssistantLiveCount();
         } finally {
@@ -88,7 +91,7 @@ class AssistantAcpSessionStoreLaunchTest {
                 .thenReturn(new AcpClientSideConnection.SessionResult("returned-session", null));
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
         AcpProcessManager manager = mock(AcpProcessManager.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
         AssistantAcpSessionStore.RawSession raw = store.createSession("non-uuid-key");
         try {
             assertEquals("returned-session", raw.sessionId());
@@ -104,4 +107,5 @@ class AssistantAcpSessionStoreLaunchTest {
             }
         }
     }
+
 }

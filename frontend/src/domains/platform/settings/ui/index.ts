@@ -11,3 +11,4 @@ export { RuntimeSettingsSection } from './RuntimeSettingsSection';
 export { CatalogSettingsSection } from './CatalogSettingsSection';
 export { GitSettingsSection } from './GitSettingsSection';
 export { McpServersSection } from './McpServersSection';
+export { AppLogsSection } from './AppLogsSection';
