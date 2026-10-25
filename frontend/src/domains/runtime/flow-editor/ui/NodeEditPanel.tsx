@@ -17,6 +17,8 @@ import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 import { NodeBasicFields } from './NodeBasicFields';
+import { NODE_KIND_META } from '../../flow-graph';
+
 import { NodeExecutionContext } from './NodeExecutionContext';
 import { NodeExpectedOutputs } from './NodeExpectedOutputs';
 import { NodeRetryPolicy } from './NodeRetryPolicy';
@@ -25,14 +27,6 @@ import { NodeLinkedResources } from './NodeLinkedResources';
 
 const { Title } = Typography;
 
-const NODE_TYPE_LABEL_KEYS: Record<string, string> = {
-  ai: 'flowEditor.nodeTypeAi',
-  command: 'flowEditor.nodeTypeCommand',
-  human_input: 'flowEditor.nodeTypeHumanInput',
-  human_approval: 'flowEditor.nodeTypeHumanApproval',
-  terminal: 'flowEditor.nodeTypeTerminal',
-  external_gate: 'flowEditor.nodeTypeExternalGate',
-};
 
 const INSPECTOR_TABS = [
   { key: 'general', labelKey: 'flowEditor.tabGeneral' },
@@ -56,10 +50,9 @@ export function NodeEditPanel({ editor }: NodeEditPanelProps): JSX.Element {
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
   const selectedNodeTitle = (data.title as string) || selectedNode?.id || t('flowEditor.fallbackSelectedNode');
-  const nodeTypeLabelKey = NODE_TYPE_LABEL_KEYS[selectedNodeKind];
-  const selectedNodeTypeLabel = nodeTypeLabelKey
-    ? t(nodeTypeLabelKey)
-    : selectedNodeKind || t('flowEditor.fallbackNode');
+  const selectedNodeTypeLabel = (selectedNodeKind && NODE_KIND_META[selectedNodeKind]?.label)
+    || selectedNodeKind
+    || t('flowEditor.fallbackNode');
   const tabLabelByKey: Record<string, string> = Object.fromEntries(
     INSPECTOR_TABS.map(({ key, labelKey }) => [key, t(labelKey)]),
   );

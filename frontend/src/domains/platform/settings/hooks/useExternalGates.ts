@@ -33,6 +33,8 @@ export type {
 
 export interface UseExternalGatesResult {
   teams: ManageableTeam[];
+  /** Команды ещё грузятся: секция держит спиннер таблицы, не мигая no-team веткой */
+  teamsLoading: boolean;
   selectedTeamId: string | null;
   selectTeam: (teamId: string) => void;
   adapters: ExternalAdapterConfig[];
@@ -50,6 +52,7 @@ export interface UseExternalGatesResult {
 
 export function useExternalGates(): UseExternalGatesResult {
   const [teams, setTeams] = useState<ManageableTeam[]>([]);
+  const [teamsLoading, setTeamsLoading] = useState(true);
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
   const [adapters, setAdapters] = useState<ExternalAdapterConfig[]>([]);
   const [loading, setLoading] = useState(false);
@@ -60,11 +63,19 @@ export function useExternalGates(): UseExternalGatesResult {
       .then((list) => {
         if (cancelled) return;
         const safe = Array.isArray(list) ? list : [];
+        const initial = safe[0]?.id ?? null;
+        setTeamsLoading(false);
+        // loading поднимается в том же батче, что и выбор команды: иначе один
+        // рендер с teamId + loading=false мигает «нет адаптеров» до fetch-эффекта
+        if (initial != null) setLoading(true);
         setTeams(safe);
-        setSelectedTeamId(safe[0]?.id ?? null);
+        setSelectedTeamId(initial);
       })
       .catch(() => {
-        if (!cancelled) setTeams([]);
+        if (!cancelled) {
+          setTeams([]);
+          setTeamsLoading(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -109,10 +120,16 @@ export function useExternalGates(): UseExternalGatesResult {
     [],
   );
 
-  const selectTeam = useCallback((teamId: string) => setSelectedTeamId(teamId), []);
+  // Тот же инвариант, что и при автоселекте: смена команды сразу поднимает
+  // loading — один render со старым списком не мигает пустым состоянием
+  const selectTeam = useCallback((teamId: string) => {
+    setSelectedTeamId(teamId);
+    setLoading(true);
+  }, []);
 
   return {
     teams,
+    teamsLoading,
     selectedTeamId,
     selectTeam,
     adapters,

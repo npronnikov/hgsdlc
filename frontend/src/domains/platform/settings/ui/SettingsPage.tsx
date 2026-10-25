@@ -67,9 +67,8 @@ export function SettingsPage(): JSX.Element {
     if (externalGatesOnly) {
       return [{ key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' }];
     }
-    return canManageExternalGates
-      ? [...SETTINGS_SECTIONS, { key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' }]
-      : SETTINGS_SECTIONS;
+    // External Gates в SETTINGS_SECTIONS стоит перед Server State; без права — вырезаем
+    return SETTINGS_SECTIONS.filter((s) => s.key !== 'External Gates' || canManageExternalGates);
   }, [canManageExternalGates, externalGatesOnly]);
   const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
   const sectionMeta = sections.find((s) => s.key === effectiveSection);
@@ -298,7 +297,8 @@ export function SettingsPage(): JSX.Element {
             activeSection !== 'API Keys Settings' &&
             activeSection !== 'Server State' &&
             activeSection !== 'Webhooks Settings' &&
-            activeSection !== 'MCP Servers' && (
+            activeSection !== 'MCP Servers' &&
+            activeSection !== 'External Gates' && (
               <div className="settings-stub">
                 {t('settingsPage.sectionComingSoon', {
                   section: sectionMeta ? t(sectionMeta.titleKey) : activeSection,

@@ -5,10 +5,12 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Select, Space, Table, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { HeaderActionsPortal } from '@app/shell';
 
 import { TESTIDS } from '@shared/testids/testids';
+import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useExternalGates } from '../hooks';
 import type { ExternalAdapterConfig } from '../hooks';
 import { SettingSection } from './SettingSection';
@@ -50,7 +52,6 @@ interface AdapterFormValues {
   uniqueName: string;
   configYaml: string;
   secretInput: string;
-  activate: boolean;
 }
 
 function statusTone(status: string): string {
@@ -75,6 +76,7 @@ interface ExternalGatesSectionProps {
 export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): JSX.Element {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const modal = usePermissionModal(!readOnly);
   const [form] = Form.useForm<AdapterFormValues>();
   // Превью ID: useWatch — хук, вызывается строго на верхнем уровне компонента.
   // Внутри extra у Form.Item он рендерился бы только при открытой модалке —
@@ -83,7 +85,7 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
   const watchedUniqueName = Form.useWatch('uniqueName', form);
   // данные и сетевые действия — в hooks (§5.6); секция владеет только UI-стейтом
   const {
-    teams, selectedTeamId: teamId, selectTeam, adapters, loading, reload, create, update, remove, testConnection,
+    teams, teamsLoading, selectedTeamId: teamId, selectTeam, adapters, loading, reload, create, update, remove, testConnection,
   } = useExternalGates();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ExternalAdapterConfig | null>(null);
@@ -113,7 +115,6 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       uniqueName: '',
       configYaml: CONFIG_TEMPLATES.jenkins!,
       secretInput: '',
-      activate: true,
     });
     setModalOpen(true);
   };
@@ -127,7 +128,6 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       uniqueName: adapter.id.includes('@') ? adapter.id.split('@')[1] : adapter.id,
       configYaml: adapter.config_yaml,
       secretInput: '',
-      activate: adapter.status === 'active',
     });
     setModalOpen(true);
   };
@@ -155,7 +155,7 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
           displayName: values.displayName,
           configYaml: values.configYaml,
           secretInput: values.secretInput,
-          activate: values.activate,
+          activate: true,
         });
         message.success(t('settingsPage.externalGatesCreated', { id }));
       }
@@ -234,160 +234,159 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       title: t('common.actions'),
       key: 'actions',
       render: (_: unknown, adapter: ExternalAdapterConfig) => (
-        <Space size={4} wrap>
-          <Button
-            size="small"
-            loading={testing === adapter.id}
-            disabled={readOnly}
-            onClick={() => void runTest(adapter)}
-            data-testid={TESTIDS.settings.externalGateTestConnection(adapter.id)}
-          >
-            {t('settingsPage.externalGatesTest')}
-          </Button>
-          <Button
-            size="small"
-            disabled={readOnly}
-            onClick={() => openEdit(adapter)}
-            data-testid={TESTIDS.settings.externalGateEdit(adapter.id)}
-          >
-            {t('common.edit')}
-          </Button>
-          <Switch
-            size="small"
-            checked={adapter.status === 'active'}
-            disabled={readOnly}
-            onChange={(next) => void toggleStatus(adapter, next)}
-          />
-          <Popconfirm
-            title={t('settingsPage.externalGatesDeleteConfirm')}
-            onConfirm={() => void removeAdapter(adapter)}
-            disabled={readOnly}
-          >
-            <Button size="small" danger disabled={readOnly}>
+        <Space direction="vertical" size={4}>
+          <Space size={4}>
+            <Button
+              size="small"
+              loading={testing === adapter.id}
+              disabled={readOnly}
+              onClick={() => void runTest(adapter)}
+              data-testid={TESTIDS.settings.externalGateTestConnection(adapter.id)}
+            >
+              {t('settingsPage.externalGatesTest')}
+            </Button>
+            <Button
+              size="small"
+              disabled={readOnly}
+              onClick={() => openEdit(adapter)}
+              data-testid={TESTIDS.settings.externalGateEdit(adapter.id)}
+            >
+              {t('common.edit')}
+            </Button>
+          </Space>
+          <Space size={4}>
+            <Button
+              size="small"
+              disabled={readOnly}
+              onClick={() => void toggleStatus(adapter, adapter.status !== 'active')}
+            >
+              {adapter.status === 'active' ? t('common.disable') : t('common.enable')}
+            </Button>
+            <Button
+              size="small"
+              danger
+              disabled={readOnly}
+              onClick={() => {
+                modal.confirm({
+                  title: t('settingsPage.externalGatesDeleteTitle'),
+                  content: t('settingsPage.externalGatesDeleteConfirm', {
+                    name: adapter.display_name || adapter.id,
+                  }),
+                  okText: t('common.delete'),
+                  okButtonProps: { danger: true },
+                  onOk: () => removeAdapter(adapter),
+                });
+              }}
+            >
               {t('common.delete')}
             </Button>
-          </Popconfirm>
+          </Space>
         </Space>
       ),
     },
   ], [t, readOnly, testing, teamId]);
 
-  if (!teamId) {
-    return (
-      <SettingSection title={t('settingsPage.sectionExternalGates')} last>
-        <Alert type="warning" showIcon message={t('settingsPage.externalGatesNoTeam')} />
-      </SettingSection>
-    );
-  }
-
   return (
-    <SettingSection
-      title={t('settingsPage.sectionExternalGates')}
-      desc={t('settingsPage.sectionExternalGatesDesc')}
-      extra={(
-        <Space size={8} wrap>
-          {teams.length > 1 && (
-            <Select
-              value={teamId ?? undefined}
-              style={{ minWidth: 200 }}
-              options={teams.map((team) => ({ value: team.id, label: team.name }))}
-              onChange={(value: string) => selectTeam(value)}
-              data-testid={TESTIDS.settings.externalGateTeamSelect}
-            />
-          )}
-          {!readOnly && teamId && (
-            <Button
-              type="primary"
-              size="small"
-              onClick={openCreate}
-              data-testid={TESTIDS.settings.externalGateCreate}
-            >
-              {t('settingsPage.externalGatesAdd')}
-            </Button>
-          )}
-        </Space>
-      )}
-      last
-    >
-      {adapters.length === 0 && !loading ? (
-        <div className="card-muted">{t('settingsPage.externalGatesEmpty')}</div>
-      ) : (
-        <Table
-          size="small"
-          rowKey="id"
-          loading={loading}
-          columns={columns}
-          dataSource={adapters}
-          pagination={false}
-          data-testid={TESTIDS.settings.externalGatesTable}
-        />
-      )}
-      <Modal
-        title={editing
-          ? t('settingsPage.externalGatesEditTitle', { id: editing.id })
-          : t('settingsPage.externalGatesCreateTitle')}
-        open={modalOpen}
-        onOk={() => void submit()}
-        onCancel={() => setModalOpen(false)}
-        okText={editing ? t('common.save') : t('common.create')}
-        destroyOnClose
+    <>
+      <HeaderActionsPortal>
+        {!readOnly && teamId && (
+          <Button
+            type="primary"
+            size="small"
+            onClick={openCreate}
+            data-testid={TESTIDS.settings.externalGateCreate}
+          >
+            {t('settingsPage.externalGatesAdd')}
+          </Button>
+        )}
+      </HeaderActionsPortal>
+
+      <SettingSection
+        title={t('settingsPage.externalGatesConfigsTitle')}
+        extra={teams.length > 1 ? (
+          <Select
+            value={teamId ?? undefined}
+            style={{ minWidth: 200 }}
+            options={teams.map((team) => ({ value: team.id, label: team.name }))}
+            onChange={(value: string) => selectTeam(value)}
+            data-testid={TESTIDS.settings.externalGateTeamSelect}
+          />
+        ) : undefined}
+        last
       >
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
-          message={t('settingsPage.externalGatesSecretHint')}
-        />
-        <Form form={form} layout="vertical">
-          <Form.Item
-            name="providerType"
-            label={t('settingsPage.externalGatesProviderType')}
-            rules={[{ required: true }]}
+        {/* Пока команды грузятся — та же таблица со спиннером (без мигания
+            no-team веткой); Alert — только для настоящего «нет команд» */}
+        {!teamsLoading && !teamId ? (
+          <Alert type="warning" showIcon message={t('settingsPage.externalGatesNoTeam')} />
+        ) : (
+          <>
+          <Table
+            size="small"
+            rowKey="id"
+            loading={loading || teamsLoading}
+            columns={columns}
+            dataSource={adapters}
+            pagination={false}
+            data-testid={TESTIDS.settings.externalGatesTable}
+          />
+          <Modal
+            title={editing
+              ? t('settingsPage.externalGatesEditTitle', { id: editing.id })
+              : t('settingsPage.externalGatesCreateTitle')}
+            open={modalOpen}
+            onOk={() => void submit()}
+            onCancel={() => setModalOpen(false)}
+            okText={editing ? t('common.save') : t('common.create')}
+            destroyOnClose
           >
-            <Select options={PROVIDER_TYPE_OPTIONS} disabled={!!editing} />
-          </Form.Item>
-          <Form.Item
-            name="displayName"
-            label={t('settingsPage.externalGatesDisplayName')}
-            rules={[{ required: true }]}
-          >
-            <Input disabled={readOnly} />
-          </Form.Item>
-          <Form.Item
-            name="uniqueName"
-            label={t('settingsPage.externalGatesUniqueId')}
-            rules={[
-              { required: true },
-              { pattern: /^[a-z0-9][a-z0-9_-]{1,127}$/, message: t('settingsPage.externalGatesIdPattern') },
-            ]}
-            extra={t('settingsPage.externalGatesIdPreview', {
-              id: `${watchedProviderType ?? 'jenkins'}@${(watchedUniqueName ?? '').trim().toLowerCase() || '…'}`,
-            })}
-          >
-            <Input disabled={!!editing} placeholder="payments_team" />
-          </Form.Item>
-          <Form.Item
-            name="configYaml"
-            label={t('settingsPage.externalGatesConfigYaml')}
-            rules={[{ required: true }]}
-          >
-            <Input.TextArea rows={12} className="mono" disabled={readOnly} />
-          </Form.Item>
-          <Form.Item
-            name="secretInput"
-            label={t('settingsPage.externalGatesSecret')}
-            rules={editing ? [] : [{ required: true }]}
-            extra={editing ? t('settingsPage.externalGatesSecretKeep') : undefined}
-          >
-            <Input.Password autoComplete="new-password" disabled={readOnly} />
-          </Form.Item>
-          {!editing && (
-            <Form.Item name="activate" label={t('settingsPage.externalGatesActivate')} valuePropName="checked">
-              <Switch disabled={readOnly} />
-            </Form.Item>
-          )}
-        </Form>
-      </Modal>
-    </SettingSection>
+            <Form form={form} layout="vertical">
+              <Form.Item
+                name="providerType"
+                label={t('settingsPage.externalGatesProviderType')}
+                rules={[{ required: true }]}
+              >
+                <Select options={PROVIDER_TYPE_OPTIONS} disabled={!!editing} />
+              </Form.Item>
+              <Form.Item
+                name="displayName"
+                label={t('settingsPage.externalGatesDisplayName')}
+                rules={[{ required: true }]}
+              >
+                <Input disabled={readOnly} />
+              </Form.Item>
+              <Form.Item
+                name="uniqueName"
+                label={t('settingsPage.externalGatesUniqueId')}
+                rules={[
+                  { required: true },
+                  { pattern: /^[a-z0-9][a-z0-9_-]{1,127}$/, message: t('settingsPage.externalGatesIdPattern') },
+                ]}
+                extra={t('settingsPage.externalGatesIdPreview', {
+                  id: `${watchedProviderType ?? 'jenkins'}@${(watchedUniqueName ?? '').trim().toLowerCase() || '…'}`,
+                })}
+              >
+                <Input disabled={!!editing} placeholder="payments_team" />
+              </Form.Item>
+              <Form.Item
+                name="configYaml"
+                label={t('settingsPage.externalGatesConfigYaml')}
+                rules={[{ required: true }]}
+              >
+                <Input.TextArea rows={12} className="mono" disabled={readOnly} />
+              </Form.Item>
+              <Form.Item
+                name="secretInput"
+                label={t('settingsPage.externalGatesSecret')}
+                rules={editing ? [] : [{ required: true }]}
+                extra={editing ? t('settingsPage.externalGatesSecretKeep') : undefined}
+              >
+                <Input.Password autoComplete="new-password" disabled={readOnly} />
+              </Form.Item>
+            </Form>
+          </Modal>
+          </>
+        )}
+      </SettingSection>
+    </>
   );
 }

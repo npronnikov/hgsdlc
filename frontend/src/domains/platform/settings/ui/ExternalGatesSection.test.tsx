@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { App } from 'antd';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 import {
   createExternalAdapter,
@@ -23,12 +23,26 @@ import { fetchManageableTeams } from '../api/externalGatesApi';
 const TEAM = '11111111-1111-1111-1111-111111111111';
 
 describe('ExternalGatesSection', () => {
+  let headerActionsRoot: HTMLElement;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    // HeaderActionsPortal рендерит «Добавить адаптер» в DOM-контейнер хедера
+    headerActionsRoot = document.createElement('div');
+    headerActionsRoot.id = 'hg-header-actions-root';
+    document.body.appendChild(headerActionsRoot);
     // Конфигуратор команды: одна доступная команда, фильтр не показывается
     (fetchManageableTeams as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: TEAM, name: 'Own Team' },
     ]);
+  });
+
+  afterEach(() => {
+    headerActionsRoot.remove();
+  });
+
+  const waitForTableIdle = () => waitFor(() => {
+    expect(document.querySelector('.ant-spin-spinning')).toBeNull();
   });
 
   it('renders empty state when no adapters configured', async () => {
@@ -38,7 +52,9 @@ describe('ExternalGatesSection', () => {
         <ExternalGatesSection readOnly={false} />
       </App>,
     );
-    expect(await screen.findByText('No external gate adapters configured.')).toBeInTheDocument();
+    await waitForTableIdle();
+    expect(screen.getByTestId('external-gates-table')).toBeInTheDocument();
+    expect(screen.getAllByText('No data').length).toBeGreaterThan(0);
   });
 
   it('lists adapters with status and masked secret fact', async () => {
@@ -83,9 +99,8 @@ describe('ExternalGatesSection', () => {
         <ExternalGatesSection readOnly={false} />
       </App>,
     );
-    await screen.findByText('No external gate adapters configured.');
-
-    fireEvent.click(screen.getByTestId('external-gate-create'));
+    await waitForTableIdle();
+    fireEvent.click(await screen.findByTestId('external-gate-create'));
     const modal = await screen.findByRole('dialog');
     expect(modal).toBeInTheDocument();
     // Секрет и имя обязательны: OK без них не проходит валидацию формы
@@ -106,7 +121,7 @@ describe('ExternalGatesSection', () => {
         <ExternalGatesSection readOnly={false} />
       </App>,
     );
-    await screen.findByText('No external gate adapters configured.');
+    await waitForTableIdle();
     expect(screen.getByTestId('external-gate-team-select')).toBeInTheDocument();
     // В фильтре уже выбрана первая команда
     expect(screen.getByText('Team One')).toBeInTheDocument();
@@ -119,7 +134,7 @@ describe('ExternalGatesSection', () => {
         <ExternalGatesSection readOnly={false} />
       </App>,
     );
-    await screen.findByText('No external gate adapters configured.');
+    await waitForTableIdle();
     expect(screen.queryByTestId('external-gate-team-select')).not.toBeInTheDocument();
   });
 
@@ -130,10 +145,10 @@ describe('ExternalGatesSection', () => {
         <ExternalGatesSection readOnly={false} />
       </App>,
     );
-    await screen.findByText('No external gate adapters configured.');
+    await waitForTableIdle();
 
     // Открыть модалку (хуки useWatch в превью ID должны уже жить на верхнем уровне)
-    fireEvent.click(screen.getByTestId('external-gate-create'));
+    fireEvent.click(await screen.findByTestId('external-gate-create'));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toBeInTheDocument();
 

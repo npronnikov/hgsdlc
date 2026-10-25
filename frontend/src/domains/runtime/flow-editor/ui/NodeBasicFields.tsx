@@ -11,6 +11,7 @@
 
 import { Alert, Button, Input, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { NODE_KIND_META } from '../../flow-graph';
 
 import { useAuth } from '@shared/index';
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
@@ -134,11 +135,11 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
               });
             }}
             options={[
-              { value: 'ai', label: t('flowEditor.nodeTypeAi') },
-              { value: 'command', label: t('flowEditor.nodeTypeCommand') },
-              { value: 'human_input', label: t('flowEditor.nodeTypeHumanInput') },
-              { value: 'human_approval', label: t('flowEditor.nodeTypeHumanApproval') },
-              { value: 'terminal', label: t('flowEditor.nodeTypeTerminal') },
+              { value: 'ai', label: NODE_KIND_META.ai!.label },
+              { value: 'command', label: NODE_KIND_META.command!.label },
+              { value: 'human_input', label: NODE_KIND_META.human_input!.label },
+              { value: 'human_approval', label: NODE_KIND_META.human_approval!.label },
+              { value: 'terminal', label: NODE_KIND_META.terminal!.label },
             ]}
           />
         </div>

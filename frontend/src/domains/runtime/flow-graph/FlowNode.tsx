@@ -9,29 +9,31 @@ import { useTranslation } from 'react-i18next';
 
 import type { FlowNodeData, FlowNodeKind } from '../lib/types';
 
-export const NODE_KIND_META: Record<string, { labelKey: string; variant: string }> = {
+// Названия типов узлов не переводятся (en.json — источник формулировок):
+// это терминология платформы и в YAML она совпадает с kind'ами.
+export const NODE_KIND_META: Record<string, { label: string; variant: string }> = {
   ai: {
-    labelKey: 'flowEditor.nodeTypeAi',
+    label: 'AI Executor',
     variant: 'executor ai',
   },
   command: {
-    labelKey: 'flowEditor.nodeTypeCommand',
+    label: 'Shell Command',
     variant: 'executor command',
   },
   human_input: {
-    labelKey: 'flowEditor.nodeTypeHumanInput',
+    label: 'Human Input Gate',
     variant: 'gate input',
   },
   human_approval: {
-    labelKey: 'flowEditor.nodeTypeHumanApproval',
+    label: 'Human Approval Gate',
     variant: 'gate approval',
   },
   terminal: {
-    labelKey: 'flowEditor.nodeTypeTerminal',
+    label: 'Stop Flow',
     variant: 'terminal',
   },
   external_gate: {
-    labelKey: 'flowEditor.nodeTypeExternalGate',
+    label: 'External Gate',
     variant: 'gate external',
   },
 };
@@ -65,7 +67,7 @@ const EASY_CONNECT_INACTIVE_HANDLE_STYLE: CSSProperties = {
 function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNodeData>): JSX.Element {
   const { t } = useTranslation();
   const nodeData = data ?? ({} as FlowNodeData);
-  const visuals = NODE_KIND_META[nodeData.nodeKind ?? ('' as FlowNodeKind)] ?? { labelKey: '', variant: '' };
+  const visuals = NODE_KIND_META[nodeData.nodeKind ?? ('' as FlowNodeKind)] ?? { label: '', variant: '' };
   const statusClass = nodeData.runStatus ? (RUN_STATUS_CLASS[nodeData.runStatus] ?? '') : '';
   const isVerticalFlow = nodeData.edgeDirection !== 'LR';
   const targetPosition = isVerticalFlow ? Position.Top : Position.Left;
@@ -189,7 +191,7 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
         )}
         <div className="flow-node-heading">
           <div className="flow-node-title" title={titleAttr}>{nodeData.title}</div>
-          <div className="flow-node-meta">{(visuals.labelKey && t(visuals.labelKey)) || nodeData.typeLabel}</div>
+          <div className="flow-node-meta">{visuals.label || nodeData.typeLabel}</div>
         </div>
         {nodeData.isStart && <span className="flow-node-start">{t('flowEditor.badgeStart')}</span>}
         {validationErrorCount > 0 && (

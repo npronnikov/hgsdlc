@@ -27,6 +27,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: 'MCP Servers', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
   { key: 'API Keys Settings', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
   { key: 'Webhooks Settings', titleKey: 'settingsPage.sectionWebhooks', descKey: 'settingsPage.sectionWebhooksDesc' },
+  { key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' },
   { key: 'Server State', titleKey: 'settingsPage.sectionServerState', descKey: 'settingsPage.sectionServerStateDesc' },
 ];
 

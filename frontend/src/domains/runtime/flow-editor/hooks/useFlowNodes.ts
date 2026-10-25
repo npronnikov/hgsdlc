@@ -619,7 +619,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
     const meta = NODE_KIND_META[kind] || NODE_KIND_META.ai!;
     return {
       id,
-      title: t('flowEditor.defaultNodeTitle', { label: t(meta.labelKey) }),
+      title: t('flowEditor.defaultNodeTitle', { label: meta.label }),
       description: '',
       nodeKind: kind as FlowNodeData['nodeKind'],
       type: kind as FlowNodeData['type'],

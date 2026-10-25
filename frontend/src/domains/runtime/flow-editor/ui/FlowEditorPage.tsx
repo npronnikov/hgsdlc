@@ -38,7 +38,7 @@ import { setFlowEditorLiveState } from '@domains/assistant';
 
 import { FlowDirectionToggle } from '../../flow-graph/FlowDirectionToggle';
 import { edgeTypes } from '../../flow-graph/FlowEdge';
-import { nodeTypes } from '../../flow-graph/FlowNode';
+import { NODE_KIND_META, nodeTypes } from '../../flow-graph/FlowNode';
 import { FlowMetaPanel, FlowVersionPanel } from './FlowMetaPanel';
 import { NodeEditPanel } from './NodeEditPanel';
 import { FlowOutline } from './FlowOutline';
@@ -51,23 +51,35 @@ import { findFlowYamlNodeIdAtOffset, type ValidationIssue } from '../../lib';
 const { Text } = Typography;
 const EXISTING_CONNECTION_FEEDBACK_MS = 1600;
 
+// Порядок видов в списках добавления: external_gate — на позицию выше terminal.
+// Названия — английские литералы из NODE_KIND_META (типы узлов не переводятся).
 const NODE_TYPE_OPTIONS = [
-  { key: 'ai', labelKey: 'flowEditor.nodeTypeAi' },
-  { key: 'command', labelKey: 'flowEditor.nodeTypeCommand' },
-  { key: 'human_input', labelKey: 'flowEditor.nodeTypeHumanInput' },
-  { key: 'human_approval', labelKey: 'flowEditor.nodeTypeHumanApproval' },
-  { key: 'terminal', labelKey: 'flowEditor.nodeTypeTerminal' },
-  { key: 'external_gate', labelKey: 'flowEditor.nodeTypeExternalGate' },
-];
+  'ai',
+  'command',
+  'human_input',
+  'human_approval',
+  'external_gate',
+  'terminal',
+].map((key) => ({ key, label: NODE_KIND_META[key]!.label }));
 
-const NODE_LIBRARY_ENTRIES: Array<{ kind: string; labelKey: string; description: string; variant: string }> = [
-  { kind: 'ai', labelKey: 'flowEditor.nodeTypeAi', description: 'flowEditor.libDescAi', variant: 'executor ai' },
-  { kind: 'command', labelKey: 'flowEditor.nodeTypeCommand', description: 'flowEditor.libDescCommand', variant: 'executor command' },
-  { kind: 'human_input', labelKey: 'flowEditor.nodeTypeHumanInput', description: 'flowEditor.libDescHumanInput', variant: 'gate input' },
-  { kind: 'human_approval', labelKey: 'flowEditor.nodeTypeHumanApproval', description: 'flowEditor.libDescHumanApproval', variant: 'gate approval' },
-  { kind: 'terminal', labelKey: 'flowEditor.nodeTypeTerminal', description: 'flowEditor.libDescTerminal', variant: 'terminal' },
-  { kind: 'external_gate', labelKey: 'flowEditor.nodeTypeExternalGate', description: 'flowEditor.libDescExternalGate', variant: 'gate external' },
-];
+const NODE_LIBRARY_KINDS = ['ai', 'command', 'human_input', 'human_approval', 'external_gate', 'terminal'];
+
+const NODE_LIBRARY_DESCRIPTIONS: Record<string, string> = {
+  ai: 'flowEditor.libDescAi',
+  command: 'flowEditor.libDescCommand',
+  human_input: 'flowEditor.libDescHumanInput',
+  human_approval: 'flowEditor.libDescHumanApproval',
+  terminal: 'flowEditor.libDescTerminal',
+  external_gate: 'flowEditor.libDescExternalGate',
+};
+
+const NODE_LIBRARY_ENTRIES: Array<{ kind: string; label: string; description: string; variant: string }> =
+  NODE_LIBRARY_KINDS.map((kind) => ({
+    kind,
+    label: NODE_KIND_META[kind]!.label,
+    description: NODE_LIBRARY_DESCRIPTIONS[kind]!,
+    variant: NODE_KIND_META[kind]!.variant,
+  }));
 
 const PANEL_OPTIONS = [
   { key: 'library', labelKey: 'flowEditor.panelFlow' },
@@ -155,10 +167,10 @@ function FlowNodeLibrary({ disabled, onAddNode }: FlowNodeLibraryProps): JSX.Ele
             type="button"
             className={`flow-node-library-item ${entry.variant}`}
             disabled={disabled}
-            aria-label={t('flowEditor.ariaAddNodeKind', { label: t(entry.labelKey) })}
+            aria-label={t('flowEditor.ariaAddNodeKind', { label: entry.label })}
             onClick={() => onAddNode(entry.kind)}
           >
-            <span className="flow-node-library-name">{t(entry.labelKey)}</span>
+            <span className="flow-node-library-name">{entry.label}</span>
             <span className="flow-node-library-description">{t(entry.description)}</span>
           </button>
         ))}
@@ -1341,7 +1353,7 @@ export function FlowEditorPage(): JSX.Element {
                           setContextMenu(null);
                         }}
                       >
-                        {t(option.labelKey)}
+                        {option.label}
                       </Button>
                     ))}
                   </div>
