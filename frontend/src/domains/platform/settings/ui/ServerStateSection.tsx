@@ -1,9 +1,7 @@
 /**
- * ServerStateSection — секция «Состояние сервера»: график загрузки CPU/RAM сверху
- * (окно 60/15 мин, авто-рефреш на текущем окне) и блок «Workspace cleanup» ниже
- * (свободное место, 6 настроек — Save в хедере через HeaderActionsPortal, локальная
- * Form вне родительской Form SettingsPage, паттерн webhooks), лог очисток и ручной запуск.
- * Внизу — «Журнал сервера» (AppLogsSection, ADMIN-only: showAppLogs).
+ * Два серверных раздела в настройках: редактируемые параметры и мониторинг.
+ * Форма параметров живёт отдельно от формы SettingsPage; метрики опрашиваются
+ * только при открытом мониторинге.
  */
 
 import { useEffect, useRef } from 'react';
@@ -28,13 +26,15 @@ import { SettingRow, SettingSection } from './SettingSection';
 const { Text } = Typography;
 
 interface ServerStateSectionProps {
+  mode: 'settings' | 'monitoring';
   readOnly: boolean;
-  /** Показать нижний блок «Журнал сервера» (ADMIN-only, бэкенд: requireLogsView) */
+  /** Показать «Журнал сервера» в мониторинге (ADMIN-only, бэкенд: requireLogsView) */
   showAppLogs?: boolean;
   monacoTheme?: string;
 }
 
 export function ServerStateSection({
+  mode,
   readOnly,
   showAppLogs = false,
   monacoTheme = 'vs',
@@ -63,26 +63,24 @@ export function ServerStateSection({
     latest,
     intervalSeconds,
     stale,
-    refreshInterval,
-  } = useServerStateMetrics(readOnly);
+  } = useServerStateMetrics(readOnly || mode !== 'monitoring');
   const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
 
   useEffect(() => {
     // серверские значения применяем ровно один раз — повторное setFieldsValue затёрло бы правки пользователя
-    if (!settingsLoaded || settingsApplied.current) {
+    if (mode !== 'settings' || !settingsLoaded || settingsApplied.current) {
       return;
     }
     settingsApplied.current = true;
     form.setFieldsValue(settings);
-  }, [form, settings, settingsLoaded]);
+  }, [form, mode, settings, settingsLoaded]);
 
   const handleSave = async (): Promise<void> => {
     try {
       const values = await form.validateFields();
       await saveSettings(values);
-      // сохранённый интервал сэмплирования применяем к работающему poll-у без перезагрузки
-      await refreshInterval();
+      // при открытии мониторинга poll прочитает сохранённый интервал
     } catch {
       // validation error
     }
@@ -134,7 +132,7 @@ export function ServerStateSection({
 
   return (
     <>
-      <HeaderActionsPortal>
+      {mode === 'settings' && <HeaderActionsPortal>
         <Button
           type="primary"
           loading={saving}
@@ -143,8 +141,8 @@ export function ServerStateSection({
         >
           {t('common.save')}
         </Button>
-      </HeaderActionsPortal>
-      <SettingSection title={t('settingsPage.serverState.chartTitle')}>
+      </HeaderActionsPortal>}
+      {mode === 'monitoring' && <SettingSection title={t('settingsPage.serverState.chartTitle')}>
       {readOnly ? (
         <div
           style={{
@@ -211,22 +209,22 @@ export function ServerStateSection({
           />
         </>
       )}
-      </SettingSection>
+      </SettingSection>}
+      {mode === 'settings' && <Form form={form} component={false} disabled={readOnly || !settingsLoaded}>
       <SettingSection
         title={t('settingsPage.workspaceCleanup')}
         desc={t('settingsPage.workspaceCleanupDesc')}
-        last={!showAppLogs}
+        extra={(
+          <Button
+            danger
+            onClick={() => void triggerCleanup()}
+            loading={running}
+            disabled={readOnly}
+          >
+            {t('settingsPage.cleanupNow')}
+          </Button>
+        )}
       >
-      {status && (
-        <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-          {t('settingsPage.diskFreeSpace', {
-            free: formatBytes(status.disk.free_bytes, byteUnits),
-            total: formatBytes(status.disk.total_bytes, byteUnits),
-          })}
-        </Text>
-      )}
-
-      <Form form={form} component={false} disabled={readOnly || !settingsLoaded}>
         <SettingRow label={t('settingsPage.diskMinFree')} hint={t('settingsPage.diskMinFreeHint')}>
           <Form.Item
             name="disk_min_free_gb"
@@ -279,6 +277,8 @@ export function ServerStateSection({
             <Input style={{ width: 200 }} placeholder="0 0 * * * *" />
           </Form.Item>
         </SettingRow>
+      </SettingSection>
+      <SettingSection title={t('settingsPage.serverState.collectionTitle')} last>
         <SettingRow
           label={t('settingsPage.serverState.samplingIntervalSeconds')}
           hint={t('settingsPage.serverState.samplingIntervalSecondsHint')}
@@ -303,8 +303,20 @@ export function ServerStateSection({
             <InputNumber min={1} max={90} precision={0} style={{ width: 120 }} placeholder="7" />
           </Form.Item>
         </SettingRow>
-      </Form>
-
+      </SettingSection>
+      </Form>}
+      {mode === 'monitoring' && <SettingSection
+        title={t('settingsPage.workspaceCleanup')}
+        last={!showAppLogs}
+      >
+      {status && (
+        <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+          {t('settingsPage.diskFreeSpace', {
+            free: formatBytes(status.disk.free_bytes, byteUnits),
+            total: formatBytes(status.disk.total_bytes, byteUnits),
+          })}
+        </Text>
+      )}
       <div>
         <div
           style={{
@@ -316,13 +328,6 @@ export function ServerStateSection({
           }}
         >
           <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.cleanupLog')}</div>
-          <Button
-            onClick={() => void triggerCleanup()}
-            loading={running}
-            disabled={readOnly}
-          >
-            {t('settingsPage.cleanupNow')}
-          </Button>
         </div>
         <Table<WorkspaceCleanupLogEntry>
           rowKey={(record) => `${record.cleaned_at}|${record.run_id}`}
@@ -334,8 +339,8 @@ export function ServerStateSection({
           locale={{ emptyText: t('settingsPage.noCleanupEntries') }}
         />
       </div>
-      </SettingSection>
-      {showAppLogs && <AppLogsSection monacoTheme={monacoTheme} />}
+      </SettingSection>}
+      {mode === 'monitoring' && showAppLogs && <AppLogsSection monacoTheme={monacoTheme} />}
     </>
   );
 }

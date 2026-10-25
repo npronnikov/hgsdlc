@@ -43,7 +43,8 @@ type ActiveSection =
   | 'MCP Servers'
   | 'API Keys Settings'
   | 'Webhooks Settings'
-  | 'Server State'
+  | 'Server Settings'
+  | 'Monitoring'
   | 'External Gates';
 
 export function SettingsPage(): JSX.Element {
@@ -58,7 +59,7 @@ export function SettingsPage(): JSX.Element {
   // вкладку; у PRODUCT_OWNER команда предвыбрана (фильтр не показывается).
   const canManageExternalGates = canOpenTeamSettings(user);
   const externalGatesOnly = canManageExternalGates && !isAdmin(user);
-  // «Журнал сервера» — нижний блок вкладки «Состояние сервера», платформенный
+  // «Журнал сервера» — нижний блок «Мониторинга», платформенный
   // ADMIN-only (бэкенд: requireLogsView): не-админам блок не показываем.
   const canViewAppLogs = isAdmin(user);
   const [activeSection, setActiveSection] = useState<ActiveSection>(
@@ -75,7 +76,7 @@ export function SettingsPage(): JSX.Element {
     if (externalGatesOnly) {
       return [{ key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' }];
     }
-    // External Gates в SETTINGS_SECTIONS стоит перед Server State; без права — вырезаем
+    // External Gates в SETTINGS_SECTIONS стоит перед серверными разделами; без права — вырезаем
     return SETTINGS_SECTIONS.filter((s) => s.key !== 'External Gates' || canManageExternalGates);
   }, [canManageExternalGates, externalGatesOnly]);
   const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
@@ -257,8 +258,16 @@ export function SettingsPage(): JSX.Element {
             <ApiKeysSection readOnly={isReadOnlySettings} />
           )}
 
-          {!isFormSection && !loading && activeSection === 'Server State' && (
+          {!isFormSection && !loading && activeSection === 'Server Settings' && (
             <ServerStateSection
+              mode="settings"
+              readOnly={isReadOnlySettings}
+            />
+          )}
+
+          {!isFormSection && !loading && activeSection === 'Monitoring' && (
+            <ServerStateSection
+              mode="monitoring"
               readOnly={isReadOnlySettings}
               showAppLogs={canViewAppLogs}
               monacoTheme={monacoTheme}
@@ -280,7 +289,8 @@ export function SettingsPage(): JSX.Element {
           {!isFormSection &&
             !loading &&
             activeSection !== 'API Keys Settings' &&
-            activeSection !== 'Server State' &&
+            activeSection !== 'Server Settings' &&
+            activeSection !== 'Monitoring' &&
             activeSection !== 'Webhooks Settings' &&
             activeSection !== 'MCP Servers' &&
             activeSection !== 'External Gates' && (

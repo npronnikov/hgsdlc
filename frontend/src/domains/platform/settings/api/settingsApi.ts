@@ -316,7 +316,7 @@ export function runWorkspaceCleanup(): Promise<WorkspaceCleanupRunResult> {
   });
 }
 
-/** PUT /settings/runtime — только 6 полей секции «Состояние сервера» (cleanup + метрики), остальные не меняются. */
+/** PUT /settings/runtime — только 6 полей «Настроек сервера» (cleanup + метрики), остальные не меняются. */
 export function updateServerStateSettings(
   payload: ServerStateSettings,
 ): Promise<RuntimeSettingsData> {

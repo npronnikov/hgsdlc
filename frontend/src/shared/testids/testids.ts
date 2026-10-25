@@ -118,7 +118,7 @@ export const TESTIDS = {
     proposalDecline: (id: string) => `assistant-proposal-decline-${id}`, // Decline Button on the card
   },
 
-  /** Состояние сервера (ServerStateSection + ServerStateChart, /settings). */
+  /** Мониторинг сервера (ServerStateSection + ServerStateChart, /settings). */
   serverState: {
     chart: 'server-state-chart', // контейнер svg-графика CPU/RAM
     cpuLine: 'server-state-cpu-line', // path-сегменты линии CPU (разрыв при null-cpu = новый сегмент)

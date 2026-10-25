@@ -1,5 +1,5 @@
 /**
- * useWorkspaceCleanup — cleanup-часть ServerStateSection (бывший WorkspaceCleanupSection).
+ * useWorkspaceCleanup — настройки очистки и её статус для серверных разделов.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

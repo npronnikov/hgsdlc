@@ -104,8 +104,8 @@ describe('ServerStateSection', () => {
     headerActionsRoot.remove();
   });
 
-  it('renders the server load chart above the cleanup block', async () => {
-    render(<ServerStateSection readOnly={false} />);
+  it('renders the server load chart in monitoring without settings controls', async () => {
+    render(<ServerStateSection mode="monitoring" readOnly={false} />);
 
     expect(await screen.findByText('Server load')).toBeInTheDocument();
     expect(await screen.findByTestId(TESTIDS.serverState.chart)).toBeInTheDocument();
@@ -118,10 +118,12 @@ describe('ServerStateSection', () => {
     expect(screen.getByRole('button', { name: 'Next period' })).toBeDisabled();
     expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
     expect(screen.getByText('Workspace cleanup')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
   });
 
   it('renders free space line, log columns and cleanup entries', async () => {
-    render(<ServerStateSection readOnly={false} />);
+    render(<ServerStateSection mode="monitoring" readOnly={false} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
     expect(await screen.findByText('Free 1.5 GB of 32.0 GB')).toBeInTheDocument();
@@ -139,15 +141,16 @@ describe('ServerStateSection', () => {
     expect(screen.getByText('Retention period expired')).toBeInTheDocument();
     expect(screen.getByText('Low free disk space')).toBeInTheDocument();
     expect(screen.getByText('Cleanup log')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('0 0 13 * * *'));
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('saves all six server-state fields via PUT /settings/runtime', async () => {
     const user = userEvent.setup();
-    render(<ServerStateSection readOnly={false} />);
+    render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Free 1.5 GB of 32.0 GB');
+    await screen.findByText('Workspace cleanup');
+    expect(screen.queryByTestId(TESTIDS.serverState.chart)).not.toBeInTheDocument();
+    expect(screen.queryByText('Cleanup log')).not.toBeInTheDocument();
     const inputs = screen.getAllByRole('spinbutton');
     await waitFor(() => {
       expect(inputs[0]).toHaveValue('10');
@@ -171,8 +174,7 @@ describe('ServerStateSection', () => {
       server_metric_interval_seconds: 30,
       server_metric_retention_days: 14,
     });
-    // сохранённый интервал сэмплирования перечитывается для работающего poll-а (без перезагрузки)
-    await waitFor(() => expect(vi.mocked(fetchRuntimeSettings)).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(fetchRuntimeSettings)).toHaveBeenCalledTimes(1);
   });
 
   it('shows a stale-data hint when live-window polls keep failing and clears it on recovery', async () => {
@@ -187,7 +189,7 @@ describe('ServerStateSection', () => {
       throw new Error(`Unexpected API path: ${path}`);
     });
     try {
-      render(<ServerStateSection readOnly={false} />);
+      render(<ServerStateSection mode="monitoring" readOnly={false} />);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
@@ -214,10 +216,13 @@ describe('ServerStateSection', () => {
 
   it('runs cleanup on demand and refreshes the status', async () => {
     const user = userEvent.setup();
-    render(<ServerStateSection readOnly={false} />);
+    render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Free 1.5 GB of 32.0 GB');
-    await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+    await screen.findByText('Workspace cleanup');
+    const cleanupButton = screen.getByRole('button', { name: 'Clean up now' });
+    expect(cleanupButton).toHaveClass('ant-btn-dangerous');
+    expect(cleanupButton.parentElement).toContainElement(screen.getByText('Workspace cleanup'));
+    await user.click(cleanupButton);
 
     await waitFor(() =>
       expect(message.success).toHaveBeenCalledWith('Cleaned up 1 run, freed 5.0 GB'),
@@ -245,9 +250,9 @@ describe('ServerStateSection', () => {
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
-    render(<ServerStateSection readOnly={false} />);
+    render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Free 1.5 GB of 32.0 GB');
+    await screen.findByText('Workspace cleanup');
     await user.click(screen.getByRole('button', { name: 'Clean up now' }));
 
     await waitFor(() => expect(message.warning).toHaveBeenCalledWith('Workspace cleanup is already running'));
@@ -261,7 +266,7 @@ describe('ServerStateSection', () => {
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
-    render(<ServerStateSection readOnly={false} />);
+    render(<ServerStateSection mode="monitoring" readOnly={false} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
     await waitFor(() =>
@@ -270,27 +275,35 @@ describe('ServerStateSection', () => {
         'Failed to load workspace cleanup status',
       ),
     );
-    expect(screen.getByRole('button', { name: 'Clean up now' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
   });
 
-  it('disables inputs and buttons in read-only mode without fetching status', async () => {
-    render(<ServerStateSection readOnly={true} />);
+  it('disables settings controls in read-only mode without fetching status', async () => {
+    render(<ServerStateSection mode="settings" readOnly={true} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
-    expect(
-      screen.getByText('Server load chart is available to platform operators'),
-    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Clean up now' })).toBeDisabled();
     screen.getAllByRole('spinbutton').forEach((input) => expect(input).toBeDisabled());
     expect(
       vi.mocked(apiRequest).mock.calls.filter(([path]) => path === '/runtime/workspace-cleanup'),
     ).toHaveLength(0);
-    // readOnly-юзеры график не грузят (как сегодня статус cleanup); сами настройки cleanup-хук тянет
+    // readOnly-юзеры график не грузят; сами настройки cleanup-хук тянет
     expect(
       vi.mocked(apiRequest).mock.calls.filter(([path]) =>
         typeof path === 'string' && path.startsWith('/runtime/server-state/metrics'),
       ),
     ).toHaveLength(0);
+  });
+
+  it('shows a read-only hint in monitoring without fetching metrics', async () => {
+    render(<ServerStateSection mode="monitoring" readOnly={true} />);
+
+    expect(await screen.findByText('Server load chart is available to platform operators')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) =>
+      typeof path === 'string' && path.startsWith('/runtime/server-state/metrics'),
+    )).toBe(false);
   });
 });

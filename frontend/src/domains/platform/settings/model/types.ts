@@ -288,7 +288,7 @@ export interface WorkspaceCleanupRunResult {
   disk: DiskSpaceInfo;
 }
 
-/** Текущие значения настроек секции «Состояние сервера» (PUT /settings/runtime отправляет только их). */
+/** Текущие значения «Настроек сервера» (PUT /settings/runtime отправляет только их). */
 export interface ServerStateSettings {
   disk_min_free_gb: number;
   workspace_retention_days_terminal: number;

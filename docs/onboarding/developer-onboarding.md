@@ -1584,7 +1584,7 @@ classDiagram
 - **SCM Providers** — именованные API connections (`github`, `bitbucket`, `bitbucket-cloud`, `gitea`, `source-control`) для создания и отслеживания PR;
 - **MCP Servers** — canonical name, enabled flag и provider-neutral config, на которую ссылается `mcp_refs`;
 - **API Keys** и **Webhooks** — machine access и событийные интеграции;
-- **Server State (Состояние сервера)** — график загрузки CPU/RAM (настройки сэмплирования и retention метрик) и очистка воркспейсов runs.
+- **Настройки сервера** — параметры сбора метрик и очистки воркспейсов runs; **Мониторинг** — график CPU/RAM, свободное место и журналы.
 
 Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. MCP-конфигурацию изменяет только `ADMIN`; preview показывает, как она будет материализована для выбранного coding agent.
 
