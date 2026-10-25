@@ -1920,6 +1920,7 @@
     "forcePublishRequested": "Publish changes requested",
     "forcePublishTitle": "Publish work of the failed run?",
     "panelGraph": "Graph",
+    "panelExecutionConsole": "Execution Console",
     "panelRun": "Run",
     "project": "Project",
     "publishFailed": "Publish Failed",

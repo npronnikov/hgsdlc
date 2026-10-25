@@ -1132,7 +1132,7 @@ export function FlowEditorPage(): JSX.Element {
           <Card className="flow-editor-center-card flow-canvas-card">
             <div className="flow-debugger-panel-head flow-editor-center-head">
               <div className="flow-editor-center-title">
-                <Text strong style={{ fontSize: 12 }}>Flow</Text>
+                <Text strong style={{ fontSize: 12 }}>{t('flowEditor.panelFlow')}</Text>
                 <span className="mono">{flowMeta.flowId || 'new-flow'}@{flowVersionLabel}</span>
               </div>
               <Space size={4}>

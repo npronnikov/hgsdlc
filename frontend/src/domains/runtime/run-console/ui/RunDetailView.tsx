@@ -620,7 +620,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             {isGraphPanelVisible && (
               <CenterCardShell
                 panelRef={graphPanelRef}
-                title={t('runConsole.panelGraph')}
+                title={t('runConsole.panelExecutionConsole')}
                 isFullscreen={isGraphFullscreen}
                 onToggleFullscreen={toggleGraphFullscreen}
                 fullscreenTitle={t('runConsole.fullscreen')}
