@@ -7,7 +7,7 @@ test('admin/team-and-users: команда и пользователь созд�
   const world = new World(request);
   const stamp = Date.now().toString(36);
   const teamName = `e2e-team-${stamp}`;
-  const username = `e2euser-${stamp}`;
+  const username = `e2euser_${stamp}`;
   const admin = new AdminUsersPage(page);
 
   await test.step('Дано: открыта админка пользователей', async () => {

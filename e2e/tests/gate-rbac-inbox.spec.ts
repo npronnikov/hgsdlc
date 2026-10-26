@@ -3,7 +3,7 @@ import { World } from '../fixtures/api-world';
 import { TESTIDS } from '../../frontend/src/shared/testids/testids';
 
 test('gate-rbac-inbox: PRODUCT_OWNER видит свой гейт в инбоксе, admin без роли — нет', async ({ browser, request }) => {
-  const poUsername = `po-v2-${Date.now().toString(36)}`;
+  const poUsername = `po_v2_${Date.now().toString(36)}`;
   const world = new World(request);
   let poState = '';
   let poToken = '';
