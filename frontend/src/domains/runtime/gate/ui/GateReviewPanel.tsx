@@ -55,11 +55,11 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
         {display !== 'feedback' && state && <>
           <div className="gate-review-toolbar">
           <div className="gate-review-status-row">
-            {state.phase !== 'REVIEW_IN_PROGRESS' && !awaitingInitialDecision && <Tag>{t(`gate.review.phase.${state.phase}`)}</Tag>}
+            {state.phase !== 'REVIEW_IN_PROGRESS' && <Tag>{t(`gate.review.phase.${state.phase}`)}</Tag>}
             {awaitingInitialDecision && <>
               <Tag>{state.assignee_role} <StatusIcon
-                label={`${state.assignee_role}: ${t('gate.review.slot.IN_PROGRESS')}`}
-                status="IN_PROGRESS" getContainer={getContainer} />{display === 'participants' && t('gate.review.slot.IN_PROGRESS')}</Tag>
+                label={`${state.assignee_role}: ${t('gate.review.slot.PENDING')}`}
+                status="PENDING" getContainer={getContainer} />{display === 'participants' && t('gate.review.slot.PENDING')}</Tag>
               {reviewerRoles.map((role) => <Tag key={role}>{role} <StatusIcon
                 label={`${role}: ${t('gate.review.slot.PENDING')}`}
                 status="PENDING" getContainer={getContainer} />{display === 'participants' && t('gate.review.slot.PENDING')}</Tag>)}

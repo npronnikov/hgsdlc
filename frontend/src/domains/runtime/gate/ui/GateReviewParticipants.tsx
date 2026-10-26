@@ -30,7 +30,7 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
       } else people.push({ key, name: state.role_candidates ? t('gate.review.people.unassigned') : role, role, assignee, status, label });
     };
     const verdict = state.initial_verdict || state.final_decision?.verdict;
-    const status = verdict === 'APPROVE' ? 'APPROVED' : verdict === 'REWORK' ? 'REWORK_REQUESTED' : 'IN_PROGRESS';
+    const status = verdict === 'APPROVE' ? 'APPROVED' : verdict === 'REWORK' ? 'REWORK_REQUESTED' : initial ? 'PENDING' : 'IN_PROGRESS';
     addRole('assignee', state.assignee_role, status, initialActor || finalActor, true, state.initial_verdict
       ? `${t('gate.review.initialVerdict')}: ${t(`gate.review.verdict.${state.initial_verdict}`)}` : undefined);
     if (initial) for (const role of reviewerRoles) addRole(`planned:${role}`, role, 'PENDING');

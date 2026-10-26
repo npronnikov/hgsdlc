@@ -338,7 +338,7 @@ describe('GatePanel actor and phase permissions', () => {
     });
     render(<GatePanel runId="run-1" gateId="gate-1" />);
     await showParticipants();
-    expect(await screen.findByRole('img', { name: 'PRODUCT_OWNER: In progress' })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toBeInTheDocument();
     expect(await screen.findByRole('img', { name: 'QA: Pending' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'SA: Pending' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
@@ -889,8 +889,8 @@ describe('GateReviewPanel', () => {
     const state = reviewFixture();
     const { rerender } = render(<GateReviewPanel review={hook(state)} reviewerRoles={['QA', 'SA']}
       decisionComment="" onDecisionCommentChange={vi.fn()} />);
-    expect(screen.queryByText('Assignee decision')).toBeNull();
-    expect(screen.getByRole('img', { name: 'PRODUCT_OWNER: In progress' })).toHaveAttribute('data-status', 'IN_PROGRESS');
+    expect(screen.getByText('Assignee decision')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toHaveAttribute('data-status', 'PENDING');
     expect(screen.getByRole('img', { name: 'QA: Pending' })).toHaveAttribute('data-status', 'PENDING');
     expect(screen.getByRole('img', { name: 'SA: Pending' })).toHaveAttribute('data-status', 'PENDING');
     expect(screen.queryByText('owner')).toBeNull();
@@ -902,8 +902,8 @@ describe('GateReviewPanel', () => {
   });
   it('shows only the assignee when there are no configured reviewers', () => {
     render(<GateReviewPanel review={hook(reviewFixture())} decisionComment="" onDecisionCommentChange={vi.fn()} />);
-    expect(screen.getByRole('img', { name: 'PRODUCT_OWNER: In progress' })).toBeInTheDocument();
-    expect(screen.queryByText('Assignee decision')).toBeNull();
+    expect(screen.getByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toBeInTheDocument();
+    expect(screen.getByText('Assignee decision')).toBeInTheDocument();
     expect(screen.queryByText('QA')).toBeNull();
   });
   it('shows only the status toolbar without a title or details control', () => {

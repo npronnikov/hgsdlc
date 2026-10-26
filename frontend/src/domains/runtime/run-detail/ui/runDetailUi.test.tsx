@@ -343,7 +343,7 @@ describe('HumanGatePanel role-aware warnings', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Approval participants' }));
-    expect(await screen.findByRole('img', { name: 'PRODUCT_OWNER: In progress' })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).not.toBeInTheDocument();
   });
