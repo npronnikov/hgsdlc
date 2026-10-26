@@ -1347,7 +1347,7 @@
     "pullDiff": "Загрузить diff",
     "submitInput": "Отправить ввод",
     "rework": "Доработка",
-    "humanTakeover": "Перехват",
+    "humanTakeover": "Перехватить управление",
     "endTakeover": "Завершить перехват",
     "endTakeoverWithApproval": "Завершить и одобрить",
     "endTakeoverWithoutApproval": "Завершить без одобрения",

@@ -276,7 +276,7 @@ export function GateActionRail({
               )}
               {canStartTakeover && (
                 <Dropdown
-                  trigger={['click']}
+                  trigger={['hover']}
                   menu={{
                     items: [
                       { key: 'local', label: t(takeoverModeLabel('local')) },
