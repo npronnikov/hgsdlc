@@ -10350,7 +10350,11 @@ a.publish-cube:hover {
   align-items: stretch;
 }
 .human-gate-decision-footer > .human-gate-review-choice-hint { flex: 0 0 100%; }
-.human-gate-decision-footer > .ant-btn { flex: 1 1 0; min-width: 0; }
+.human-gate-drawer-footer > .ant-btn {
+  flex: 0 1 auto;
+  min-width: 72px;
+  max-width: 100%;
+}
 .gate-review-outline-icon { width: 17px; height: 17px; flex-shrink: 0; vertical-align: middle; }
 .gate-review-avatar { display: inline-grid; place-items: center; width: 29px; height: 29px; flex-shrink: 0; background: var(--status-info-bg); color: var(--info); border: 1px solid var(--border); border-radius: 50%; font-size: 10px; }
 .gate-review-people-button.ant-btn { width: 34px; padding-inline: 6px; }

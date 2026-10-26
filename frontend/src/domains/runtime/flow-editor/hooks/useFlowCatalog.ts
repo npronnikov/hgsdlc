@@ -19,6 +19,7 @@ import type { CatalogItem, SelectOption } from '../../lib/types';
 
 export interface UseFlowCatalogDeps {
   codingAgent: string;
+  canManageCatalog: boolean;
 }
 
 export interface UseFlowCatalogResult {
@@ -32,7 +33,7 @@ export interface UseFlowCatalogResult {
   reload: () => void;
 }
 
-export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCatalogResult {
+export function useFlowCatalog({ codingAgent, canManageCatalog }: UseFlowCatalogDeps): UseFlowCatalogResult {
   const { t } = useTranslation();
   const [skillsCatalog, setSkillsCatalog] = useState<CatalogItem[]>([]);
   const [subagentsCatalog, setSubagentsCatalog] = useState<CatalogItem[]>([]);
@@ -42,14 +43,14 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
   useEffect(() => {
     let cancelled = false;
     setMcpServersLoaded(false);
-    void querySkills()
+    void querySkills(canManageCatalog)
       .then((skills) => {
         if (!cancelled) setSkillsCatalog(skills);
       })
       .catch((err: unknown) => {
         if (!cancelled) message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
       });
-    void querySubagents()
+    void querySubagents(canManageCatalog)
       .then((subagents) => {
         if (!cancelled) setSubagentsCatalog(subagents);
       })
@@ -68,7 +69,7 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, [canManageCatalog, t]);
 
   const skillOptions = useMemo<SelectOption[]>(() => {
     const filtered = skillsCatalog.filter(
@@ -107,12 +108,12 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
 
   const reload = (): void => {
     setMcpServersLoaded(false);
-    void querySkills()
+    void querySkills(canManageCatalog)
       .then(setSkillsCatalog)
       .catch((err: unknown) => {
         message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));
       });
-    void querySubagents()
+    void querySubagents(canManageCatalog)
       .then(setSubagentsCatalog)
       .catch((err: unknown) => {
         message.errorFrom(err, t('flowEditor.toastFailedLoadCatalog'));

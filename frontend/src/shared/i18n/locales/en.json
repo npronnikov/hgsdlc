@@ -1347,6 +1347,8 @@
     "endTakeoverWithApproval": "End and approve",
     "endTakeoverWithoutApproval": "End without approval",
     "approveProjectChanges": "Approve Project Changes",
+    "expandActionPanel": "Expand to fill tab",
+    "restoreActionPanel": "Restore compact size",
     "requestProjectRework": "Request Project Rework",
     "currentAction": "Current action",
     "approvingGate": "You are approving this human gate.",

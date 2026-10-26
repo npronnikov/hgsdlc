@@ -1352,6 +1352,8 @@
     "endTakeoverWithApproval": "Завершить и одобрить",
     "endTakeoverWithoutApproval": "Завершить без одобрения",
     "approveProjectChanges": "Одобрить изменения проекта",
+    "expandActionPanel": "Развернуть на всю вкладку",
+    "restoreActionPanel": "Вернуть компактный размер",
     "requestProjectRework": "Запросить доработку проекта",
     "currentAction": "Текущее действие",
     "approvingGate": "Вы подтверждаете этот ручной гейт.",

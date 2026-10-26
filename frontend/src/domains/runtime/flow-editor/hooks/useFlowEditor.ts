@@ -248,6 +248,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   // ---- catalog slice ----
   const catalogSlice = useFlowCatalog({
     codingAgent: flowMeta.codingAgent,
+    canManageCatalog,
   });
 
   // ---- versions slice ----

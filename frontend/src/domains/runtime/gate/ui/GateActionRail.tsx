@@ -1,5 +1,5 @@
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import {
@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { CompressOutlined, ExpandOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { takeoverModeLabel } from '../model/gateUtils';
@@ -165,6 +165,10 @@ export function GateActionRail({
   const visible = usePermissionVisibility();
   // Выбор из подменю «Одобрить» (Отправить на ревью / Одобрить): определяет, что делает «Ок» в drawer.
   const [approveIntent, setApproveIntent] = useState<'review' | 'direct'>('direct');
+  const [actionPanelExpanded, setActionPanelExpanded] = useState(false);
+  useEffect(() => {
+    setActionPanelExpanded(false);
+  }, [activeActionPanel, visible]);
   const approveViaReview = canStartReview && approveIntent === 'review';
   const actionLabel = (label: string, hint: string, testId?: string) => <span className="gate-review-action-copy" aria-label={label} data-testid={testId}>
     <span>{label}</span><small>{hint}</small>
@@ -342,7 +346,17 @@ export function GateActionRail({
             : t('gate.requestProjectRework')
         }
         placement="right"
-        width={isApproval ? 610 : 460}
+        width={actionPanelExpanded ? '100%' : 460}
+        extra={activeActionPanel !== null && (
+          <Button
+            type="text"
+            icon={actionPanelExpanded ? <CompressOutlined /> : <ExpandOutlined />}
+            title={t(actionPanelExpanded ? 'gate.restoreActionPanel' : 'gate.expandActionPanel')}
+            aria-label={t(actionPanelExpanded ? 'gate.restoreActionPanel' : 'gate.expandActionPanel')}
+            aria-pressed={actionPanelExpanded}
+            onClick={() => setActionPanelExpanded((expanded) => !expanded)}
+          />
+        )}
         getContainer={getContainer}
         open={visible && (activeActionPanel === 'approve' ? canApprove : activeActionPanel === 'rework' && canRework)}
         onClose={onActionPanelClose}
