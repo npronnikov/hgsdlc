@@ -10338,6 +10338,7 @@ a.publish-cube:hover {
 .gate-discussion-historical { display: block; font-size: 11px; margin-top: 3px; }
 .gate-discussion-code { margin: 8px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; font-size: 12px; line-height: 1.5; }
 .gate-discussion-code code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.gate-review-comment-code { max-height: min(40vh, 360px); overflow-y: auto; overscroll-behavior: contain; }
 .gate-discussion-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px !important; }
 .gate-discussion-composer { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
 .gate-discussion-reply-composer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }

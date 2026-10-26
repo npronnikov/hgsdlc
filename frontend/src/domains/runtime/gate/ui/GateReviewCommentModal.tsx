@@ -22,7 +22,7 @@ export function GateReviewCommentModal({ comments, getContainer }: GateReviewCom
     </Space>}>
     {draft && <>
       <Typography.Text code>{draft.context.repositoryAlias}/{draft.context.filePath} · {draft.context.diffSide} · {draft.context.range.startLineNumber}:{draft.context.range.startColumn}–{draft.context.range.endLineNumber}:{draft.context.range.endColumn}</Typography.Text>
-      <pre className="gate-discussion-code"><code>{draft.context.selectedText}</code></pre>
+      <pre className="gate-discussion-code gate-review-comment-code"><code>{draft.context.selectedText}</code></pre>
       {comments.error && <Alert type="error" showIcon message={t('gate.review.comments.saveFailed')} description={comments.error.message} />}
       {comments.refreshFailed && <Alert type="error" showIcon message={t('gate.review.loadFailed')} />}
       {comments.conflict && <Typography.Paragraph>{t('gate.review.conflict')}</Typography.Paragraph>}
