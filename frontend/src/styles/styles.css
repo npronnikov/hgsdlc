@@ -10381,7 +10381,7 @@ a.publish-cube:hover {
 .gate-review-person-status > span { display: inline-flex; }
 .gate-review-person-status[data-status="APPROVED"] { color: var(--success); border-color: transparent; background: var(--status-ok-bg); }
 .gate-review-person-status[data-status="REWORK_REQUESTED"] { color: var(--danger); border-color: transparent; background: var(--status-err-bg); }
-.gate-inline-review-thread { margin: 9px 22px 13px 18px; max-width: 770px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--surface); color: var(--text); font: 13px/1.5 var(--font-sans); }
+.gate-inline-review-thread { margin: 9px 22px 13px 18px; max-width: 770px; border-radius: 7px; overflow: hidden; background: var(--surface); color: var(--text); font: 13px/1.5 var(--font-sans); }
 .gate-inline-review-thread:has(> .gate-inline-thread-toggle[aria-expanded="false"]) { margin-block: 0; }
 .code-inline-thread-zone:has(.gate-inline-thread-toggle[aria-expanded="false"]) { padding-block: 8px; }
 .gate-inline-thread-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px; width: 100%; border: 0; background: var(--status-info-bg); color: var(--info); cursor: pointer; text-align: start; font: inherit; font-size: 12px; }
