@@ -188,9 +188,16 @@ export function ReworkPolicyControls({
   const { t } = useTranslation();
   const isDiscardPolicy = reworkMode === 'discard';
   if (variant === 'review') return <div className="gate-review-policy">
-    <Checkbox checked={keepChanges} onChange={(event) => onKeepChangesToggle(event.target.checked)} disabled={submitting !== null}>
-      {t('gate.keepChanges')}
-    </Checkbox>
+    <label className="gate-review-policy-label" htmlFor="gate-review-keep-changes">{t('gate.changesHandlingPolicy')}</label>
+    <Switch
+      id="gate-review-keep-changes"
+      checked={keepChanges}
+      onChange={onKeepChangesToggle}
+      disabled={submitting !== null}
+      checkedChildren={t('gate.keep')}
+      unCheckedChildren={t('gate.discard')}
+      style={{ width: 'fit-content' }}
+    />
     {reworkDiscardBlocked && <Text type="danger">{t(reworkDiscardBlockedReason)}</Text>}
     {!reworkDiscardBlocked && isDiscardPolicy && <Text type="warning">{t(DISCARD_DESTRUCTIVE_WARNING)}</Text>}
     <label className="gate-review-session-label" htmlFor="gate-review-session-policy">{t('gate.sessionPolicy')}</label>

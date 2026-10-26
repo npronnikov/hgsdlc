@@ -50,7 +50,6 @@ export interface GateActionRailProps {
   onReviewApproveOpen?: () => void;
   onReviewReworkOpen?: () => void;
   reworkComments?: ReworkCommentSelectionController;
-  reworkInstructionPreview?: string;
   onJumpToComment?: (context: CodeSelectionContext) => void;
   summary: {
     files_changed?: number;
@@ -115,7 +114,6 @@ export function GateActionRail({
   onReviewApproveOpen,
   onReviewReworkOpen,
   reworkComments,
-  reworkInstructionPreview,
   onJumpToComment,
   summary,
   viewedCount,
@@ -404,11 +402,6 @@ export function GateActionRail({
                   effectiveSessionPolicy={effectiveSessionPolicy}
                   isSharedRunSessionMode={isSharedRunSessionMode}
                 />
-
-                {isApproval && <details className="gate-rework-instruction-preview">
-                  <summary>{t('gate.review.instructionPreview')}</summary>
-                  <pre>{reworkInstructionPreview || reworkInstruction}</pre>
-                </details>}
 
                 {!isApproval && <><Text className="muted">{t('gate.comment')}</Text>
                 <Input.TextArea

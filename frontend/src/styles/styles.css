@@ -10441,12 +10441,9 @@ a.publish-cube:hover {
 .gate-review-decision-drawer .gate-review-field-title { font-size: 12px; font-weight: 600; }
 .gate-review-decision-note { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.65; }
 .gate-review-policy { display: grid; gap: 8px; padding: 14px 0; margin: 15px 0 5px; border-block: 1px solid var(--border); }
-.gate-review-policy .ant-checkbox-wrapper { font-size: 12px; }
 .gate-review-policy > .ant-typography { font-size: 12px; }
-.gate-review-session-label { margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
-.gate-rework-instruction-preview { width: 100%; }
-.gate-rework-instruction-preview summary { color: var(--info); cursor: pointer; }
-.gate-rework-instruction-preview pre, .gate-comment-history > pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.gate-review-policy-label, .gate-review-session-label { margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
+.gate-comment-history > pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
 .gate-comment-history { margin-top: 14px; }
 @media (max-width: 700px) {
   .human-approval-summary-row { flex-wrap: wrap; }

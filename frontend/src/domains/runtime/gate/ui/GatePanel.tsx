@@ -188,7 +188,6 @@ export function GatePanel({
           onReviewApproveOpen={() => setReviewerVerdict('APPROVE')}
           onReviewReworkOpen={() => setReviewerVerdict('REWORK')}
           reworkComments={isApproval ? g.reworkComments : undefined}
-          reworkInstructionPreview={g.reworkInstructionPreview}
           onJumpToComment={jumpToComment}
           canApprove={g.canApprove}
           canRework={g.canRework}

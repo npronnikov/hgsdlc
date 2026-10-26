@@ -1321,7 +1321,6 @@
       "approveComment": "Комментарий к одобрению",
       "optionalComment": "Необязательный комментарий",
       "sendForReview": "Отправить на ревью",
-      "instructionPreview": "Итоговая инструкция",
       "reworkReasons": "Причины доработки",
       "reworkComments": {
         "title": "Комментарии ревью",

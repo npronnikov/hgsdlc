@@ -1317,7 +1317,6 @@
       "approveComment": "Approval comment",
       "optionalComment": "Optional comment",
       "sendForReview": "Send for review",
-      "instructionPreview": "Final instruction",
       "reworkReasons": "Reasons for rework",
       "reworkComments": {
         "title": "Comments for rework",

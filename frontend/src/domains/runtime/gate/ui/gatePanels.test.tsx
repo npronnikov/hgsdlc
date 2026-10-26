@@ -317,15 +317,26 @@ describe('GatePanel actor and phase permissions', () => {
     const firstChoice = within(reasons).getByRole('checkbox', { name: /Add validation before saving/ });
     const secondChoice = within(reasons).getByRole('checkbox', { name: /Clarify the acceptance criteria/ });
     expect(firstChoice).toBeChecked(); expect(secondChoice).toBeChecked();
-    const preview = screen.getByTestId('gate-action-drawer').querySelector('.gate-rework-instruction-preview pre')!;
-    expect(preview).toHaveTextContent('Add validation before saving.');
     fireEvent.click(firstChoice);
-    expect(preview).not.toHaveTextContent('Add validation before saving.');
-    expect(preview).toHaveTextContent('Clarify the acceptance criteria.');
+    expect(screen.getByTestId('gate-rework-confirm')).toBeEnabled();
     fireEvent.click(secondChoice);
     expect(screen.getByTestId('gate-rework-confirm')).toBeDisabled();
     fireEvent.click(firstChoice);
     expect(screen.getByTestId('gate-rework-confirm')).toBeEnabled();
+    const reads = vi.mocked(apiRequest).getMockImplementation()!;
+    vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+      if (path.endsWith('/request-rework')) return { status: 'rework_requested' };
+      return reads(path, options);
+    });
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
+    const command = await waitFor(() => {
+      const call = vi.mocked(apiRequest).mock.calls
+        .find(([path, options]) => path.endsWith('/request-rework') && options?.method === 'POST');
+      expect(call).toBeDefined();
+      return JSON.parse(String(call![1]!.body));
+    });
+    expect(command.instruction).toContain('Add validation before saving.');
+    expect(command.instruction).not.toContain('Clarify the acceptance criteria.');
   });
 
   it('shows the saved approval route to an observer without claiming slots or sending commands', async () => {
