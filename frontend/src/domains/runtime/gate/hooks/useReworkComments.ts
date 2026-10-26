@@ -36,11 +36,12 @@ export function useReworkComments({ gateId, actorId, comments, reviewerSlots }: 
   for (const root of roots) {
     const replies = root.replies ?? [];
     total += 1 + replies.length;
-    if (replies.length) {
-      const selectedReplies = replies.filter((reply) => (choices[reply.id] ?? choices[root.id]) !== false);
-      if (selectedReplies.length) selectedIds.add(root.id);
-      selectedReplies.forEach((reply) => selectedIds.add(reply.id));
-    } else if (choices[root.id] !== false) selectedIds.add(root.id);
+    // Корень выбирается независимо: снятие всех ответов не снимает его галочку —
+    // только явный клик по корню (toggle(root)) переключает ветку целиком.
+    if (choices[root.id] !== false) selectedIds.add(root.id);
+    for (const reply of replies) {
+      if ((choices[reply.id] ?? choices[root.id]) !== false) selectedIds.add(reply.id);
+    }
   }
   const update = (ids: string[], checked: boolean) => setSelection((previous) => ({ identity,
     choices: { ...(previous.identity === identity ? previous.choices : {}), ...Object.fromEntries(ids.map((id) => [id, checked])) } }));

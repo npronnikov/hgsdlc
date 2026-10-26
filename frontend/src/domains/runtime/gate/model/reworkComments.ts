@@ -21,7 +21,10 @@ export function reworkBranchState(comment: GateReviewComment, selectedIds: Reado
   const replies = comment.replies ?? [];
   if (!replies.length) return { checked: selectedIds.has(comment.id), indeterminate: false };
   const count = replies.filter((reply) => selectedIds.has(reply.id)).length;
-  return { checked: count === replies.length, indeterminate: count > 0 && count < replies.length };
+  // Тире показывает частичный выбор ответов и перекрывает галочку корня;
+  // сам корень при этом остаётся выбранным (в selectedIds).
+  const partial = count > 0 && count < replies.length;
+  return { checked: selectedIds.has(comment.id) && !partial, indeterminate: partial };
 }
 
 /** The root gives selected replies their context, even for a partially selected branch. */

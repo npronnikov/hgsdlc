@@ -1748,10 +1748,25 @@ describe('rework comment selection', () => {
     act(() => result.current.toggle('one', false));
     expect(reworkBranchState(root, result.current.selectedIds)).toEqual({ checked: false, indeterminate: true });
     expect(result.current.selectedIds.has('root')).toBe(true);
+    // Снятие всех ответов не снимает корень: он остаётся выбранным и в инструкции.
     act(() => result.current.toggle('two', false));
-    expect(result.current.selectedIds.size).toBe(0);
+    expect([...result.current.selectedIds]).toEqual(['root']);
+    expect(reworkBranchState(root, result.current.selectedIds)).toEqual({ checked: true, indeterminate: false });
+    expect(composeCommentReworkInstruction('', result.current.comments, result.current.selectedIds)).toContain('root context');
     act(() => result.current.toggle('root', true));
     expect(reworkBranchState(root, result.current.selectedIds)).toEqual({ checked: true, indeterminate: false });
+    act(() => result.current.toggle('root', false));
+    expect(result.current.selectedIds.size).toBe(0);
+  });
+
+  it('unchecking the only reply keeps the root checkbox on', () => {
+    const single = commentFixture({ id: 'root', body: 'root context', replies: [reply('only')] });
+    const { result } = renderHook(() => useReworkComments({ gateId: 'gate-1', actorId: 'owner', comments: [single] }));
+    expect([...result.current.selectedIds]).toEqual(['root', 'only']);
+    act(() => result.current.toggle('only', false));
+    expect([...result.current.selectedIds]).toEqual(['root']);
+    expect(reworkBranchState(single, result.current.selectedIds)).toEqual({ checked: true, indeterminate: false });
+    // Ветка снимается целиком только явным кликом по корню.
     act(() => result.current.toggle('root', false));
     expect(result.current.selectedIds.size).toBe(0);
   });
@@ -1781,7 +1796,8 @@ describe('rework comment selection', () => {
     expect(result.current.selectedIds.size).toBe(0);
     expect(composeCommentReworkInstruction('', result.current.comments, result.current.selectedIds)).toBe('');
     act(() => result.current.toggle('first', true));
-    expect([...result.current.selectedIds]).toEqual(['root', 'first']);
+    // Корень остаётся явно исключённым: выбран только ответ (корень попадёт в текст инструкции как контекст).
+    expect([...result.current.selectedIds]).toEqual(['first']);
     rerender({ comments: [{ ...root, replies: [reply('first'), reply('later')] }] });
     expect(reworkBranchState(result.current.comments[0]!, result.current.selectedIds)).toEqual({ checked: false, indeterminate: true });
     expect(result.current.selectedIds.has('later')).toBe(false);

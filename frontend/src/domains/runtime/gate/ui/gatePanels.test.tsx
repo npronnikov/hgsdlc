@@ -1070,13 +1070,34 @@ describe('GateReworkComments', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('gate.review.reworkComments.expand', { count: 2 }) }));
     fireEvent.click(screen.getByRole('checkbox', { name: includeLabel('reply one') }));
     expect(screen.getByRole('checkbox', { name: includeLabel('root context') })).toBePartiallyChecked();
+    // Снятие всех ответов оставляет корень выбранным.
     fireEvent.click(screen.getByRole('checkbox', { name: includeLabel('reply two') }));
+    expect(screen.getByRole('checkbox', { name: includeLabel('root context') })).toBeChecked();
+    // Клик по выбранному корню снимает ветку целиком — и только так.
+    fireEvent.click(screen.getByRole('checkbox', { name: includeLabel('root context') }));
     expect(screen.getByRole('checkbox', { name: includeLabel('root context') })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: includeLabel('reply one') })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: includeLabel('reply two') })).not.toBeChecked();
     fireEvent.click(screen.getByRole('checkbox', { name: includeLabel('root context') }));
     expect(screen.getByRole('checkbox', { name: includeLabel('reply one') })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: includeLabel('reply two') })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: i18n.t('gate.review.reworkComments.collapseAll') }));
     expect(screen.queryByText('reply one')).toBeNull();
+  });
+  it('reply indicator collapses and expands the branch without touching its selection', () => {
+    render(<Picker onJump={vi.fn()} />);
+    const moreLabel = () => screen.getByText(i18n.t('gate.review.reworkComments.expand', { count: 2 }));
+    const rootCheckbox = () => screen.getByRole('checkbox', { name: includeLabel('root context') });
+    expect(rootCheckbox()).toBeChecked();
+    // «Показать ответы» разворачивает ветку и не меняет выбор.
+    fireEvent.click(moreLabel());
+    expect(screen.getByText('reply one')).toBeVisible();
+    expect(rootCheckbox()).toBeChecked();
+    // «Скрыть ответы» сворачивает ветку и также оставляет выбор нетронутым.
+    fireEvent.click(screen.getByText(i18n.t('gate.review.reworkComments.collapse')));
+    expect(screen.queryByText('reply one')).toBeNull();
+    expect(rootCheckbox()).toBeChecked();
+    expect(moreLabel()).toBeVisible();
   });
 });
 });

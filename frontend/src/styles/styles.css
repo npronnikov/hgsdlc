@@ -10430,7 +10430,7 @@ a.publish-cube:hover {
 .gate-rework-comment-copy { display: block; min-width: 0; }
 .gate-rework-comment-by { display: block; margin-bottom: 3px; font-size: 10px; color: var(--text-secondary); }
 .gate-rework-comment-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
-.gate-rework-comment-more { display: block; margin-top: 4px; color: var(--info); font-size: 10px; }
+.gate-rework-comment-more { display: block; margin-top: 4px; color: var(--info); font-size: 10px; cursor: pointer; }
 .gate-rework-comment-replies { padding-bottom: 5px; }
 .gate-rework-comment-replies .gate-rework-comment-row { padding-inline-start: 40px; background: color-mix(in srgb, var(--surface-2) 50%, transparent); border-top: 1px solid var(--border); }
 .gate-rework-comment-replies .gate-rework-comment-text { padding-inline-start: 9px; border-inline-start: 2px solid var(--border); }

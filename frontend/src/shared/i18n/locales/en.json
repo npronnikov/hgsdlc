@@ -1321,7 +1321,7 @@
       "reworkReasons": "Reasons for rework",
       "reworkComments": {
         "title": "Comments for rework",
-        "hint": "The first checkbox selects the entire thread. A dash means only some replies are selected.",
+        "hint": "The first checkbox selects the entire thread. A dash means only some replies are selected. Unchecking replies keeps the root selected.",
         "selectAll": "Select all",
         "expandAll": "Expand all threads",
         "collapseAll": "Collapse all threads",

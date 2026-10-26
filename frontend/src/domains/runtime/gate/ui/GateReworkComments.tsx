@@ -51,7 +51,12 @@ export function GateReworkComments({ selection, onJump }: GateReworkCommentsProp
           <span className="gate-rework-comment-by">{message.author_display_name?.trim() || message.author_username} · {message.author_role}
             {context && ` · ${context.diffSide} · L${context.range.startLineNumber}–L${context.range.endLineNumber}`}</span>
           <span className="gate-rework-comment-text">{message.body}</span>
-          {expandable && <span className="gate-rework-comment-more">{t(`gate.review.reworkComments.${repliesOpen ? 'collapse' : 'expand'}`, { count: root!.replies!.length })}</span>}
+          {/* Индикатор ответов лежит внутри label чекбокса: без preventDefault клик
+              переключал бы выбор ветки вместо сворачивания. Роль кнопки несёт шеврон рядом. */}
+          {expandable && <span className="gate-rework-comment-more"
+            onClick={(event) => { event.preventDefault(); event.stopPropagation(); toggleExpanded(message.id); }}>
+            {t(`gate.review.reworkComments.${repliesOpen ? 'collapse' : 'expand'}`, { count: root!.replies!.length })}
+          </span>}
         </span>
       </Checkbox>
     </div>;
