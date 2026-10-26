@@ -10369,28 +10369,34 @@ a.publish-cube:hover {
 .gate-review-actions-menu .is-rework { color: var(--danger); }
 .gate-review-actions-menu .ant-dropdown-menu-item-divider { margin: 5px; }
 .gate-review-actions-menu .ant-dropdown-menu-submenu-title { padding-inline-end: 25px !important; }
-.gate-participants-popover { width: 355px; max-width: calc(100vw - 30px); }
+.gate-participants-popover { width: 270px; max-width: calc(100vw - 30px); }
 .gate-participants-popover .ant-popover-inner { padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
 .gate-participants-popover .ant-popover-inner-content { max-height: min(480px, 70vh); overflow-y: auto; }
-.gate-review-people-head { padding: 13px 15px; border-bottom: 1px solid var(--border); }
+.gate-review-people-head { padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .gate-review-people-head h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
 .gate-review-people-head p { margin: 4px 0 0; color: var(--text-secondary); font-size: 12px; }
 .gate-review-people ul { padding: 0; margin: 0; list-style: none; }
-.gate-review-person { display: flex; gap: 10px; align-items: center; padding: 12px 15px; }
+.gate-review-person { display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
 .gate-review-person + .gate-review-person { border-top: 1px solid var(--border); }
 .gate-review-person-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
 .gate-review-person-copy strong { font-weight: 600; }
 .gate-review-person-copy > div { color: var(--text-secondary); }
-.gate-review-person-status { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; font-size: 10px; white-space: nowrap; }
-.gate-review-person-status > span { display: inline-flex; }
+.gate-review-person-status { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 5px; cursor: help; }
+.gate-review-person-status:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .gate-review-person-status[data-status="APPROVED"] { color: var(--success); border-color: transparent; background: var(--status-ok-bg); }
 .gate-review-person-status[data-status="REWORK_REQUESTED"] { color: var(--danger); border-color: transparent; background: var(--status-err-bg); }
 .gate-inline-review-thread { margin: 9px 22px 13px 18px; max-width: 770px; border-radius: 7px; overflow: hidden; background: var(--surface); color: var(--text); font: 13px/1.5 var(--font-sans); }
-.gate-inline-review-thread:has(> .gate-inline-thread-toggle[aria-expanded="false"]) { margin-block: 0; }
+.gate-inline-review-thread:has(> .gate-inline-thread-header .gate-inline-thread-toggle[aria-expanded="false"]) { margin-block: 0; }
 .code-inline-thread-zone:has(.gate-inline-thread-toggle[aria-expanded="false"]) { padding-block: 8px; }
-.gate-inline-thread-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px; width: 100%; border: 0; background: var(--status-info-bg); color: var(--info); cursor: pointer; text-align: start; font: inherit; font-size: 12px; }
+.gate-inline-thread-header { display: flex; align-items: center; background: var(--status-info-bg); }
+.gate-inline-thread-toggle { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px; border: 0; background: transparent; color: var(--info); cursor: pointer; text-align: start; font: inherit; font-size: 12px; }
+.gate-inline-thread-toggle:focus:not(:focus-visible) { outline: none; }
 .gate-inline-thread-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.gate-inline-thread-line { margin-inline-start: auto; color: var(--text-secondary); font-size: 11px; }
+.gate-inline-thread-line { flex-shrink: 0; margin-inline-start: auto; padding: 9px 12px; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: 11px; }
+button.gate-inline-thread-line { cursor: pointer; }
+button.gate-inline-thread-line:hover { color: var(--text); text-decoration: underline; }
+button.gate-inline-thread-line:focus:not(:focus-visible) { outline: none; }
+button.gate-inline-thread-line:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .gate-inline-comment { padding: 12px 14px; }
 .gate-inline-comment + .gate-inline-comment { border-top: 1px solid var(--border); }
 .gate-inline-comment.is-reply { padding-inline-start: 32px; }
@@ -10444,6 +10450,11 @@ a.publish-cube:hover {
 .gate-review-decision-drawer .human-gate-drawer-footer { padding: 15px 22px 20px; }
 .gate-review-decision-drawer .human-gate-review-choice-hint { font-size: 11px; }
 .gate-review-decision-drawer .gate-review-field-title { font-size: 12px; font-weight: 600; }
+.gate-review-decision-drawer .gate-rework-drawer-content > .human-gate-drawer-body { flex: 0 1 auto; padding-bottom: 0; overscroll-behavior: contain; }
+.gate-rework-drawer-content > .gate-rework-policy-panel { flex: 0 0 auto; padding: 0 22px 20px; }
+.gate-rework-drawer-content > .human-gate-drawer-footer { margin-top: auto; }
+.gate-rework-drawer-content .gate-rework-comments-scroll,
+.gate-rework-drawer-content .gate-reviewer-rework-comments-list { max-height: none; overflow: visible; }
 .gate-review-decision-note { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.65; }
 .gate-review-policy { display: grid; gap: 8px; padding: 14px 0; margin: 15px 0 5px; border-block: 1px solid var(--border); }
 .gate-review-policy > .ant-typography { font-size: 12px; }
@@ -10456,5 +10467,6 @@ a.publish-cube:hover {
   .human-gate-decision-footer > .ant-btn { font-size: 12px; min-height: 40px; padding-inline: 6px; }
   .gate-inline-review-thread { margin-inline: 4px; }
   .gate-review-decision-drawer .human-gate-drawer-body { padding: 17px; }
+  .gate-rework-drawer-content > .gate-rework-policy-panel { padding: 0 17px 17px; }
   .gate-review-decision-drawer .human-gate-drawer-footer { padding: 16px 17px; }
 }

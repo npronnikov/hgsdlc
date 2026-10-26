@@ -61,3 +61,4 @@ export type { CodeRevisionContext, CodeSelectionContext, CodeDiffContext } from 
 export { matchesSelection } from './model/selectionContext';
 
 export type { InlineCodeThread } from './ui/InlineCodeThreads';
+export { useInlineCodeThreadNavigation } from './ui/InlineCodeThreadContent';

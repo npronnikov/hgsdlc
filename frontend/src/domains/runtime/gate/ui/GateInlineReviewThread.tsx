@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Input, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { useInlineCodeThreadNavigation } from '@domains/runtime/code';
 import type { GateReviewComment } from '../model/commentTypes';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 import { GateReviewAvatar, GateReviewIcon } from './GateReviewPrimitives';
@@ -10,16 +11,25 @@ export function GateInlineReviewThread({ comment, controller }: {
   controller?: UseGateReviewCommentsResult;
 }): JSX.Element {
   const { t } = useTranslation();
+  const revealCode = useInlineCodeThreadNavigation();
   const [expanded, setExpanded] = useState(true);
   const id = `gate-inline-thread-${comment.id}`;
   const messages = [comment, ...(comment.replies ?? [])];
+  const lines = <>{comment.diff_side} · {comment.range?.start_line}–{comment.range?.end_line}</>;
+  const jumpLabel = t('gate.review.comments.jumpToCode', {
+    side: comment.diff_side, start: comment.range?.start_line, end: comment.range?.end_line,
+  });
   return <section className="gate-inline-review-thread" data-comment-id={comment.id} data-code-thread-collapsed={!expanded ? 'true' : undefined}>
-    <button type="button" className="gate-inline-thread-toggle" aria-expanded={expanded} aria-controls={id}
-      onClick={() => setExpanded((value) => !value)}>
-      <GateReviewIcon name={expanded ? 'down' : 'right'} /> <GateReviewIcon name="comment" />
-      <strong>{t('gate.review.comments.thread', { count: messages.length })}</strong>
-      <span className="gate-inline-thread-line">{comment.diff_side} · {comment.range?.start_line}–{comment.range?.end_line}</span>
-    </button>
+    <div className="gate-inline-thread-header">
+      <button type="button" className="gate-inline-thread-toggle" aria-expanded={expanded} aria-controls={id}
+        onClick={() => setExpanded((value) => !value)}>
+        <GateReviewIcon name={expanded ? 'down' : 'right'} /> <GateReviewIcon name="comment" />
+        <strong>{t('gate.review.comments.thread', { count: messages.length })}</strong>
+      </button>
+      {revealCode ? <button type="button" className="gate-inline-thread-line" onClick={revealCode}
+        title={jumpLabel} aria-label={jumpLabel}>{lines}</button>
+        : <span className="gate-inline-thread-line">{lines}</span>}
+    </div>
     <div id={id} hidden={!expanded}>
       {messages.map((message, index) => <article key={message.id} className={`gate-inline-comment${index ? ' is-reply' : ''}`}>
         <header className="gate-inline-comment-meta">

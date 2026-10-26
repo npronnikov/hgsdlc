@@ -35,3 +35,25 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.monaco-editor {
+  --code-thread-highlight: rgba(245, 158, 11, 0.22);
+  --code-thread-flash: rgba(245, 158, 11, 0.5);
+}
+
+:root[data-theme="dark"] .monaco-editor {
+  --code-thread-highlight: rgba(245, 158, 11, 0.28);
+  --code-thread-flash: rgba(245, 158, 11, 0.55);
+}
+
+.monaco-editor .code-thread-range-highlight,
+[data-code-thread-highlight="active"] > .code-inline-original-context pre {
+  background-color: var(--code-thread-highlight) !important;
+  border-radius: 2px;
+}
+
+.monaco-editor .code-thread-range-highlight.is-flashing,
+[data-code-thread-highlight="flash"] > .code-inline-original-context pre {
+  background-color: var(--code-thread-flash) !important;
+  box-shadow: inset 0 -1px 0 #d97706;
+}

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type * as Monaco from 'monaco-editor';
 import type { CodeSelectionContext } from '../model/types';
 import { matchesRevision } from '../model/selectionContext';
+import { InlineCodeThreadContent } from './InlineCodeThreadContent';
 import './inlineCodeThreads.css';
 
 /** React content anchored to an exact revision and selection in a Monaco side. */
@@ -19,6 +20,7 @@ interface ThreadZone {
   id: string;
   zone: Monaco.editor.IViewZone;
   contentNode: HTMLDivElement;
+  visibleHeight: number;
   observer?: ResizeObserver;
   accessibilityContainer?: HTMLElement;
   showOriginalContext?: boolean;
@@ -96,6 +98,8 @@ export function useInlineCodeThreads(
         heightInPx: 80,
         domNode,
         suppressMouseDown: false,
+        // Native zone visibility follows the next line, not the anchor. Keep
+        // control of it below so folding preserves comments on visible headers.
         showInHiddenAreas: true,
         ordinal: 10000,
       };
@@ -112,7 +116,7 @@ export function useInlineCodeThreads(
           accessibilityContainers.current.set(accessibilityContainer, saved);
           accessibilityContainer.removeAttribute('aria-hidden');
         }
-        next.push({ thread, editor, id, zone, contentNode, accessibilityContainer, showOriginalContext: target.showOriginalContext });
+        next.push({ thread, editor, id, zone, contentNode, visibleHeight: 80, accessibilityContainer, showOriginalContext: target.showOriginalContext });
       } catch { /* The model can be replaced while Monaco lays out. */ }
     }
     for (const entry of previous) if (!next.includes(entry)) {
@@ -170,20 +174,30 @@ export function useInlineCodeThreads(
       }
       scheduleCenter();
     };
+    const resizeThread = (entry: ThreadZone) => {
+      if (!zonesRef.current.includes(entry)) return;
+      const line = entry.zone.afterLineNumber;
+      // Hidden lines map to the preceding visible line. Compare bottoms so
+      // this also works with wrapped lines, blank lines and offscreen anchors.
+      const hidden = line > 1 && !!entry.editor.getBottomForLineNumber
+        && entry.editor.getBottomForLineNumber(line) === entry.editor.getBottomForLineNumber(line - 1);
+      entry.contentNode.hidden = hidden;
+      entry.zone.domNode.style.visibility = hidden ? 'hidden' : '';
+      const contentHeight = entry.contentNode.getBoundingClientRect().height;
+      if (!hidden && contentHeight > 0) entry.visibleHeight = Math.max(40, Math.ceil(contentHeight) + 16);
+      const height = hidden ? 0 : entry.visibleHeight;
+      if (height === entry.zone.heightInPx) { scheduleCenter(); return; }
+      entry.zone.heightInPx = height;
+      try { entry.editor.changeViewZones(accessor => accessor.layoutZone(entry.id)); }
+      catch { /* A disposed model no longer needs layout. */ }
+      scheduleCenter();
+    };
     const listeners = [...new Set(zones.map(entry => entry.editor))]
       .flatMap(editor => [editor.onDidChangeViewZones?.(scheduleCenter), editor.onDidScrollChange?.(layoutContent),
-        editor.onDidLayoutChange?.(layoutContent)]);
+        editor.onDidLayoutChange?.(layoutContent), editor.onDidChangeHiddenAreas?.(() => zones.forEach(resizeThread))]);
     layoutContent();
     for (const entry of zones) {
-      const resize = () => {
-        if (!zonesRef.current.includes(entry)) return;
-        const height = Math.max(40, Math.ceil(entry.contentNode.getBoundingClientRect().height) + 16);
-        if (height === entry.zone.heightInPx) { scheduleCenter(); return; }
-        entry.zone.heightInPx = height;
-        try { entry.editor.changeViewZones(accessor => accessor.layoutZone(entry.id)); }
-        catch { /* A disposed model no longer needs layout. */ }
-        scheduleCenter();
-      };
+      const resize = () => resizeThread(entry);
       entry.observer = new ResizeObserver(resize);
       entry.observer.observe(entry.contentNode);
       resize();
@@ -204,15 +218,12 @@ export function useInlineCodeThreads(
       // current parent props in this commit or React restores stale input values.
       const thread = threads?.find(item => item.id === entry.thread.id && sameAnchor(item.context, entry.thread.context));
       if (!enabled || !thread) return [];
-      return [createPortal(<div onContextMenu={event => event.stopPropagation()}
-        onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-        {entry.showOriginalContext && <figure className="code-inline-original-context"
-          aria-label={`BASE · ${thread.context.range.startLineNumber}–${thread.context.range.endLineNumber}`}>
-          <figcaption>BASE · {thread.context.range.startLineNumber}–{thread.context.range.endLineNumber}</figcaption>
-          <pre><code>{thread.context.selectedText}</code></pre>
-        </figure>}
+      const sourceEditor = editors.current[thread.context.diffSide];
+      if (!sourceEditor) return [];
+      return [createPortal(<InlineCodeThreadContent context={thread.context} sourceEditor={sourceEditor}
+        targetEditor={entry.editor} afterLineNumber={entry.zone.afterLineNumber} showOriginalContext={entry.showOriginalContext}>
         {thread.content}
-      </div>, entry.contentNode, thread.id)];
+      </InlineCodeThreadContent>, entry.contentNode, thread.id)];
     }),
   };
 }

@@ -191,10 +191,11 @@ describe('selected gate persisted comments and10.3 integration', () => {
     stored = [commentFixture({ body: 'persisted inline body' })]; review = reviewFixture(); review.permissions.can_start_review = true;
     render(<GatePanel runId="run-1" gateId="gate-1" />); await screen.findByText('persisted inline body');
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Send for rework' }));
+    await userEvent.hover(await screen.findByText('Send for rework'));
+    fireEvent.click(await screen.findByTestId(kind === 'start' ? 'gate-rework-review-open' : 'gate-rework-open'));
     fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'general only' } });
     expect(screen.queryByText('No rework requests yet')).toBeNull(); expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: kind === 'start' ? 'Send for review' : 'Send for rework' }));
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
     await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([,o]) => o?.method === 'POST')).toBe(true));
     const command = JSON.parse(String(vi.mocked(apiRequest).mock.calls.find(([,o]) => o?.method === 'POST')?.[1]?.body));
     const instruction = kind === 'start' ? command.rework.instruction : command.instruction;
@@ -359,13 +360,11 @@ describe('GatePanel actor and phase permissions', () => {
   const copy = {
     ru: {
       startApprove: 'Отправить на ревью', startRework: 'Отправить на ревью',
-      directRework: 'Отправить на доработку',
       approve: 'Одобрить', rework: 'Отправить на доработку', ok: 'Ок',
       hint: 'Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами',
     },
     en: {
       startApprove: 'Send for review', startRework: 'Send for review',
-      directRework: 'Send for rework',
       approve: 'Approve', rework: 'Send for rework', ok: 'OK',
       hint: 'Reviewers will check your decision. If they disagree, the final decision remains yours.',
     },
@@ -377,7 +376,7 @@ describe('GatePanel actor and phase permissions', () => {
       render(<GatePanel runId="run-1" gateId="gate-1" />);
       await openActions();
       const text = copy[language];
-      fireEvent.click(await screen.findByText(text.approve));
+      await userEvent.hover(await screen.findByText(text.approve));
       fireEvent.click(await screen.findByTestId('gate-approve-review-open'));
       expect(screen.getByTestId('gate-approve-confirm')).toHaveTextContent(text.ok);
       expect(screen.queryByRole('button', { name: text.startApprove })).toBeNull();
@@ -389,21 +388,29 @@ describe('GatePanel actor and phase permissions', () => {
       render(<GatePanel runId="run-1" gateId="gate-1" />);
       await openActions();
       const text = copy[language];
-      fireEvent.click(await screen.findByText(text.approve));
+      await userEvent.hover(await screen.findByText(text.approve));
       fireEvent.click(await screen.findByTestId('gate-approve-open'));
       expect(screen.getByTestId('gate-approve-confirm')).toHaveTextContent(text.ok);
       expect(screen.queryByText(text.hint)).toBeNull();
     });
-    it('rework keeps both initial choices with reviewers', async () => {
+    it.each(['review', 'direct'] as const)('rework %s choice has one Ok and requires an instruction', async (kind) => {
       await i18n.changeLanguage(language);
       review.permissions.can_start_review = true;
       render(<GatePanel runId="run-1" gateId="gate-1" />);
       await openActions();
       const text = copy[language];
-      fireEvent.click(await screen.findByTestId('gate-rework-open'));
-      expect(screen.getByRole('button', { name: text.startRework })).toBeInTheDocument();
-      expect(screen.getByTestId('gate-rework-confirm')).toHaveTextContent(text.directRework);
-      expect(screen.getByText(text.hint)).toBeInTheDocument();
+      await userEvent.hover(await screen.findByText(text.rework));
+      fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-rework-review-open' : 'gate-rework-open'));
+      const confirm = screen.getByTestId('gate-rework-confirm');
+      expect(confirm).toHaveTextContent(text.ok);
+      expect(screen.getAllByRole('button', { name: text.ok })).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: text.startRework })).toBeNull();
+      expect(screen.queryByRole('button', { name: text.rework })).toBeNull();
+      expect(confirm).toBeDisabled();
+      fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix validation' } });
+      expect(confirm).toBeEnabled();
+      if (kind === 'review') expect(screen.getByText(text.hint)).toBeInTheDocument();
+      else expect(screen.queryByText(text.hint)).toBeNull();
     });
     describe.each(['without reviewers', 'after review'] as const)('%s', (phase) => {
       it.each(['approve', 'rework'] as const)('uses ordinary %s confirmation without review hint', async (panel) => {
@@ -415,9 +422,9 @@ describe('GatePanel actor and phase permissions', () => {
         }
         render(<GatePanel runId="run-1" gateId="gate-1" />);
         await openActions();
-      fireEvent.click(await screen.findByTestId(`gate-${panel}-open`));
+        fireEvent.click(await screen.findByTestId(`gate-${panel}-open`));
         const text = copy[language];
-        expect(screen.getByTestId(`gate-${panel}-confirm`)).toHaveTextContent(panel === 'approve' ? text.ok : text.rework);
+        expect(screen.getByTestId(`gate-${panel}-confirm`)).toHaveTextContent(text.ok);
         expect(screen.getByTestId(`gate-${panel}-confirm`)).not.toHaveTextContent(/без ревью|without review/);
         expect(screen.queryByText(text.hint)).toBeNull();
         expect(screen.queryByRole('button', { name: panel === 'approve' ? text.startApprove : text.startRework })).toBeNull();
@@ -440,14 +447,15 @@ describe('GatePanel actor and phase permissions', () => {
     render(<GatePanel runId="run-1" gateId="gate-1" />);
     await openActions();
     if (panel === 'approve') {
-      fireEvent.click(await screen.findByText(i18n.t('common.approve')));
+      await userEvent.hover(await screen.findByText(i18n.t('common.approve')));
       fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-approve-review-open' : 'gate-approve-open'));
       fireEvent.change(screen.getByTestId('gate-approve-comment'), { target: { value: 'decision note' } });
       fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     } else {
-      fireEvent.click(await screen.findByTestId('gate-rework-open'));
+      await userEvent.hover(await screen.findByText(i18n.t('gate.review.confirmRework')));
+      fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-rework-review-open' : 'gate-rework-open'));
       fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix validation' } });
-      fireEvent.click(screen.getByRole('button', { name: kind === 'review' ? 'Send for review' : 'Send for rework' }));
+      fireEvent.click(screen.getByTestId('gate-rework-confirm'));
     }
     await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1));
     const [path, options] = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === 'POST')!;
@@ -652,7 +660,7 @@ describe('GateActionRail', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-    fireEvent.click(await screen.findByText('End Takeover'));
+    await userEvent.hover(await screen.findByText('End Takeover'));
     fireEvent.click(await screen.findByText(label));
 
     expect(onTakeoverEnd).toHaveBeenCalledWith(completionMode);
@@ -672,7 +680,7 @@ describe('GateActionRail', () => {
     render(<GateActionRail {...base} canStartReview activeActionPanel="approve"
       onStartReviewApprove={onStartReviewApprove} onApprove={onApprove} />);
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-    fireEvent.click(await screen.findByText('Approve'));
+    await userEvent.hover(await screen.findByText('Approve'));
     fireEvent.click(await screen.findByTestId('gate-approve-review-open'));
     expect(screen.getByText('Reviewers will check your decision. If they disagree, the final decision remains yours.')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('gate-approve-confirm'));
@@ -917,10 +925,11 @@ describe('GateReviewPanel', () => {
     const people = screen.getAllByRole('listitem');
     expect(people).toHaveLength(1);
     expect(within(people[0]!).getByText('Иван Петров')).toBeInTheDocument();
-    expect(within(people[0]!).getByText('Approved')).toBeInTheDocument();
+    expect(within(people[0]!).getByRole('img', { name: 'PRODUCT_OWNER: Approved · Иван Петров' })).toBeInTheDocument();
     expect(screen.queryByText('Другой пользователь')).toBeNull();
   });
-  it('participant popup lists names, roles and decisions as separate people rows', () => {
+  it('participant popup lists names and roles with status descriptions on hover and keyboard focus', async () => {
+    const user = userEvent.setup();
     const state = activeReviewFixture();
     Object.assign(state.cycle!, { initiated_by_display_name: 'Иван Петров' });
     Object.assign(state.slots[0]!, { reviewer_display_name: 'Анна Смирнова', status: 'REWORK_REQUESTED' });
@@ -930,10 +939,25 @@ describe('GateReviewPanel', () => {
     expect(people).toHaveLength(2);
     expect(within(people[0]!).getByText('Иван Петров')).toBeInTheDocument();
     expect(within(people[0]!).getByText('PRODUCT_OWNER · assignee')).toBeInTheDocument();
-    expect(within(people[0]!).getByText('Approved')).toBeInTheDocument();
+    const approved = within(people[0]!).getByRole('img', { name: 'PRODUCT_OWNER: Initial verdict: Approve · Иван Петров' });
+    expect(approved).toBeInTheDocument();
+    expect(within(people[0]!).queryByText('Approved')).toBeNull();
     expect(within(people[1]!).getByText('Анна Смирнова')).toBeInTheDocument();
     expect(within(people[1]!).getByText('QA')).toBeInTheDocument();
-    expect(within(people[1]!).getByText('Rework requested')).toBeInTheDocument();
+    const rework = within(people[1]!).getByRole('img', { name: 'QA: Rework requested · Анна Смирнова' });
+    expect(within(people[1]!).queryByText('Rework requested')).toBeNull();
+    await user.hover(rework);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Rework requested');
+    await user.unhover(rework);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+    await user.tab();
+    expect(approved).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Approved');
+    await user.tab();
+    expect(rework).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Rework requested'));
+    await user.tab();
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
   });
   it('shows the initial assignee and every configured reviewer before any slots exist', () => {
     const state = reviewFixture();

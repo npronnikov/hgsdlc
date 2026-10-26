@@ -17,6 +17,7 @@ export const TESTIDS = {
     approveConfirm: 'gate-approve-confirm',
     submitInput: 'gate-submit-input',
     reworkOpen: 'gate-rework-open',
+    reworkReviewOpen: 'gate-rework-review-open', // вариант «Отправить на ревью» в подменю rework
     reworkInstruction: 'gate-rework-instruction',
     reworkConfirm: 'gate-rework-confirm',
     takeoverStart: 'gate-takeover-start',

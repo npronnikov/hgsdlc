@@ -156,9 +156,18 @@ async function loadedCode(page: Page, content = 'const total = 2;\n') {
   await expect.poll(() => page.evaluate(value => ((window as any).monaco?.editor.getEditors() ?? []).some((editor: any) =>
     editor.getDomNode()?.isConnected && editor.getModel()?.getValue() === value), content), { timeout: 30000 }).toBe(true);
 }
-async function openAction(page: Page, name: string) {
+async function openAction(page: Page, name: string, intent: 'review' | 'direct' = 'direct') {
   await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
-  await page.getByRole('menuitem', { name: name === 'Rework' ? 'Send for rework' : name === 'Доработка' ? 'Отправить на доработку' : name, exact: true }).click();
+  const label = name === 'Rework' ? 'Send for rework' : name === 'Доработка' ? 'Отправить на доработку' : name;
+  const action = page.locator('.gate-review-actions-menu:visible').getByText(label, { exact: true });
+  if (await action.evaluate(element => !!element.closest('.ant-dropdown-menu-submenu-title'))) {
+    await action.hover();
+    const panel = name === 'Approve' || name === 'Одобрить' ? 'approve' : 'rework';
+    await page.getByTestId(`gate-${panel}-${intent === 'review' ? 'review-' : ''}open`).click();
+    await expect(page.locator('.ant-dropdown-menu-submenu-popup:visible')).toHaveCount(0);
+  } else {
+    await action.click();
+  }
 }
 async function selectFile(page: Page, file: string) {
   await page.getByRole('region', { name: 'Files', exact: true }).locator(`button[title="${file}"]`).click();
@@ -195,11 +204,12 @@ test('initial, reviewer, final and closed phases retain permissions and code his
   const { model, errors } = await prepare(page, reviewFixture({ permissions: { ...reviewFixture().permissions, can_start_review: true } }));
   await noAuxiliaryUi(page); await loadedCode(page);
   await page.getByRole('button', { name: 'Approval participants', exact: true }).click();
-  await expect(page.getByRole('img', { name: 'PRODUCT_OWNER: In progress' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toBeVisible();
   await expect(page.getByRole('img', { name: 'QA: Pending' })).toBeVisible();
   await page.getByRole('button', { name: 'Approval participants', exact: true }).click();
-  await openAction(page, 'Approve');
-  await expect(page.getByTestId('gate-action-drawer').getByRole('button', { name: 'Send for review', exact: true })).toBeVisible();
+  await openAction(page, 'Approve', 'review');
+  await expect(page.getByTestId('gate-action-drawer').getByRole('button', { name: 'OK', exact: true })).toBeVisible();
+  await expect(page.locator('.human-gate-review-choice-hint')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   model.state = activeReviewFixture(); await page.reload();
   await openAction(page, 'Approve');
@@ -236,7 +246,7 @@ test('a losing reviewer reads the claimed slot without decision or comment actio
 });
 
 for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
-  test(`localized decision drawer footer remains one row ${language} ${width}px`, async ({ page }) => {
+  test(`localized decision drawer has one confirmation button ${language} ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const { errors } = await prepare(page, reviewFixture({
       role_candidates: [
@@ -256,7 +266,26 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
       const rect = element.getBoundingClientRect();
       return rect.left >= 0 && rect.right <= innerWidth;
     })).toBe(true);
-    await capture(page, `${language}-participants-${width}`); await participants.click();
+    await capture(page, `${language}-participants-${width}`);
+    const statuses = page.locator('.gate-review-person').getByRole('img');
+    const statusText = language === 'ru' ? 'Ожидает' : 'Pending';
+    const statusTooltip = page.getByRole('tooltip', { name: statusText, exact: true });
+    await expect(statuses).toHaveCount(3);
+    await expect(page.locator('.gate-review-person').getByText(statusText, { exact: true })).toHaveCount(0);
+    await statuses.first().hover();
+    await expect(statusTooltip).toHaveText(statusText);
+    await page.mouse.move(20, 20);
+    await expect(statusTooltip).toHaveCount(0);
+    await statuses.first().focus();
+    await expect(statusTooltip).toHaveText(statusText);
+    await page.keyboard.press('Tab');
+    await expect(statuses.nth(1)).toBeFocused();
+    await expect(statuses.nth(1)).toHaveCSS('outline-style', 'solid');
+    await expect(statuses.nth(1)).toHaveAccessibleDescription(statusText);
+    await expect(statusTooltip).toHaveCount(1);
+    await capture(page, `${language}-participant-status-focus-${width}`);
+    await participants.click();
+    await expect(statusTooltip).toHaveCount(0);
     await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await expect(page.locator('.gate-review-actions-menu:visible .gate-review-action-copy small')).toHaveCount(3);
     await expect(page.locator('.gate-review-actions-menu:visible')).toHaveCSS('opacity', '1');
@@ -265,26 +294,74 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     await capture(page, `${language}-actions-${width}`);
     await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await noAuxiliaryUi(page);
-    const copy = language === 'ru' ? { approve: 'Одобрить', rework: 'Доработка', send: 'Отправить на ревью', confirm: ['Одобрить', 'Отправить на доработку'] }
-      : { approve: 'Approve', rework: 'Rework', send: 'Send for review', confirm: ['Approve', 'Send for rework'] };
+    const copy = language === 'ru' ? { approve: 'Одобрить', rework: 'Доработка', send: 'Отправить на ревью', confirm: 'Ок' }
+      : { approve: 'Approve', rework: 'Rework', send: 'Send for review', confirm: 'OK' };
     for (const [index, action] of [copy.approve, copy.rework].entries()) {
       await openAction(page, action);
       const drawer = page.getByRole('dialog');
       const buttons = drawer.locator('.human-gate-decision-footer > button');
-      await expect(buttons).toHaveCount(2);
-      await expect(drawer.getByRole('button', { name: copy.send, exact: true })).toBeVisible();
-      await expect(drawer.getByRole('button', { name: copy.confirm[index], exact: true })).toBeVisible();
+      await expect(buttons).toHaveCount(1);
+      await expect(drawer.getByRole('button', { name: copy.send, exact: true })).toHaveCount(0);
+      await expect(drawer.getByRole('button', { name: copy.confirm, exact: true })).toBeVisible();
       if (index === 1) {
         await expect(drawer.getByRole('textbox')).toHaveCount(1);
-        await expect(drawer.getByRole('checkbox', { name: language === 'ru' ? 'Сохранить изменения' : 'Keep changes', exact: true })).toBeVisible();
+        await expect(drawer.getByRole('switch', { name: language === 'ru' ? 'Политика обработки изменений' : 'Changes handling policy', exact: true })).toBeVisible();
       }
       await expect.poll(() => buttons.evaluateAll(elements => {
         const bounds = elements.map(element => element.getBoundingClientRect());
-        return Math.abs(bounds[0].top - bounds[1].top) < 2 && bounds.every(rect => rect.left >= 0 && rect.right <= innerWidth + 1);
+        return bounds.every(rect => rect.left >= 0 && rect.right <= innerWidth + 1);
       })).toBe(true);
       await capture(page, `${language}-${index ? 'rework' : 'approve'}-${width}`);
       await drawer.locator('.ant-drawer-close').click();
     }
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const [width, intent] of [[390, 'review'], [1440, 'direct']] as const) {
+  test(`rework session settings stay visible and follow short content ${width}px ${intent}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const comments = Array.from({ length: 24 }, (_, index) => thread(`layout-${index}`, 'review', {
+      body: `Rework comment ${index + 1}: validate the input and cover the boundary condition.`, replies: [],
+    }));
+    const { model, errors } = await prepare(page, reviewFixture({
+      permissions: { ...reviewFixture().permissions, can_start_review: true },
+    }), 'en', false, comments);
+    let longContentTop = 0;
+    for (const count of [24, 2, 0]) {
+      if (count !== 24) {
+        model.comments = comments.slice(0, count);
+        await page.reload();
+      }
+      await openAction(page, 'Rework', intent);
+      const drawer = page.getByRole('dialog');
+      const policy = drawer.locator('.gate-review-policy');
+      const session = drawer.getByRole('combobox', { name: 'Coding agent session', exact: true });
+      const content = drawer.locator('.human-gate-drawer-body');
+      await expect(policy).toBeInViewport({ ratio: 1 });
+      await expect(session).toBeInViewport({ ratio: 1 });
+      await expect(drawer.getByRole('button', { name: 'OK', exact: true })).toBeInViewport({ ratio: 1 });
+      expect(await content.evaluate(element => element.scrollTop)).toBe(0);
+      const top = (await policy.boundingBox())!.y;
+      if (count === 24) {
+        longContentTop = top;
+        await drawer.getByText(comments[23].body, { exact: true }).scrollIntoViewIfNeeded();
+        await expect(drawer.getByText(comments[23].body, { exact: true })).toBeInViewport({ ratio: 1 });
+        expect(Math.abs((await policy.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
+        await expect(session).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width, height: 640 });
+        await expect(policy).toBeInViewport({ ratio: 1 });
+        await expect(session).toBeInViewport({ ratio: 1 });
+        await expect(drawer.getByRole('button', { name: 'OK', exact: true })).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width, height: 900 });
+      } else {
+        expect(top).toBeLessThan(longContentTop);
+        const instruction = (await drawer.getByTestId('gate-rework-instruction').boundingBox())!;
+        expect(top - instruction.y - instruction.height).toBeLessThanOrEqual(40);
+      }
+      await capture(page, `rework-session-${count}-${width}-${intent}`);
+    }
+    expect(model.commands).toHaveLength(0);
     expect(errors).toEqual([]);
   });
 }
@@ -327,6 +404,163 @@ for (const [width, compact] of [[1440, true], [390, false]] as const) {
       await expect(root.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Draft survives file and layout changes');
     }
     await capture(page, `inline-${width}-${compact ? 'compact-fullscreen' : 'standalone'}`);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const [mode, side, theme] of [
+  ['Side by side', 'HEAD', 'light'], ['Side by side', 'BASE', 'light'], ['Source', 'HEAD', 'dark'],
+  ['Inline', 'HEAD', 'dark'], ['Inline', 'BASE', 'light'],
+] as const) {
+  test(`comment highlights exact code on hover and keyboard focus ${mode} ${side} ${theme}`, async ({ page }) => {
+    await page.addInitScript(theme => localStorage.setItem('hg-theme-mode', theme), theme);
+    const code = {
+      original: 'function calculate() {\n  const total = 1;\n  return total;\n}\nconst next = 0;\n',
+      modified: 'function calculate() {\n  const total = 2;\n  return total;\n}\nconst next = 0;\n',
+    };
+    const content = side === 'BASE' ? code.original : code.modified;
+    const { errors } = await prepare(page, activeReviewFixture(), 'en', false, [thread('highlight', 'review', {
+      diff_side: side, range: { start_line: 2, start_column: 3, end_line: 3, end_column: 16 },
+      selected_text: content.split('\n')[1].slice(2) + '\n' + content.split('\n')[2],
+    })], code);
+    if (mode !== 'Side by side') await page.getByText(mode, { exact: true }).click();
+    if (mode === 'Source') await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+    await loadedCode(page, content);
+    const root = page.locator('[data-comment-id="highlight"]');
+    const editorState = () => page.evaluate(() => (window as any).monaco.editor.getEditors()
+      .filter((editor: any) => editor.getDomNode()?.isConnected)
+      .map((editor: any) => ({ selection: editor.getSelection(), top: editor.getScrollTop(), left: editor.getScrollLeft() })));
+    const highlights = () => page.evaluate(content => (window as any).monaco.editor.getEditors()
+      .filter((editor: any) => editor.getDomNode()?.isConnected && editor.getModel()?.getValue() === content)
+      .flatMap((editor: any) => editor.getModel().getAllDecorations()
+        .filter((decoration: any) => decoration.options.inlineClassName?.includes('code-thread-range-highlight'))
+        .map((decoration: any) => ({ range: decoration.range, flash: decoration.options.inlineClassName.includes('is-flashing') }))), content);
+    const beforeHover = await editorState();
+    await root.hover();
+    await expect.poll(highlights).toEqual([{ range: { startLineNumber: 2, startColumn: 3, endLineNumber: 3, endColumn: 16 }, flash: false }]);
+    expect(await editorState()).toEqual(beforeHover);
+    const paintedCode = mode === 'Inline' && side === 'BASE'
+      ? page.locator('.code-inline-original-context pre')
+      : page.locator('.code-thread-range-highlight:visible').first();
+    await expect(paintedCode).toHaveCSS('background-color', theme === 'dark' ? 'rgba(245, 158, 11, 0.28)' : 'rgba(245, 158, 11, 0.22)');
+    await capture(page, `comment-hover-${mode}-${side}-${theme}`);
+    await page.mouse.move(20, 20);
+    await expect.poll(highlights).toEqual([]);
+    const toggle = root.locator('.gate-inline-thread-toggle');
+    for (const expanded of [false, true]) {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+      await page.mouse.move(20, 20);
+      await expect(toggle).toBeFocused();
+      await expect.poll(highlights).toEqual([]);
+    }
+    await capture(page, `comment-click-released-${mode}-${side}-${theme}`);
+    await page.keyboard.press('Tab');
+    const jump = root.getByRole('button', { name: `Go to ${side} code, lines 2–3`, exact: true });
+    await expect(jump).toBeFocused();
+    await expect.poll(highlights).toHaveLength(1);
+    await page.keyboard.press('Shift+Tab');
+    await expect(toggle).toBeFocused();
+    await toggle.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(highlights).toHaveLength(1);
+    await toggle.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Tab');
+    if (mode === 'Source') await jump.click();
+    else await jump.press('Enter');
+    await expect.poll(highlights).toEqual([{ range: { startLineNumber: 2, startColumn: 3, endLineNumber: 3, endColumn: 16 }, flash: true }]);
+    await expect(root.locator('.gate-inline-thread-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await capture(page, `comment-jump-${mode}-${side}-${theme}`);
+    await expect.poll(async () => (await highlights()).some((highlight: { flash: boolean }) => highlight.flash)).toBe(false);
+    await root.hover();
+    await jump.click();
+    await selectFile(page, 'main/src/other.ts');
+    await expect(root).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as any).monaco.editor.getModels().flatMap((model: any) =>
+      model.getAllDecorations().filter((decoration: any) => decoration.options.inlineClassName?.includes('code-thread-range-highlight'))).length)).toBe(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('comment line link reveals folded code and scrolls back from a long selection', async ({ page }) => {
+  const modified = 'function calculate() {\n  const total = 2;\n  return total;\n}\n'
+    + Array.from({ length: 70 }, (_, index) => `const value${index} = ${index};`).join('\n');
+  const lines = modified.split('\n');
+  const { errors } = await prepare(page, activeReviewFixture(), 'en', false, [thread('long-selection', 'review', {
+    range: { start_line: 2, start_column: 3, end_line: 60, end_column: lines[59].length + 1 },
+    selected_text: lines.slice(1, 60).join('\n').slice(2), replies: [],
+  })], { original: modified.replace('total = 2', 'total = 1'), modified });
+  await page.getByText('Source', { exact: true }).click();
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+  await loadedCode(page, modified);
+  await page.evaluate(async content => {
+    const editor = (window as any).monaco.editor.getEditors().find((editor: any) =>
+      editor.getDomNode()?.isConnected && editor.getModel()?.getValue() === content);
+    editor.updateOptions({ foldingStrategy: 'indentation' });
+    editor.setPosition({ lineNumber: 1, column: 1 });
+    await editor.getAction('editor.fold').run({ selectionLines: [0] });
+    editor.revealLineInCenter(60);
+  }, modified);
+  const position = () => page.evaluate(content => {
+    const editor = (window as any).monaco.editor.getEditors().find((editor: any) =>
+      editor.getDomNode()?.isConnected && editor.getModel()?.getValue() === content);
+    return { cursor: editor.getPosition(), top: editor.getScrollTop(),
+      folded: editor.getBottomForLineNumber(1) === editor.getBottomForLineNumber(2),
+      visible: editor.getVisibleRanges().some((range: any) => range.startLineNumber <= 2 && range.endLineNumber >= 2) };
+  }, modified);
+  await expect.poll(async () => (await position()).folded).toBe(true);
+  await expect.poll(async () => (await position()).top).toBeGreaterThan(200);
+  await page.getByRole('button', { name: 'Go to HEAD code, lines 2–60', exact: true }).click();
+  await expect.poll(async () => (await position()).cursor).toEqual({ lineNumber: 2, column: 3 });
+  await expect.poll(async () => (await position()).folded).toBe(false);
+  await expect.poll(async () => (await position()).visible).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+for (const [mode, side] of [['Side by side', 'HEAD'], ['Side by side', 'BASE'], ['Source', 'HEAD'], ['Inline', 'HEAD'], ['Inline', 'BASE']] as const) {
+  test(`code folding hides anchored discussions and restores reply drafts ${mode} ${side}`, async ({ page }) => {
+    const code = {
+      original: 'function calculate() {\n  const total = 1;\n  return total;\n}\nconst next = 0;\n',
+      modified: 'function calculate() {\n  const total = 2;\n  return total;\n}\nconst next = 0;\n',
+    };
+    const content = side === 'BASE' ? code.original : code.modified;
+    const comments = [['header', 1], ['body', 2], ['last-hidden', 3], ['outside', 5]].map(([id, line]) => {
+      const selected = content.split('\n')[Number(line) - 1];
+      return thread(String(id), 'review', { diff_side: side, selected_text: selected, replies: [],
+        range: { start_line: line, start_column: 1, end_line: line, end_column: selected.length + 1 } });
+    });
+    const { errors } = await prepare(page, activeReviewFixture(), 'en', false, comments, code);
+    if (mode !== 'Side by side') await page.getByText(mode, { exact: true }).click();
+    if (mode === 'Source') await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+    await loadedCode(page, content);
+    const comment = (id: string) => page.locator(`[data-comment-id="${id}"]`);
+    for (const id of ['header', 'last-hidden', 'outside']) {
+      await comment(id).locator('.gate-inline-thread-toggle').click();
+    }
+    await comment('body').getByRole('textbox', { name: 'Reply', exact: true }).fill('Draft survives code folding');
+    const fold = (collapsed: boolean) => page.evaluate(async ({ content, collapsed }) => {
+      const editor = (window as any).monaco.editor.getEditors().find((candidate: any) =>
+        candidate.getDomNode()?.isConnected && candidate.getModel()?.getValue() === content);
+      editor.updateOptions({ folding: true, foldingStrategy: 'indentation' });
+      editor.focus();
+      editor.setPosition({ lineNumber: 1, column: 1 });
+      await editor.getAction(collapsed ? 'editor.fold' : 'editor.unfold').run({ selectionLines: [0] });
+      editor.setScrollTop(0);
+    }, { content: mode === 'Inline' ? code.modified : content, collapsed });
+    await fold(true);
+    await expect(comment('body')).toBeHidden();
+    await expect(comment('last-hidden')).toBeHidden();
+    await expect(page.locator('.code-inline-thread-zone').filter({ has: comment('body') })).toBeHidden();
+    await expect(comment('header')).toBeVisible();
+    await expect(comment('outside')).toBeVisible();
+    await capture(page, `folded-comments-${mode}-${side}`);
+    await fold(false);
+    await expect(comment('body')).toBeVisible();
+    await expect(comment('body').getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Draft survives code folding');
+    await expect(comment('last-hidden')).toBeVisible();
+    await expect(comment('last-hidden').locator('.gate-inline-thread-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await capture(page, `restored-comments-${mode}-${side}`);
     expect(errors).toEqual([]);
   });
 }
@@ -593,9 +827,7 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     const confirm = drawer.getByTestId('gate-rework-confirm');
     await firstChoice.uncheck(); await expect(confirm).toBeDisabled();
     await firstChoice.check(); await expect(confirm).toBeEnabled();
-    await drawer.locator('.gate-rework-instruction-preview > summary').click();
-    const instruction = await drawer.locator('.gate-rework-instruction-preview > pre').innerText();
-    expect(instruction).toBe(`• Иван Петров (QA): ${reason}`);
+    const instruction = `• Иван Петров (QA): ${reason}`;
     await capture(page, `reviewer-rework-reasons-${language}`);
     await confirm.click();
     await expect.poll(() => model.commands.length).toBe(1);
@@ -611,7 +843,7 @@ for (const method of ['direct', 'start-review'] as const) {
       { ...thread('selected').replies![0], id: 'omit', body: 'Omit unchecked reply' }] });
     const { model, errors } = await prepare(page, reviewFixture({ permissions: { ...reviewFixture().permissions, can_start_review: true } }),
       'en', false, [root, thread('singleton', 'other', { body: 'Omit unchecked singleton', replies: [] }), generalThread()]);
-    await openAction(page, 'Rework');
+    await openAction(page, 'Rework', method === 'direct' ? 'direct' : 'review');
     const drawer = page.getByRole('dialog');
     const picker = drawer.getByRole('region', { name: 'Comments for rework', exact: true });
     await expect(picker.getByText('General discussion remains outside code review', { exact: true })).toHaveCount(0);
@@ -620,16 +852,13 @@ for (const method of ['direct', 'start-review'] as const) {
     await picker.getByRole('checkbox', { name: 'Include in instruction: Omit unchecked singleton', exact: true }).uncheck();
     await expect(picker.getByRole('checkbox', { name: 'Include in instruction: Root context', exact: true })).toBeChecked({ indeterminate: true });
     await drawer.getByTestId('gate-rework-instruction').fill('Manual rework instruction');
-    await drawer.locator('.ant-drawer-close').click(); await openAction(page, 'Rework');
+    await drawer.locator('.ant-drawer-close').click(); await openAction(page, 'Rework', method === 'direct' ? 'direct' : 'review');
     await expect(picker.getByRole('checkbox', { name: 'Include in instruction: Root context', exact: true })).toBeChecked({ indeterminate: true });
     const reads = model.reads.length; await expect.poll(() => model.reads.length, { timeout: 15000 }).toBeGreaterThan(reads);
-    await drawer.locator('.gate-rework-instruction-preview > summary').click();
-    const instruction = await drawer.locator('.gate-rework-instruction-preview > pre').innerText();
-    expect(instruction).toContain('Manual rework instruction'); expect(instruction).toContain('main/src/review.ts');
-    expect(instruction).toContain('HEAD'); expect(instruction).toContain('L1:1'); expect(instruction).toContain('Root context');
-    expect(instruction).toContain('Keep selected reply'); expect(instruction).not.toContain('Omit unchecked'); expect(instruction).not.toContain('General discussion');
+    const instruction = 'Manual rework instruction\n\nmain/src/review.ts · HEAD · L1:1–L1:17\n• developer (DEV): Root context\n  ↳ analyst (SA): Keep selected reply';
     await capture(page, `rework-${method}-preview`);
-    await drawer.getByRole('button', { name: method === 'direct' ? 'Send for rework' : 'Send for review', exact: true }).click();
+    await expect(drawer.locator('.human-gate-decision-footer > button')).toHaveCount(1);
+    await drawer.getByRole('button', { name: 'OK', exact: true }).click();
     await expect.poll(() => model.commands.length).toBe(1);
     const sent = method === 'direct' ? model.commands[0].body : model.commands[0].body.rework;
     expect(sent.instruction).toBe(instruction); expect(sent.review_comments_included).toBe(true);

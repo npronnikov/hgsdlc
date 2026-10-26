@@ -1,5 +1,6 @@
-import { Spin } from 'antd';
+import { Spin, Tooltip } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import type { GateReview, GateReviewSlot } from '../model/reviewTypes';
 import { GateReviewAvatar, GateReviewIcon } from './GateReviewPrimitives';
 
@@ -9,6 +10,7 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
   loading: boolean;
 }) {
   const { t } = useTranslation();
+  const visible = usePermissionVisibility();
   const initialActor = state?.cycle?.initiated_by_display_name?.trim() || state?.cycle?.initiated_by_username;
   const finalActor = state?.final_decision?.actor_type === 'HUMAN'
     ? state.final_decision.actor_display_name?.trim() || state.final_decision.actor_id : undefined;
@@ -39,7 +41,7 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
       addRole(slot.id, slot.reviewer_role, slot.status, actor);
     }
   }
-  const caption = initial ? t('gate.review.people.notStarted')
+  const caption = initial ? ''
     : state?.cycle?.status === 'RETURNED_TO_ASSIGNEE' ? t('gate.review.people.disagreement')
       : state?.cycle?.status === 'COMPLETED_UNANIMOUS' && state.phase === 'REVIEW_IN_PROGRESS' ? t('gate.review.pendingApplication')
         : state ? t(`gate.review.phase.${state.phase}`) : '';
@@ -55,12 +57,11 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
         <div className="gate-review-person-copy"><strong>{person.name}</strong>
           <div>{person.role}{person.assignee && ` · ${t('gate.review.people.assignee')}`}</div>
         </div>
-        <span className="gate-review-person-status" data-status={person.status}>
-          <span role="img" aria-label={person.label} data-status={person.status}>
+        <Tooltip open={visible ? undefined : false} title={t(`gate.review.slot.${person.status}`)} trigger={['hover', 'focus']}>
+          <span className="gate-review-person-status" role="img" aria-label={person.label} tabIndex={0} data-status={person.status}>
             <GateReviewIcon name={person.status === 'APPROVED' ? 'check' : person.status === 'REWORK_REQUESTED' ? 'close' : 'clock'} />
           </span>
-          {t(`gate.review.slot.${person.status}`)}
-        </span>
+        </Tooltip>
       </li>)}
     </ul>
   </section>;
