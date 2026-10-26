@@ -12,6 +12,7 @@ export const TESTIDS = {
     summaryCard: 'gate-summary-card',
     actionDrawer: 'gate-action-drawer',
     approveOpen: 'gate-approve-open', // открыть drawer approve (same visible text 'Approve' → disambiguation)
+    approveReviewOpen: 'gate-approve-review-open', // вариант «Отправить на ревью» в подменю approve
     approveComment: 'gate-approve-comment', // pseudo-labeled textarea внутри drawer
     approveConfirm: 'gate-approve-confirm',
     submitInput: 'gate-submit-input',

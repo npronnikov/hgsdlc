@@ -1085,9 +1085,16 @@ describe('HumanGatePanel optional role review', () => {
     const onResolved = vi.fn();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
     await screen.findByText('src/a.js');
-    await openGateMenuItem(action === 'approve' ? 'Approve' : 'Rework');
-    if (action === 'rework') fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Send for review' }));
+    if (action === 'approve') {
+      // «Approve» — подменю: старт ревью выбирается вариантом, drawer подтверждается одной кнопкой Ok
+      await openGateMenuItem('Approve');
+      fireEvent.click(await screen.findByTestId('gate-approve-review-open'));
+      fireEvent.click(screen.getByTestId('gate-approve-confirm'));
+    } else {
+      await openGateMenuItem('Rework');
+      fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Send for review' }));
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Approval participants' }));
     await screen.findByRole('img', { name: 'QA: Pending' });
     expect(onResolved).not.toHaveBeenCalled();

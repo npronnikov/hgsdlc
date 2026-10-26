@@ -359,27 +359,50 @@ describe('GatePanel actor and phase permissions', () => {
   const copy = {
     ru: {
       startApprove: 'Отправить на ревью', startRework: 'Отправить на ревью',
-      directApprove: 'Одобрить', directRework: 'Отправить на доработку',
-      approve: 'Одобрить', rework: 'Отправить на доработку',
+      directRework: 'Отправить на доработку',
+      approve: 'Одобрить', rework: 'Отправить на доработку', ok: 'Ок',
       hint: 'Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами',
     },
     en: {
       startApprove: 'Send for review', startRework: 'Send for review',
-      directApprove: 'Approve', directRework: 'Send for rework',
-      approve: 'Approve', rework: 'Send for rework',
+      directRework: 'Send for rework',
+      approve: 'Approve', rework: 'Send for rework', ok: 'OK',
       hint: 'Reviewers will check your decision. If they disagree, the final decision remains yours.',
     },
   };
   describe.each(['ru', 'en'] as const)('%s decision wording', (language) => {
-    it.each(['approve', 'rework'] as const)('explains both initial %s choices with reviewers', async (panel) => {
+    it('approve offers review and direct variants behind one Ok following the review choice', async () => {
       await i18n.changeLanguage(language);
       review.permissions.can_start_review = true;
       render(<GatePanel runId="run-1" gateId="gate-1" />);
       await openActions();
-      fireEvent.click(await screen.findByTestId(`gate-${panel}-open`));
       const text = copy[language];
-      expect(screen.getByRole('button', { name: panel === 'approve' ? text.startApprove : text.startRework })).toBeInTheDocument();
-      expect(screen.getByTestId(`gate-${panel}-confirm`)).toHaveTextContent(panel === 'approve' ? text.directApprove : text.directRework);
+      fireEvent.click(await screen.findByText(text.approve));
+      fireEvent.click(await screen.findByTestId('gate-approve-review-open'));
+      expect(screen.getByTestId('gate-approve-confirm')).toHaveTextContent(text.ok);
+      expect(screen.queryByRole('button', { name: text.startApprove })).toBeNull();
+      expect(screen.getByText(text.hint)).toBeInTheDocument();
+    });
+    it('approve direct variant confirms with Ok and no review hint', async () => {
+      await i18n.changeLanguage(language);
+      review.permissions.can_start_review = true;
+      render(<GatePanel runId="run-1" gateId="gate-1" />);
+      await openActions();
+      const text = copy[language];
+      fireEvent.click(await screen.findByText(text.approve));
+      fireEvent.click(await screen.findByTestId('gate-approve-open'));
+      expect(screen.getByTestId('gate-approve-confirm')).toHaveTextContent(text.ok);
+      expect(screen.queryByText(text.hint)).toBeNull();
+    });
+    it('rework keeps both initial choices with reviewers', async () => {
+      await i18n.changeLanguage(language);
+      review.permissions.can_start_review = true;
+      render(<GatePanel runId="run-1" gateId="gate-1" />);
+      await openActions();
+      const text = copy[language];
+      fireEvent.click(await screen.findByTestId('gate-rework-open'));
+      expect(screen.getByRole('button', { name: text.startRework })).toBeInTheDocument();
+      expect(screen.getByTestId('gate-rework-confirm')).toHaveTextContent(text.directRework);
       expect(screen.getByText(text.hint)).toBeInTheDocument();
     });
     describe.each(['without reviewers', 'after review'] as const)('%s', (phase) => {
@@ -394,7 +417,7 @@ describe('GatePanel actor and phase permissions', () => {
         await openActions();
       fireEvent.click(await screen.findByTestId(`gate-${panel}-open`));
         const text = copy[language];
-        expect(screen.getByTestId(`gate-${panel}-confirm`)).toHaveTextContent(panel === 'approve' ? text.approve : text.rework);
+        expect(screen.getByTestId(`gate-${panel}-confirm`)).toHaveTextContent(panel === 'approve' ? text.ok : text.rework);
         expect(screen.getByTestId(`gate-${panel}-confirm`)).not.toHaveTextContent(/без ревью|without review/);
         expect(screen.queryByText(text.hint)).toBeNull();
         expect(screen.queryByRole('button', { name: panel === 'approve' ? text.startApprove : text.startRework })).toBeNull();
@@ -402,11 +425,12 @@ describe('GatePanel actor and phase permissions', () => {
     });
   });
   it.each([
-    ['approve', 'review', 'Send for review', '/runtime/gates/gate-1/start-review'],
-    ['rework', 'review', 'Send for review', '/runtime/gates/gate-1/start-review'],
-    ['approve', 'direct', 'Approve', '/gates/gate-1/approve'],
-    ['rework', 'direct', 'Send for rework', '/gates/gate-1/request-rework'],
-  ])('%s %s choice sends the corresponding command', async (panel, kind, label, endpoint) => {
+    ['approve', 'review', '/runtime/gates/gate-1/start-review'],
+    ['approve', 'direct', '/gates/gate-1/approve'],
+    ['rework', 'review', '/runtime/gates/gate-1/start-review'],
+    ['rework', 'direct', '/gates/gate-1/request-rework'],
+  ] as const)('%s %s choice sends the corresponding command', async (panel, kind, endpoint) => {
+    await i18n.changeLanguage('en');
     review.permissions.can_start_review = true;
     const reads = vi.mocked(apiRequest).getMockImplementation()!;
     vi.mocked(apiRequest).mockImplementation(async (path, options) => {
@@ -415,13 +439,16 @@ describe('GatePanel actor and phase permissions', () => {
     });
     render(<GatePanel runId="run-1" gateId="gate-1" />);
     await openActions();
-      fireEvent.click(await screen.findByTestId(`gate-${panel}-open`));
     if (panel === 'approve') {
+      fireEvent.click(await screen.findByText(i18n.t('common.approve')));
+      fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-approve-review-open' : 'gate-approve-open'));
       fireEvent.change(screen.getByTestId('gate-approve-comment'), { target: { value: 'decision note' } });
+      fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     } else {
+      fireEvent.click(await screen.findByTestId('gate-rework-open'));
       fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix validation' } });
+      fireEvent.click(screen.getByRole('button', { name: kind === 'review' ? 'Send for review' : 'Send for rework' }));
     }
-    fireEvent.click(screen.getByRole('button', { name: label }));
     await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1));
     const [path, options] = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === 'POST')!;
     expect(path).toBe(endpoint);
@@ -631,14 +658,26 @@ describe('GateActionRail', () => {
     expect(onTakeoverEnd).toHaveBeenCalledWith(completionMode);
   });
 
-  it('approve-Drawer открыт → кнопка Approve внутри зовёт onApprove', () => {
+  it('approve-Drawer открыт → кнопка Ok внутри зовёт onApprove', () => {
     const onApprove = vi.fn();
     render(<GateActionRail {...base} activeActionPanel="approve" onApprove={onApprove} />);
-    // в Drawer есть отдельная кнопка Approve (footer)
-    const approveButtons = screen.getAllByRole('button', { name: 'Approve' });
-    const footer = approveButtons[approveButtons.length - 1];
-    if (footer) fireEvent.click(footer);
+    // в Drawer footer — единственная кнопка Ok (direct-вариант по умолчанию)
+    fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     expect(onApprove).toHaveBeenCalled();
+  });
+
+  it('Ok в approve-Drawer повторяет выбор из подменю «Одобрить»', async () => {
+    const onStartReviewApprove = vi.fn();
+    const onApprove = vi.fn();
+    render(<GateActionRail {...base} canStartReview activeActionPanel="approve"
+      onStartReviewApprove={onStartReviewApprove} onApprove={onApprove} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByText('Approve'));
+    fireEvent.click(await screen.findByTestId('gate-approve-review-open'));
+    expect(screen.getByText('Reviewers will check your decision. If they disagree, the final decision remains yours.')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('gate-approve-confirm'));
+    expect(onStartReviewApprove).toHaveBeenCalled();
+    expect(onApprove).not.toHaveBeenCalled();
   });
 });
 });

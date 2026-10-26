@@ -1,4 +1,5 @@
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { MenuProps } from 'antd';
 import {
@@ -162,11 +163,25 @@ export function GateActionRail({
 }: GateActionRailProps): JSX.Element {
   const { t } = useTranslation();
   const visible = usePermissionVisibility();
+  // Выбор из подменю «Одобрить» (Отправить на ревью / Одобрить): определяет, что делает «Ок» в drawer.
+  const [approveIntent, setApproveIntent] = useState<'review' | 'direct'>('direct');
+  const approveViaReview = canStartReview && approveIntent === 'review';
   const actionLabel = (label: string, hint: string, testId?: string) => <span className="gate-review-action-copy" aria-label={label} data-testid={testId}>
     <span>{label}</span><small>{hint}</small>
   </span>;
   const actionItems: MenuProps['items'] = [];
-  if (!isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
+  if (!isTakeoverInProgress && canApprove && canStartReview) actionItems.push({
+    key: 'approve', disabled: actionsDisabled,
+    icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
+    label: actionLabel(t('common.approve'), t('gate.review.actionHints.approve')),
+    children: [
+      { key: 'approve:review', disabled: actionsDisabled,
+        label: <span data-testid={TESTIDS.gate.approveReviewOpen}>{t('gate.review.sendForReview')}</span> },
+      { key: 'approve:direct', disabled: actionsDisabled,
+        label: <span data-testid={TESTIDS.gate.approveOpen}>{t('common.approve')}</span> },
+    ],
+  });
+  else if (!isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
     label: actionLabel(t('common.approve'), t('gate.review.actionHints.approve'), canApprove ? TESTIDS.gate.approveOpen : undefined),
@@ -189,7 +204,9 @@ export function GateActionRail({
   ] });
   const onAction: MenuProps['onClick'] = ({ key }) => {
     if (!visible || actionsDisabled) return;
-    if (key === 'approve') { if (canReviewDecide) onReviewApproveOpen?.(); else if (canApprove) onApproveOpen(); }
+    if (key === 'approve:review' && canStartReview) { setApproveIntent('review'); onApproveOpen(); }
+    else if (key === 'approve:direct') { setApproveIntent('direct'); onApproveOpen(); }
+    else if (key === 'approve') { if (canReviewDecide) onReviewApproveOpen?.(); else if (canApprove) { setApproveIntent('direct'); onApproveOpen(); } }
     else if (key === 'rework') { if (canReviewDecide) onReviewReworkOpen?.(); else if (canRework) onReworkOpen(); }
     else if (key.startsWith('takeover:') && canStartTakeover) {
       const mode = TAKEOVER_START_MODE_BY_MENU_KEY[key.slice('takeover:'.length)];
@@ -414,13 +431,9 @@ export function GateActionRail({
           </div>
 
           <div className={`human-gate-drawer-footer${isApproval ? ' human-gate-decision-footer' : ''}`}>
-            {canStartReview && <Text className="muted human-gate-review-choice-hint">
+            {(activeActionPanel === 'approve' ? approveViaReview : canStartReview) && <Text className="muted human-gate-review-choice-hint">
               {t('gate.review.choiceHint')}
             </Text>}
-            {canStartReview && activeActionPanel === 'approve' && <Button
-              onClick={onStartReviewApprove} loading={submitting === 'start-review'} disabled={actionsDisabled}>
-              {t('gate.review.sendForReview')}
-            </Button>}
             {canStartReview && activeActionPanel === 'rework' && <Button
               onClick={onStartReviewRework} loading={submitting === 'start-review'} disabled={actionsDisabled || !canSubmitRework}>
               {t('gate.review.sendForReview')}
@@ -429,11 +442,11 @@ export function GateActionRail({
               <Button
                 type="primary"
                 data-testid={TESTIDS.gate.approveConfirm}
-                onClick={onApprove}
-                loading={submitting === 'approve'}
-                disabled={actionsDisabled || !canApprove}
+                onClick={approveViaReview ? onStartReviewApprove : onApprove}
+                loading={submitting === (approveViaReview ? 'start-review' : 'approve')}
+                disabled={approveViaReview ? actionsDisabled : actionsDisabled || !canApprove}
               >
-                {t(isApproval ? 'gate.review.confirmApprove' : 'common.approve')}
+                {t('common.ok')}
               </Button>
             )}
             {activeActionPanel === 'rework' && (
