@@ -5,9 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -29,7 +26,7 @@ import java.util.TreeMap;
  * триггера, queue→build поллинг и формат callback закодированы здесь.
  */
 @Component
-public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
+public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalgate.BaseExternalGateAdapter {
 
     public static final String TYPE = "jenkins";
     public static final int MAX_FAILED_TESTS = 20;
@@ -42,47 +39,17 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
         return TYPE;
     }
 
-    private static final int CONFIG_YAML_MAX_CHARS = 16_000;
+    @Override
+    protected List<String> rootKeys() {
+        // callback — только contextPlacement (куда класть контекст гейта в
+        // callback-режиме); сами completion-настройки — поля адаптера в БД
+        return List.of("job", "callback");
+    }
 
     @Override
-    public ProviderConfig parseAndValidate(String configYaml) {
-        if (configYaml == null || configYaml.isBlank()) {
-            throw new ValidationException("Adapter config YAML is empty");
-        }
-        if (configYaml.length() > CONFIG_YAML_MAX_CHARS) {
-            throw new ValidationException("Adapter config YAML exceeds " + CONFIG_YAML_MAX_CHARS + " chars");
-        }
-        Object parsed;
-        try {
-            org.yaml.snakeyaml.LoaderOptions loaderOptions = new org.yaml.snakeyaml.LoaderOptions();
-            // Явные лимиты против YAML-бомб (дефолты snakeyaml меняться могут):
-            // aliases и вложенность ограничены, даже если вендор ослабит дефолт
-            loaderOptions.setMaxAliasesForCollections(50);
-            loaderOptions.setNestingDepthLimit(50);
-            loaderOptions.setCodePointLimit(CONFIG_YAML_MAX_CHARS * 4);
-            Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
-            parsed = yaml.load(configYaml);
-        } catch (Exception ex) {
-            throw new ValidationException("Adapter config YAML is invalid: " + ex.getMessage());
-        }
-        if (!(parsed instanceof Map<?, ?> root)) {
-            throw new ValidationException("Adapter config YAML must be a mapping");
-        }
-        // Схема строгая: посторонние корневые ключи — опечатка конфигурации,
-        // молчаливо игнорировать нельзя (P2-замечание ревью)
-        for (Map.Entry<?, ?> entry : root.entrySet()) {
-            Object key = entry.getKey();
-            if (key instanceof String rootKey
-                    && !"connection".equals(rootKey)
-                    && !"job".equals(rootKey)
-                    && !"completion".equals(rootKey)) {
-                throw new ValidationException("Unknown root key in adapter config: '" + rootKey
-                        + "' (allowed: connection, job, completion)");
-            }
-        }
-        Map<String, Object> connection = asMap(root.get("connection"), "connection");
-        Map<String, Object> job = asMap(root.get("job"), "job");
-        Map<String, Object> completion = asMap(root.get("completion"), "completion");
+    protected ProviderConfig parseProviderConfig(RawConfig raw) {
+        Map<String, Object> connection = raw.section("connection");
+        Map<String, Object> job = raw.section("job");
 
         String baseUrl = requireText(connection, "connection.baseUrl");
         if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
@@ -112,43 +79,15 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
             });
         }
 
-        String mode = requireText(completion, "completion.mode");
-        ExternalGateCompletionMode completionMode;
-        if ("polling".equals(mode)) {
-            completionMode = ExternalGateCompletionMode.POLLING;
-        } else if ("callback".equals(mode)) {
-            completionMode = ExternalGateCompletionMode.CALLBACK;
-        } else {
-            throw new ValidationException("completion.mode must be polling or callback");
-        }
-        Duration timeout = parseDuration(requireText(completion, "completion.timeout"), "completion.timeout");
-        if (timeout.isNegative() || timeout.isZero() || timeout.toMinutes() > 24 * 60) {
-            throw new ValidationException("completion.timeout must be between 1m and 24h");
-        }
-
-        Duration pollInterval = Duration.ofSeconds(10);
         JenkinsGateConfig.ContextPlacement placement = JenkinsGateConfig.ContextPlacement.BODY;
-        if (completionMode == ExternalGateCompletionMode.POLLING) {
-            if (completion.get("polling") instanceof Map<?, ?> polling) {
-                Object interval = polling.get("interval");
-                if (interval != null) {
-                    pollInterval = parseDuration(String.valueOf(interval), "completion.polling.interval");
-                }
-            }
-            if (pollInterval.getSeconds() < 5 || pollInterval.getSeconds() > 600) {
-                throw new ValidationException("completion.polling.interval must be between 5s and 10m");
-            }
-        } else {
-            if (completion.get("callback") instanceof Map<?, ?> callback) {
-                Object cp = callback.get("contextPlacement");
-                if (cp != null) {
-                    placement = parseEnum(cp, JenkinsGateConfig.ContextPlacement.class, "completion.callback.contextPlacement");
-                }
+        if (raw.root().get("callback") instanceof Map<?, ?> callback) {
+            Object cp = callback.get("contextPlacement");
+            if (cp != null) {
+                placement = parseEnum(cp, JenkinsGateConfig.ContextPlacement.class, "callback.contextPlacement");
             }
         }
 
-        return new JenkinsGateConfig(baseUrl, username, crumb, jobPath, parameters,
-                completionMode, timeout, pollInterval, placement);
+        return new JenkinsGateConfig(baseUrl, username, crumb, jobPath, parameters, placement);
     }
 
     @Override
@@ -211,15 +150,13 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
         Map<String, String> headers = authHeaders(cfg, secretValue);
         headers.put("Content-Type", "application/x-www-form-urlencoded");
 
-        if (cfg.completionMode() == ExternalGateCompletionMode.CALLBACK) {
+        if (context.completionMode() == ExternalGateCompletionMode.CALLBACK) {
             if (cfg.contextPlacement() == JenkinsGateConfig.ContextPlacement.HEADERS) {
                 headers.put("X-HGSDLC-Gate-Id", context.gateId().toString());
                 headers.put("X-HGSDLC-Callback-Url", nullToEmpty(context.callbackUrl()));
-                headers.put("X-HGSDLC-Callback-Token", nullToEmpty(context.callbackToken()));
             } else {
                 params.put("HGSDLC_GATE_ID", context.gateId().toString());
                 params.put("HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
-                params.put("HGSDLC_CALLBACK_TOKEN", nullToEmpty(context.callbackToken()));
             }
         }
         StringBuilder body = new StringBuilder();
@@ -610,56 +547,5 @@ public class JenkinsExternalGateProvider implements ExternalGateProviderPort {
             return value;
         }
         return String.join("\n", java.util.Arrays.copyOfRange(split, split.length - lines, split.length));
-    }
-
-    private static Duration parseDuration(String raw, String field) {
-        String value = raw.trim().toLowerCase();
-        try {
-            long amount = Long.parseLong(value.replaceAll("[smh]", ""));
-            if (value.endsWith("s")) {
-                return Duration.ofSeconds(amount);
-            }
-            if (value.endsWith("m")) {
-                return Duration.ofMinutes(amount);
-            }
-            if (value.endsWith("h")) {
-                return Duration.ofHours(amount);
-            }
-            return Duration.ofSeconds(amount);
-        } catch (Exception ex) {
-            throw new ValidationException(field + " must look like 45m, 10s or 2h");
-        }
-    }
-
-    private static <E extends Enum<E>> E parseEnum(Object raw, Class<E> type, String field) {
-        String value;
-        if (raw instanceof Boolean bool) {
-            // YAML 1.1 читает голые on/off как boolean — нормализуем обратно
-            value = bool ? "ON" : "OFF";
-        } else {
-            value = String.valueOf(raw).trim().toUpperCase();
-        }
-        try {
-            return Enum.valueOf(type, value);
-        } catch (IllegalArgumentException ex) {
-            throw new ValidationException(field + " must be one of " + List.of(type.getEnumConstants()));
-        }
-    }
-
-    private static Map<String, Object> asMap(Object raw, String field) {
-        if (!(raw instanceof Map<?, ?> map)) {
-            throw new ValidationException(field + " section is required and must be a mapping");
-        }
-        Map<String, Object> result = new TreeMap<>();
-        map.forEach((key, value) -> result.put(String.valueOf(key), value));
-        return result;
-    }
-
-    private static String requireText(Map<String, Object> map, String field) {
-        Object value = map.get(field.substring(field.indexOf('.') + 1));
-        if (value == null || String.valueOf(value).isBlank()) {
-            throw new ValidationException(field + " is required");
-        }
-        return String.valueOf(value).trim();
     }
 }

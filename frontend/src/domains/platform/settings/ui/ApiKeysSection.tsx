@@ -5,6 +5,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useState } from 'react';
+import { EditOutlined } from '@ant-design/icons';
 import { Button, Space, Switch, Table, Tag, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -12,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { useApiKeys } from '../hooks';
 import type { ApiKey } from '../model';
 import { GenerateKeyModal } from './GenerateKeyModal';
+import { EditKeyProjectsModal } from './EditKeyProjectsModal';
 import { NewKeyRevealModal } from './NewKeyRevealModal';
 import { SettingSection } from './SettingSection';
 
@@ -24,11 +26,13 @@ export function ApiKeysSection({
 }: ApiKeysSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
-  const { keys, keysLoading, projectsById, revoking, load, revoke } = useApiKeys();
+  const { keys, keysLoading, projectsById, revoking, load, revoke, updateProjects, loadActiveProjects } = useApiKeys();
   const [createOpen, setCreateOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
   const [newPlaintext, setNewPlaintext] = useState('');
   const [showRevoked, setShowRevoked] = useState(false);
+  const [editingKey, setEditingKey] = useState<ApiKey | null>(null);
+  const [savingProjects, setSavingProjects] = useState(false);
 
   const handleCreated = (plaintext: string): void => {
     setCreateOpen(false);
@@ -72,16 +76,18 @@ export function ApiKeysSection({
             >
               <Tag style={{ margin: 0 }}>{projectsById[id] || id}</Tag>
               {projectsById[id] && (
-                <span
-                  style={{
-                    fontFamily: 'monospace',
-                    fontSize: 10.5,
-                    color: 'var(--text-muted)',
-                    paddingLeft: 2,
-                  }}
-                >
-                  {id.length > 15 ? `${id.slice(0, 15)}…` : id}
-                </span>
+                <Tooltip title={id}>
+                  <span
+                    style={{
+                      fontFamily: 'monospace',
+                      fontSize: 10.5,
+                      color: 'var(--text-muted)',
+                      paddingLeft: 2,
+                    }}
+                  >
+                    {id.length > 15 ? `${id.slice(0, 15)}…` : id}
+                  </span>
+                </Tooltip>
               )}
             </div>
           ))}
@@ -108,6 +114,15 @@ export function ApiKeysSection({
       width: 90,
       render: (_value: unknown, record: ApiKey) =>
         record.revoked_at ? null : (
+          <Space size={4}>
+          <Tooltip title={t('settingsPage.editKeyProjects')}>
+            <Button
+              size="small"
+              disabled={readOnly}
+              icon={<EditOutlined />}
+              onClick={() => setEditingKey(record)}
+            />
+          </Tooltip>
           <Tooltip title={t('settingsPage.revokeKey')}>
             <Button
               size="small"
@@ -127,6 +142,7 @@ export function ApiKeysSection({
               {t('settingsPage.revoke')}
             </Button>
           </Tooltip>
+          </Space>
         ),
     },
     {
@@ -187,6 +203,23 @@ export function ApiKeysSection({
         onClose={() => setCreateOpen(false)}
         onCreated={handleCreated}
         readOnly={readOnly}
+      />
+      <EditKeyProjectsModal
+        loadProjects={loadActiveProjects}
+        open={editingKey !== null}
+        apiKey={editingKey}
+        loading={savingProjects}
+        onClose={() => setEditingKey(null)}
+        onSave={async (allowedProjectIds) => {
+          if (!editingKey) return;
+          setSavingProjects(true);
+          try {
+            await updateProjects(editingKey.id, allowedProjectIds);
+            setEditingKey(null);
+          } finally {
+            setSavingProjects(false);
+          }
+        }}
       />
       <NewKeyRevealModal
         open={revealOpen}

@@ -7,7 +7,12 @@ import {
   listExternalAdapters,
   testExternalAdapterConnection,
 } from '../api/externalGatesApi';
+import { listApiKeys } from '../api';
 import { ExternalGatesSection } from './ExternalGatesSection';
+
+vi.mock('../api', () => ({
+  listApiKeys: vi.fn(),
+}));
 
 vi.mock('../api/externalGatesApi', () => ({
   listExternalAdapters: vi.fn(),
@@ -20,7 +25,51 @@ vi.mock('../api/externalGatesApi', () => ({
 
 import { fetchManageableTeams } from '../api/externalGatesApi';
 
+vi.mock('@shared/index', async () => {
+  const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
+  return {
+    ...actual,
+    // Monaco-редактор конфига адаптера: тема без ThemeModeProvider в jsdom
+    useThemeMode: () => ({ isDark: false }),
+    configureMonacoThemes: vi.fn(),
+    getMonacoThemeName: vi.fn(() => 'vs'),
+  };
+});
+
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
+vi.mock('@monaco-editor/react', () => ({
+  default: ({ value, onChange }: { value?: string; onChange?: (v?: string) => void }) => (
+    <textarea
+      aria-label="adapter-config-yaml"
+      value={value ?? ''}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  ),
+}));
+
 const TEAM = '11111111-1111-1111-1111-111111111111';
+
+const KEY_ID = '33333333-3333-3333-3333-333333333333';
+
+const adapterFixture = (overrides: Record<string, unknown> = {}) => ({
+  id: 'jenkins@payments_team',
+  provider_type: 'jenkins',
+  display_name: 'Jenkins Preview',
+  config_yaml: 'connection: {}',
+  config_sha256: 'abc',
+  secret_configured: true,
+  status: 'active',
+  completion_mode: 'polling',
+  completion_timeout_seconds: 2700,
+  poll_interval_seconds: 10,
+  created_at: '2026-10-19T10:00:00Z',
+  updated_at: '2026-10-19T10:00:00Z',
+  ...overrides,
+});
 
 describe('ExternalGatesSection', () => {
   let headerActionsRoot: HTMLElement;
@@ -34,6 +83,10 @@ describe('ExternalGatesSection', () => {
     // Конфигуратор команды: одна доступная команда, фильтр не показывается
     (fetchManageableTeams as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: TEAM, name: 'Own Team' },
+    ]);
+    (listApiKeys as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: KEY_ID, name: 'CI key', key_prefix: 'hgd_ci', revoked_at: null },
+      { id: '44444444-4444-4444-4444-444444444444', name: 'Dead key', key_prefix: 'hgd_dead', revoked_at: '2026-01-01T00:00:00Z' },
     ]);
   });
 
@@ -81,19 +134,7 @@ describe('ExternalGatesSection', () => {
   });
 
   it('lists adapters with status and masked secret fact', async () => {
-    (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([
-      {
-        id: 'jenkins@payments_team',
-        provider_type: 'jenkins',
-        display_name: 'Jenkins Preview',
-        config_yaml: 'connection: {}',
-        config_sha256: 'abc',
-        secret_configured: true,
-        status: 'active',
-        created_at: '2026-10-19T10:00:00Z',
-        updated_at: '2026-10-19T10:00:00Z',
-      },
-    ]);
+    (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([adapterFixture()]);
     render(
       <App>
         <ExternalGatesSection readOnly={false} />
@@ -106,17 +147,9 @@ describe('ExternalGatesSection', () => {
 
   it('create modal validates required fields and posts adapter with built id', async () => {
     (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([]);
-    (createExternalAdapter as ReturnType<typeof vi.fn>).mockResolvedValue({
-      id: 'jenkins@e2e',
-      provider_type: 'jenkins',
-      display_name: 'E2E',
-      config_yaml: 'x',
-      config_sha256: 'y',
-      secret_configured: true,
-      status: 'active',
-      created_at: '2026-10-19T10:00:00Z',
-      updated_at: '2026-10-19T10:00:00Z',
-    });
+    (createExternalAdapter as ReturnType<typeof vi.fn>).mockResolvedValue(
+      adapterFixture({ id: 'jenkins@e2e', display_name: 'E2E' }),
+    );
     render(
       <App>
         <ExternalGatesSection readOnly={false} />
@@ -193,17 +226,7 @@ describe('ExternalGatesSection', () => {
 
   it('test connection surfaces failure code without throwing', async () => {
     (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([
-      {
-        id: 'jenkins@broken',
-        provider_type: 'jenkins',
-        display_name: 'Broken',
-        config_yaml: 'x',
-        config_sha256: 'y',
-        secret_configured: true,
-        status: 'unverified',
-        created_at: '2026-10-19T10:00:00Z',
-        updated_at: '2026-10-19T10:00:00Z',
-      },
+      adapterFixture({ id: 'jenkins@broken', display_name: 'Broken', status: 'unverified' }),
     ]);
     (testExternalAdapterConnection as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: false,
@@ -221,5 +244,64 @@ describe('ExternalGatesSection', () => {
     await waitFor(() => {
       expect(testExternalAdapterConnection).toHaveBeenCalledWith(TEAM, 'jenkins@broken');
     });
+  });
+
+  it('table shows the completion mode column', async () => {
+    (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([
+      adapterFixture({ completion_mode: 'callback' }),
+    ]);
+    render(
+      <App>
+        <ExternalGatesSection readOnly={false} />
+      </App>,
+    );
+    expect(await screen.findByText('callback')).toBeInTheDocument();
+  });
+
+  it('create modal defaults to polling and shows the polling info block', async () => {
+    (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    render(
+      <App>
+        <ExternalGatesSection readOnly={false} />
+      </App>,
+    );
+    await waitForTableIdle();
+    fireEvent.click(await screen.findByTestId('external-gate-create'));
+    const modal = await screen.findByRole('dialog');
+    // completion-группа свёрнута: режима ещё не видно, только заголовок
+    expect(within(modal).queryByTestId('external-gate-polling-info')).not.toBeInTheDocument();
+    fireEvent.click(within(modal).getByText('Completion mode'));
+    expect(await within(modal).findByTestId('external-gate-polling-info')).toBeInTheDocument();
+    expect(within(modal).queryByTestId('external-gate-callback-info')).not.toBeInTheDocument();
+    // Интервал опроса виден только в режиме polling
+    expect(within(modal).getByLabelText(/poll interval/i)).toBeInTheDocument();
+  });
+
+  it('switching to callback shows the callback URL contract block', async () => {
+    (listExternalAdapters as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    render(
+      <App>
+        <ExternalGatesSection readOnly={false} />
+      </App>,
+    );
+    await waitForTableIdle();
+    fireEvent.click(await screen.findByTestId('external-gate-create'));
+    const modal = await screen.findByRole('dialog');
+    // раскрываем свёрнутую completion-группу
+    fireEvent.click(within(modal).getByText('Completion mode'));
+    // antd Select: combobox'ы модалки — [providerType, completionMode]
+    const comboboxes = within(modal).getAllByRole('combobox');
+    const completionSelect = comboboxes.find((_, index) => index === 1)!;
+    fireEvent.mouseDown(completionSelect.closest('.ant-select')!.querySelector('.ant-select-selector')!);
+    const option = await screen.findByText('Callback', {}, { timeout: 2000 });
+    fireEvent.click(option);
+    const info = await within(modal).findByTestId('external-gate-callback-info');
+    expect(info).toBeInTheDocument();
+    expect(within(modal).queryByTestId('external-gate-polling-info')).not.toBeInTheDocument();
+    expect(info.textContent).toContain('/api/external-gates/callback/{runId}/{gateId}');
+    expect(info.textContent).toContain('POST ');
+    expect(within(modal).queryByLabelText(/poll interval/i)).not.toBeInTheDocument();
+    // в callback-режиме появляется селект ожидаемого API-ключа
+    expect(within(modal).getAllByRole('combobox').length).toBeGreaterThanOrEqual(3);
   });
 });

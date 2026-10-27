@@ -5,9 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -30,61 +27,32 @@ import java.util.TreeMap;
  * контрактом {gate_id, building, result}, что и jenkins.
  */
 @Component
-public class GitLabExternalGateProvider implements ExternalGateProviderPort {
+public class GitLabExternalGateProvider extends ru.hgd.sdlc.adapters.externalgate.BaseExternalGateAdapter {
 
     public static final String TYPE = "gitlab";
+
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    @Override
+    public String type() {
+        return TYPE;
+    }
     public static final int MAX_TRACE_EXCERPT_BYTES = 8192;
     /** Статусы GitLab, означающие «ещё работает» (created/waiting/preparing/pending/running/manual/scheduled). */
     private static final java.util.Set<String> RUNNING_STATUSES = java.util.Set.of(
             "created", "waiting", "waiting_for_resource", "preparing", "pending",
             "running", "manual", "scheduled");
 
-    private static final int CONFIG_YAML_MAX_CHARS = 16_000;
-
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
     @Override
-    public String type() {
-        return TYPE;
+    protected List<String> rootKeys() {
+        return List.of("project");
     }
 
     @Override
-    public ProviderConfig parseAndValidate(String configYaml) {
-        if (configYaml == null || configYaml.isBlank()) {
-            throw new ValidationException("Adapter config YAML is empty");
-        }
-        if (configYaml.length() > CONFIG_YAML_MAX_CHARS) {
-            throw new ValidationException("Adapter config YAML exceeds " + CONFIG_YAML_MAX_CHARS + " chars");
-        }
-        Object parsed;
-        try {
-            LoaderOptions loaderOptions = new LoaderOptions();
-            // Явные лимиты против YAML-бомб — зеркально jenkins-провайдеру
-            loaderOptions.setMaxAliasesForCollections(50);
-            loaderOptions.setNestingDepthLimit(50);
-            loaderOptions.setCodePointLimit(CONFIG_YAML_MAX_CHARS * 4);
-            Yaml yaml = new Yaml(new SafeConstructor(loaderOptions));
-            parsed = yaml.load(configYaml);
-        } catch (Exception ex) {
-            throw new ValidationException("Adapter config YAML is invalid: " + ex.getMessage());
-        }
-        if (!(parsed instanceof Map<?, ?> root)) {
-            throw new ValidationException("Adapter config YAML must be a mapping");
-        }
-        // Схема строгая: посторонние корневые ключи — опечатка конфигурации
-        for (Map.Entry<?, ?> entry : root.entrySet()) {
-            Object key = entry.getKey();
-            if (key instanceof String rootKey
-                    && !"connection".equals(rootKey)
-                    && !"project".equals(rootKey)
-                    && !"completion".equals(rootKey)) {
-                throw new ValidationException("Unknown root key in adapter config: '" + rootKey
-                        + "' (allowed: connection, project, completion)");
-            }
-        }
-        Map<String, Object> connection = asMap(root.get("connection"), "connection");
-        Map<String, Object> project = asMap(root.get("project"), "project");
-        Map<String, Object> completion = asMap(root.get("completion"), "completion");
+    protected ProviderConfig parseProviderConfig(RawConfig raw) {
+        Map<String, Object> connection = raw.section("connection");
+        Map<String, Object> project = raw.section("project");
 
         String baseUrl = requireText(connection, "connection.baseUrl");
         if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
@@ -112,36 +80,7 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
             });
         }
 
-        String mode = requireText(completion, "completion.mode");
-        ExternalGateCompletionMode completionMode;
-        if ("polling".equals(mode)) {
-            completionMode = ExternalGateCompletionMode.POLLING;
-        } else if ("callback".equals(mode)) {
-            completionMode = ExternalGateCompletionMode.CALLBACK;
-        } else {
-            throw new ValidationException("completion.mode must be polling or callback");
-        }
-        Duration timeout = parseDuration(requireText(completion, "completion.timeout"), "completion.timeout");
-        if (timeout.isNegative() || timeout.isZero() || timeout.toMinutes() > 24 * 60) {
-            throw new ValidationException("completion.timeout must be between 1m and 24h");
-        }
-
-        Duration pollInterval = Duration.ofSeconds(10);
-        if (completionMode == ExternalGateCompletionMode.POLLING) {
-            if (completion.get("polling") instanceof Map<?, ?> polling) {
-                Object interval = polling.get("interval");
-                if (interval != null) {
-                    pollInterval = parseDuration(String.valueOf(interval), "completion.polling.interval");
-                }
-            }
-            if (pollInterval.getSeconds() < 5 || pollInterval.getSeconds() > 600) {
-                throw new ValidationException("completion.polling.interval must be between 5s and 10m");
-            }
-        }
-        // callback-контекст у GitLab всегда переменными пайплайна (HEADERS невозможен):
-        // completion.callback допускается как пустая секция-маркер
-
-        return new GitLabGateConfig(baseUrl, projectId, ref, variables, completionMode, timeout, pollInterval);
+        return new GitLabGateConfig(baseUrl, projectId, ref, variables);
     }
 
     @Override
@@ -180,11 +119,10 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
                 addVariable(variables,
                         "HGSDLC_REPO_" + alias.toUpperCase().replaceAll("[^A-Z0-9_]", "_") + "_BRANCH",
                         nullToEmpty(branch)));
-        if (cfg.completionMode() == ExternalGateCompletionMode.CALLBACK) {
+        if (context.completionMode() == ExternalGateCompletionMode.CALLBACK) {
             // Заголовки триггера GitLab не пробрасывает в job — только переменные
             addVariable(variables, "HGSDLC_GATE_ID", context.gateId().toString());
             addVariable(variables, "HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
-            addVariable(variables, "HGSDLC_CALLBACK_TOKEN", nullToEmpty(context.callbackToken()));
         }
         cfg.userVariables().forEach((key, value) -> addVariable(variables, key, value));
         Map<String, String> headers = authHeaders(secretValue);
@@ -573,39 +511,6 @@ public class GitLabExternalGateProvider implements ExternalGateProviderPort {
         return String.join("\n", java.util.Arrays.copyOfRange(split, split.length - lines, split.length));
     }
 
-    private static Duration parseDuration(String raw, String field) {
-        String value = raw.trim().toLowerCase();
-        try {
-            long amount = Long.parseLong(value.replaceAll("[smh]", ""));
-            if (value.endsWith("s")) {
-                return Duration.ofSeconds(amount);
-            }
-            if (value.endsWith("m")) {
-                return Duration.ofMinutes(amount);
-            }
-            if (value.endsWith("h")) {
-                return Duration.ofHours(amount);
-            }
-            return Duration.ofSeconds(amount);
-        } catch (Exception ex) {
-            throw new ValidationException(field + " must look like 45m, 10s or 2h");
-        }
-    }
 
-    private static Map<String, Object> asMap(Object raw, String field) {
-        if (!(raw instanceof Map<?, ?> map)) {
-            throw new ValidationException(field + " section is required and must be a mapping");
-        }
-        Map<String, Object> result = new TreeMap<>();
-        map.forEach((key, value) -> result.put(String.valueOf(key), value));
-        return result;
-    }
 
-    private static String requireText(Map<String, Object> map, String field) {
-        Object value = map.get(field.substring(field.indexOf('.') + 1));
-        if (value == null || String.valueOf(value).isBlank()) {
-            throw new ValidationException(field + " is required");
-        }
-        return String.valueOf(value).trim();
-    }
 }

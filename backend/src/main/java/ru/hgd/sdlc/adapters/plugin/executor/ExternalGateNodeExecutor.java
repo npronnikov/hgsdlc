@@ -8,11 +8,13 @@ import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 
 import java.util.Optional;
@@ -27,6 +29,7 @@ import java.util.Optional;
 public class ExternalGateNodeExecutor implements NodeExecutorPort {
 
     private final RunExternalGateBindingRepository bindingRepository;
+    private final ExternalAdapterConfigRepository adapterConfigRepository;
     private final ExternalGateProviderRegistry providerRegistry;
     private final ExternalGateTxService txService;
     private final RunRepositoryWorkspaceService repositoryWorkspaceService;
@@ -34,12 +37,14 @@ public class ExternalGateNodeExecutor implements NodeExecutorPort {
 
     public ExternalGateNodeExecutor(
             RunExternalGateBindingRepository bindingRepository,
+            ExternalAdapterConfigRepository adapterConfigRepository,
             ExternalGateProviderRegistry providerRegistry,
             ExternalGateTxService txService,
             RunRepositoryWorkspaceService repositoryWorkspaceService,
             RunBranchSyncService branchSyncService
     ) {
         this.bindingRepository = bindingRepository;
+        this.adapterConfigRepository = adapterConfigRepository;
         this.providerRegistry = providerRegistry;
         this.txService = txService;
         this.repositoryWorkspaceService = repositoryWorkspaceService;
@@ -83,7 +88,13 @@ public class ExternalGateNodeExecutor implements NodeExecutorPort {
             );
         }
         pushWorkBranchForExternalCi(run);
-        txService.openExternalGate(run, execution, binding.get(), config);
+        ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(binding.get().getAdapterId())
+                .orElseThrow(() -> new RunStepService.NodeFailureException(
+                        "EXTERNAL_ADAPTER_MISSING",
+                        "Bound adapter not found: " + binding.get().getAdapterId(),
+                        false
+                ));
+        txService.openExternalGate(run, execution, binding.get(), adapter);
         return false;
     }
 

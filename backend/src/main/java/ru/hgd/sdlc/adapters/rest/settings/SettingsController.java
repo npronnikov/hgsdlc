@@ -341,6 +341,22 @@ public class SettingsController {
         return new ApiKeyCreateResponse(ApiKeyResponse.from(result.key(), projectsById), result.plaintext());
     }
 
+    /** Редактирование списка проектов ключа: тело — новый набор целиком. */
+    @PutMapping("/api-keys/{id}/projects")
+    public ApiKeyResponse updateApiKeyProjects(
+            @PathVariable UUID id,
+            @RequestBody ApiKeyProjectsRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireUsersManage(user);
+        if (request == null || request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
+            throw new ValidationException("allowed_project_ids must contain at least one project id");
+        }
+        ApiKeyEntity updated = apiKeyCommandUseCase.updateApiKeyProjects(id, request.allowedProjectIds());
+        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(updated));
+        return ApiKeyResponse.from(updated, projectsById);
+    }
+
     @PostMapping("/api-keys/{id}/revoke")
     public ApiKeyResponse revokeApiKey(@PathVariable UUID id, @AuthenticationPrincipal User user) {
         authorizationService.requireUsersManage(user);
@@ -632,6 +648,10 @@ public class SettingsController {
     public record ApiKeyCreateRequest(
             @JsonProperty("name") String name,
             @JsonProperty("expires_at") Instant expiresAt,
+            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
+    ) {}
+
+    public record ApiKeyProjectsRequest(
             @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
     ) {}
 

@@ -39,11 +39,6 @@ test.describe('external gate adapter selection by team', () => {
       '  username: svc-e2e',
       'job:',
       `  path: ${jobPath}`,
-      'completion:',
-      '  mode: polling',
-      '  timeout: 5m',
-      '  polling:',
-      '    interval: 5s',
     ].join('\n');
 
     await test.step('Дано: две свежие команды — A (1 адаптер) и B (3 адаптера), общий flow', async () => {
@@ -98,6 +93,10 @@ test.describe('external gate adapter selection by team', () => {
             configYaml: adapterYaml(fake.url, jobPath),
             secretInput: 'token',
             activate: true,
+            // fast-polling для e2e; completion-настройки живут в полях адаптера
+            completion_mode: 'polling',
+            completion_timeout_seconds: 300,
+            poll_interval_seconds: 5,
           },
         });
         expect(res.ok(), `${id}: ${await res.text()}`).toBeTruthy();

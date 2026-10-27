@@ -20,7 +20,7 @@ import { memo, useCallback, useState, type ReactNode } from 'react';
 import { Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import {
   configureMonacoThemes,
   detectLanguage,
@@ -157,7 +157,7 @@ function NodeDetailPanelImpl({
     enabled: run?.status === 'awaiting_merge',
   });
 
-  const { inboundHooks, outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
+  const { outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
     enabled: activeTabKey === 'hooks',
     poll: isRunActive(run?.status ?? ''),
   });
@@ -247,20 +247,6 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         label: t('runDetail.tabHooks'),
         children: (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Table
-              title={() => t('runDetail.hooksIncoming')}
-              rowKey="id"
-              size="small"
-              loading={hooksLoading}
-              pagination={false}
-              dataSource={inboundHooks}
-              columns={[
-                { title: t('runDetail.hooksColHook'), dataIndex: 'hook_name' },
-                { title: t('runDetail.hooksColValue'), dataIndex: 'value', ellipsis: true },
-                { title: t('runDetail.hooksColUpdated'), dataIndex: 'updated_at', render: (value: unknown) => value ? new Date(value as string).toLocaleString() : '—' },
-              ]}
-              locale={{ emptyText: t('runDetail.noIncomingHooks') }}
-            />
             <Table
               title={() => t('runDetail.hooksOutgoing')}
               rowKey="id"

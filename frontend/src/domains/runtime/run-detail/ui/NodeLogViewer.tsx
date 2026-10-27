@@ -8,7 +8,7 @@ import { Segmented, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { configureMonacoThemes, useMonacoLogFollowing } from '@shared/index';
 import { READONLY_MONACO_VIEWER_OPTIONS } from '../model';
 import { useNodeExecutionLog } from '../hooks/useNodeExecutionLog';

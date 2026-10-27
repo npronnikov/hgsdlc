@@ -66,14 +66,10 @@ public interface ExternalGateProviderPort {
 
     Optional<ExternalGateHttpRequest> buildCancelRequest(ProviderConfig config, ProviderExecutionState state, String secretValue);
 
-    /** Общие для ядра параметры ожидания, физически живущие в конфиге провайдера. */
+    /** Маркер разобранного YAML-конфига провайдера: только специфика интеграции.
+     *  Completion-параметры (mode/timeout/pollInterval) живут в сущности адаптера
+     *  (БД), ядро передаёт их через TriggerContext и сервисы. */
     interface ProviderConfig {
-        ExternalGateCompletionMode completionMode();
-
-        Duration timeout();
-
-        /** Интервал опроса; имеет смысл только для POLLING. */
-        Duration pollInterval();
     }
 
     enum GateOutcome {
@@ -89,8 +85,8 @@ public interface ExternalGateProviderPort {
 
     record TriggerContext(
             UUID gateId,
+            ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode completionMode,
             String callbackUrl,
-            String callbackToken,
             RunContextParams runParams
     ) {
     }

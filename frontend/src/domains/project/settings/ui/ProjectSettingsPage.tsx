@@ -8,7 +8,7 @@
 
 import { Button, Form, Input, Modal, Radio, Select, Space, Spin, Tabs, Tag } from 'antd';
 import { useState } from 'react';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';

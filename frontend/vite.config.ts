@@ -19,6 +19,13 @@ const base = './';
 export default defineConfig({
   base,
   plugins: [react()],
+  optimizeDeps: {
+    include: [
+      // yaml-воркер monaco-yaml тянет CJS-транзитивы (path-browserify): без
+      // пре-bandle vite-dev отдаёт их как есть и воркер падает на загрузке
+      'monaco-yaml/yaml.worker.js',
+    ],
+  },
   resolve: {
     alias: {
       '@shared': src('shared'),

@@ -13,11 +13,9 @@ import type {
   CatalogRepairResult,
   WebhookSettings,
   OutboundWebhook,
-  InboundWebhook,
   ScmProviderConfig,
   ProviderFormValues,
   OutboundHookFormValues,
-  InboundHookFormValues,
   SettingsFormValues,
   AcpStatus,
   CodingAgentModel,
@@ -184,6 +182,17 @@ export function revokeApiKey(id: string): Promise<void> {
   return apiRequest<void>(`/settings/api-keys/${id}/revoke`, { method: 'POST' });
 }
 
+/** PUT /settings/api-keys/:id/projects — замена списка привязанных проектов целиком. */
+export function updateApiKeyProjects(
+  id: string,
+  allowedProjectIds: string[],
+): Promise<ApiKey> {
+  return apiRequest<ApiKey>(`/settings/api-keys/${id}/projects`, {
+    method: 'PUT',
+    body: JSON.stringify({ allowed_project_ids: allowedProjectIds }),
+  });
+}
+
 /** GET /webhooks/settings. */
 export function getWebhookSettings(): Promise<WebhookSettings> {
   return apiRequest<WebhookSettings>('/webhooks/settings');
@@ -203,11 +212,6 @@ export async function listOutboundWebhooks(): Promise<OutboundWebhook[]> {
   return Array.isArray(data) ? data : [];
 }
 
-/** GET /webhooks/inbound. */
-export async function listInboundWebhooks(): Promise<InboundWebhook[]> {
-  const data = await apiRequest<InboundWebhook[]>('/webhooks/inbound');
-  return Array.isArray(data) ? data : [];
-}
 
 /** POST/PUT /webhooks/outbound/:id?. */
 export function saveOutboundWebhook(
@@ -227,29 +231,12 @@ export function saveOutboundWebhook(
   );
 }
 
-/** POST/PUT /webhooks/inbound/:id?. */
-export function saveInboundWebhook(
-  payload: InboundHookFormValues,
-  existingId: string | null,
-): Promise<InboundWebhook> {
-  return apiRequest<InboundWebhook>(
-    existingId ? `/webhooks/inbound/${existingId}` : '/webhooks/inbound',
-    {
-      method: existingId ? 'PUT' : 'POST',
-      body: JSON.stringify(payload),
-    },
-  );
-}
 
 /** DELETE /webhooks/outbound/:id. */
 export function deleteOutboundWebhook(id: string): Promise<void> {
   return apiRequest<void>(`/webhooks/outbound/${id}`, { method: 'DELETE' });
 }
 
-/** DELETE /webhooks/inbound/:id. */
-export function deleteInboundWebhook(id: string): Promise<void> {
-  return apiRequest<void>(`/webhooks/inbound/${id}`, { method: 'DELETE' });
-}
 
 // === MCP Servers ===
 

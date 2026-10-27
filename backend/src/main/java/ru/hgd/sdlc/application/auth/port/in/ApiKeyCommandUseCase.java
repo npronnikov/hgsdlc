@@ -12,4 +12,7 @@ public interface ApiKeyCommandUseCase {
     CreateApiKeyResult createApiKey(String name, Instant expiresAt, Set<String> allowedProjectIds, String createdBy);
 
     ApiKeyEntity revokeApiKey(UUID id);
+
+    /** Заменяет список проектов, к которым привязан ключ (живой ключ, не отозванный). */
+    ApiKeyEntity updateApiKeyProjects(UUID id, Set<String> allowedProjectIds);
 }

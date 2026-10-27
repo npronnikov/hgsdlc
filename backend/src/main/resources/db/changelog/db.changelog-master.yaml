@@ -211,3 +211,9 @@ databaseChangeLog:
       file: db/changelog/109-project-gate-commit-identity-mode.sql
   - include:
       file: db/changelog/110-rename-local-git-identity-keys.sql
+  - include:
+      file: db/changelog/111-drop-inbound-hooks.sql
+  - include:
+      file: db/changelog/112-adapter-completion-db.sql
+  - include:
+      file: db/changelog/113-adapter-callback-api-key.sql

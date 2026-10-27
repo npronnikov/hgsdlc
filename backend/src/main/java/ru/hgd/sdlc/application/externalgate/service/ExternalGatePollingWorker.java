@@ -103,13 +103,16 @@ public class ExternalGatePollingWorker {
     private void pollOne(ExternalGateExecutionEntity execution) {
         ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
         ExternalGateProviderPort.ProviderConfig config;
+        ExternalAdapterConfigEntity adapter;
         String secret;
         try {
             String configYaml = bindingRepository.findById(execution.getBindingId())
                     .orElseThrow(() -> new IllegalStateException("Binding not found: " + execution.getBindingId()))
                     .getConfigYaml();
             config = provider.parseAndValidate(configYaml);
-            secret = resolveSecret(execution);
+            adapter = adapterConfigRepository.findById(execution.getAdapterId())
+                    .orElseThrow(() -> new IllegalStateException("Adapter not found: " + execution.getAdapterId()));
+            secret = resolveSecret(adapter);
         } catch (RuntimeException setupFailure) {
             // Пропавший секрет/битый конфиг — техническая ошибка гейта: без этого
             // опрос молча ретраился бы каждый тик до deadline (лог-шум и зависший ран)
@@ -136,13 +139,13 @@ public class ExternalGatePollingWorker {
                 outcome = provider.parsePollResponse(config, response);
             } catch (ExternalGateProviderPort.ProtocolException ex) {
                 if (ex.isRetryable()) {
-                    reschedule(execution, config, 1);
+                    reschedule(execution, adapter.getPollIntervalSeconds(), 1);
                     return;
                 }
                 if ("LOCATOR_LOST".equals(ex.code())) {
                     // 404 queue item (гонка GC Jenkins): job мог уже выполняться —
                     // гасить нельзя, повторяем опрос с удвоенным интервалом
-                    reschedule(execution, config, 2);
+                    reschedule(execution, adapter.getPollIntervalSeconds(), 2);
                     return;
                 }
                 journalPoll(execution, request, response, "ERROR", ex.code());
@@ -152,7 +155,7 @@ public class ExternalGatePollingWorker {
             if (outcome instanceof ExternalGateProviderPort.PollPending pending) {
                 journalPoll(execution, request, response, "PENDING", null);
                 txService.recordPollPending(execution.getId(), pending.phase(), pending.locator(),
-                        Instant.now().plus(config.pollInterval()));
+                        Instant.now().plusSeconds(adapter.getPollIntervalSeconds()));
             } else if (outcome instanceof ExternalGateProviderPort.PollTerminal terminal) {
                 ExternalGateExchangeEntity exchange = journalPoll(execution, request, response, "TERMINAL", null);
                 resolutionService.resolveTerminal(execution.getId(), terminal.terminal(), "POLL",
@@ -161,18 +164,18 @@ public class ExternalGatePollingWorker {
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
             log.warn("external_gate_poll_transport_failed executionId={}: {}",
                     execution.getId(), ex.getMessage());
-            reschedule(execution, config, 1);
+            reschedule(execution, adapter.getPollIntervalSeconds(), 1);
         }
     }
 
     private void reschedule(
             ExternalGateExecutionEntity execution,
-            ExternalGateProviderPort.ProviderConfig config,
+            int pollIntervalSeconds,
             int multiplier
     ) {
         try {
             txService.recordPollPending(execution.getId(), execution.getExternalPhase(), null,
-                    Instant.now().plus(config.pollInterval().multipliedBy(multiplier)));
+                    Instant.now().plusSeconds((long) pollIntervalSeconds * multiplier));
         } catch (RuntimeException ex) {
             log.warn("external_gate_reschedule_failed executionId={}", execution.getId());
         }
@@ -299,7 +302,7 @@ public class ExternalGatePollingWorker {
                     config,
                     new ExternalGateProviderPort.ProviderExecutionState(
                             execution.getExternalPhase(), execution.getExternalLocator()),
-                    resolveSecret(execution));
+                    resolveSecret(adapterConfigFor(execution)));
             if (request.isPresent()) {
                 transport.execute(request.get(), properties.getHttpTimeout());
             }
@@ -308,10 +311,12 @@ public class ExternalGatePollingWorker {
         }
     }
 
-    private String resolveSecret(ExternalGateExecutionEntity execution) {
-        ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(execution.getAdapterId())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Adapter config not found: " + execution.getAdapterId()));
+    private ExternalAdapterConfigEntity adapterConfigFor(ExternalGateExecutionEntity execution) {
+        return adapterConfigRepository.findById(execution.getAdapterId())
+                .orElseThrow(() -> new IllegalStateException("Adapter not found: " + execution.getAdapterId()));
+    }
+
+    private String resolveSecret(ExternalAdapterConfigEntity adapter) {
         try {
             return new String(secretStore.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8);
         } catch (RuntimeException ex) {

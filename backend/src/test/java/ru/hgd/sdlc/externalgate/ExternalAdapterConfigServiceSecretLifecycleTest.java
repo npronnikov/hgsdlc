@@ -56,12 +56,14 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
                 new ExternalGateProviderRegistry(List.of(provider)),
                 mock(ExternalHttpTransportPort.class),
                 secretStore,
+                mock(ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository.class),
                 new ExternalGateProperties());
     }
 
     private ExternalAdapterConfigService.CreateCommand command(String id, String secret) {
         return new ExternalAdapterConfigService.CreateCommand(
-                UUID.randomUUID(), id, "jenkins", "Display " + id, "connection: {}", secret, false);
+                UUID.randomUUID(), id, "jenkins", "Display " + id, "connection: {}", secret, false,
+                null, null, null, null);
     }
 
     @Test
@@ -81,7 +83,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         service.create(command("jenkins@one", "secret-one"));
         configRepository.failNextSave = true;
         assertThatThrownBy(() -> service.update("jenkins@one",
-                        new ExternalAdapterConfigService.UpdateCommand("New name", null, "secret-two", null)))
+                        new ExternalAdapterConfigService.UpdateCommand("New name", null, "secret-two", null, null, null, null, null)))
                 .isInstanceOf(ValidationException.class);
         // ссылка откачена на старый секрет, старый жив, новый вычищен
         ExternalAdapterConfigEntity row = configRepository.rows.get("jenkins@one");
@@ -94,7 +96,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     void updateSuccessDeletesReplacedSecret() {
         service.create(command("jenkins@one", "secret-one"));
         service.update("jenkins@one",
-                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null));
+                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null, null, null, null, null));
         assertThat(secretStore.secrets).containsOnlyKeys("mem://2");
         assertThat(service.resolveSecretValue(configRepository.rows.get("jenkins@one"))).isEqualTo("secret-two");
     }

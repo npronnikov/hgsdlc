@@ -1,8 +1,6 @@
 package ru.hgd.sdlc.adapters.externalgate.jenkins;
 
-import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -11,8 +9,7 @@ import java.util.Map;
  * <pre>
  * connection: { baseUrl, username, crumb: auto|on|off }
  * job: { path, parameters: {...} }
- * completion: { mode: polling|callback, timeout: 45m,
- *               polling: { interval: 10s } | callback: { contextPlacement: body } }
+ * completion (mode/timeout/pollInterval) — поля адаптера в БД; contextPlacement: { callback: { contextPlacement: body } } при callback-режиме
  * </pre>
  */
 public record JenkinsGateConfig(
@@ -21,9 +18,6 @@ public record JenkinsGateConfig(
         CrumbMode crumb,
         String jobPath,
         Map<String, String> parameters,
-        ExternalGateCompletionMode completionMode,
-        Duration timeout,
-        Duration pollInterval,
         ContextPlacement contextPlacement
 ) implements ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig {
 

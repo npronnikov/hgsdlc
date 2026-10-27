@@ -1,8 +1,6 @@
 package ru.hgd.sdlc.adapters.externalgate.gitlab;
 
-import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -11,8 +9,7 @@ import java.util.Map;
  * <pre>
  * connection: { baseUrl }
  * project: { id, ref, variables: {...} }
- * completion: { mode: polling|callback, timeout: 45m,
- *               polling: { interval: 10s } | callback: {} }
+ * completion (mode/timeout/pollInterval) — поля адаптера в БД, не YAML
  * </pre>
  * Аутентификация — Personal/Project Access Token (секрет адаптера) в заголовке
  * PRIVATE-TOKEN. Callback-контекст передаётся только переменными пайплайна:
@@ -22,10 +19,7 @@ public record GitLabGateConfig(
         String baseUrl,
         String projectId,
         String ref,
-        Map<String, String> variables,
-        ExternalGateCompletionMode completionMode,
-        Duration timeout,
-        Duration pollInterval
+        Map<String, String> variables
 ) implements ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig {
 
     /** Ключ проекта допускается числом или путём namespace/project — путь

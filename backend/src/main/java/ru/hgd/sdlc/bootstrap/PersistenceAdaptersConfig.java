@@ -288,11 +288,9 @@ public class PersistenceAdaptersConfig {
     @Bean
     public WebhookRepository webhookRepository(
             OutboundHookJpaRepository outboundHooks,
-            InboundHookJpaRepository inboundHooks,
             RunOutboundHookJpaRepository runOutboundHooks,
-            RunInboundHookJpaRepository runInboundHooks,
             OutboundHookRecordJpaRepository outboundRecords
     ) {
-        return new WebhookRepositoryImpl(outboundHooks, inboundHooks, runOutboundHooks, runInboundHooks, outboundRecords);
+        return new WebhookRepositoryImpl(outboundHooks, runOutboundHooks, outboundRecords);
     }
 }

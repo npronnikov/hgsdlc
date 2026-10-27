@@ -24,7 +24,7 @@ import {
 } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 
 import {
   useFullscreen,

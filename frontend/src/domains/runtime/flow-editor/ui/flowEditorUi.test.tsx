@@ -49,6 +49,11 @@ const auth = vi.hoisted(() => ({
   reloadRoleCatalog: vi.fn(),
 }));
 
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => ({
   default: (props: Record<string, unknown>) => {
     testState.monacoProps.push(props);

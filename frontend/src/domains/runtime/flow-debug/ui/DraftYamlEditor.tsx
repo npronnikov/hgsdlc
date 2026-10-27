@@ -10,7 +10,7 @@
  */
 
 import { Button, Spin, Tooltip, Typography } from 'antd';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 
 import { useDraftYaml } from '../hooks/useDraftYaml';

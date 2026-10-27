@@ -10,7 +10,7 @@
 import { type ReactNode } from 'react';
 import { Collapse, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { configureMonacoThemes } from '@shared/index';
 import { READONLY_MONACO_VIEWER_OPTIONS, type LoadedSkill } from '../model';
 

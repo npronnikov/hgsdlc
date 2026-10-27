@@ -17,12 +17,10 @@ import {
   OUTBOUND_EVENT_OPTIONS,
 } from '../lib';
 import type {
-  InboundHookFormValues,
-  InboundWebhook,
   OutboundHookFormValues,
   OutboundWebhook,
 } from '../model';
-import { SettingRow, SettingSection } from './SettingSection';
+import { SettingRow } from './SettingSection';
 
 interface WebhooksSettingsSectionProps {
   readOnly: boolean;
@@ -35,21 +33,15 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     settings,
     setSettings,
     outboundHooks,
-    inboundHooks,
     loading,
     settingsSaving,
     saveSettings,
     submitOutbound,
-    submitInbound,
     removeOutbound,
-    removeInbound,
   } = useWebhooks();
   const [outboundForm] = Form.useForm<OutboundHookFormValues>();
-  const [inboundForm] = Form.useForm<InboundHookFormValues>();
   const [outboundModalOpen, setOutboundModalOpen] = useState(false);
-  const [inboundModalOpen, setInboundModalOpen] = useState(false);
   const [editingOutbound, setEditingOutbound] = useState<OutboundWebhook | null>(null);
-  const [editingInbound, setEditingInbound] = useState<InboundWebhook | null>(null);
 
   const openOutboundModal = (record: OutboundWebhook | null = null): void => {
     setEditingOutbound(record);
@@ -69,19 +61,6 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     setOutboundModalOpen(true);
   };
 
-  const openInboundModal = (record: InboundWebhook | null = null): void => {
-    setEditingInbound(record);
-    inboundForm.setFieldsValue(
-      record
-        ? {
-            name: record.name,
-            display_name: record.display_name || '',
-            require_api_key: Boolean(record.require_api_key),
-          }
-        : { require_api_key: false },
-    );
-    setInboundModalOpen(true);
-  };
 
   const handleOutboundSubmit = async (): Promise<void> => {
     const values = await outboundForm.validateFields();
@@ -91,13 +70,6 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     setEditingOutbound(null);
   };
 
-  const handleInboundSubmit = async (): Promise<void> => {
-    const values = await inboundForm.validateFields();
-    await submitInbound(values, editingInbound?.id ?? null);
-    inboundForm.resetFields();
-    setInboundModalOpen(false);
-    setEditingInbound(null);
-  };
 
   const deleteOutbound = (record: OutboundWebhook): void => {
     modal.confirm({
@@ -109,15 +81,6 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     });
   };
 
-  const deleteInbound = (record: InboundWebhook): void => {
-    modal.confirm({
-      title: t('settingsPage.deleteIncomingHookTitle'),
-      content: t('settingsPage.deleteIncomingHookContent', { name: record.name }),
-      okText: t('common.delete'),
-      okButtonProps: { danger: true },
-      onOk: () => removeInbound(record),
-    });
-  };
 
   const outboundColumns: ColumnsType<OutboundWebhook> = [
     { title: t('settingsPage.name'), dataIndex: 'name' },
@@ -146,29 +109,6 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     },
   ];
 
-  const inboundColumns: ColumnsType<InboundWebhook> = [
-    { title: t('settingsPage.name'), dataIndex: 'name' },
-    { title: 'URL', dataIndex: 'inbound_url' },
-    {
-      title: t('settingsPage.auth'),
-      render: (_value: unknown, row: InboundWebhook) =>
-        row.require_api_key ? <Tag color="blue">{t('settingsPage.apiKeyTag')}</Tag> : <Tag>{t('settingsPage.publicLabel')}</Tag>,
-    },
-    {
-      title: '',
-      width: 140,
-      render: (_value: unknown, row: InboundWebhook) => (
-        <Space size={6}>
-          <Button size="small" onClick={() => openInboundModal(row)} disabled={readOnly}>
-            {t('common.edit')}
-          </Button>
-          <Button size="small" danger onClick={() => deleteInbound(row)} disabled={readOnly}>
-            {t('common.delete')}
-          </Button>
-        </Space>
-      ),
-    },
-  ];
 
   return (
     <>
@@ -185,16 +125,8 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
         </div>
       </HeaderActionsPortal>
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        <SettingSection title={t('settingsPage.settingsTitle')} desc={t('settingsPage.globalWebhookSwitches')}>
-          <SettingRow label={t('settingsPage.inboundHook')} hint={t('settingsPage.inboundHookHint')}>
-            <Switch
-              checked={settings.inbound_enabled}
-              onChange={(checked) =>
-                setSettings((current) => ({ ...current, inbound_enabled: checked }))
-              }
-              disabled={readOnly}
-            />
-          </SettingRow>
+        <div>
+          <div style={{ marginBottom: 12 }}>
           <SettingRow
             label={t('settingsPage.outboundHook')}
             hint={t('settingsPage.outboundHookHint')}
@@ -207,15 +139,14 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
               disabled={readOnly}
             />
           </SettingRow>
-        </SettingSection>
-
-        <SettingSection title={t('settingsPage.outgoingHooks')} desc={t('settingsPage.outgoingHooksDesc')}>
+          </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
             <Button onClick={() => openOutboundModal()} disabled={readOnly}>
               {t('settingsPage.addOutgoingHook')}
             </Button>
           </div>
           <Table<OutboundWebhook>
+            title={() => t('settingsPage.outgoingHooks')}
             rowKey="id"
             size="small"
             loading={loading}
@@ -223,23 +154,8 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
             dataSource={outboundHooks}
             columns={outboundColumns}
           />
-        </SettingSection>
+        </div>
 
-        <SettingSection title={t('settingsPage.incomingHooks')} desc={t('settingsPage.incomingHooksDesc')}>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-            <Button onClick={() => openInboundModal()} disabled={readOnly}>
-              {t('settingsPage.addIncomingHook')}
-            </Button>
-          </div>
-          <Table<InboundWebhook>
-            rowKey="id"
-            size="small"
-            loading={loading}
-            pagination={false}
-            dataSource={inboundHooks}
-            columns={inboundColumns}
-          />
-        </SettingSection>
         <Modal
           title={editingOutbound ? t('settingsPage.editOutgoingHook') : t('settingsPage.addOutgoingHook')}
           open={outboundModalOpen}
@@ -310,30 +226,6 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
                 </Form.Item>
               </Col>
             </Row>
-          </Form>
-        </Modal>
-        <Modal
-          title={editingInbound ? t('settingsPage.editIncomingHook') : t('settingsPage.addIncomingHook')}
-          open={inboundModalOpen}
-          onCancel={() => {
-            setInboundModalOpen(false);
-            setEditingInbound(null);
-            inboundForm.resetFields();
-          }}
-          onOk={() => void handleInboundSubmit()}
-          okText={editingInbound ? t('common.save') : t('settingsPage.add')}
-          okButtonProps={{ disabled: readOnly }}
-        >
-          <Form form={inboundForm} layout="vertical" disabled={readOnly}>
-            <Form.Item label={t('settingsPage.name')} name="name" rules={buildHookNameRules(t)}>
-              <Input placeholder="hook-name" />
-            </Form.Item>
-            <Form.Item label={t('settingsPage.displayName')} name="display_name" rules={[{ required: true }]}>
-              <Input />
-            </Form.Item>
-            <Form.Item label={t('settingsPage.requireApiKey')} name="require_api_key" valuePropName="checked">
-              <Switch />
-            </Form.Item>
           </Form>
         </Modal>
       </Space>

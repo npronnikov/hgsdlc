@@ -17,6 +17,11 @@ const monacoState = vi.hoisted(() => ({
   models: new Map<string, { value: string; undo: string[] }>(),
 }));
 
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => {
   const models = monacoState.models;
   function MockEditor(props: {

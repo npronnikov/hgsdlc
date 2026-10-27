@@ -35,6 +35,11 @@ const monacoMock = vi.hoisted(() => ({
   Editor: null as null | ComponentType<Record<string, unknown>>,
   DiffEditor: null as null | ComponentType<Record<string, unknown>>,
 }));
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => {
   // Дефолтные стабы покрывают большинство сьютов (textarea-редактор с data-readonly +
   // div-дифф); специализированные дубли (gateCaps/FileEditorPane/FormArtifactEditor/DiffViewer*)

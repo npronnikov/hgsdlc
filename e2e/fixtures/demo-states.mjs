@@ -187,18 +187,18 @@ for (const [name, script] of Object.entries(jobs)) {
   jenkins.buildsByPath.set(`/job/${name}`, script);
 }
 
-const mkYaml = (jobName, timeout = '40m') => [
+const mkYaml = (jobName) => [
   'connection:',
   `  baseUrl: ${jenkins.url}`,
   '  username: demo',
   `job:`,
   `  path: ${jobName}`,
-  'completion:',
-  '  mode: polling',
-  `  timeout: ${timeout}`,
-  '  polling:',
-  '    interval: 5s',
 ].join('\n');
+
+// completion-параметры адаптера — поля БД; минимум таймаута 60s
+const completionFor = (key) => key === 'hold'
+  ? { completion_mode: 'polling', completion_timeout_seconds: 1800, poll_interval_seconds: 5 }
+  : { completion_mode: 'polling', completion_timeout_seconds: 60, poll_interval_seconds: 5 };
 
 const summary = { adapters: [], configs: [], runs: [], notes: [] };
 
@@ -228,8 +228,8 @@ const main = async () => {
   })) {
     const id = `jenkins@demo-${key}-${Date.now().toString(36)}`;
     await api('POST', `/api/teams/${teamId}/external-gates/adapters`, {
-      id, providerType: 'jenkins', displayName: `Demo ${key}`, configYaml: mkYaml(jobSegment, key === 'hold' ? '30m' : '40s'),
-      secretInput: 'demo-token', activate: true,
+      id, providerType: 'jenkins', displayName: `Demo ${key}`, configYaml: mkYaml(jobSegment),
+      secretInput: 'demo-token', activate: true, ...completionFor(key),
     });
     adapters[key] = id;
   }

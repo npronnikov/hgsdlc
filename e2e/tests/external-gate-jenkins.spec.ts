@@ -31,11 +31,6 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         '  path: e2e/gate-job',
         '  parameters:',
         '    ENVIRONMENT: e2e',
-        'completion:',
-        '  mode: polling',
-        '  timeout: 5m',
-        '  polling:',
-        '    interval: 5s',
       ].join('\n');
       const res = await request.post(`/api/teams/${world.teamId}/external-gates/adapters`, {
         headers: world.authHeaders(),
@@ -46,6 +41,10 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
+          // completion-параметры — поля адаптера (БД), не YAML: fast-polling для e2e
+          completion_mode: 'polling',
+          completion_timeout_seconds: 300,
+          poll_interval_seconds: 5,
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
@@ -123,11 +122,6 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         '  username: svc-e2e',
         'job:',
         '  path: e2e/gate-job',
-        'completion:',
-        '  mode: polling',
-        '  timeout: 5m',
-        '  polling:',
-        '    interval: 5s',
       ].join('\n');
       const res = await request.post(`/api/teams/${world.teamId}/external-gates/adapters`, {
         headers: world.authHeaders(),
@@ -138,6 +132,10 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
+          // completion-параметры — поля адаптера (БД), не YAML: fast-polling для e2e
+          completion_mode: 'polling',
+          completion_timeout_seconds: 300,
+          poll_interval_seconds: 5,
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
@@ -208,11 +206,6 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         '  username: svc-e2e',
         'job:',
         '  path: e2e/gate-job',
-        'completion:',
-        '  mode: polling',
-        '  timeout: 5m',
-        '  polling:',
-        '    interval: 5s',
       ].join('\n');
       const res = await request.post(`/api/teams/${world.teamId}/external-gates/adapters`, {
         headers: world.authHeaders(),
@@ -223,6 +216,10 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
+          // completion-параметры — поля адаптера (БД), не YAML: fast-polling для e2e
+          completion_mode: 'polling',
+          completion_timeout_seconds: 300,
+          poll_interval_seconds: 5,
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();

@@ -83,7 +83,7 @@ Callback-режим требует, чтобы джоба сама сообщи�
 4. Повторная доставка того же `X-HGSDLC-Event-Id` идемпотентна (202 duplicate).
 5. Для rework-причины джоба может положить артефакт `hgsdlc-gate-result.json`
    (`{"code": "...", "message": "..."}`) — он приоритетнее test report.
-6. Требования к стенду: `runtime.external-gate.inbound-enabled=true`, `public-base-url`
+6. Требования к стенду: `public-base-url` (режим приёма задаётся каждым адаптером, глобального выключателя нет)
    доступен из Jenkins; иначе — режим polling.
 
 ## Тесты

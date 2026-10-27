@@ -94,7 +94,7 @@ vi.mock('@shared/index', async () => {
     HumanFormViewer: () => <div>Human form viewer</div>,
     isHumanForm: () => null,
     validateHumanForm: () => null,
-    useRunHooksPolling: () => ({ inboundHooks: [], outboundRecords: [], loading: false }),
+    useRunHooksPolling: () => ({ outboundRecords: [], loading: false }),
     useThemeMode: () => ({ mode: 'light', isDark: false, setMode: vi.fn(), toggleMode: vi.fn() }),
   };
 });
@@ -123,6 +123,11 @@ const ActionEditorStub = ({ value, onChange }: MonacoStubProps) => (
     onChange={(e) => onChange && onChange(e.target.value)} />
 );
 const ActionDiffStub = () => <div data-testid="diff-editor" />;
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => ({
   __esModule: true,
   default: (props: MonacoStubProps) => {

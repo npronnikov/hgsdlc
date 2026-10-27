@@ -70,6 +70,11 @@ public class ApiKeyEntity {
     public Set<String> getAllowedProjectIds() { return allowedProjectIds; }
 
     public void revoke(Instant at) { this.revokedAt = at; }
+
+    /** Редактирование списка проектов ключа: замена целиком, пустой набор запрещён сервисом. */
+    public void updateAllowedProjectIds(java.util.Set<String> projectIds) {
+        this.allowedProjectIds = new java.util.HashSet<>(projectIds);
+    }
     public void markUsed(Instant at) { this.lastUsedAt = at; }
 
     public boolean isActive(Instant now) {

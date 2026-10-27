@@ -21,6 +21,7 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
+import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 
 import java.time.Instant;
@@ -66,7 +67,7 @@ public class ExternalGateTxService {
         this.properties = properties;
     }
 
-    public record GateOpened(ExternalGateExecutionEntity execution, String callbackToken) {
+    public record GateOpened(ExternalGateExecutionEntity execution) {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -74,33 +75,30 @@ public class ExternalGateTxService {
             RunEntity run,
             NodeExecutionEntity nodeExecution,
             RunExternalGateBindingEntity binding,
-            ProviderConfig config
+            ExternalAdapterConfigEntity adapter
     ) {
         Instant now = Instant.now();
-        String callbackToken = null;
-        String callbackTokenHash = null;
-        Instant callbackTokenExpiresAt = null;
-        if (config.completionMode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
-            // Токен взводится здесь: hash в БД, значение — только в память dispatch-тика
-            callbackToken = ExternalGateRedactor.randomToken();
-            callbackTokenHash = ExternalGateRedactor.sha256Hex(callbackToken);
-            callbackTokenExpiresAt = now.plus(config.timeout()).plus(properties.getCallbackTokenGrace());
+        java.time.Duration timeout = java.time.Duration.ofSeconds(adapter.getCompletionTimeoutSeconds());
+        UUID executionId = UUID.randomUUID();
+        String callbackUrl = null;
+        if (adapter.getCompletionMode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
+            // Авторизация колбека — API-ключ адаптера; одноразовый токен не генерируем
+            callbackUrl = genericCallbackUrl(properties.getPublicBaseUrl(), run.getId(), executionId);
         }
         ExternalGateExecutionEntity execution = executionRepository.save(ExternalGateExecutionEntity.builder()
-                .id(UUID.randomUUID())
+                .id(executionId)
                 .runId(run.getId())
                 .nodeExecutionId(nodeExecution.getId())
                 .nodeId(nodeExecution.getNodeId())
                 .bindingId(binding.getId())
                 .adapterId(binding.getAdapterId())
                 .providerType(extractProviderType(binding.getAdapterId()))
-                .completionMode(config.completionMode())
+                .completionMode(adapter.getCompletionMode())
                 .status(ExternalGateExecutionStatus.DISPATCH_PENDING)
-                .deadlineAt(now.plus(config.timeout()))
+                .deadlineAt(now.plus(timeout))
                 .externalPhase("QUEUE")
                 .startedAt(now)
-                .callbackTokenHash(callbackTokenHash)
-                .callbackTokenExpiresAt(callbackTokenExpiresAt)
+                .callbackUrl(callbackUrl)
                 .build());
 
         nodeExecution.setStatus(NodeExecutionStatus.WAITING_EXTERNAL_GATE);
@@ -115,26 +113,22 @@ public class ExternalGateTxService {
                         "external_gate_id", execution.getId().toString(),
                         "adapter_id", binding.getAdapterId(),
                         "provider_type", execution.getProviderType(),
-                        "completion_mode", config.completionMode().name(),
+                        "completion_mode", adapter.getCompletionMode().name(),
                         "deadline_at", execution.getDeadlineAt().toString()));
         hookDispatcher.dispatch(run.getId(),
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_WAITING);
-        return new GateOpened(execution, callbackToken);
+        return new GateOpened(execution);
     }
 
-    /**
-     * Взводит одноразовый callback-токен прямо перед триггером. Каждый dispatch-тик
-     * генерирует новый: retry после 5xx — новая попытка, токен предыдущей не должен
-     * оставаться валидным.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public String armCallbackToken(ExternalGateExecutionEntity execution) {
-        String token = ExternalGateRedactor.randomToken();
-        execution.setCallbackTokenHash(ExternalGateRedactor.sha256Hex(token));
-        execution.setCallbackTokenExpiresAt(execution.getDeadlineAt().plus(properties.getCallbackTokenGrace()));
-        executionRepository.save(execution);
-        return token;
+    /** URL generic-колбека /api/external-gates/callback/{runId}/{gateId} — тот, что UI показывает на адаптере. */
+    public static String genericCallbackUrl(String publicBaseUrl, UUID runId, UUID gateId) {
+        String base = publicBaseUrl == null ? "" : publicBaseUrl.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/api/external-gates/callback/" + runId + "/" + gateId;
     }
+
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExchangeEntity appendExchange(AppendExchangeRequest request) {

@@ -134,7 +134,6 @@ export interface CatalogRepairResult {
 }
 
 export interface WebhookSettings {
-  inbound_enabled: boolean;
   outbound_enabled: boolean;
 }
 
@@ -150,14 +149,6 @@ export interface OutboundWebhook {
   [key: string]: unknown;
 }
 
-export interface InboundWebhook {
-  id: string;
-  name: string;
-  display_name?: string;
-  inbound_url?: string;
-  require_api_key?: boolean;
-  [key: string]: unknown;
-}
 
 export interface ProviderFormValues {
   name: string;
@@ -177,11 +168,6 @@ export interface OutboundHookFormValues {
   token?: string;
 }
 
-export interface InboundHookFormValues {
-  name: string;
-  display_name: string;
-  require_api_key: boolean;
-}
 
 export type McpTransport = 'STDIO' | 'HTTP';
 export type McpConnectionType = 'LOCAL_COMMAND' | 'REMOTE_ENDPOINT';

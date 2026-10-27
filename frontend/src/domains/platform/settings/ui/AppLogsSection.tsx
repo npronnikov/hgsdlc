@@ -9,7 +9,7 @@
 import { ArrowDownOutlined } from '@ant-design/icons';
 import { Alert, Button, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { configureMonacoThemes, useMonacoLogFollowing } from '@shared/index';
 import { useAppLogStream } from '../hooks';
 import { formatBytes } from '../lib';

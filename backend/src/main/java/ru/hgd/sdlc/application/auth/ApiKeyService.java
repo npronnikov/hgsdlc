@@ -87,6 +87,30 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         return repository.findAll();
     }
 
+    @Override
+    @Transactional
+    public ApiKeyEntity updateApiKeyProjects(UUID id, Set<String> allowedProjectIds) {
+        if (allowedProjectIds == null || allowedProjectIds.isEmpty()) {
+            throw new ValidationException("At least one allowed project must be specified");
+        }
+        for (String projectId : allowedProjectIds) {
+            try {
+                UUID.fromString(projectId);
+            } catch (IllegalArgumentException ex) {
+                throw new ValidationException("allowed_project_ids must contain UUIDs: " + projectId);
+            }
+        }
+        ApiKeyEntity entity = repository.findById(id)
+                .orElseThrow(() -> new NotFoundException("API key not found: " + id));
+        if (!entity.isActive(Instant.now())) {
+            throw new ValidationException("API key is revoked or expired: " + id);
+        }
+        entity.updateAllowedProjectIds(new java.util.LinkedHashSet<>(allowedProjectIds));
+        ApiKeyEntity saved = repository.save(entity);
+        log.info("API key projects updated: id={} projects={} ", entity.getId(), allowedProjectIds.size());
+        return saved;
+    }
+
     // No TX here by design: BCrypt verification takes tens of milliseconds and used to hold
     // a rw-transaction (pool connection) for every ApiKey-authenticated request. The read
     // gets a short repo TX; last_used_at is telemetry and is touched by a bulk update.

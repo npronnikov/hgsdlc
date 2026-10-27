@@ -37,6 +37,7 @@ public class ExternalAdapterConfigService {
     private final ExternalGateProviderRegistry providerRegistry;
     private final ExternalHttpTransportPort transport;
     private final SecretStorePort secretStore;
+    private final ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository apiKeyRepository;
     private final ExternalGateProperties properties;
 
     public ExternalAdapterConfigService(
@@ -45,13 +46,14 @@ public class ExternalAdapterConfigService {
             ExternalGateProviderRegistry providerRegistry,
             ExternalHttpTransportPort transport,
             SecretStorePort secretStore,
-            ExternalGateProperties properties
-    ) {
+            ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository apiKeyRepository,
+            ExternalGateProperties properties) {
         this.configRepository = configRepository;
         this.bindingRepository = bindingRepository;
         this.providerRegistry = providerRegistry;
         this.transport = transport;
         this.secretStore = secretStore;
+        this.apiKeyRepository = apiKeyRepository;
         this.properties = properties;
     }
 
@@ -62,7 +64,11 @@ public class ExternalAdapterConfigService {
             String displayName,
             String configYaml,
             String secretValue,
-            boolean activate
+            boolean activate,
+            ExternalGateCompletionMode completionMode,
+            Integer completionTimeoutSeconds,
+            Integer pollIntervalSeconds,
+            UUID callbackApiKeyId
     ) {
     }
 
@@ -70,7 +76,11 @@ public class ExternalAdapterConfigService {
             String displayName,
             String configYaml,
             String secretValue,
-            ExternalAdapterStatus status
+            ExternalAdapterStatus status,
+            ExternalGateCompletionMode completionMode,
+            Integer completionTimeoutSeconds,
+            Integer pollIntervalSeconds,
+            UUID callbackApiKeyId
     ) {
     }
 
@@ -109,7 +119,12 @@ public class ExternalAdapterConfigService {
         }
         ExternalGateProviderPort.ProviderConfig config = providerRegistry.require(providerType)
                 .parseAndValidate(command.configYaml());
-        validateCompletionModeAvailability(config);
+        ExternalGateCompletionMode completionMode = normalizeCompletionMode(
+                command.completionMode(), command.pollIntervalSeconds() != null || command.completionTimeoutSeconds() != null);
+        int timeout = normalizeTimeout(command.completionTimeoutSeconds());
+        int pollInterval = normalizePollInterval(command.pollIntervalSeconds());
+        validateCompletionModeAvailability(completionMode, timeout, pollInterval);
+        UUID callbackApiKeyId = normalizeCallbackApiKey(completionMode, command.callbackApiKeyId());
         if (configRepository.findById(id).isPresent()) {
             // JPA save с существующим id = merge: молча перезаписал бы конфиг и
             // секрет ЧУЖОЙ команды (teamId в command не сверяется со строкой)
@@ -126,6 +141,10 @@ public class ExternalAdapterConfigService {
                 .configYaml(command.configYaml())
                 .configSha256(sha256(command.configYaml()))
                 .secretRef(secretRef)
+                .completionMode(completionMode)
+                .completionTimeoutSeconds(timeout)
+                .pollIntervalSeconds(pollInterval)
+                .callbackApiKeyId(callbackApiKeyId)
                 .status(command.activate() ? ExternalAdapterStatus.ACTIVE : ExternalAdapterStatus.UNVERIFIED)
                 .createdAt(now)
                 .updatedAt(now)
@@ -162,10 +181,24 @@ public class ExternalAdapterConfigService {
             replacedSecretRef = entity.getSecretRef();
             entity.setSecretRef(secretStore.store(command.secretValue().getBytes(StandardCharsets.UTF_8)));
         }
+        ExternalGateCompletionMode effectiveMode = command.completionMode() != null
+                ? command.completionMode() : entity.getCompletionMode();
+        int effectiveTimeout = command.completionTimeoutSeconds() != null
+                ? command.completionTimeoutSeconds() : entity.getCompletionTimeoutSeconds();
+        int effectivePollInterval = command.pollIntervalSeconds() != null
+                ? command.pollIntervalSeconds() : entity.getPollIntervalSeconds();
+        validateCompletionModeAvailability(effectiveMode, effectiveTimeout, effectivePollInterval);
+        // при смене режима без явного ключа в команде — наследуем ключ сущности
+        UUID effectiveCallbackApiKeyId = command.callbackApiKeyId() != null
+                ? normalizeCallbackApiKey(effectiveMode, command.callbackApiKeyId())
+                : (command.completionMode() != null
+                        ? normalizeCallbackApiKey(effectiveMode, entity.getCallbackApiKeyId())
+                        : entity.getCallbackApiKeyId());
+        entity.setCompletionMode(effectiveMode);
+        entity.setCompletionTimeoutSeconds(effectiveTimeout);
+        entity.setPollIntervalSeconds(effectivePollInterval);
+        entity.setCallbackApiKeyId(effectiveCallbackApiKeyId);
         if (command.status() != null) {
-            if (command.status() == ExternalAdapterStatus.ACTIVE) {
-                validateCompletionModeAvailability(config);
-            }
             entity.setStatus(command.status());
         }
         entity.setUpdatedAt(Instant.now());
@@ -248,13 +281,59 @@ public class ExternalAdapterConfigService {
         }
     }
 
-    private void validateCompletionModeAvailability(ExternalGateProviderPort.ProviderConfig config) {
-        if (config.completionMode() == ExternalGateCompletionMode.CALLBACK
-                && (!properties.isInboundEnabled()
-                || properties.getPublicBaseUrl() == null || properties.getPublicBaseUrl().isBlank())) {
+    private static ExternalGateCompletionMode normalizeCompletionMode(
+            ExternalGateCompletionMode mode, boolean anyCompletionFieldPresent) {
+        if (mode != null) {
+            return mode;
+        }
+        return anyCompletionFieldPresent ? ExternalGateCompletionMode.CALLBACK : ExternalGateCompletionMode.POLLING;
+    }
+
+    private static int normalizeTimeout(Integer seconds) {
+        if (seconds == null) {
+            return 2700;
+        }
+        if (seconds < 60 || seconds > 24 * 60 * 60) {
+            throw new ValidationException("completion_timeout_seconds must be between 1m and 24h");
+        }
+        return seconds;
+    }
+
+    private static int normalizePollInterval(Integer seconds) {
+        if (seconds == null) {
+            return 10;
+        }
+        if (seconds < 5 || seconds > 600) {
+            throw new ValidationException("poll_interval_seconds must be between 5s and 10m");
+        }
+        return seconds;
+    }
+
+    /**
+     * В CALLBACK-режиме ключ колбека обязателен (одноразовых токенов больше нет);
+     * в polling — принудительно null. Ключ должен существовать и быть живым.
+     */
+    private UUID normalizeCallbackApiKey(ExternalGateCompletionMode mode, UUID callbackApiKeyId) {
+        if (mode != ExternalGateCompletionMode.CALLBACK) {
+            return null;
+        }
+        if (callbackApiKeyId == null) {
+            throw new ValidationException("callback_api_key_id is required in callback mode");
+        }
+        return apiKeyRepository.findById(callbackApiKeyId)
+                .filter(key -> key.getRevokedAt() == null)
+                .orElseThrow(() -> new ValidationException(
+                        "callback_api_key_id must reference an active API key: " + callbackApiKeyId))
+                .getId();
+    }
+
+    private void validateCompletionModeAvailability(
+            ExternalGateCompletionMode mode, int timeout, int pollInterval) {
+        if (mode == ExternalGateCompletionMode.CALLBACK
+                && (properties.getPublicBaseUrl() == null || properties.getPublicBaseUrl().isBlank())) {
             throw new ValidationException(
-                    "CALLBACK completion requires runtime.external-gate.inbound-enabled=true"
-                            + " and a public-base-url reachable from Jenkins; use polling mode otherwise");
+                    "CALLBACK completion requires a public-base-url reachable from the external system;"
+                            + " use polling mode otherwise");
         }
     }
 

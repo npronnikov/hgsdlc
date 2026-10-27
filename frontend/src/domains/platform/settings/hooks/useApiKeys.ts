@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
-import { createApiKey, listApiKeys, revokeApiKey, listActiveProjects } from '../api';
+import { createApiKey, listApiKeys, revokeApiKey, updateApiKeyProjects, listActiveProjects } from '../api';
 import type { ApiKey } from '../model';
 
 export interface UseApiKeysResult {
@@ -21,6 +21,7 @@ export interface UseApiKeysResult {
     allowed_project_ids: string[];
   }) => Promise<string>;
   revoke: (id: string) => Promise<void>;
+  updateProjects: (id: string, allowedProjectIds: string[]) => Promise<void>;
   loadActiveProjects: () => Promise<{ id: string; name?: string }[]>;
 }
 
@@ -85,6 +86,15 @@ export function useApiKeys(): UseApiKeysResult {
     [load, t],
   );
 
+  const updateProjects = useCallback(
+    async (id: string, allowedProjectIds: string[]) => {
+      await updateApiKeyProjects(id, allowedProjectIds);
+      message.success(t('settingsPage.apiKeyProjectsUpdated'));
+      await load();
+    },
+    [load, t],
+  );
+
   const loadActiveProjects = useCallback(async () => listActiveProjects(), []);
 
   return {
@@ -95,6 +105,7 @@ export function useApiKeys(): UseApiKeysResult {
     load,
     createKey,
     revoke,
+    updateProjects,
     loadActiveProjects,
   };
 }

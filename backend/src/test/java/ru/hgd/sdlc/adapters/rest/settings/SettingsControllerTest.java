@@ -565,6 +565,54 @@ class SettingsControllerTest {
                         .value(org.hamcrest.Matchers.hasItem(projectName)));
     }
 
+
+    @Test
+    void apiKeyProjectListCanBeEditedAfterCreation() throws Exception {
+        String adminToken = loginAsAdmin();
+        UUID projectA = createProject(adminToken, "Key Edit A " + Instant.now().toEpochMilli());
+        UUID projectB = createProject(adminToken, "Key Edit B " + Instant.now().toEpochMilli());
+
+        String createKeyPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Editable key " + Instant.now().toEpochMilli(),
+                "expires_at", Instant.now().plusSeconds(3600).toString(),
+                "allowed_project_ids", Set.of(projectA.toString())
+        ));
+        String created = mockMvc.perform(post("/api/settings/api-keys")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createKeyPayload))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String keyId = objectMapper.readTree(created).path("data").path("key").path("id").asText();
+
+        // PUT целиком заменяет список привязок: A → B
+        String editPayload = objectMapper.writeValueAsString(Map.of(
+                "allowed_project_ids", Set.of(projectB.toString())
+        ));
+        mockMvc.perform(put("/api/settings/api-keys/{id}/projects", keyId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(editPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.allowed_project_ids")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder(projectB.toString())));
+
+        // пустой список отвергается
+        mockMvc.perform(put("/api/settings/api-keys/{id}/projects", keyId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("allowed_project_ids", Set.of()))))
+                .andExpect(status().isBadRequest());
+
+        // не-админ не может редактировать
+        String userToken = loginAsTestUser();
+        mockMvc.perform(put("/api/settings/api-keys/{id}/projects", keyId)
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(editPayload))
+                .andExpect(status().isForbidden());
+    }
+
     @Test
     void gitlabProviderCanBeCreatedWithDefaultApiUrl() throws Exception {
         String token = loginAsAdmin();

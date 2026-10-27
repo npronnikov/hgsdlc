@@ -20,6 +20,11 @@ vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('
   useAuth: () => ({ user: null }), canUseBenchmark: () => false,
   configureMonacoThemes: vi.fn(), getMonacoThemeName: () => 'vs', useThemeMode: () => ({ isDark: false }),
   message: { success: vi.fn(), errorFrom: vi.fn() } }));
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => ({ default: ({ value = '', onChange, 'aria-label': label }: {
   value?: string; onChange?: (value: string) => void; 'aria-label'?: string;
 }) => <textarea aria-label={label} value={value} onChange={(event) => onChange?.(event.target.value)} /> }));

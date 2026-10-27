@@ -7,7 +7,7 @@
  */
 
 import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';

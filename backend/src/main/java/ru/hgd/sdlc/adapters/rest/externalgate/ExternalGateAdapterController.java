@@ -33,7 +33,11 @@ public class ExternalGateAdapterController {
             String displayName,
             String configYaml,
             String secretInput,
-            Boolean activate
+            Boolean activate,
+            @com.fasterxml.jackson.annotation.JsonProperty("completion_mode") String completionMode,
+            @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds,
+            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds,
+            @com.fasterxml.jackson.annotation.JsonProperty("callback_api_key_id") String callbackApiKeyId
     ) {
     }
 
@@ -41,7 +45,11 @@ public class ExternalGateAdapterController {
             String displayName,
             String configYaml,
             String secretInput,
-            String status
+            String status,
+            @com.fasterxml.jackson.annotation.JsonProperty("completion_mode") String completionMode,
+            @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds,
+            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds,
+            @com.fasterxml.jackson.annotation.JsonProperty("callback_api_key_id") String callbackApiKeyId
     ) {
     }
 
@@ -77,7 +85,11 @@ public class ExternalGateAdapterController {
                 request.displayName(),
                 request.configYaml(),
                 request.secretInput(),
-                Boolean.TRUE.equals(request.activate())));
+                Boolean.TRUE.equals(request.activate()),
+                parseCompletionMode(request.completionMode()),
+                request.completionTimeoutSeconds(),
+                request.pollIntervalSeconds(),
+                parseUuidOrNull(request.callbackApiKeyId())));
         return ResponseEntity.status(HttpStatus201()).body(toView(entity));
     }
 
@@ -94,7 +106,11 @@ public class ExternalGateAdapterController {
                 request.displayName(),
                 request.configYaml(),
                 request.secretInput(),
-                parseStatus(request.status()))));
+                parseStatus(request.status()),
+                parseCompletionMode(request.completionMode()),
+                request.completionTimeoutSeconds(),
+                request.pollIntervalSeconds(),
+                parseUuidOrNull(request.callbackApiKeyId()))));
     }
 
     @PostMapping("/{id}/test-connection")
@@ -137,6 +153,29 @@ public class ExternalGateAdapterController {
     }
 
     /** Секрет в API никогда не возвращается — только факт наличия. */
+    private static UUID parseUuidOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new ru.hgd.sdlc.domain.shared.ValidationException("callback_api_key_id must be a UUID");
+        }
+    }
+
+    private static ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode parseCompletionMode(String mode) {
+        if (mode == null || mode.isBlank()) {
+            return null;
+        }
+        try {
+            return ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode
+                    .valueOf(mode.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new ru.hgd.sdlc.domain.shared.ValidationException("completion_mode must be POLLING or CALLBACK");
+        }
+    }
+
     private static Map<String, Object> toView(ExternalAdapterConfigEntity entity) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", entity.getId());
@@ -147,6 +186,11 @@ public class ExternalGateAdapterController {
         view.put("config_sha256", entity.getConfigSha256());
         view.put("secret_configured", true);
         view.put("status", entity.getStatus().name().toLowerCase());
+        view.put("completion_mode", entity.getCompletionMode().name().toLowerCase());
+        view.put("completion_timeout_seconds", entity.getCompletionTimeoutSeconds());
+        view.put("poll_interval_seconds", entity.getPollIntervalSeconds());
+        view.put("callback_api_key_id", entity.getCallbackApiKeyId() == null
+                ? null : entity.getCallbackApiKeyId().toString());
         view.put("created_at", entity.getCreatedAt().toString());
         view.put("updated_at", entity.getUpdatedAt().toString());
         return view;

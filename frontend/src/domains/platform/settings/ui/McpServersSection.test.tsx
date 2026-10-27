@@ -19,6 +19,11 @@ vi.mock('@shared/index', async () => {
   };
 });
 
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => ({
   default: ({ value = '', onChange }: { value?: string; onChange?: (value: string) => void }) => (
     <textarea

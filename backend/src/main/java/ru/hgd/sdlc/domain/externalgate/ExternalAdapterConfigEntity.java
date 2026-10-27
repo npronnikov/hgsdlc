@@ -56,6 +56,25 @@ public class ExternalAdapterConfigEntity {
     @Builder.Default
     private ExternalAdapterStatus status = ExternalAdapterStatus.PROVISIONING;
 
+    /** Механизм получения результата гейта: из БД, а не из YAML провайдера. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "completion_mode", nullable = false, length = 16)
+    @Builder.Default
+    private ExternalGateCompletionMode completionMode = ExternalGateCompletionMode.POLLING;
+
+    @Column(name = "completion_timeout_seconds", nullable = false)
+    @Builder.Default
+    private int completionTimeoutSeconds = 2700;
+
+    @Column(name = "poll_interval_seconds", nullable = false)
+    @Builder.Default
+    private int pollIntervalSeconds = 10;
+
+    /** Ключ, которым внешняя система обязана авторизовать generic-колбек
+     *  (CALLBACK-режим). NULL — одноразовый токен или любой ключ проекта рана. */
+    @Column(name = "callback_api_key_id")
+    private UUID callbackApiKeyId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

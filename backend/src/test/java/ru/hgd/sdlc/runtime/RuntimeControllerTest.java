@@ -608,7 +608,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(put("/api/webhooks/settings")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("inbound_enabled", true, "outbound_enabled", true))))
+                        .content(objectMapper.writeValueAsString(Map.of("outbound_enabled", true))))
                 .andExpect(status().isOk());
         MvcResult hookResult = mockMvc.perform(post("/api/webhooks/outbound")
                         .header("Authorization", "Bearer " + token)

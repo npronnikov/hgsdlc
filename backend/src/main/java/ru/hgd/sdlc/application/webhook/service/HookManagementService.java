@@ -7,7 +7,6 @@ import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
-import ru.hgd.sdlc.domain.webhook.InboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
@@ -18,7 +17,6 @@ import java.util.UUID;
 
 @Service
 public class HookManagementService {
-    public static final String INBOUND_ENABLED_KEY = "webhooks.inbound.enabled";
     public static final String OUTBOUND_ENABLED_KEY = "webhooks.outbound.enabled";
 
     private final WebhookRepository webhookRepository;
@@ -101,68 +99,16 @@ public class HookManagementService {
         webhookRepository.deleteOutboundHook(getOutbound(id));
     }
 
-    public List<InboundHookEntity> listInbound() {
-        return webhookRepository.findAllInboundHooks();
-    }
-
-    @Transactional
-    public InboundHookEntity createInbound(String name, String displayName, boolean requireApiKey) {
-        String normalizedName = normalizeName(name);
-        webhookRepository.findInboundHookByName(normalizedName).ifPresent(existing -> {
-            throw new ValidationException("Inbound hook already exists: " + normalizedName);
-        });
-        return webhookRepository.saveInboundHook(InboundHookEntity.builder()
-                .id(UUID.randomUUID())
-                .name(normalizedName)
-                .displayName(nonBlank(displayName, "display_name"))
-                .requireApiKey(requireApiKey)
-                .createdAt(Instant.now())
-                .build());
-    }
-
-    public InboundHookEntity getInbound(UUID id) {
-        return webhookRepository.findInboundHookById(id).orElseThrow(() -> new NotFoundException("Inbound hook not found: " + id));
-    }
-
-    @Transactional
-    public InboundHookEntity updateInbound(UUID id, String name, String displayName, boolean requireApiKey) {
-        InboundHookEntity entity = getInbound(id);
-        String normalizedName = normalizeName(name);
-        webhookRepository.findInboundHookByName(normalizedName)
-                .filter(existing -> !existing.getId().equals(id))
-                .ifPresent(existing -> {
-                    throw new ValidationException("Inbound hook already exists: " + normalizedName);
-                });
-        entity.setName(normalizedName);
-        entity.setDisplayName(nonBlank(displayName, "display_name"));
-        entity.setRequireApiKey(requireApiKey);
-        return webhookRepository.saveInboundHook(entity);
-    }
-
-    @Transactional
-    public void deleteInbound(UUID id) {
-        webhookRepository.deleteInboundHook(getInbound(id));
-    }
 
     public WebhookSettings settings() {
-        return new WebhookSettings(isInboundEnabled(), isOutboundEnabled());
+        return new WebhookSettings(isOutboundEnabled());
     }
 
-    @Transactional
-    public WebhookSettings updateSettings(Boolean inboundEnabled, Boolean outboundEnabled, String actorId) {
-        if (inboundEnabled != null) {
-            settings.upsert(INBOUND_ENABLED_KEY, Boolean.toString(inboundEnabled), actorId);
-        }
+    public WebhookSettings updateSettings(Boolean outboundEnabled, String actorId) {
         if (outboundEnabled != null) {
             settings.upsert(OUTBOUND_ENABLED_KEY, Boolean.toString(outboundEnabled), actorId);
         }
         return settings();
-    }
-
-    public boolean isInboundEnabled() {
-        return settings.findSetting(INBOUND_ENABLED_KEY)
-                .map(value -> Boolean.parseBoolean(value.getSettingValue()))
-                .orElse(false);
     }
 
     public boolean isOutboundEnabled() {
@@ -214,5 +160,5 @@ public class HookManagementService {
         return trimmed;
     }
 
-    public record WebhookSettings(boolean inboundEnabled, boolean outboundEnabled) {}
+    public record WebhookSettings(boolean outboundEnabled) {}
 }

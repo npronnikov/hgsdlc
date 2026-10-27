@@ -44,15 +44,11 @@ class ExternalGateTriggerTransportTest {
                       crumb: off
                     job:
                       path: e2e/gate-job
-                    completion:
-                      mode: polling
-                      timeout: 5m
-                      polling:
-                        interval: 5s
                     """.formatted(port));
             JdkExternalHttpTransport transport = new JdkExternalHttpTransport(new ExternalGateProperties());
             var request = provider.buildTriggerRequest(config, "token",
-                    new ExternalGateProviderPort.TriggerContext(null, null, null,
+                    new ExternalGateProviderPort.TriggerContext(
+                            null, ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.POLLING, null,
                             new ExternalGateProviderPort.RunContextParams(null, "main", Map.of())));
             ExternalGateProviderPort.ExternalGateHttpResponse response =
                     transport.execute(request, Duration.ofSeconds(5));

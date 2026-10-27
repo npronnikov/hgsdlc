@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { Segmented, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {

@@ -7,7 +7,7 @@
 export const HG_MONACO_LIGHT = 'vs';
 export const HG_MONACO_DARK = 'hg-vs-dark';
 
-const HG_MONACO_UNICODE_SETUP_KEY = '__hgUnicodeHighlightConfigured';
+let unicodeSetupDone = false;
 const HG_MONACO_UNICODE_OPTIONS = {
   unicodeHighlight: {
     ambiguousCharacters: false,
@@ -17,20 +17,22 @@ const HG_MONACO_UNICODE_OPTIONS = {
   },
 };
 
+// Сигнатуры — методами (не свойствами-функциями): strictFunctionTypes требует
+// контравариантности свойств, а реальный monaco типизирован конкретнее
 interface MonacoLike {
   editor?: {
-    defineTheme?: (name: string, theme: unknown) => void;
-    onDidCreateEditor?: (cb: (editor: unknown) => void) => void;
-    getEditors?: () => unknown[];
-    getDiffEditors?: () => Array<{
-      getOriginalEditor?: () => unknown;
-      getModifiedEditor?: () => unknown;
-    }>;
+    defineTheme?(name: string, theme: unknown): void;
+    onDidCreateEditor?(cb: (editor: unknown) => void): void;
+    getEditors?(): readonly unknown[];
+    getDiffEditors?(): readonly ({
+      getOriginalEditor?(): unknown;
+      getModifiedEditor?(): unknown;
+    })[];
   };
 }
 
 interface EditorLike {
-  updateOptions?: (opts: unknown) => void;
+  updateOptions?(opts: unknown): void;
 }
 
 function applyUnicodeHighlightOptions(editorInstance: unknown): void {
@@ -41,7 +43,10 @@ function applyUnicodeHighlightOptions(editorInstance: unknown): void {
   editor.updateOptions(HG_MONACO_UNICODE_OPTIONS);
 }
 
-export function configureMonacoThemes(monaco: MonacoLike | null | undefined): void {
+export function configureMonacoThemes(monacoInstance: unknown): void {
+  // unknown-параметр: реальные типы monaco меняются между версиями пакета,
+  // контрвариантность сигнатур не должна ломать потребителей хелпера
+  const monaco = monacoInstance as MonacoLike | null | undefined;
   if (!monaco?.editor) {
     return;
   }
@@ -57,11 +62,12 @@ export function configureMonacoThemes(monaco: MonacoLike | null | undefined): vo
     rules: [],
   });
 
-  const store = monaco as unknown as Record<string, unknown>;
-  if (store[HG_MONACO_UNICODE_SETUP_KEY]) {
+  // Гвард на уровне модуля: локальный monaco прилетает ESM-импортом, и его
+  // namespace заморожен — писать маркер в сам объект (как в CDN-эпоху) нельзя
+  if (unicodeSetupDone) {
     return;
   }
-  store[HG_MONACO_UNICODE_SETUP_KEY] = true;
+  unicodeSetupDone = true;
 
   if (typeof monaco.editor.onDidCreateEditor === 'function') {
     monaco.editor.onDidCreateEditor((editorInstance) => {

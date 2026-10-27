@@ -123,9 +123,16 @@ public class ExternalGateDispatchWorker {
             resolutionService.technicalFailure(execution.getId(), "CONFIG_INVALID", ex.getMessage());
             return;
         }
+        ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(execution.getAdapterId())
+                .orElse(null);
+        if (adapter == null) {
+            resolutionService.technicalFailure(execution.getId(), "EXTERNAL_ADAPTER_MISSING",
+                    "Adapter config not found: " + execution.getAdapterId());
+            return;
+        }
         String secret;
         try {
-            secret = resolveSecret(execution);
+            secret = resolveSecret(adapter);
         } catch (RuntimeException ex) {
             // Секрет недоступен — техническая ошибка, а не retry: иначе execution
             // клеймился бы каждые 5с без инкремента попыток до самого deadline
@@ -134,11 +141,12 @@ public class ExternalGateDispatchWorker {
             return;
         }
 
-        String callbackToken = config.completionMode() == ExternalGateCompletionMode.CALLBACK
-                ? txService.armCallbackToken(execution)
-                : null;
-        String callbackUrl = config.completionMode() == ExternalGateCompletionMode.CALLBACK
-                ? buildCallbackUrl(execution.getProviderType())
+        ExternalGateCompletionMode completionMode = adapter.getCompletionMode();
+        // Двойной контракт: generic /callback/{runId}/{gateId} (шарится в UI
+        // адаптера) и провайдеро-специфичный /callback/{providerType}.
+        // Авторизация колбека — API-ключ адаптера, одноразовый токен не генерируем
+        String callbackUrl = completionMode == ExternalGateCompletionMode.CALLBACK
+                ? buildGenericCallbackUrl(execution)
                 : null;
 
         ExternalGateProviderPort.ExternalGateHttpRequest request = provider.buildTriggerRequest(
@@ -146,8 +154,8 @@ public class ExternalGateDispatchWorker {
                 secret,
                 new ExternalGateProviderPort.TriggerContext(
                         execution.getId(),
+                        completionMode,
                         callbackUrl,
-                        callbackToken,
                         runContextParams(run)));
 
         // Crumb: авто-детект — один GET перед триггером, результат применяется к POST
@@ -175,8 +183,8 @@ public class ExternalGateDispatchWorker {
             if (outcome.accepted()) {
                 // Сначала фиксируем принятие: сбой журнала не должен оставлять execution
                 // в DISPATCH_PENDING — повторный dispatch-тик запустил бы job дважды
-                Instant nextPollAt = config.completionMode() == ExternalGateCompletionMode.POLLING
-                        ? Instant.now().plus(config.pollInterval())
+                Instant nextPollAt = completionMode == ExternalGateCompletionMode.POLLING
+                        ? Instant.now().plusSeconds(adapter.getPollIntervalSeconds())
                         : null;
                 txService.triggerAccepted(execution.getId(), outcome.queueUrl(), nextPollAt);
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, request, response,
@@ -250,10 +258,13 @@ public class ExternalGateDispatchWorker {
         return base + "/api/external-gates/callback/" + providerType;
     }
 
-    private String resolveSecret(ExternalGateExecutionEntity execution) {
-        ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(execution.getAdapterId())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Adapter config not found: " + execution.getAdapterId()));
+    /** URL generic-колбека: /api/external-gates/callback/{runId}/{gateId} — тот, что UI показывает на адаптере. */
+    private String buildGenericCallbackUrl(ExternalGateExecutionEntity execution) {
+        return ExternalGateTxService.genericCallbackUrl(
+                properties.getPublicBaseUrl(), execution.getRunId(), execution.getId());
+    }
+
+    private String resolveSecret(ExternalAdapterConfigEntity adapter) {
         try {
             return new String(secretStore.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8);
         } catch (RuntimeException ex) {

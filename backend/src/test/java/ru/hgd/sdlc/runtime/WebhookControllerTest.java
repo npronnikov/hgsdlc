@@ -41,9 +41,7 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
     void setUp() throws Exception {
         resetRuntimeData();
         jdbcTemplate.execute("DELETE FROM outbound_hook_record");
-        jdbcTemplate.execute("DELETE FROM run_inbound_hook");
         jdbcTemplate.execute("DELETE FROM run_outbound_hook");
-        jdbcTemplate.execute("DELETE FROM inbound_hook");
         jdbcTemplate.execute("DELETE FROM outbound_hook");
 
         var remoteRepo = initGitRemoteRepoOnce();
@@ -58,18 +56,15 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/webhooks/settings")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.inbound_enabled").value(false))
                 .andExpect(jsonPath("$.data.outbound_enabled").value(false));
 
         mockMvc.perform(put("/api/webhooks/settings")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "inbound_enabled", true,
                                 "outbound_enabled", true
                         ))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.inbound_enabled").value(true))
                 .andExpect(jsonPath("$.data.outbound_enabled").value(true));
 
         mockMvc.perform(post("/api/webhooks/outbound")
@@ -91,17 +86,6 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.header_name").value("X-API-Key"))
                 .andExpect(jsonPath("$.data.token_masked").value(true));
 
-        mockMvc.perform(post("/api/webhooks/inbound")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "name", "jenkins",
-                                "display_name", "Jenkins",
-                                "require_api_key", false
-                        ))))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.name").value("jenkins"))
-                .andExpect(jsonPath("$.data.inbound_url").value("/api/webhooks/in/jenkins"));
     }
 
     @Test
@@ -119,134 +103,9 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                             ))))
                     .andExpect(status().isBadRequest());
 
-            mockMvc.perform(post("/api/webhooks/inbound")
-                            .header("Authorization", "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(Map.of(
-                                    "name", invalidName,
-                                    "display_name", "Invalid hook",
-                                    "require_api_key", false
-                            ))))
-                    .andExpect(status().isBadRequest());
         }
     }
 
-    @Test
-    void inboundReceiverUpsertsRunHookByNameAndListsItForRun() throws Exception {
-        var flow = createPublishedFlow("webhook-in-flow", terminalOnlyFlowYaml("webhook-in-flow"), "complete");
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Inbound hook test");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
-
-        mockMvc.perform(put("/api/webhooks/settings")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("inbound_enabled", true))))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(post("/api/webhooks/inbound")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "name", "jenkins",
-                                "display_name", "Jenkins",
-                                "require_api_key", false
-                        ))))
-                .andExpect(status().isCreated());
-
-        mockMvc.perform(post("/api/webhooks/in/jenkins")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "runId", runId.toString(),
-                                "value", "deployed",
-                                "payload", Map.of("buildNumber", 42)
-                        ))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("ok"))
-                .andExpect(jsonPath("$.timestamp").isString())
-                .andExpect(jsonPath("$.updated").value(true))
-                .andExpect(jsonPath("$.data").doesNotExist())
-                .andExpect(jsonPath("$.meta").doesNotExist())
-                .andExpect(jsonPath("$.id").doesNotExist())
-                .andExpect(jsonPath("$.run_id").doesNotExist())
-                .andExpect(jsonPath("$.hook_id").doesNotExist())
-                .andExpect(jsonPath("$.value").doesNotExist());
-
-        mockMvc.perform(get("/api/runs/{runId}/inbound-hooks", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].hook_name").value("jenkins"))
-                .andExpect(jsonPath("$.data[0].value").value("deployed"))
-                .andExpect(jsonPath("$.data[0].payload.buildNumber").value(42));
-    }
-
-    @Test
-    void inboundReceiverReturnsFlatErrors() throws Exception {
-        var flow = createPublishedFlow("webhook-in-errors-flow", terminalOnlyFlowYaml("webhook-in-errors-flow"), "complete");
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Inbound hook error test");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
-
-        mockMvc.perform(put("/api/webhooks/settings")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("inbound_enabled", true))))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(post("/api/webhooks/inbound")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "name", "jenkins",
-                                "display_name", "Jenkins",
-                                "require_api_key", false
-                        ))))
-                .andExpect(status().isCreated());
-
-        mockMvc.perform(post("/api/webhooks/in/no-such-hook")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "runId", runId.toString(),
-                                "value", "deployed"
-                        ))))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value("error"))
-                .andExpect(jsonPath("$.timestamp").isString())
-                .andExpect(jsonPath("$.code").value("not_found"))
-                .andExpect(jsonPath("$.message").value("Inbound hook not found: no-such-hook"))
-                .andExpect(jsonPath("$.error").doesNotExist())
-                .andExpect(jsonPath("$.meta").doesNotExist());
-
-        mockMvc.perform(post("/api/webhooks/in/jenkins")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "runId", "00000000-0000-0000-0000-000000000000",
-                                "value", "deployed"
-                        ))))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value("error"))
-                .andExpect(jsonPath("$.timestamp").isString())
-                .andExpect(jsonPath("$.code").value("not_found"))
-                .andExpect(jsonPath("$.message").value("Run not found: 00000000-0000-0000-0000-000000000000"));
-
-        mockMvc.perform(post("/api/webhooks/in/jenkins")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("value", "deployed"))))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status").value("error"))
-                .andExpect(jsonPath("$.timestamp").isString())
-                .andExpect(jsonPath("$.code").value("validation_error"))
-                .andExpect(jsonPath("$.message").value("runId is required"));
-
-        mockMvc.perform(post("/api/webhooks/in/jenkins")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"runId":"not-a-uuid","value":"deployed"}
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status").value("error"))
-                .andExpect(jsonPath("$.timestamp").isString())
-                .andExpect(jsonPath("$.code").value("validation_error"))
-                .andExpect(jsonPath("$.message").value("Invalid request body"));
-    }
 
     @ParameterizedTest
     @ValueSource(strings = {"omitted", "empty", "legacy"})

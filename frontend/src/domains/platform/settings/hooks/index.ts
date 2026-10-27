@@ -22,3 +22,4 @@ export {
 // Re-export api functions that UI modals call directly (GenerateKeyModal, etc.).
 // They wrap idempotent POSTs that don't fit the section-level hooks.
 export { createApiKey, listActiveProjects } from '../api';
+export { useCallbackApiKeys } from './useCallbackApiKeys';

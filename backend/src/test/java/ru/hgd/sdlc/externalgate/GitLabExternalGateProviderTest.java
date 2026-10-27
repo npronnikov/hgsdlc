@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class GitLabExternalGateProviderTest {
 
-    private static final String VALID_POLLING_YAML = """
+    private static final String VALID_YAML = """
             connection:
               baseUrl: https://gitlab.preview.internal
             project:
@@ -29,34 +29,27 @@ class GitLabExternalGateProviderTest {
               ref: main
               variables:
                 ENVIRONMENT: preview
-            completion:
-              mode: polling
-              timeout: 45m
-              polling:
-                interval: 10s
             """;
 
     private final GitLabExternalGateProvider provider = new GitLabExternalGateProvider();
 
     @Test
     void parsesAndValidatesPollingConfig() {
-        var config = provider.parseAndValidate(VALID_POLLING_YAML);
-        assertThat(config.completionMode()).isEqualTo(ExternalGateCompletionMode.POLLING);
-        assertThat(config.timeout()).isEqualTo(Duration.ofMinutes(45));
-        assertThat(config.pollInterval()).isEqualTo(Duration.ofSeconds(10));
+        var config = provider.parseAndValidate(VALID_YAML);
+        assertThat(config).isNotNull();
         assertThat(((ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabGateConfig) config).apiUrl())
                 .isEqualTo("https://gitlab.preview.internal/api/v4/projects/my-group%2Fpayments");
     }
 
     @Test
     void rejectsUnknownRootKeysAndReservedVariables() {
-        String unknownRoot = VALID_POLLING_YAML + "\njob:\n  path: x\n";
+        String unknownRoot = VALID_YAML + "\njob:\n  path: x\n";
         assertThatThrownBy(() -> provider.parseAndValidate(unknownRoot))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Unknown root key")
                 .hasMessageContaining("job");
 
-        String reserved = VALID_POLLING_YAML.replace("ENVIRONMENT: preview", "HGSDLC_RUN_ID: hack");
+        String reserved = VALID_YAML.replace("ENVIRONMENT: preview", "HGSDLC_RUN_ID: hack");
         assertThatThrownBy(() -> provider.parseAndValidate(reserved))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("reserved HGSDLC_");
@@ -64,16 +57,15 @@ class GitLabExternalGateProviderTest {
 
     @Test
     void triggerBuildsPipelineRequestWithRunContextAndCallbackVariables() throws Exception {
-        String callbackYaml = VALID_POLLING_YAML.replace("mode: polling", "mode: callback");
-        var config = provider.parseAndValidate(callbackYaml);
+        var config = provider.parseAndValidate(VALID_YAML);
         UUID gateId = UUID.randomUUID();
         var request = provider.buildTriggerRequest(
                 config,
                 "glpat-secret",
                 new ExternalGateProviderPort.TriggerContext(
                         gateId,
+                        ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK,
                         "https://hgsdlc/api/external-gates/callback/gitlab",
-                        "one-time-token",
                         new ExternalGateProviderPort.RunContextParams(
                                 UUID.fromString("00000000-0000-0000-0000-000000000009"),
                                 "run/abc",
@@ -93,13 +85,14 @@ class GitLabExternalGateProviderTest {
         assertThat(triggerVariable(body, "HGSDLC_REPO_PAYMENTS_BRANCH")).isEqualTo("run/abc");
         // callback-режим: контекст только переменными (GitLab не пробрасывает заголовки)
         assertThat(triggerVariable(body, "HGSDLC_GATE_ID")).isEqualTo(gateId.toString());
-        assertThat(triggerVariable(body, "HGSDLC_CALLBACK_TOKEN")).isEqualTo("one-time-token");
+        assertThat(triggerVariable(body, "HGSDLC_CALLBACK_URL")).contains("/api/external-gates/callback/");
+        org.assertj.core.api.Assertions.assertThat(body.path("variables").toString()).doesNotContain("HGSDLC_CALLBACK_TOKEN");
         assertThat(request.headers()).doesNotContainKey("X-HGSDLC-Callback-Token");
     }
 
     @Test
     void triggerResponseParsesPipelineIdIntoTrustedLocator() {
-        var config = provider.parseAndValidate(VALID_POLLING_YAML);
+        var config = provider.parseAndValidate(VALID_YAML);
         var outcome = provider.parseTriggerResponse(config, response(201, """
                 {"id": 487, "iid": 12, "status": "pending", "web_url": "https://gitlab.preview.internal/my-group/payments/-/pipelines/487"}
                 """));
@@ -115,7 +108,7 @@ class GitLabExternalGateProviderTest {
 
     @Test
     void pollMapsRunningAndBusinessStatuses() {
-        var config = provider.parseAndValidate(VALID_POLLING_YAML);
+        var config = provider.parseAndValidate(VALID_YAML);
         String url = "https://gitlab.preview.internal/api/v4/projects/my-group%2Fpayments/pipelines/487";
 
         var running = provider.parsePollResponse(config, response(200,
@@ -146,7 +139,7 @@ class GitLabExternalGateProviderTest {
 
     @Test
     void followUpEvidenceResolvesFailedJobArtifactAndTrace() {
-        var config = provider.parseAndValidate(VALID_POLLING_YAML);
+        var config = provider.parseAndValidate(VALID_YAML);
         var terminal = new ExternalGateProviderPort.TerminalResult(
                 ExternalGateProviderPort.GateOutcome.REWORK, "failed", 487, null);
 
@@ -188,7 +181,7 @@ class GitLabExternalGateProviderTest {
 
     @Test
     void cancelPointsToPipelineCancelEndpoint() {
-        var config = provider.parseAndValidate(VALID_POLLING_YAML);
+        var config = provider.parseAndValidate(VALID_YAML);
         var request = provider.buildCancelRequest(config,
                 new ExternalGateProviderPort.ProviderExecutionState("PIPELINE",
                         "https://gitlab.preview.internal/api/v4/projects/my-group%2Fpayments/pipelines/487"),
@@ -205,7 +198,7 @@ class GitLabExternalGateProviderTest {
 
     @Test
     void callbackParsesSameContractAsJenkins() {
-        var config = provider.parseAndValidate(VALID_POLLING_YAML);
+        var config = provider.parseAndValidate(VALID_YAML);
         var terminal = provider.parseCallback(config,
                 "{\"gate_id\": \"00000000-0000-0000-0000-000000000001\", \"building\": false, "
                         + "\"result\": \"failed\", \"pipeline_id\": 487}", "evt");

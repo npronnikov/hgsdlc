@@ -109,17 +109,15 @@ runtime:
     # Исходящие HTTP ядра внешнего гейта (trigger/poll и evidence отдельно)
     http-timeout: 15s
     evidence-timeout: 8s
-    # Callback-режим: публичный base URL и глобальный выключатель inbound.
-    # Пусто/false = адаптеры можно сохранять только в режиме polling.
+    # Callback-режим: публичный base URL, по которому внешняя система достучится
+    # до колбек-эндпоинта. Пусто = адаптеры можно сохранять только в polling.
     public-base-url: ${HGSDLC_PUBLIC_BASE_URL:}
-    inbound-enabled: ${HGSDLC_EXTERNAL_GATE_INBOUND:false}
     # Журнал exchange: храним первый (TRIGGER) + последние девять
     max-exchanges: 10
     body-cap-bytes: 262144
     inbound-body-cap-bytes: 262144
     # Потолок чтения ответа внешней системы (console-tail бывают огромными)
     max-response-bytes: 4194304
-    callback-token-grace: 5m
     max-dispatch-attempts: 3
     dispatch-retry-delay: 10s
   model-names-cache:

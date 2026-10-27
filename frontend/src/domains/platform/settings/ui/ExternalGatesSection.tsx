@@ -5,18 +5,26 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip } from 'antd';
+import { Alert, App, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip } from 'antd';
 import { LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
+import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
+import { configureMonacoThemes, getMonacoThemeName, useThemeMode } from '@shared/index';
+import { BASE_EDITOR_OPTIONS } from '../lib';
+
+import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
+
 import { TESTIDS } from '@shared/testids/testids';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { useExternalGates } from '../hooks';
+import { useCallbackApiKeys, useExternalGates } from '../hooks';
 import type { ExternalAdapterConfig } from '../hooks';
 import { SettingSection } from './SettingSection';
 
 const PROVIDER_TYPE_OPTIONS = [{ value: 'jenkins', label: 'Jenkins' }, { value: 'gitlab', label: 'GitLab CI' }];
 
+// Completion-настройки (mode/timeout/interval) — поля адаптера в БД, в YAML
+// только специфика интеграции (connection/job/project)
 const CONFIG_TEMPLATES: Record<string, string> = {
   jenkins: `connection:
   baseUrl: https://jenkins.example.internal
@@ -25,11 +33,6 @@ job:
   path: folder/job-name
   parameters:
     ENVIRONMENT: preview
-completion:
-  mode: polling
-  timeout: 45m
-  polling:
-    interval: 10s
 `,
   gitlab: `connection:
   baseUrl: https://gitlab.example.internal
@@ -38,20 +41,91 @@ project:
   ref: main
   variables:
     ENVIRONMENT: preview
-completion:
-  mode: polling
-  timeout: 45m
-  polling:
-    interval: 10s
 `,
 };
+
+const COMPLETION_MODE_OPTIONS = [
+  { value: 'polling', label: 'Polling' },
+  { value: 'callback', label: 'Callback' },
+];
+
+/**
+ * Monaco-контрол для Form.Item: value/onChange — обычный контроллер-контракт.
+ * path привязывает модель к схеме провайдера (monaco-yaml): автодополнение
+ * ключей и подчёркивание лишних полей прямо в редакторе, контракт тот же, что
+ * валидирует бэкенд.
+ */
+function AdapterYamlEditor({
+  value,
+  onChange,
+  readOnly,
+  theme,
+  providerType,
+}: {
+  value?: string;
+  onChange?: (value: string) => void;
+  readOnly?: boolean;
+  theme: string;
+  providerType: string;
+}): JSX.Element {
+  return (
+    <div
+      className="mono"
+      data-testid="external-adapter-yaml-editor"
+      style={{
+        // 10 строк (lineHeight 20) стартово; resize-ручка снизу — тянуть при
+        // желании, длинный контент скроллится внутри (automaticLayout уже включён)
+        height: 200,
+        minHeight: 120,
+        resize: 'vertical',
+        overflow: 'hidden',
+      }}
+    >
+      <Editor
+        height="100%"
+        language="yaml"
+        path={ADAPTER_YAML_MODEL_PATH[providerType] ?? 'external-adapter.yaml'}
+        value={value ?? ''}
+        onChange={(next) => onChange?.(next ?? '')}
+        beforeMount={(monaco) => {
+          configureMonacoThemes(monaco);
+          configureAdapterYamlSchemas(monaco);
+        }}
+        theme={theme}
+        options={{
+          ...BASE_EDITOR_OPTIONS,
+          readOnly,
+          // YAML-ключи — строковые токены: без strings:true виджет не
+          // всплывает при наборе, только по явному Ctrl+Space
+          quickSuggestions: { other: true, comments: false, strings: true },
+        }}
+      />
+    </div>
+  );
+}
 
 interface AdapterFormValues {
   providerType: string;
   displayName: string;
   uniqueName: string;
   configYaml: string;
+  completionMode: string;
+  completionTimeoutSeconds: number;
+  pollIntervalSeconds: number;
+  callbackApiKey?: string;
   secretInput: string;
+}
+
+/** База для примера URL колбека: реальный origin приложения (схема — как у hgsdlc.ru). */
+function callbackOrigin(): string {
+  return typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'https://hgsdlc.ru';
+}
+
+/** Чип ключа: начало…конец UUID («9b2c1f4a…e3d2»). */
+function shortKeyId(id: string): string {
+  return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
 }
 
 function statusTone(status: string): string {
@@ -75,6 +149,8 @@ interface ExternalGatesSectionProps {
  */
 export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): JSX.Element {
   const { t } = useTranslation();
+  const { isDark } = useThemeMode();
+  const monacoTheme = getMonacoThemeName(isDark);
   const { message } = App.useApp();
   const modal = usePermissionModal(!readOnly);
   const [form] = Form.useForm<AdapterFormValues>();
@@ -83,11 +159,18 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
   // и её закрытие меняло число хуков (React #310, fewer hooks than expected).
   const watchedProviderType = Form.useWatch('providerType', form);
   const watchedUniqueName = Form.useWatch('uniqueName', form);
+  const watchedCompletionMode = Form.useWatch('completionMode', form);
+  const watchedTimeout = Form.useWatch('completionTimeoutSeconds', form);
+  const watchedPollInterval = Form.useWatch('pollIntervalSeconds', form);
+  const watchedCallbackApiKey = Form.useWatch('callbackApiKey', form);
+
   // данные и сетевые действия — в hooks (§5.6); секция владеет только UI-стейтом
   const {
     teams, teamsLoading, selectedTeamId: teamId, selectTeam, adapters, loading, reload, create, update, remove, testConnection,
   } = useExternalGates();
   const [modalOpen, setModalOpen] = useState(false);
+  const apiKeys = useCallbackApiKeys(modalOpen);
+  const selectedKeyPrefix = apiKeys.find((key) => key.id === watchedCallbackApiKey)?.key_prefix;
   const [editing, setEditing] = useState<ExternalAdapterConfig | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   // Смена типа адаптера в модалке создания подставляет шаблон нового провайдера,
@@ -114,6 +197,10 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       displayName: '',
       uniqueName: '',
       configYaml: CONFIG_TEMPLATES.jenkins!,
+      completionMode: 'polling',
+      completionTimeoutSeconds: 2700,
+      pollIntervalSeconds: 10,
+      callbackApiKey: undefined,
       secretInput: '',
     });
     setModalOpen(true);
@@ -127,6 +214,10 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       displayName: adapter.display_name,
       uniqueName: adapter.id.includes('@') ? adapter.id.split('@')[1] : adapter.id,
       configYaml: adapter.config_yaml,
+      completionMode: adapter.completion_mode === 'callback' ? 'callback' : 'polling',
+      completionTimeoutSeconds: adapter.completion_timeout_seconds ?? 2700,
+      pollIntervalSeconds: adapter.poll_interval_seconds ?? 10,
+      callbackApiKey: adapter.callback_api_key_id ?? undefined,
       secretInput: '',
     });
     setModalOpen(true);
@@ -146,6 +237,10 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
           displayName: values.displayName,
           configYaml: values.configYaml,
           secretInput: values.secretInput ? values.secretInput : undefined,
+          completionMode: values.completionMode,
+          completionTimeoutSeconds: values.completionTimeoutSeconds,
+          pollIntervalSeconds: values.pollIntervalSeconds,
+          callbackApiKey: values.completionMode === 'callback' ? values.callbackApiKey ?? null : null,
         });
         message.success(t('settingsPage.externalGatesSaved'));
       } else {
@@ -156,6 +251,10 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
           configYaml: values.configYaml,
           secretInput: values.secretInput,
           activate: true,
+          completionMode: values.completionMode,
+          completionTimeoutSeconds: values.completionTimeoutSeconds,
+          pollIntervalSeconds: values.pollIntervalSeconds,
+          callbackApiKey: values.completionMode === 'callback' ? values.callbackApiKey ?? null : null,
         });
         message.success(t('settingsPage.externalGatesCreated', { id }));
       }
@@ -209,7 +308,16 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       title: t('settingsPage.externalGatesColId'),
       dataIndex: 'id',
       key: 'id',
-      render: (id: string) => <code>{id}</code>,
+      render: (id: string, adapter: ExternalAdapterConfig) => (
+        <Space size={6}>
+          <code>{id}</code>
+          {!adapter.secret_configured && (
+            <Tooltip title={t('settingsPage.externalGatesSecretMissing')}>
+              <Tag color="error" style={{ marginInlineEnd: 0 }}>!</Tag>
+            </Tooltip>
+          )}
+        </Space>
+      ),
     },
     {
       title: t('settingsPage.externalGatesColName'),
@@ -217,12 +325,12 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
       key: 'display_name',
     },
     {
-      title: t('settingsPage.externalGatesColSecret'),
-      dataIndex: 'secret_configured',
-      key: 'secret_configured',
-      render: (configured: boolean) => (configured
-        ? <Tag>{t('settingsPage.externalGatesSecretSet')}</Tag>
-        : <Tag color="error">{t('settingsPage.externalGatesSecretMissing')}</Tag>),
+      title: t('settingsPage.externalGatesColMode'),
+      dataIndex: 'completion_mode',
+      key: 'completion_mode',
+      render: (mode: string) => (
+        <Tag color={mode === 'callback' ? 'blue' : 'default'}>{mode ?? '—'}</Tag>
+      ),
     },
     {
       title: t('common.actions'),
@@ -371,9 +479,128 @@ export function ExternalGatesSection({ readOnly }: ExternalGatesSectionProps): J
                 name="configYaml"
                 label={t('settingsPage.externalGatesConfigYaml')}
                 rules={[{ required: true }]}
+                valuePropName="value"
+                getValueFromEvent={(value?: string) => value ?? ''}
               >
-                <Input.TextArea rows={12} className="mono" disabled={readOnly} />
+                <AdapterYamlEditor
+                  readOnly={readOnly}
+                  theme={monacoTheme}
+                  providerType={watchedProviderType ?? 'jenkins'}
+                />
               </Form.Item>
+              {/* Completion-настройки — свёрнутая группа: обычному сценарию
+                  хватает дефолтов (polling), раскрывают при необходимости */}
+              <Collapse
+                ghost
+                items={[{
+                  key: 'completion',
+                  label: t('settingsPage.externalGatesCompletionMode'),
+                  // текущий режим виден и свёрнутым
+                  extra: <Tag color={watchedCompletionMode === 'callback' ? 'blue' : 'default'}>{watchedCompletionMode ?? 'polling'}</Tag>,
+                  children: (
+                    <>
+                      <Form.Item
+                        name="completionMode"
+                        rules={[{ required: true }]}
+                      >
+                        <Select options={COMPLETION_MODE_OPTIONS} disabled={readOnly} />
+                      </Form.Item>
+                      <Form.Item
+                        name="completionTimeoutSeconds"
+                        label={t('settingsPage.externalGatesCompletionTimeout')}
+                        rules={[{ required: true }]}
+                      >
+                        <InputNumber min={60} max={86400} step={60} style={{ width: '100%' }} disabled={readOnly} />
+                      </Form.Item>
+              <Form.Item
+                noStyle
+                shouldUpdate={(prev, next) => prev.completionMode !== next.completionMode}
+              >
+                {({ getFieldValue }) => (getFieldValue('completionMode') === 'polling' ? (
+                  <Form.Item
+                    name="pollIntervalSeconds"
+                    label={t('settingsPage.externalGatesPollInterval')}
+                    rules={[{ required: true }]}
+                  >
+                    <InputNumber min={5} max={600} step={5} style={{ width: '100%' }} disabled={readOnly} />
+                  </Form.Item>
+                ) : null)}
+              </Form.Item>
+              <Form.Item
+                noStyle
+                shouldUpdate={(prev, next) => prev.completionMode !== next.completionMode}
+              >
+                {({ getFieldValue }) => (getFieldValue('completionMode') === 'callback' ? (
+                  <Form.Item
+                    name="callbackApiKey"
+                    label={t('settingsPage.externalGatesCallbackApiKey')}
+                    extra={t('settingsPage.externalGatesCallbackApiKeyHint')}
+                    rules={[{ required: true }]}
+                  >
+                    <Select
+                      allowClear
+                      disabled={readOnly}
+                      placeholder={t('settingsPage.externalGatesCallbackApiKeyPlaceholder')}
+                      options={apiKeys.map((key) => ({
+                        value: key.id,
+                        // чип: имя ключа + усечённый id в скобках; префикс — в title
+                        label: (
+                          <Tag title={key.id} style={{ marginInlineEnd: 0 }}>
+                            {key.name} ({shortKeyId(key.id)})
+                          </Tag>
+                        ),
+                        // выпадающий список рендерит label; text нужен для поиска
+                        title: key.name,
+                      }))}
+                    />
+                  </Form.Item>
+                ) : null)}
+              </Form.Item>
+              {/* Инфоблок контракта: у колбека — URL и формат вызова, у поллинга —
+                  сводка «как часто и до какого таймаута» */}
+              <Form.Item
+                noStyle
+                shouldUpdate={(prev, next) =>
+                  prev.completionMode !== next.completionMode
+                  || prev.completionTimeoutSeconds !== next.completionTimeoutSeconds
+                  || prev.pollIntervalSeconds !== next.pollIntervalSeconds}
+              >
+                {() => (watchedCompletionMode === 'callback' ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    data-testid="external-gate-callback-info"
+                    message={t('settingsPage.externalGatesCallbackInfoTitle')}
+                    description={(
+                      <>
+                        <div>{t('settingsPage.externalGatesCallbackInfoBody')}</div>
+                                                <pre style={{ margin: '8px 0', whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12 }}>
+{`POST {origin}/api/external-gates/callback/{runId}/{gateId}
+Authorization: ApiKey ${selectedKeyPrefix ?? 'hgd_…'}`.replace('{origin}', callbackOrigin())}
+                        </pre>
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12 }}>
+{`{"status": "success" | "failure", "details": { /* произвольный JSON */ }}`}
+                        </pre>
+                      </>
+                    )}
+                  />
+                ) : (
+                  <Alert
+                    type="info"
+                    showIcon
+                    data-testid="external-gate-polling-info"
+                    message={t('settingsPage.externalGatesPollingInfoTitle')}
+                    description={t('settingsPage.externalGatesPollingInfoBody', {
+                      interval: watchedPollInterval ?? 10,
+                      timeout: watchedTimeout ?? 2700,
+                    })}
+                  />
+                ))}
+              </Form.Item>
+                    </>
+                  ),
+                }]}
+              />
               <Form.Item
                 name="secretInput"
                 label={t('settingsPage.externalGatesSecret')}

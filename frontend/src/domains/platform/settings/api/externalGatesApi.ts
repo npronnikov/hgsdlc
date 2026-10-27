@@ -14,11 +14,24 @@ export interface ExternalAdapterConfig {
   config_sha256: string;
   secret_configured: boolean;
   status: string;
+  completion_mode: string;
+  completion_timeout_seconds: number;
+  poll_interval_seconds: number;
+  callback_api_key_id?: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export interface ExternalAdapterCreatePayload {
+/** Completion-параметры адаптера — поля БД, не часть provider-YAML. */
+export interface AdapterCompletionPayload {
+  completionMode?: string;
+  completionTimeoutSeconds?: number;
+  pollIntervalSeconds?: number;
+  /** UUID API-ключа, которым внешний колбек обязана авторизоваться (callback-режим). */
+  callbackApiKey?: string | null;
+}
+
+export interface ExternalAdapterCreatePayload extends AdapterCompletionPayload {
   id: string;
   providerType: string;
   displayName: string;
@@ -27,7 +40,7 @@ export interface ExternalAdapterCreatePayload {
   activate: boolean;
 }
 
-export interface ExternalAdapterUpdatePayload {
+export interface ExternalAdapterUpdatePayload extends AdapterCompletionPayload {
   displayName?: string;
   configYaml?: string;
   secretInput?: string;
@@ -67,6 +80,10 @@ export function createExternalAdapter(teamId: string, payload: ExternalAdapterCr
       configYaml: payload.configYaml,
       secretInput: payload.secretInput,
       activate: payload.activate,
+      completion_mode: payload.completionMode,
+      completion_timeout_seconds: payload.completionTimeoutSeconds,
+      poll_interval_seconds: payload.pollIntervalSeconds,
+      callback_api_key_id: payload.callbackApiKey ?? null,
     }),
   });
 }
@@ -79,6 +96,10 @@ export function updateExternalAdapter(teamId: string, id: string, payload: Exter
       configYaml: payload.configYaml,
       secretInput: payload.secretInput,
       status: payload.status,
+      completion_mode: payload.completionMode,
+      completion_timeout_seconds: payload.completionTimeoutSeconds,
+      poll_interval_seconds: payload.pollIntervalSeconds,
+      callback_api_key_id: payload.callbackApiKey ?? null,
     }),
   });
 }

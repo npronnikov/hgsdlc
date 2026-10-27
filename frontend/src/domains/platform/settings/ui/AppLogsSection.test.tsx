@@ -26,6 +26,11 @@ vi.mock('@shared/index', async () => {
 });
 
 // Monaco в jsdom не грузится (loader тянет бандл из CDN) — рендерим значение.
+// Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
+vi.mock('@shared/lib/monacoBootstrap', () => ({
+  ensureMonaco: () => Promise.resolve({}),
+  isMonacoReady: () => true,
+}));
 vi.mock('@monaco-editor/react', () => ({
   default: ({ value }: { value: string }) => <div data-testid="app-logs-monaco">{value}</div>,
 }));

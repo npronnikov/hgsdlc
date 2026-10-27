@@ -18,7 +18,6 @@ public class ExternalGateProperties {
     private String publicBaseUrl = "";
 
     /** Глобальный выключатель входящих callback-запросов. */
-    private boolean inboundEnabled = false;
 
     /** Сколько exchange-строк хранить: первый (TRIGGER) + последние N-1. */
     private int maxExchanges = 10;
@@ -41,7 +40,6 @@ public class ExternalGateProperties {
     private Duration bodyReadTimeout = Duration.ofSeconds(30);
 
     /** Запас срока жизни callback-токена сверх deadline. */
-    private Duration callbackTokenGrace = Duration.ofMinutes(5);
 
     /** Сколько попыток dispatch при retryable-ошибках (5xx/сеть). */
     private int maxDispatchAttempts = 3;
@@ -71,14 +69,6 @@ public class ExternalGateProperties {
 
     public void setPublicBaseUrl(String publicBaseUrl) {
         this.publicBaseUrl = publicBaseUrl;
-    }
-
-    public boolean isInboundEnabled() {
-        return inboundEnabled;
-    }
-
-    public void setInboundEnabled(boolean inboundEnabled) {
-        this.inboundEnabled = inboundEnabled;
     }
 
     public int getMaxExchanges() {
@@ -129,13 +119,7 @@ public class ExternalGateProperties {
         this.bodyReadTimeout = bodyReadTimeout;
     }
 
-    public Duration getCallbackTokenGrace() {
-        return callbackTokenGrace;
-    }
 
-    public void setCallbackTokenGrace(Duration callbackTokenGrace) {
-        this.callbackTokenGrace = callbackTokenGrace;
-    }
 
     public int getMaxDispatchAttempts() {
         return maxDispatchAttempts;

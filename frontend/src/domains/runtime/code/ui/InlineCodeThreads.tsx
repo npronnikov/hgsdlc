@@ -203,7 +203,8 @@ export function useInlineCodeThreads(
       scheduleCenter();
     };
     const listeners = [...new Set(zones.map(entry => entry.editor))]
-      .flatMap(editor => [editor.onDidChangeViewZones?.(scheduleCenter), editor.onDidScrollChange?.(layoutContent),
+      .flatMap(editor => [// monaco 0.54 не типизирует onDidChangeViewZones у standalone-редактора — узкий каст
+        (editor as { onDidChangeViewZones?: (cb: () => void) => { dispose(): void } }).onDidChangeViewZones?.(scheduleCenter), editor.onDidScrollChange?.(layoutContent),
         editor.onDidLayoutChange?.(layoutContent), editor.onDidChangeHiddenAreas?.(() => zones.forEach(resizeThread))]);
     layoutContent();
     for (const entry of zones) {

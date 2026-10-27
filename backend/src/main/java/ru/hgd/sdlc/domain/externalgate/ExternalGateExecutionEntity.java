@@ -21,7 +21,7 @@ import java.util.UUID;
 /**
  * Одна попытка узла external_gate: durable-состояние ожидания внешней системы.
  * Ровно один механизм: POLLING живёт в next_poll_at/poll_count, CALLBACK —
- * в callback_token_hash/expires_at. Попытка ретрая = новая node_execution.
+ * в привязанном API-ключе адаптера. Попытка ретрая = новая node_execution.
  */
 @Getter
 @Setter
@@ -84,11 +84,10 @@ public class ExternalGateExecutionEntity {
     @Column(name = "next_dispatch_at")
     private Instant nextDispatchAt;
 
-    @Column(name = "callback_token_hash", length = 128)
-    private String callbackTokenHash;
 
-    @Column(name = "callback_token_expires_at")
-    private Instant callbackTokenExpiresAt;
+    /** Куда внешняя система должна отправить результат (режим CALLBACK). */
+    @Column(name = "callback_url", length = 512)
+    private String callbackUrl;
 
     @Column(name = "terminal_exchange_id")
     private UUID terminalExchangeId;

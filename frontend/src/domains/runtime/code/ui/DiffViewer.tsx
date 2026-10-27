@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { Empty } from 'antd';
 import { useTranslation } from 'react-i18next';
-import Editor, { DiffEditor } from '@monaco-editor/react';
+import { MonacoEditor as Editor, MonacoDiffEditor as DiffEditor } from '@shared/ui/MonacoEditor';
 import type * as MonacoTypes from 'monaco-editor';
 import {
   configureMonacoThemes,

@@ -54,6 +54,10 @@ public class ExternalGateCallbackService {
     private final ExternalGateTxService txService;
     private final ExternalGateResolutionService resolutionService;
     private final ExternalGateProperties properties;
+    private final ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository;
+    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository;
+    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     public ExternalGateCallbackService(
             ExternalGateExecutionRepository executionRepository,
@@ -61,51 +65,44 @@ public class ExternalGateCallbackService {
             ExternalGateProviderRegistry providerRegistry,
             ExternalGateTxService txService,
             ExternalGateResolutionService resolutionService,
-            ExternalGateProperties properties
+            ExternalGateProperties properties,
+            ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository,
+            ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper,
+            ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository
     ) {
         this.executionRepository = executionRepository;
+        this.runRepository = runRepository;
         this.bindingRepository = bindingRepository;
         this.providerRegistry = providerRegistry;
         this.txService = txService;
         this.resolutionService = resolutionService;
         this.properties = properties;
+        this.callbackRepository = callbackRepository;
+        this.objectMapper = objectMapper;
+        this.adapterConfigRepository = adapterConfigRepository;
     }
 
     public record Accepted(AcceptResult result, UUID gateId, String route) {
     }
 
-    public Accepted accept(String providerType, String authorizationHeader, String eventId, String body) {
-        if (!properties.isInboundEnabled()) {
-            throw new CallbackRejectedException(404, "inbound disabled");
-        }
-        String token = bearerToken(authorizationHeader);
+    /** Данные ApiKey-схемы из фильтра: id ключа + проекты, к которым он привязан. */
+    public record ApiKeyAuth(UUID keyId, java.util.Set<String> allowedProjectIds) {
+    }
+
+    public Accepted accept(
+            String providerType,
+            String authorizationHeader,
+            String eventId,
+            String body,
+            ApiKeyAuth apiKeyAuth
+    ) {
         UUID gateId = parseGateId(body);
         ExternalGateExecutionEntity execution = executionRepository.findById(gateId)
                 .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
 
-        if (execution.getCallbackTokenHash() == null) {
-            throw new CallbackRejectedException(401, "gate is not in callback mode");
-        }
-        if (!tokenMatches(token, execution.getCallbackTokenHash())) {
-            throw new CallbackRejectedException(401, "invalid callback token");
-        }
-        if (execution.getCallbackTokenExpiresAt() != null
-                && Instant.now().isAfter(execution.getCallbackTokenExpiresAt())) {
-            throw new CallbackRejectedException(410, "callback token expired");
-        }
-        if (execution.getStatus() == ExternalGateExecutionStatus.RESOLVED
-                || execution.getStatus() == ExternalGateExecutionStatus.TIMED_OUT
-                || execution.getStatus() == ExternalGateExecutionStatus.FAILED
-                || execution.getStatus() == ExternalGateExecutionStatus.CANCELLED) {
-            journalLateCallback(execution, dedupeKeyOf(eventId, body), "gate already terminal");
-            throw new CallbackRejectedException(410, "gate already terminal");
-        }
-        // Deadline строг: результат после него не может «обогнать» on_timeout —
-        // иначе гонка «поздний SUCCESS против сканера» решалась бы непредсказуемо.
-        if (execution.getDeadlineAt() != null && Instant.now().isAfter(execution.getDeadlineAt())) {
-            journalLateCallback(execution, dedupeKeyOf(eventId, body), "deadline passed");
-            throw new CallbackRejectedException(410, "gate deadline passed");
-        }
+        admission(authorizationHeader, execution, apiKeyAuth,
+                dedupeKeyOf(eventId, body), "/api/external-gates/callback/" + providerType);
 
         ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
         String configYaml = bindingRepository.findById(execution.getBindingId())
@@ -178,6 +175,154 @@ public class ExternalGateCallbackService {
         return new Accepted(AcceptResult.ACCEPTED, execution.getId(), "terminal");
     }
 
+    /**
+     * Generic-колбек (провайдеро-независимый контракт, режим CALLBACK):
+     * POST /api/external-gates/callback/{runId}/{gateId} с телом {status, details}.
+     * status success/succeeded/ok → on_success, failure/failed/error → on_rework,
+     * прочие (например running) — запись без перехода. Каждая доставка пишется в
+     * external_gate_callback (runId, gateId, status, details — любой JSON).
+     */
+    public Accepted acceptGeneric(
+            UUID runId,
+            UUID gateId,
+            String authorizationHeader,
+            String eventId,
+            String status,
+            Object details,
+            ApiKeyAuth apiKeyAuth,
+            String rawBody
+    ) {
+        if (status == null || status.isBlank()) {
+            throw new CallbackRejectedException(400, "status is required");
+        }
+        String normalized = status.trim().toLowerCase(java.util.Locale.ROOT);
+        ExternalGateExecutionEntity execution = executionRepository.findById(gateId)
+                .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
+        if (!execution.getRunId().equals(runId)) {
+            throw new CallbackRejectedException(404, "gate does not belong to run");
+        }
+        String route = "/api/external-gates/callback/" + runId + "/" + gateId;
+        String dedupeKey = dedupeKeyOf(eventId, rawBody);
+        admission(authorizationHeader, execution, apiKeyAuth, dedupeKey, route);
+
+        ExternalGateProviderPort.GateOutcome outcome = switch (normalized) {
+            case "success", "succeeded", "ok" -> ExternalGateProviderPort.GateOutcome.SUCCESS;
+            case "failure", "failed", "error" -> ExternalGateProviderPort.GateOutcome.REWORK;
+            default -> null;
+        };
+
+        boolean recordedDuplicate = recordCallback(execution, dedupeKey, normalized, details);
+
+        if (outcome == null) {
+            // Не-терминальный статус: зафиксирован в таблице колбеков, гейт ждёт дальше
+            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                    gateId, ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
+                    "POST", route, Map.of("Authorization", "<redacted>"), rawBody,
+                    202, Map.of(), "{\"accepted\":true}", "PENDING", null, null));
+            return new Accepted(AcceptResult.NON_TERMINAL, gateId, null);
+        }
+
+        var exchange = txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                gateId, ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
+                "POST", route, Map.of("Authorization", "<redacted>"), rawBody,
+                202, Map.of(), "{\"accepted\":true}", "TERMINAL", null, null));
+        boolean duplicate = exchange.getDuplicateCount() > 0 || recordedDuplicate;
+        if (duplicate) {
+            // как в provider-пути: первая доставка могла не доехать до разрешения
+            ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
+            if (fresh.getStatus() == ExternalGateExecutionStatus.WAITING
+                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
+                    || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
+                resolutionService.resolveTerminal(fresh.getId(),
+                        new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
+                        "CALLBACK", exchange.getId());
+                return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
+            }
+            return new Accepted(AcceptResult.DUPLICATE, gateId, execution.getRoute());
+        }
+        resolutionService.resolveTerminal(gateId,
+                new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
+                "CALLBACK", exchange.getId());
+        return new Accepted(AcceptResult.ACCEPTED, gateId, "terminal");
+    }
+
+    /** Авторизация (ApiKey по проекту рана ИЛИ одноразовый bearer) + терминальность/deadline. */
+    private void admission(
+            String authorizationHeader,
+            ExternalGateExecutionEntity execution,
+            ApiKeyAuth apiKeyAuth,
+            String dedupeKey,
+            String route
+    ) {
+        // Колбек авторизуется только API-ключом (одноразовых токенов больше нет):
+        // живость ключа проверена фильтром, здесь — точное совпадение с ключом
+        // адаптера (если объявлен) и принадлежность проекту рана
+        if (apiKeyAuth == null) {
+            throw new CallbackRejectedException(401, "callback requires an api key (Authorization: ApiKey hgd_…)");
+        }
+        UUID requiredApiKeyId = adapterConfigRepository.findById(execution.getAdapterId())
+                .map(ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity::getCallbackApiKeyId)
+                .orElse(null);
+        if (requiredApiKeyId != null && !requiredApiKeyId.equals(apiKeyAuth.keyId())) {
+            throw new CallbackRejectedException(403, "api key does not match the adapter's callback key");
+        }
+        String runProjectId = runProjectIdOf(execution);
+        if (!apiKeyAuth.allowedProjectIds().contains(runProjectId)) {
+            throw new CallbackRejectedException(403, "api key is not authorized for the run project");
+        }
+        if (execution.getStatus() == ExternalGateExecutionStatus.RESOLVED
+                || execution.getStatus() == ExternalGateExecutionStatus.TIMED_OUT
+                || execution.getStatus() == ExternalGateExecutionStatus.FAILED
+                || execution.getStatus() == ExternalGateExecutionStatus.CANCELLED) {
+            journalLateCallback(execution, dedupeKey, "gate already terminal", route);
+            throw new CallbackRejectedException(410, "gate already terminal");
+        }
+        // Deadline строг: результат после него не может «обогнать» on_timeout —
+        // иначе гонка «поздний SUCCESS против сканера» решалась бы непредсказуемо.
+        if (execution.getDeadlineAt() != null && Instant.now().isAfter(execution.getDeadlineAt())) {
+            journalLateCallback(execution, dedupeKey, "deadline passed", route);
+            throw new CallbackRejectedException(410, "gate deadline passed");
+        }
+    }
+
+    /** Строка в external_gate_callback; true — доставка с таким dedupe-ключом уже была. */
+    private boolean recordCallback(
+            ExternalGateExecutionEntity execution, String dedupeKey, String status, Object details
+    ) {
+        if (callbackRepository.findByExecutionIdAndDedupeKey(execution.getId(), dedupeKey).isPresent()) {
+            return true;
+        }
+        String detailsJson = null;
+        if (details != null) {
+            try {
+                detailsJson = objectMapper.writeValueAsString(details);
+            } catch (Exception ex) {
+                detailsJson = null;
+            }
+            // details — произвольный JSON, но журнал не должен расти неограниченно
+            if (detailsJson != null && detailsJson.length() > 16_384) {
+                detailsJson = detailsJson.substring(0, 16_384);
+            }
+        }
+        callbackRepository.save(ru.hgd.sdlc.domain.externalgate.ExternalGateCallbackEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(execution.getRunId())
+                .executionId(execution.getId())
+                .status(status.length() > 64 ? status.substring(0, 64) : status)
+                .detailsJson(detailsJson)
+                .dedupeKey(dedupeKey)
+                .createdAt(Instant.now())
+                .build());
+        return false;
+    }
+
+    /** Проект рана гейта: ключ должен быть привязан именно к нему. */
+    private String runProjectIdOf(ExternalGateExecutionEntity execution) {
+        return runRepository.findById(execution.getRunId())
+                .map(run -> run.getProjectId().toString())
+                .orElseThrow(() -> new CallbackRejectedException(404, "run not found"));
+    }
+
     /** Колонка varchar(200): срезаем чужой event-id, для тела — sha256. */
     private static String dedupeKeyOf(String eventId, String body) {
         return eventId != null && !eventId.isBlank()
@@ -192,10 +337,16 @@ public class ExternalGateCallbackService {
      * но первая (терминальная) остаётся по правилу retention.
      */
     private void journalLateCallback(ExternalGateExecutionEntity execution, String dedupeKey, String reason) {
+        journalLateCallback(execution, dedupeKey, reason,
+                "/api/external-gates/callback/" + execution.getProviderType());
+    }
+
+    private void journalLateCallback(
+            ExternalGateExecutionEntity execution, String dedupeKey, String reason, String route) {
         try {
             txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                     execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
-                    "POST", "/api/external-gates/callback/" + execution.getProviderType(),
+                    "POST", route,
                     Map.of("Authorization", "<redacted>"), null,
                     410, Map.of(), "\"accepted\":false", "LATE: " + reason, null, null));
         } catch (RuntimeException ex) {
@@ -224,12 +375,6 @@ public class ExternalGateCallbackService {
         }
     }
 
-    private static String bearerToken(String authorizationHeader) {
-        if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
-            throw new CallbackRejectedException(401, "missing bearer token");
-        }
-        return authorizationHeader.substring("Bearer ".length()).trim();
-    }
 
     private static UUID parseGateId(String body) {
         try {
@@ -249,19 +394,6 @@ public class ExternalGateCallbackService {
     }
 
     /** Constant-time сравнение SHA-256 хешей токена. */
-    private static boolean tokenMatches(String token, String expectedHashHex) {
-        if (token == null || token.isBlank()) {
-            return false;
-        }
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] actual = digest.digest(token.getBytes(StandardCharsets.UTF_8));
-            byte[] expected = hexToBytes(expectedHashHex);
-            return MessageDigest.isEqual(actual, expected);
-        } catch (Exception ex) {
-            return false;
-        }
-    }
 
     private static byte[] hexToBytes(String hex) {
         int len = hex.length();
