@@ -35,7 +35,7 @@ async function prepare(page: Page, initial: GateReview, language: 'ru' | 'en' = 
     rootReceipts: new Map<string, Payload>(), failPost: false, loseRootResponseOnce: false, failReply: false,
     replies: [] as Payload[], decisions: [] as Payload[], commands: [] as Payload[], diffs: [] as string[],
     failRead: '' as '' | 'review' | 'comments', reads: [] as string[], displayNames: new Map<string, string>(),
-    code: initialCode,
+    code: initialCode, headSha, patch: null as string | null,
     changes: ['review', 'other'].map(file => ({ path: `src/${file}.ts`, repo_alias: 'main', workspace_path: `main/src/${file}.ts`,
       status: 'modified', added: 1, removed: 1, is_binary: false })) };
   const errors: string[] = [];
@@ -67,7 +67,7 @@ async function prepare(page: Page, initial: GateReview, language: 'ru' | 'en' = 
     if (endpoint === '/auth/me') data = { id: 'viewer', username: 'browser-reviewer', roles: ['QA'], team_id: 'team-1',
       permissions: Object.fromEntries(PERMISSION_KEYS.map(key => [key,
         ['catalog_view', 'run_console', 'run_list', 'project_create', 'project_settings_edit'].includes(key)])) };
-    else if (endpoint === '/runs/run-1') data = { run_id: 'run-1', status: closed ? 'completed' : 'waiting_gate',
+    else if (endpoint === '/runs/run-1') data = { run_id: 'run-1', status: closed ? 'completed' : state.phase === 'TAKEOVER_IN_PROGRESS' ? 'human_takeover' : 'waiting_gate',
       current_gate: closed ? null : gate, current_node_id: closed ? 'done' : 'review', ai_session_mode: 'isolated_attempt_sessions',
       flow_canonical_name: 'role-review@1.0', feature_request: 'Role review acceptance (mock API)', project_name: 'Local browser fixture' };
     else if (endpoint.endsWith('/audit/count')) data = { count: 0 };
@@ -133,14 +133,14 @@ async function prepare(page: Page, initial: GateReview, language: 'ru' | 'en' = 
       data = Array.isArray(data) ? data.map(projectAuthor) : projectAuthor(data);
     } else if (endpoint.endsWith('/changes')) data = { git_changes: model.changes,
       git_summary: { files_changed: model.changes.length, added_lines: model.changes.length, removed_lines: model.changes.length, status_label: 'Ready for review' },
-      review_base_head_sha: baseSha, review_head_sha: headSha, run_scope_changes: [], focus_file_path: 'main/src/review.ts' };
+      review_base_head_sha: baseSha, review_head_sha: model.headSha, run_scope_changes: [], focus_file_path: 'main/src/review.ts' };
     else if (endpoint.endsWith('/diff')) {
       model.diffs.push(url.search);
       const requested = url.searchParams.get('path') ?? 'main/src/review.ts';
       const other = requested.includes('other.ts'), repository = requested.startsWith('alt/') ? 'alt' : 'main';
-      data = { repository_alias: repository, file_path: other ? 'src/other.ts' : 'src/review.ts', base_sha: baseSha, head_sha: headSha,
+      data = { repository_alias: repository, file_path: other ? 'src/other.ts' : 'src/review.ts', base_sha: baseSha, head_sha: model.headSha,
         is_working_tree: true, original_content: model.code?.original ?? (other ? 'const other = 1;\n' : 'const total = 1;\n'),
-        modified_content: model.code?.modified ?? (other ? 'const other = 2;\n' : 'const total = 2;\n'), patch: '@@ -1 +1 @@\n-const total = 1;\n+const total = 2;\n',
+        modified_content: model.code?.modified ?? (other ? 'const other = 2;\n' : 'const total = 2;\n'), patch: model.patch ?? '@@ -1 +1 @@\n-const total = 1;\n+const total = 2;\n',
         is_binary: false, too_large: false };
     } else if (endpoint === '/settings/runtime') data = {};
     else if (route.request().method() !== 'GET') throw new Error('Unexpected mutation: ' + endpoint);
@@ -158,7 +158,7 @@ async function loadedCode(page: Page, content = 'const total = 2;\n') {
 }
 async function openAction(page: Page, name: string, intent: 'review' | 'direct' = 'direct') {
   await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
-  const label = name === 'Rework' ? 'Send for rework' : name === 'Доработка' ? 'Отправить на доработку' : name;
+  const label = name === 'Rework' ? 'Send for rework' : name;
   const action = page.locator('.gate-review-actions-menu:visible').getByText(label, { exact: true });
   if (await action.evaluate(element => !!element.closest('.ant-dropdown-menu-submenu-title'))) {
     await action.hover();
@@ -287,14 +287,14 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     await participants.click();
     await expect(statusTooltip).toHaveCount(0);
     await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
-    await expect(page.locator('.gate-review-actions-menu:visible .gate-review-action-copy small')).toHaveCount(3);
+    await expect(page.locator('.gate-review-actions-menu:visible .gate-review-action-copy small')).toHaveCount(0);
     await expect(page.locator('.gate-review-actions-menu:visible')).toHaveCSS('opacity', '1');
     expect(await page.locator('.gate-review-actions-menu:visible .gate-review-outline-icon').evaluateAll(icons =>
       icons.every(icon => { const rect = icon.getBoundingClientRect(); return rect.width === 17 && rect.height === 17; }))).toBe(true);
     await capture(page, `${language}-actions-${width}`);
     await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await noAuxiliaryUi(page);
-    const copy = language === 'ru' ? { approve: 'Одобрить', rework: 'Доработка', send: 'Отправить на ревью', confirm: 'Ок' }
+    const copy = language === 'ru' ? { approve: 'Одобрить', rework: 'Доработка', send: 'Ревью', confirm: 'Ок' }
       : { approve: 'Approve', rework: 'Rework', send: 'Send for review', confirm: 'OK' };
     for (const [index, action] of [copy.approve, copy.rework].entries()) {
       await openAction(page, action);
@@ -366,15 +366,81 @@ for (const [width, intent] of [[390, 'review'], [1440, 'direct']] as const) {
   });
 }
 
-// No replacement general composer is introduced: API general roots and revision mismatches never attach to code.
+for (const [language, theme] of [['ru', 'light'], ['en', 'dark']] as const) {
+  test(`review comments survive takeover edits and removed lines ${language} ${theme}`, async ({ page }) => {
+    await page.addInitScript(theme => localStorage.setItem('hg-theme-mode', theme), theme);
+    const original = '// review\n\n\nconst total = 1;\n';
+    const modified = '// review\n\n\nconst total = 2;\n';
+    const { model, errors } = await prepare(page, activeReviewFixture(), language, false, [thread('retained', 'review', {
+      range: { start_line: 4, start_column: 1, end_line: 4, end_column: 17 },
+    })], { original, modified });
+    await loadedCode(page, modified);
+    const root = page.locator('[data-comment-id="retained"]');
+    await expect(root).toBeVisible();
+    await expect(root).not.toHaveClass(/is-outdated/);
+    await expect(root.getByText('Persisted reply retained', { exact: true })).toBeVisible();
+
+    model.state = { ...model.state, phase: 'TAKEOVER_IN_PROGRESS', permissions: { ...reviewFixture().permissions,
+      can_approve: false, can_rework: false, can_comment: false } };
+    model.headSha = 'c'.repeat(40);
+    model.code = { original, modified: 'const total = 3;' };
+    await page.reload(); await loadedCode(page, model.code.modified);
+    await expect(root).toBeVisible();
+    await expect(root).toHaveClass(/is-outdated/);
+    const warning = language === 'ru' ? 'Файл был изменён. Комментарий может быть неактуален.'
+      : 'The file has changed. This comment may no longer be relevant.';
+    await expect(root.getByRole('note')).toHaveText(warning);
+    await expect(root).toHaveCSS('border-top-color', theme === 'light' ? 'rgb(185, 28, 28)' : 'rgb(239, 68, 68)');
+    await expect(root.getByText('Persisted reply retained', { exact: true })).toBeVisible();
+    await expect(root.getByText(language === 'ru' ? 'Устарело' : 'Outdated', { exact: true })).toBeVisible();
+    const originalContext = root.locator('.gate-inline-thread-original');
+    const summary = originalContext.locator('summary');
+    await expect(summary).toHaveText(language === 'ru' ? 'Исходный фрагмент' : 'Original code');
+    await expect(originalContext.locator('pre')).toBeHidden();
+    await capture(page, `retained-review-card-collapsed-${language}-${theme}`);
+    await summary.focus(); await summary.press('Enter');
+    await expect(root.getByRole('figure', { name: 'HEAD · 4–4' })).toContainText('const total = 2;');
+    await expect(originalContext.locator('pre')).toBeVisible();
+    await summary.press('Enter');
+    await expect(originalContext.locator('pre')).toBeHidden();
+    await root.locator('.gate-inline-thread-line').click();
+    await expect(originalContext.locator('pre')).toBeFocused();
+    await expect(originalContext.locator('pre')).toBeVisible();
+    await page.mouse.move(20, 20);
+    await originalContext.locator('pre').evaluate(element => element.blur());
+    await expect(page.locator('[data-code-thread-highlight="flash"]')).toHaveCount(0);
+    await capture(page, `retained-review-card-expanded-${language}-${theme}`);
+    await root.locator('.gate-inline-thread-toggle').click();
+    await expect(root.getByRole('note')).toBeVisible();
+    await root.locator('.gate-inline-thread-toggle').click();
+    await capture(page, `retained-review-comment-${language}-${theme}`);
+
+    // A new checkpoint can leave no current diff, but the saved thread must remain accessible.
+    model.changes = [];
+    model.patch = '';
+    model.code = { original: 'const total = 3;', modified: 'const total = 3;' };
+    await page.reload(); await loadedCode(page, model.code.modified);
+    await expect(root).toBeVisible();
+    await expect(root.getByRole('note')).toHaveText(warning);
+    model.state = { ...model.state, phase: 'AWAITING_FINAL_ASSIGNEE_DECISION', permissions: reviewFixture().permissions };
+    await page.reload(); await loadedCode(page, model.code.modified);
+    await expect(root.getByText('Discussion retained', { exact: true })).toBeVisible();
+    await expect(root.getByRole('note')).toHaveText(warning);
+    expect(model.comments).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+}
+
+// General discussions remain separate; saved code discussions survive revision changes.
 for (const [width, compact] of [[1440, true], [390, false]] as const) {
   test(`inline threads retain reply drafts and responsive code layout ${width}px ${compact ? 'compact' : 'standalone'}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const { model, errors } = await prepare(page, activeReviewFixture(), 'en', compact,
-      [thread('visible'), thread('mismatch', 'review', { head_sha: 'c'.repeat(40) }), generalThread()]);
+      [thread('visible'), thread('mismatch', 'review', { repository_alias: 'alt' }), generalThread()]);
     await loadedCode(page); await noAuxiliaryUi(page);
     const root = page.locator('[data-comment-id="visible"]');
-    await expect(root).toBeVisible(); await expect(page.locator('[data-comment-id="mismatch"], [data-comment-id="general"]')).toHaveCount(0);
+    await expect(root).toBeVisible();
+    await expect(page.locator('[data-comment-id="mismatch"], [data-comment-id="general"]')).toHaveCount(0);
     const replyDraft = root.getByRole('textbox', { name: 'Reply', exact: true });
     await replyDraft.click({ position: { x: 5, y: 10 } }); await replyDraft.pressSequentially('Draft survives file and layout changes');
     await expect(replyDraft).toHaveValue('Draft survives file and layout changes');
@@ -427,6 +493,10 @@ for (const [mode, side, theme] of [
     if (mode === 'Source') await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
     await loadedCode(page, content);
     const root = page.locator('[data-comment-id="highlight"]');
+    if (mode === 'Inline' && side === 'BASE') {
+      await root.locator('summary').click();
+      await page.mouse.move(20, 20);
+    }
     const editorState = () => page.evaluate(() => (window as any).monaco.editor.getEditors()
       .filter((editor: any) => editor.getDomNode()?.isConnected)
       .map((editor: any) => ({ selection: editor.getSelection(), top: editor.getScrollTop(), left: editor.getScrollLeft() })));

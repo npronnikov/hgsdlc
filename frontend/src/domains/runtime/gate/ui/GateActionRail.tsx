@@ -173,14 +173,14 @@ export function GateActionRail({
   const approveViaReview = canStartReview && approveIntent === 'review';
   const reworkViaReview = canStartReview && reworkIntent === 'review';
   const isApprovalRework = isApproval && activeActionPanel === 'rework';
-  const actionLabel = (label: string, hint: string, testId?: string) => <span className="gate-review-action-copy" aria-label={label} data-testid={testId}>
-    <span>{label}</span><small>{hint}</small>
+  const actionLabel = (label: string, testId?: string) => <span className="gate-review-action-copy" aria-label={label} data-testid={testId}>
+    {label}
   </span>;
   const actionItems: MenuProps['items'] = [];
   if (!isTakeoverInProgress && canApprove && canStartReview) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
-    label: actionLabel(t('common.approve'), t('gate.review.actionHints.approve')),
+    label: actionLabel(t('common.approve')),
     children: [
       { key: 'approve:review', disabled: actionsDisabled,
         label: <span data-testid={TESTIDS.gate.approveReviewOpen}>{t('gate.review.sendForReview')}</span> },
@@ -191,12 +191,12 @@ export function GateActionRail({
   else if (!isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
-    label: actionLabel(t('common.approve'), t('gate.review.actionHints.approve'), canApprove ? TESTIDS.gate.approveOpen : undefined),
+    label: actionLabel(t('common.approve'), canApprove ? TESTIDS.gate.approveOpen : undefined),
   });
   if (!isTakeoverInProgress && canRework && canStartReview) actionItems.push({
     key: 'rework', disabled: actionsDisabled,
-    icon: <GateReviewIcon name="comment" className="gate-review-outline-icon is-rework" />,
-    label: actionLabel(t('gate.review.confirmRework'), t('gate.review.actionHints.rework')),
+    icon: <GateReviewIcon name="close" className="gate-review-outline-icon is-rework" />,
+    label: actionLabel(t('gate.review.confirmRework')),
     children: [
       { key: 'rework:review', disabled: actionsDisabled,
         label: <span data-testid={TESTIDS.gate.reworkReviewOpen}>{t('gate.review.sendForReview')}</span> },
@@ -206,17 +206,17 @@ export function GateActionRail({
   });
   else if (!isTakeoverInProgress && (canRework || canReviewDecide)) actionItems.push({
     key: 'rework', disabled: actionsDisabled,
-    icon: <GateReviewIcon name="comment" className="gate-review-outline-icon is-rework" />,
-    label: actionLabel(t('gate.review.confirmRework'), t('gate.review.actionHints.rework'), canRework ? TESTIDS.gate.reworkOpen : undefined),
+    icon: <GateReviewIcon name="close" className="gate-review-outline-icon is-rework" />,
+    label: actionLabel(t('gate.review.confirmRework'), canRework ? TESTIDS.gate.reworkOpen : undefined),
   });
   if ((canStartTakeover || canContinueTakeover) && actionItems.length) actionItems.push({ type: 'divider' });
   if (canStartTakeover) actionItems.push({ key: 'takeover', icon: <GateReviewIcon name="takeover" />,
-    label: actionLabel(t('gate.humanTakeover'), t('gate.review.actionHints.takeover'), TESTIDS.gate.takeoverStart), children: [
+    label: actionLabel(t('gate.humanTakeover'), TESTIDS.gate.takeoverStart), children: [
     { key: 'takeover:local', label: t(takeoverModeLabel('local')), disabled: actionsDisabled },
     { key: 'takeover:ide', label: t(takeoverModeLabel('ide')), disabled: actionsDisabled },
   ] });
   if (canContinueTakeover) actionItems.push({ key: 'continue', icon: <GateReviewIcon name="takeover" />,
-    label: actionLabel(t('gate.endTakeover'), t('gate.review.actionHints.continue'), TESTIDS.gate.takeoverEnd), children: [
+    label: actionLabel(t('gate.endTakeover'), TESTIDS.gate.takeoverEnd), children: [
     { key: 'continue:with_approval', label: t('gate.endTakeoverWithApproval'), disabled: actionsDisabled },
     { key: 'continue:without_approval', label: t('gate.endTakeoverWithoutApproval'), disabled: actionsDisabled },
   ] });

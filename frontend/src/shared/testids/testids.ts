@@ -12,12 +12,12 @@ export const TESTIDS = {
     summaryCard: 'gate-summary-card',
     actionDrawer: 'gate-action-drawer',
     approveOpen: 'gate-approve-open', // открыть drawer approve (same visible text 'Approve' → disambiguation)
-    approveReviewOpen: 'gate-approve-review-open', // вариант «Отправить на ревью» в подменю approve
+    approveReviewOpen: 'gate-approve-review-open', // вариант «Ревью» в подменю approve
     approveComment: 'gate-approve-comment', // pseudo-labeled textarea внутри drawer
     approveConfirm: 'gate-approve-confirm',
     submitInput: 'gate-submit-input',
     reworkOpen: 'gate-rework-open',
-    reworkReviewOpen: 'gate-rework-review-open', // вариант «Отправить на ревью» в подменю rework
+    reworkReviewOpen: 'gate-rework-review-open', // вариант «Ревью» в подменю rework
     reworkInstruction: 'gate-rework-instruction',
     reworkConfirm: 'gate-rework-confirm',
     takeoverStart: 'gate-takeover-start',

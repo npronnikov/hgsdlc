@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
 import { StatusTag } from '@shared/index';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
-import type { CodeSelectionContext } from '@domains/runtime/code';
+import type { CodeSelectionContext, InlineCodeThread } from '@domains/runtime/code';
 import { CodeChangesWorkbench } from '@domains/runtime/code';
 import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { RequestReworkModal } from './GateReworkPanel';
@@ -123,8 +123,10 @@ export function GatePanel({
   const canReviewDecide = !closed && g.review.state?.phase === 'REVIEW_IN_PROGRESS'
     && g.review.state.permissions.can_review_decide;
   const codeComments = useMemo(() => g.comments.comments.filter((comment) => commentSelection(comment)), [g.comments.comments]);
-  const inlineThreads = codeComments.map((comment) => ({ id: comment.id, context: commentSelection(comment)!,
-    content: <GateInlineReviewThread comment={comment} controller={g.comments} /> }));
+  const inlineThreads: InlineCodeThread[] = codeComments.map((comment) => ({ id: comment.id, context: commentSelection(comment)!,
+    retainOnChange: true,
+    content: ({ outdated, originalContext }) => <GateInlineReviewThread comment={comment} controller={g.comments}
+      outdated={outdated} originalContext={originalContext} /> }));
   const jumpToComment = (context: CodeSelectionContext) => {
     setActiveActionPanel(null);
     setShowHistoricalDiff(true);
@@ -291,7 +293,7 @@ export function GatePanel({
                     style={{ maxWidth: 560 }}
                   />
                 </div>
-              ) : showTakeoverEmptyDiffState ? (
+              ) : showTakeoverEmptyDiffState && codeComments.length === 0 ? (
                 <GateTakeoverEmptyDiff onOpenCodeTab={onOpenCodeTab} takeoverMode={activeTakeoverMode} />
               ) : (
                 <div style={{ height: '100%', minHeight: 0 }}>
@@ -317,7 +319,7 @@ export function GatePanel({
                     jumpTo={jumpTo}
                     contextMenuLabel={isApproval ? t('gate.review.comments.add') : undefined}
                     contextMenu={isInput ? (canUseRework ? inputRework?.openFromContext : undefined) : g.comments.canCreate ? (ctx) => { if (ctx.selectionContext) g.comments.open(ctx.selectionContext); } : undefined}
-                    focusPath={defaultFocusPath || undefined}
+                    focusPath={defaultFocusPath || (codeComments[0] ? `${codeComments[0].repository_alias}/${codeComments[0].file_path}` : undefined)}
                     defaultPanel={defaultWorkbenchPanel}
                     resolveChangeOpenMode={({ change, panel }) => {
                       if (panel === 'editable') {
@@ -326,7 +328,7 @@ export function GatePanel({
                       if (panel === 'run' || change?.is_run_scope) {
                         return 'file';
                       }
-                      return change?.status === 'modified' ? 'diff' : 'file';
+                      return change?.status === 'modified' || change?.status === 'present' ? 'diff' : 'file';
                     }}
                   />
                 </div>

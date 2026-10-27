@@ -10364,13 +10364,13 @@ a.publish-cube:hover {
 .gate-review-actions-menu .ant-dropdown-menu-item-icon { margin-inline-end: 0 !important; }
 .gate-review-actions-menu .ant-dropdown-menu-title-content { min-width: 0; }
 .gate-review-action-copy { display: block; font-size: 13px; }
-.gate-review-action-copy small { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 11px; }
 .gate-review-actions-menu .is-approve { color: var(--success); }
 .gate-review-actions-menu .is-rework { color: var(--danger); }
 .gate-review-actions-menu .ant-dropdown-menu-item-divider { margin: 5px; }
 .gate-review-actions-menu .ant-dropdown-menu-submenu-title { padding-inline-end: 25px !important; }
 .gate-participants-popover { width: 270px; max-width: calc(100vw - 30px); }
 .gate-participants-popover .ant-popover-inner { padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+:root:not([data-theme="dark"]) .gate-participants-popover .ant-popover-inner { background: var(--surface); }
 .gate-participants-popover .ant-popover-inner-content { max-height: min(480px, 70vh); overflow-y: auto; }
 .gate-review-people-head { padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .gate-review-people-head h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
@@ -10389,6 +10389,17 @@ a.publish-cube:hover {
 .gate-inline-review-thread:has(> .gate-inline-thread-header .gate-inline-thread-toggle[aria-expanded="false"]) { margin-block: 0; }
 .code-inline-thread-zone:has(.gate-inline-thread-toggle[aria-expanded="false"]) { padding-block: 8px; }
 .gate-inline-thread-header { display: flex; align-items: center; background: var(--status-info-bg); }
+.gate-inline-review-thread.is-outdated { border: 1px solid var(--danger); }
+.gate-inline-review-thread.is-outdated .gate-inline-thread-header { background: var(--status-err-bg); }
+.gate-inline-review-thread.is-outdated .gate-inline-thread-toggle,
+.gate-inline-review-thread.is-outdated .gate-inline-thread-line { color: var(--danger); }
+.gate-inline-thread-warning { margin: 0; padding: 8px 14px; background: var(--status-err-bg); color: var(--danger); font-size: 12px; line-height: 1.5; }
+.gate-inline-thread-status { padding: 0 6px; border: 1px solid currentColor; border-radius: 10px; font-size: 11px; line-height: 18px; }
+.gate-inline-thread-original { border-bottom: 1px solid var(--border); background: var(--surface); }
+.gate-inline-thread-original > summary { padding: 8px 14px; color: var(--text-secondary); cursor: pointer; font-size: 12px; }
+.gate-inline-thread-original > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.gate-inline-thread-original > .code-inline-original-context { margin: 0; border: 0; border-radius: 0; }
+.gate-inline-thread-original pre { font-family: var(--font-mono, monospace); }
 .gate-inline-thread-toggle { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 12px; border: 0; background: transparent; color: var(--info); cursor: pointer; text-align: start; font: inherit; font-size: 12px; }
 .gate-inline-thread-toggle:focus:not(:focus-visible) { outline: none; }
 .gate-inline-thread-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -10419,7 +10430,8 @@ button.gate-inline-thread-line:focus-visible { outline: 2px solid var(--primary)
 .gate-reviewer-rework-comment-meta > span:last-child { color: var(--text-secondary); }
 .gate-reviewer-rework-comment-body { display: block; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
 .gate-rework-comments-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: center; }
-.gate-rework-comments-heading > .ant-typography { font-size: 13px; line-height: 1.5; }
+.gate-rework-comments-heading > .ant-typography,
+.gate-review-policy-label > .ant-typography { font-size: 13px; line-height: 1.5; }
 .gate-rework-selected-count { color: var(--success); font-size: 12px; line-height: 1.5; }
 .gate-rework-comments > .ant-typography { margin: 6px 0 0; font-size: 12px; line-height: 1.5; }
 .gate-rework-comments-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; min-height: 24px; margin-top: 9px; }
@@ -10458,7 +10470,10 @@ button.gate-inline-thread-line:focus-visible { outline: 2px solid var(--primary)
 .gate-review-decision-note { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.65; }
 .gate-review-policy { display: grid; gap: 8px; padding: 14px 0; margin: 15px 0 5px; border-block: 1px solid var(--border); }
 .gate-review-policy > .ant-typography { font-size: 12px; }
-.gate-review-policy-label, .gate-review-session-label { margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
+.gate-review-policy-heading { margin-top: 5px; }
+.gate-review-policy-heading > .ant-typography { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; }
+.gate-review-session-label { margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
+.gate-rework-session-select { width: 320px; max-width: 100%; }
 .gate-comment-history > pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
 .gate-comment-history { margin-top: 14px; }
 @media (max-width: 700px) {

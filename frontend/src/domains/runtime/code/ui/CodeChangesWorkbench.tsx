@@ -189,9 +189,16 @@ export function CodeChangesWorkbench({
 
   // Гейтовая фильтрация: без filterPaths — все файлы (обратная совместимость вкладки Code).
   const visibleChanges = useMemo(() => {
-    if (!Array.isArray(filterPaths) || filterPaths.length === 0) return wb.changes;
-    return wb.changes.filter((c) => matchesAnyEditablePath(c.path, filterPaths));
-  }, [wb.changes, filterPaths]);
+    const changes = [...wb.changes];
+    for (const thread of inlineThreads ?? []) {
+      if (!thread.retainOnChange || changes.some(change => matchesCommentFile(change, thread.context))) continue;
+      const { repositoryAlias, filePath } = thread.context;
+      changes.push({ path: `${repositoryAlias}/${filePath}`, repo_alias: repositoryAlias, repo_path: filePath,
+        status: 'present', added: 0, removed: 0 });
+    }
+    if (!Array.isArray(filterPaths) || filterPaths.length === 0) return changes;
+    return changes.filter((c) => matchesAnyEditablePath(c.path, filterPaths));
+  }, [wb.changes, filterPaths, inlineThreads]);
 
   // Файлы с несохранёнными правками в буфере — для точки-бейджа в списке изменений.
   const dirtyPaths = useMemo(() => new Set(Object.keys(wb.editedByPath || {})), [wb.editedByPath]);
@@ -346,7 +353,8 @@ export function CodeChangesWorkbench({
   );
 
   const hasFilter = Array.isArray(filterPaths) && filterPaths.length > 0;
-  const changesCount = hasFilter || runScopeTab ? visibleChanges.length : wb.summary.filesChanged;
+  const changesCount = hasFilter || runScopeTab || inlineThreads?.some(thread => thread.retainOnChange)
+    ? visibleChanges.length : wb.summary.filesChanged;
 
   // Editable-панель (human_input): подмножество visibleChanges, совпадающее с декларированными
   // editable-артефактами ноды. Считается независимо от текущего выбранного panel, т.к. нужна и
@@ -401,7 +409,14 @@ export function CodeChangesWorkbench({
   const listChanges = filterCommentFiles
     ? panelChanges.filter(change => commentContexts.some(context => matchesCommentFile(change, context)))
     : panelChanges;
-  const listRepositoryGroups = (panel === 'run' ? [] : filterRepositoryGroups(wb.repositoryGroups, listChanges))
+  const repositoryGroups = wb.repositoryGroups.map(group => ({ ...group, changes: [...group.changes] }));
+  if (repositoryGroups.length) for (const change of listChanges) {
+    if (repositoryGroups.some(group => group.changes.some(item => item.path === change.path))) continue;
+    const group = repositoryGroups.find(group => group.alias === change.repo_alias);
+    if (group) group.changes.push(change);
+    else repositoryGroups.push({ alias: change.repo_alias || '', changes: [change] });
+  }
+  const listRepositoryGroups = (panel === 'run' ? [] : filterRepositoryGroups(repositoryGroups, listChanges))
     .map(group => filterCommentFiles ? { ...group, changes: group.changes.filter(change =>
       commentContexts.some(context => matchesCommentFile(change, context, group.alias))) } : group)
     .filter(group => group.changes.length > 0);

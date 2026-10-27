@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Alert, Button, Input, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useInlineCodeThreadNavigation } from '@domains/runtime/code';
@@ -6,9 +6,11 @@ import type { GateReviewComment } from '../model/commentTypes';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 import { GateReviewAvatar, GateReviewIcon } from './GateReviewPrimitives';
 
-export function GateInlineReviewThread({ comment, controller }: {
+export function GateInlineReviewThread({ comment, controller, outdated = false, originalContext }: {
   comment: GateReviewComment;
   controller?: UseGateReviewCommentsResult;
+  outdated?: boolean;
+  originalContext?: ReactNode;
 }): JSX.Element {
   const { t } = useTranslation();
   const revealCode = useInlineCodeThreadNavigation();
@@ -19,17 +21,23 @@ export function GateInlineReviewThread({ comment, controller }: {
   const jumpLabel = t('gate.review.comments.jumpToCode', {
     side: comment.diff_side, start: comment.range?.start_line, end: comment.range?.end_line,
   });
-  return <section className="gate-inline-review-thread" data-comment-id={comment.id} data-code-thread-collapsed={!expanded ? 'true' : undefined}>
+  return <section className={`gate-inline-review-thread${outdated ? ' is-outdated' : ''}`} data-comment-id={comment.id} data-code-thread-collapsed={!expanded ? 'true' : undefined}>
     <div className="gate-inline-thread-header">
       <button type="button" className="gate-inline-thread-toggle" aria-expanded={expanded} aria-controls={id}
         onClick={() => setExpanded((value) => !value)}>
         <GateReviewIcon name={expanded ? 'down' : 'right'} /> <GateReviewIcon name="comment" />
         <strong>{t('gate.review.comments.thread', { count: messages.length })}</strong>
+        {outdated && <span className="gate-inline-thread-status">{t('gate.review.comments.outdated')}</span>}
       </button>
       {revealCode ? <button type="button" className="gate-inline-thread-line" onClick={revealCode}
         title={jumpLabel} aria-label={jumpLabel}>{lines}</button>
         : <span className="gate-inline-thread-line">{lines}</span>}
     </div>
+    {outdated && <p className="gate-inline-thread-warning" role="note">{t('gate.review.comments.fileChanged')}</p>}
+    {originalContext && <details className="gate-inline-thread-original">
+      <summary>{t('gate.review.comments.originalContext')}</summary>
+      {originalContext}
+    </details>}
     <div id={id} hidden={!expanded}>
       {messages.map((message, index) => <article key={message.id} className={`gate-inline-comment${index ? ' is-reply' : ''}`}>
         <header className="gate-inline-comment-meta">

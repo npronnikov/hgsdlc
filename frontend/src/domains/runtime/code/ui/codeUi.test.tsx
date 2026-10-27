@@ -349,6 +349,20 @@ function source(changes: CodeChange[], repositories?: Array<{ alias: string; cha
 }
 const filterName = /files with comments|gate.review.comments.filesWithComments/i;
 describe('commented file presentation filter', () => {
+  it('keeps commented files accessible when a takeover checkpoint removes them from the diff', async () => {
+    const other = { path: 'frontend/other.ts', repo_alias: 'frontend' };
+    const ds = source([other], [{ alias: 'frontend', changes: [other] }]);
+    const loadDiff = vi.spyOn(ds, 'loadDiff');
+    render(<CodeChangesWorkbench dataSource={ds} commentContexts={[context]} inlineThreads={[
+      { id: 'saved', context, retainOnChange: true, content: 'Saved discussion' },
+    ]} />);
+    await screen.findByText('frontend');
+    fireEvent.click(screen.getByRole('checkbox', { name: filterName }));
+    const files = screen.getByRole('region', { name: 'Files' });
+    fireEvent.click(within(files).getByTitle('backend/src/a.ts'));
+    await waitFor(() => expect(loadDiff).toHaveBeenCalledWith('backend/src/a.ts'));
+    expect(within(files).queryByText('frontend')).not.toBeInTheDocument();
+  });
   it('filters identical relative paths by repository in both flat files and repository groups', async () => {
     const backend = { path: 'src/a.ts', repo_alias: 'backend', repo_path: 'src/a.ts', status: 'modified' };
     const frontend = { path: 'src/a.ts', repo_alias: 'frontend', repo_path: 'src/a.ts', status: 'modified' };
@@ -1432,6 +1446,45 @@ describe('inline code threads', () => {
       { id: 'text', context: { ...context, selectedText: 'wrong' }, content: 'Changed snippet' },
     ]} />);
     expect(harness.base.zones.size).toBe(0); expect(screen.queryByText('Stale revision')).not.toBeInTheDocument();
+  });
+  it('retains saved discussions and drafts when the reviewed code changes', () => {
+    const threads: DiffViewerProps['inlineThreads'] = [{ id: 'saved', context, retainOnChange: true,
+      content: ({ outdated, originalContext }) => <>{originalContext}<span>{outdated ? 'Outdated' : 'Current'}</span><StatefulThread /></> }];
+    const { rerender } = render(<DiffViewer {...defaults} inlineThreads={threads} />);
+    expect(screen.getByText('Current')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'Keep this draft' } });
+    act(() => { harness.base.text = 'edited'; harness.base.contentHandlers.forEach(handler => handler()); });
+    expect(screen.getByText('Outdated')).toBeInTheDocument();
+    expect(screen.getByRole('figure', { name: 'BASE · 1–1' })).toHaveTextContent('old');
+    expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('Keep this draft');
+    expect([...harness.base.zones.values()][0]?.afterLineNumber).toBe(1);
+    rerender(<DiffViewer {...defaults} revisionContext={{ ...context, headSha: 'next' }} inlineThreads={threads} />);
+    expect(screen.getByText('Outdated')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('Keep this draft');
+  });
+  it('clamps a removed line without changing the saved snippet or leaking into another file or repository', () => {
+    const removed = { ...context, range: { ...context.range, startLineNumber: 20, endLineNumber: 20 } };
+    const model = harness.base.getModel();
+    const getModel = vi.spyOn(harness.base, 'getModel').mockReturnValue({ ...model, validateRange: () => context.range });
+    const threads: DiffViewerProps['inlineThreads'] = [{ id: 'removed', context: removed, retainOnChange: true,
+      content: ({ outdated, originalContext }) => <>{originalContext}{outdated ? 'Removed line discussion' : 'Current'}</> }];
+    const { rerender } = render(<DiffViewer {...defaults} inlineThreads={threads} />);
+    expect(screen.getByText('Removed line discussion')).toBeInTheDocument();
+    expect([...harness.base.zones.values()][0]?.afterLineNumber).toBe(1);
+    expect(screen.getByRole('figure', { name: 'BASE · 20–20' })).toHaveTextContent('old');
+    for (const revisionContext of [{ ...context, filePath: 'src/other.ts' }, { ...context, repositoryAlias: 'other' }]) {
+      rerender(<DiffViewer {...defaults} revisionContext={revisionContext} inlineThreads={threads} />);
+      expect(screen.queryByText('Removed line discussion')).not.toBeInTheDocument();
+    }
+    getModel.mockRestore();
+  });
+  it('shows retained discussions even when the file no longer has a diff', () => {
+    harness.base.text = 'same'; harness.head.text = 'same';
+    render(<DiffViewer {...defaults} patch="" originalContent="same" modifiedContent="same" inlineThreads={[
+      { id: 'saved', context, retainOnChange: true, content: ({ outdated }) => outdated ? 'Saved discussion' : null },
+    ]} />);
+    expect(screen.getByText('Saved discussion')).toBeInTheDocument();
   });
   it('resizes to expanded content and removes zones and observers when switching to patch', () => {
     const props = { ...defaults, inlineThreads: [{ id: 'base', context, content: <p>Discussion</p> }] };

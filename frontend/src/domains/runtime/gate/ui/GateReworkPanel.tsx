@@ -188,7 +188,10 @@ export function ReworkPolicyControls({
   const { t } = useTranslation();
   const isDiscardPolicy = reworkMode === 'discard';
   if (variant === 'review') return <div className="gate-review-policy">
-    <label className="gate-review-policy-label" htmlFor="gate-review-keep-changes">{t('gate.changesHandlingPolicy')}</label>
+    <div className="gate-review-policy-heading">
+      <label className="gate-review-policy-label" htmlFor="gate-review-keep-changes"><Text strong>{t('gate.changesHandlingPolicy')}</Text></label>
+      <Text type="secondary">{t(DISCARD_DESTRUCTIVE_WARNING)}</Text>
+    </div>
     <Switch
       id="gate-review-keep-changes"
       checked={keepChanges}
@@ -199,9 +202,8 @@ export function ReworkPolicyControls({
       style={{ width: 'fit-content' }}
     />
     {reworkDiscardBlocked && <Text type="danger">{t(reworkDiscardBlockedReason)}</Text>}
-    {!reworkDiscardBlocked && isDiscardPolicy && <Text type="warning">{t(DISCARD_DESTRUCTIVE_WARNING)}</Text>}
     <label className="gate-review-session-label" htmlFor="gate-review-session-policy">{t('gate.sessionPolicy')}</label>
-    {showSessionPolicySelector ? <Select id="gate-review-session-policy" aria-label={t('gate.sessionPolicy')}
+    {showSessionPolicySelector ? <Select className="gate-rework-session-select" id="gate-review-session-policy" aria-label={t('gate.sessionPolicy')}
       value={reworkSessionPolicy} onChange={onSessionPolicyChange} disabled={submitting !== null}
       options={[
         { value: 'resume_previous_session', label: t('gate.resumePreviousSession') },
@@ -235,6 +237,7 @@ export function ReworkPolicyControls({
       <Text className="muted">{t('gate.sessionPolicy')}</Text>
       {showSessionPolicySelector ? (
         <Select
+          className="gate-rework-session-select"
           value={reworkSessionPolicy}
           onChange={onSessionPolicyChange}
           disabled={submitting !== null}

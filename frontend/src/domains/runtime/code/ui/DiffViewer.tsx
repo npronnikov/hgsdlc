@@ -10,7 +10,7 @@ import {
 } from '@shared/index';
 import type { CodeContextMenuContext, CodeDecoration, CodeRevisionContext, CodeSelectionContext } from '../model/types';
 import { matchesRevision } from '../model/selectionContext';
-import { useInlineCodeThreads, type InlineCodeThread } from './InlineCodeThreads';
+import { useInlineCodeThreads, type InlineCodeThread, type InlineCodeThreadAnchor } from './InlineCodeThreads';
 
 type EditorConstructionOptions = MonacoTypes.editor.IStandaloneEditorConstructionOptions;
 type DiffEditorConstructionOptions = MonacoTypes.editor.IDiffEditorConstructionOptions;
@@ -110,9 +110,12 @@ export default function DiffViewer({
     diffMode,
     viewVersion,
   });
+  const hasRetainedThreads = inlineThreads?.some(thread => thread.retainOnChange
+    && thread.context.repositoryAlias === revisionContext?.repositoryAlias
+    && thread.context.filePath === revisionContext?.filePath);
   const showsEditor = !binary && !tooLarge && !deleted &&
     (mode === 'file' ? content != null :
-      diffMode !== 'patch' && (!!patch || (originalContent || '') !== (modifiedContent || '')));
+      diffMode !== 'patch' && (!!patch || (originalContent || '') !== (modifiedContent || '') || !!hasRetainedThreads));
 
   // @monaco-editor/react при изменении controlled value вызывает setValue. Перед
   // этим пассивным effect сохраняем view state, а сразу после него восстанавливаем
@@ -162,8 +165,22 @@ export default function DiffViewer({
       return model.getValueInRange(context.range) === context.selectedText;
     } catch { return false; }
   };
+  const resolveThreadAnchor = (thread: InlineCodeThread, side: 'BASE' | 'HEAD', editor: MonacoTypes.editor.IStandaloneCodeEditor): InlineCodeThreadAnchor | null => {
+    const context = thread.context;
+    if (matchesModel(context, side, editor)) return { context, outdated: false };
+    const current = live.current.revisionContext;
+    if (!thread.retainOnChange || context.diffSide !== side || !current
+        || context.repositoryAlias !== current.repositoryAlias || context.filePath !== current.filePath) return null;
+    try {
+      const model = editor.getModel();
+      if (!model || model.isDisposed()) return null;
+      // Keep the saved coordinates and snippet intact. Only the display anchor is
+      // clamped if the original line no longer exists in this version of the file.
+      return { context: { ...context, range: model.validateRange(context.range) }, outdated: true };
+    } catch { return null; }
+  };
   const { refreshThreads, removeThreadZones, threadPortals } = useInlineCodeThreads(
-    inlineThreads, showsEditor, sideEditors, matchesModel, (context, editor) => {
+    inlineThreads, showsEditor, sideEditors, resolveThreadAnchor, (context, editor) => {
       if (mode !== 'diff' || diffMode !== 'inline' || context.diffSide !== 'BASE') {
         return { editor, afterLineNumber: context.range.endLineNumber };
       }
@@ -329,7 +346,7 @@ export default function DiffViewer({
     );
   }
 
-  if (!patch && (originalContent || '') === (modifiedContent || '')) {
+  if (!patch && (originalContent || '') === (modifiedContent || '') && !hasRetainedThreads) {
     return <Placeholder text={t('code.noChangesInFile')} />;
   }
 

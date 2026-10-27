@@ -6,11 +6,17 @@ import { matchesRevision } from '../model/selectionContext';
 import { InlineCodeThreadContent } from './InlineCodeThreadContent';
 import './inlineCodeThreads.css';
 
-/** React content anchored to an exact revision and selection in a Monaco side. */
+/** Persisted discussions can retain their original line after the code changes. */
 export interface InlineCodeThread {
   id: string;
   context: CodeSelectionContext;
-  content: ReactNode;
+  retainOnChange?: boolean;
+  content: ReactNode | ((state: { outdated: boolean; originalContext: ReactNode }) => ReactNode);
+}
+
+export interface InlineCodeThreadAnchor {
+  context: CodeSelectionContext;
+  outdated: boolean;
 }
 
 type Editor = Monaco.editor.IStandaloneCodeEditor;
@@ -24,6 +30,7 @@ interface ThreadZone {
   observer?: ResizeObserver;
   accessibilityContainer?: HTMLElement;
   showOriginalContext?: boolean;
+  anchor: InlineCodeThreadAnchor;
 }
 
 function sameAnchor(first: CodeSelectionContext, second: CodeSelectionContext): boolean {
@@ -37,11 +44,11 @@ export function useInlineCodeThreads(
   threads: InlineCodeThread[] | undefined,
   enabled: boolean,
   editors: React.MutableRefObject<Partial<Record<'BASE' | 'HEAD', Editor>>>,
-  matchesModel: (context: CodeSelectionContext, side: 'BASE' | 'HEAD', editor: Editor) => boolean,
+  resolveAnchor: (thread: InlineCodeThread, side: 'BASE' | 'HEAD', editor: Editor) => InlineCodeThreadAnchor | null,
   placement: (context: CodeSelectionContext, editor: Editor) => { editor: Editor; afterLineNumber: number; showOriginalContext?: boolean } | null,
 ) {
-  const live = useRef({ threads, enabled, matchesModel, placement });
-  live.current = { threads, enabled, matchesModel, placement };
+  const live = useRef({ threads, enabled, resolveAnchor, placement });
+  live.current = { threads, enabled, resolveAnchor, placement };
   const accessibilityContainers = useRef(new Map<HTMLElement, { original: string | null; count: number }>());
   const zonesRef = useRef<ThreadZone[]>([]);
   const [zones, setZones] = useState<ThreadZone[]>([]);
@@ -71,14 +78,17 @@ export function useInlineCodeThreads(
     if (live.current.enabled) for (const thread of live.current.threads ?? []) {
       const side = thread.context.diffSide;
       const sourceEditor = editors.current[side];
-      if (!sourceEditor || !live.current.matchesModel(thread.context, side, sourceEditor)) continue;
-      const target = live.current.placement(thread.context, sourceEditor);
+      if (!sourceEditor) continue;
+      const anchor = live.current.resolveAnchor(thread, side, sourceEditor);
+      if (!anchor) continue;
+      const target = live.current.placement(anchor.context, sourceEditor);
       if (!target?.editor.changeViewZones) continue;
       const { editor, afterLineNumber } = target;
       const existing = !force && previous.find(entry => entry.thread.id === thread.id && entry.editor === editor
         && sameAnchor(entry.thread.context, thread.context));
       if (existing) {
         existing.thread = thread;
+        existing.anchor = anchor;
         existing.showOriginalContext = target.showOriginalContext;
         if (existing.zone.afterLineNumber !== afterLineNumber) {
           existing.zone.afterLineNumber = afterLineNumber;
@@ -116,7 +126,7 @@ export function useInlineCodeThreads(
           accessibilityContainers.current.set(accessibilityContainer, saved);
           accessibilityContainer.removeAttribute('aria-hidden');
         }
-        next.push({ thread, editor, id, zone, contentNode, visibleHeight: 80, accessibilityContainer, showOriginalContext: target.showOriginalContext });
+        next.push({ thread, editor, id, zone, contentNode, visibleHeight: 80, accessibilityContainer, anchor, showOriginalContext: target.showOriginalContext });
       } catch { /* The model can be replaced while Monaco lays out. */ }
     }
     for (const entry of previous) if (!next.includes(entry)) {
@@ -221,8 +231,11 @@ export function useInlineCodeThreads(
       const sourceEditor = editors.current[thread.context.diffSide];
       if (!sourceEditor) return [];
       return [createPortal(<InlineCodeThreadContent context={thread.context} sourceEditor={sourceEditor}
-        targetEditor={entry.editor} afterLineNumber={entry.zone.afterLineNumber} showOriginalContext={entry.showOriginalContext}>
-        {thread.content}
+        targetEditor={entry.editor} afterLineNumber={entry.zone.afterLineNumber} showOriginalContext={entry.showOriginalContext}
+        outdated={entry.anchor.outdated} anchorRange={entry.anchor.context.range}>
+        {originalContext => typeof thread.content === 'function'
+          ? thread.content({ outdated: entry.anchor.outdated, originalContext })
+          : <>{originalContext}{thread.content}</>}
       </InlineCodeThreadContent>, entry.contentNode, thread.id)];
     }),
   };

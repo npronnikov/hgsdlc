@@ -57,7 +57,7 @@ const CapturingWorkbench = ({ contextMenu, decorations, inlineThreads }: CodeCha
     <button disabled={!contextMenu} onClick={() => contextMenu?.({ x: 0, y: 0, selectedText: next ? 'different' : 'old',
       range: selectionContext.range, selectionContext: next ? { ...selectionContext, repositoryAlias: 'frontend', filePath: 'new.ts', selectedText: 'different' } : selectionContext })}>Select code</button>
     <button onClick={() => setNext(true)}>Switch file</button>
-    {inlineThreads?.map((thread) => <div key={thread.id}>{thread.content}</div>)}
+    {inlineThreads?.map((thread) => <div key={thread.id}>{typeof thread.content === 'function' ? thread.content({ outdated: false, originalContext: null }) : thread.content}</div>)}
   </div>;
 };
 
@@ -359,8 +359,8 @@ describe('GatePanel actor and phase permissions', () => {
   });
   const copy = {
     ru: {
-      startApprove: 'Отправить на ревью', startRework: 'Отправить на ревью',
-      approve: 'Одобрить', rework: 'Отправить на доработку', ok: 'Ок',
+      startApprove: 'Ревью', startRework: 'Ревью',
+      approve: 'Одобрить', rework: 'Доработка', ok: 'Ок',
       hint: 'Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами',
     },
     en: {

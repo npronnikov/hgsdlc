@@ -9,13 +9,15 @@ export function useInlineCodeThreadNavigation() {
 }
 
 /** Keeps transient highlighting separate from the editor's selection and review markers. */
-export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, afterLineNumber, showOriginalContext, children }: {
+export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, afterLineNumber, showOriginalContext, outdated, anchorRange, children }: {
   context: CodeSelectionContext;
   sourceEditor: Monaco.editor.IStandaloneCodeEditor;
   targetEditor: Monaco.editor.IStandaloneCodeEditor;
   afterLineNumber: number;
   showOriginalContext?: boolean;
-  children: ReactNode;
+  outdated?: boolean;
+  anchorRange?: CodeSelectionContext['range'];
+  children: (originalContext: ReactNode) => ReactNode;
 }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -26,7 +28,7 @@ export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, a
   const active = hovered || focused || flashing;
 
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || outdated) return;
     const model = sourceEditor.getModel();
     if (!model || model.isDisposed() || model.getValueInRange(context.range) !== context.selectedText) return;
     const ids = sourceEditor.deltaDecorations([], [{
@@ -39,7 +41,7 @@ export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, a
     return () => {
       if (!model.isDisposed()) model.deltaDecorations(ids, []);
     };
-  }, [active, flashing, context, sourceEditor]);
+  }, [active, flashing, context, sourceEditor, outdated]);
 
   useLayoutEffect(() => {
     const listener = targetEditor.onDidChangeHiddenAreas?.(() => {
@@ -56,14 +58,17 @@ export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, a
   }, [targetEditor, afterLineNumber]);
 
   const revealCode = () => {
-    if (showOriginalContext) {
-      // Monaco renders deleted inline rows itself. Our original snippet retains
-      // the exact BASE selection instead of highlighting unrelated HEAD text.
+    if (showOriginalContext || outdated) {
+      // Reveal the saved snippet inside its discussion card, including when the
+      // user has collapsed the original context.
       targetEditor.revealLineInCenter(afterLineNumber);
+      const details = originalSnippet.current?.closest('details');
+      if (details) details.open = true;
       originalSnippet.current?.focus({ preventScroll: true });
     } else {
-      sourceEditor.setPosition({ lineNumber: context.range.startLineNumber, column: context.range.startColumn });
-      sourceEditor.revealRangeInCenter(context.range);
+      const range = anchorRange ?? context.range;
+      sourceEditor.setPosition({ lineNumber: range.startLineNumber, column: range.startColumn });
+      sourceEditor.revealRangeInCenter(range);
       sourceEditor.focus();
     }
     clearTimeout(flashTimer.current);
@@ -90,12 +95,11 @@ export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, a
       }}
       onContextMenu={event => event.stopPropagation()}
       onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-      {showOriginalContext && <figure className="code-inline-original-context"
-        aria-label={`BASE · ${context.range.startLineNumber}–${context.range.endLineNumber}`}>
-        <figcaption>BASE · {context.range.startLineNumber}–{context.range.endLineNumber}</figcaption>
+      {children((showOriginalContext || outdated) ? <figure className="code-inline-original-context"
+        aria-label={`${context.diffSide} · ${context.range.startLineNumber}–${context.range.endLineNumber}`}>
+        <figcaption>{context.diffSide} · {context.range.startLineNumber}–{context.range.endLineNumber}</figcaption>
         <pre ref={originalSnippet} tabIndex={-1}><code>{context.selectedText}</code></pre>
-      </figure>}
-      {children}
+      </figure> : null)}
     </div>
   </ThreadNavigation.Provider>;
 }
