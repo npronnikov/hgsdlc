@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -25,7 +26,9 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -36,6 +39,7 @@ public class PublishPipelineTxService {
     private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
+    private final RunRepositoryRepository runRepositoryRepository;
     private final JsonPayloads jsonPayloads;
     private final AfterCommitHookDispatcher hookDispatcher;
 
@@ -44,6 +48,7 @@ public class PublishPipelineTxService {
             ExecutionRunScheduleRepository runScheduleRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionAuditEventRepository auditEventRepository,
+            RunRepositoryRepository runRepositoryRepository,
             JsonPayloads jsonPayloads,
             AfterCommitHookDispatcher hookDispatcher
     ) {
@@ -51,6 +56,7 @@ public class PublishPipelineTxService {
         this.runScheduleRepository = runScheduleRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.auditEventRepository = auditEventRepository;
+        this.runRepositoryRepository = runRepositoryRepository;
         this.jsonPayloads = jsonPayloads;
         this.hookDispatcher = hookDispatcher;
     }
@@ -235,6 +241,80 @@ public class PublishPipelineTxService {
                 )
         );
         return run;
+    }
+
+    /**
+     * PR-группа распалась: человек закрыл PR(ы) группы без мёрджа — мёрджа больше не будет,
+     * ран покидает AWAITING_MERGE и уходит в PUBLISH_FAILED (причина {@code publish_pr_group_rejected}
+     * и {@code publish_failed} — одной транзакцией, по образцу markPublishCompleted с cause).
+     * Отклонённые репо-строки получают pr_status=FAILED, чтобы в UI было видно, чей PR отвергнут.
+     * Retry-publish доступен сразу: RunPublishService не переиспользует закрытый без мёрджа PR
+     * и откроет свежий по живой work-ветке.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markPublishPrRejected(UUID runId, List<String> rejectedAliases, int totalRepositories) {
+        RunEntity run = getRun(runId);
+        // Строгий гард: метод зовёт только шедулер RunPrStateService для AWAITING_MERGE-рана;
+        // любой другой статус (включая конкурентный cancel/complete) молчит — как CANCELLED-гард
+        // markPublishCompleted, но без записи события-причины
+        if (run.getStatus() != RunStatus.AWAITING_MERGE) {
+            return run;
+        }
+        List<String> aliases = rejectedAliases == null ? List.of() : rejectedAliases.stream().filter(Objects::nonNull).toList();
+        String errorMessage = "Pull request closed without merge: " + String.join(", ", aliases);
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                "publish_pr_group_rejected",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "rejected_repositories", String.join(", ", aliases),
+                        "repositories", totalRepositories,
+                        "merge_hint", "pull request was closed without merge; retry publish opens a fresh pull request from the work branch"
+                )
+        );
+        markRejectedRepositories(runId, aliases);
+        run.setStatus(RunStatus.PUBLISH_FAILED);
+        run.setPublishStatus(RunPublishStatus.FAILED);
+        run.setPublishErrorStep("merge");
+        run.setErrorCode("PR_CLOSED_WITHOUT_MERGE");
+        run.setErrorMessage(errorMessage);
+        run.setFinishedAt(null);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                "publish_failed",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "step", "merge",
+                        "error_code", run.getErrorCode(),
+                        "error_message", errorMessage
+                )
+        );
+        return run;
+    }
+
+    /** pr_status=FAILED у отклонённых репо-строк (остальные стадии и PR-атрибуты не трогаем). */
+    private void markRejectedRepositories(UUID runId, List<String> rejectedAliases) {
+        for (String alias : rejectedAliases) {
+            runRepositoryRepository.findByRunIdAndAlias(runId, alias).ifPresent((repository) ->
+                    runRepositoryRepository.updatePublishState(
+                            runId,
+                            alias,
+                            repository.getPublishStatus() == null ? RunPublishStatus.SUCCEEDED : repository.getPublishStatus(),
+                            repository.getPushStatus(),
+                            RunPublishStatus.FAILED,
+                            repository.getPublishCommitSha(),
+                            repository.getPrUrl(),
+                            repository.getPrNumber()
+                    ));
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

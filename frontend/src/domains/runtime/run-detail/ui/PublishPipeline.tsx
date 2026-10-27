@@ -24,7 +24,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
-import { DIRECT_PUSH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
+import { DIRECT_PUSH_ERROR_HINTS, PUBLISH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
 
 const { Text, Title } = Typography;
 
@@ -186,9 +186,11 @@ export function PublishPipeline({
   const isPrMode = run?.publish_mode === 'pr';
   const prStateByAlias = new Map(prStates.map((state) => [String(state.alias || ''), state]));
 
-  const directPushErrorHint = run?.publish_mode === 'direct_push'
+  // Подсказка по коду ошибки publish-фазы: direct-push-коды — только в direct-push-режиме,
+  // PR_CLOSED_WITHOUT_MERGE (PR закрыт без мёрджа) — в PR-режиме, где доступен retry
+  const errorCodeHint = run?.publish_mode === 'direct_push'
     ? DIRECT_PUSH_ERROR_HINTS[run?.error_code ?? ''] || null
-    : null;
+    : (isPrMode ? PUBLISH_ERROR_HINTS[run?.error_code ?? ''] || null : null);
 
   const repoCubes = (repository: RunRepositoryLike): RepoCube[] => {
     // До входа в publish-фазу (publishPhaseVisible=false) пер-репо статусы PENDING
@@ -304,8 +306,8 @@ export function PublishPipeline({
             <Text>
               <Text strong>{t('runInfo.step')}</Text> {run?.publish_error_step || '—'}
             </Text>
-            {directPushErrorHint && (
-              <Text type="warning">{directPushErrorHint}</Text>
+            {errorCodeHint && (
+              <Text type="warning">{errorCodeHint}</Text>
             )}
             <pre className="code-block publish-error-message">{run?.error_message || t('runInfo.noErrorMessage')}</pre>
           </Space>

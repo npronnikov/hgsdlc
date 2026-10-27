@@ -112,7 +112,7 @@ class RunPrStateServiceTest {
     }
 
     @Test
-    void finalizeDoesNotCompleteWhenAnyPrIsClosedWithoutMerge() throws Exception {
+    void finalizeRejectsRunWhenAnyPrIsClosedWithoutMerge() throws Exception {
         UUID runId = UUID.randomUUID();
         RunRepositoryEntity first = repository(runId, "api", 7);
         RunRepositoryEntity second = repository(runId, "web", 9);
@@ -124,10 +124,24 @@ class RunPrStateServiceTest {
 
         fx.service.finalizeIfAllPrsMerged(fx.run);
 
+        Mockito.verify(fx.publishPipelineTxService).markPublishPrRejected(runId, List.of("web"), 2);
         Mockito.verify(fx.publishPipelineTxService, Mockito.never())
                 .markPublishCompleted(ArgumentMatchers.any(UUID.class));
         Mockito.verify(fx.publishPipelineTxService, Mockito.never())
                 .markPublishCompleted(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+    }
+
+    @Test
+    void finalizeKeepsRunWaitingWhileAllPrsOpen() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity repository = repository(runId, "api", 7);
+        Fixture fx = fixture(runId, List.of(repository));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null));
+
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+
+        Mockito.verifyNoInteractions(fx.publishPipelineTxService);
     }
 
     @Test

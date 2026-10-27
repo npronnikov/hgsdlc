@@ -130,7 +130,10 @@ public class GitVerseScmApiClient implements ScmApiClient {
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return parsePrResult(response.body());
             }
-            if (response.statusCode() == 422 || response.statusCode() == 409) {
+            if (response.statusCode() == 422 || response.statusCode() == 409 || response.statusCode() == 400) {
+                // GitVerse (в отличие от Gitea 409/422) отвечает 400 VALIDATION_ERROR и на дубликат
+                // открытого PR — fallback ниже различает: нашёл пары веток → переиспользуем,
+                // нет → падаем с исходной ошибкой
                 Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, gitUsername, resolvedApiBaseUrl);
                 if (existingPr.isPresent()) {
                     return existingPr.get();
@@ -197,9 +200,10 @@ public class GitVerseScmApiClient implements ScmApiClient {
     ) {
         try {
             String resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
-            // Gitea-пейджинг: без limit список режется DEFAULT_PAGING_NUM (часто 10),
-            // а awaiting_merge-раны копят открытые run/*-PR — без полного скана
-            // find-or-create деградирует в create-then-fail на 409/422
+            // Пагинация: без page список режется DEFAULT_PAGING_NUM (часто 10), а awaiting_merge-раны
+            // копят открытые run/*-PR — без полного скана find-or-create деградирует в create-then-fail.
+            // Параметр именно per_page: публичный API GitVerse отвечает 400 на limit (проверено
+            // на api.gitverse.ru), но принимает per_page/page
             final int pageSize = 50;
             final int maxPages = 20;
             for (int page = 1; page <= maxPages; page++) {
@@ -210,7 +214,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
                                         + repo.owner()
                                         + "/"
                                         + repo.repo()
-                                        + "/pulls?state=open&limit=" + pageSize + "&page=" + page
+                                        + "/pulls?state=open&per_page=" + pageSize + "&page=" + page
                         ))
                         .timeout(requestTimeout)
                         .header("Accept", ACCEPT_HEADER)

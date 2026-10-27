@@ -21,7 +21,13 @@ const DIRECT_PUSH_ERROR_HINTS: Record<string, string> = {
   TARGET_SYNC_FAILED: 'Failed to fetch target branch before push. Check network/remote availability.',
 };
 
-export { DIRECT_PUSH_ERROR_HINTS };
+/** Подсказки по error_code publish-фазы, общие для всех publish-режимов. */
+const PUBLISH_ERROR_HINTS: Record<string, string> = {
+  ...DIRECT_PUSH_ERROR_HINTS,
+  PR_CLOSED_WITHOUT_MERGE: 'Pull request was closed without merge. Retry publish to open a fresh pull request from the work branch.',
+};
+
+export { DIRECT_PUSH_ERROR_HINTS, PUBLISH_ERROR_HINTS };
 
 const STATUS_COLORS: Record<string, string> = {
   succeeded: 'success',

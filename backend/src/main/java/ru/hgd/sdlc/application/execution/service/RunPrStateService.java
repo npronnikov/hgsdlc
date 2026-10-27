@@ -28,8 +28,10 @@ import java.util.UUID;
 
 /**
  * Живое состояние PR-группы рана: мёрдж выполняют люди в SCM-хосте (GitVerse), платформа
- * только наблюдает. Шедулер опрашивает AWAITING_MERGE-раны и завершает ран (COMPLETED),
- * как только все PR группы смёрджены; тот же fetch кормит GET /runs/{runId}/pr-states.
+ * только наблюдает. Шедулер опрашивает AWAITING_MERGE-раны: завершает ран (COMPLETED),
+ * как только все PR группы смёрджены, а PR, закрытый без мёрджа, разваливает группу —
+ * ран уходит в PUBLISH_FAILED с retry (retry откроет свежий PR); тот же fetch кормит
+ * GET /runs/{runId}/pr-states.
  */
 @Service
 @RequiredArgsConstructor
@@ -60,11 +62,12 @@ public class RunPrStateService {
     }
 
     /**
-     * Барьер «все PR группы смёрджены» → ран завершается. Закрытый без мёрджа PR не
-     * финализирует ран (ждём решения человека, статус виден в pr-states/UI), недоступное
-     * состояние просто пропускает тик. Событие-причина и завершение идут одной
-     * транзакцией (markPublishCompleted с cause) — при конкурентном cancel не пишется
-     * ни того, ни другого.
+     * Барьер «все PR группы смёрджены» → ран завершается; PR, закрытый без мёрджа,
+     * разваливает группу → ран уходит в PUBLISH_FAILED (PR_CLOSED_WITHOUT_MERGE, доступен
+     * retry-publish — он не переиспользует закрытый PR). Группа из открытых PR просто ждёт,
+     * недоступное состояние пропускает тик. Событие-причина и финальный статус идут одной
+     * транзакцией (markPublish* с cause) — при конкурентном cancel не пишется ни того,
+     * ни другого.
      */
     void finalizeIfAllPrsMerged(RunEntity run) {
         List<RunPrStateView> states = fetchPrStates(run.getId());
@@ -77,6 +80,14 @@ public class RunPrStateService {
                     "publish_pr_group_merged",
                     Map.of("repositories", states.size())
             );
+            return;
+        }
+        List<String> rejectedAliases = states.stream()
+                .filter((state) -> Boolean.TRUE.equals(state.closed()) && !Boolean.TRUE.equals(state.merged()))
+                .map(RunPrStateView::alias)
+                .toList();
+        if (!rejectedAliases.isEmpty()) {
+            publishPipelineTxService.markPublishPrRejected(run.getId(), rejectedAliases, states.size());
         }
     }
 

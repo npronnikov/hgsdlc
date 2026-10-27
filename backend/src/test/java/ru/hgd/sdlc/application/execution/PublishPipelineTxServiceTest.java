@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -19,11 +20,13 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,6 +103,7 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 Mockito.mock(ExecutionAuditEventRepository.class),
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class)
         );
@@ -128,6 +132,7 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 auditEventRepository,
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class)
         );
@@ -155,6 +160,7 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 auditEventRepository,
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class)
         );
@@ -188,6 +194,7 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 auditEventRepository,
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 hookDispatcher
         );
@@ -222,6 +229,7 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 Mockito.mock(ExecutionAuditEventRepository.class),
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class)
         );
@@ -230,6 +238,121 @@ class PublishPipelineTxServiceTest {
 
         Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
         Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPublishStatus());
+        Mockito.verify(runRepository, Mockito.never()).save(ArgumentMatchers.any(RunEntity.class));
+    }
+
+    @Test
+    void markPublishPrRejectedMovesAwaitingMergeRunToPublishFailed() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.AWAITING_MERGE);
+        run.setPublishStatus(RunPublishStatus.SUCCEEDED);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
+        RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                auditEventRepository,
+                runRepositoryRepository,
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        RunEntity updated = service.markPublishPrRejected(runId, List.of("web"), 2);
+
+        Assertions.assertEquals(RunStatus.PUBLISH_FAILED, updated.getStatus());
+        Assertions.assertEquals(RunPublishStatus.FAILED, updated.getPublishStatus());
+        Assertions.assertEquals("merge", updated.getPublishErrorStep());
+        Assertions.assertEquals("PR_CLOSED_WITHOUT_MERGE", updated.getErrorCode());
+        Assertions.assertTrue(updated.getErrorMessage().contains("web"));
+        Assertions.assertNull(updated.getFinishedAt());
+        ArgumentCaptor<AuditEventEntity> auditCaptor = ArgumentCaptor.forClass(AuditEventEntity.class);
+        Mockito.verify(auditEventRepository, Mockito.times(2)).save(auditCaptor.capture());
+        Assertions.assertEquals("publish_pr_group_rejected", auditCaptor.getAllValues().get(0).getEventType());
+        Assertions.assertEquals("publish_failed", auditCaptor.getAllValues().get(1).getEventType());
+    }
+
+    @Test
+    void markPublishPrRejectedMarksRejectedRepositoryPrFailed() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.AWAITING_MERGE);
+        RunRepositoryEntity webRepository = RunRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .alias("web")
+                .repoUrl("https://gitverse.com/owner/web.git")
+                .prUrl("https://gitverse.com/owner/web/pulls/9")
+                .prNumber(9)
+                .publishStatus(RunPublishStatus.SUCCEEDED)
+                .pushStatus(RunPublishStatus.SUCCEEDED)
+                .prStatus(RunPublishStatus.SUCCEEDED)
+                .publishCommitSha("sha")
+                .createdAt(Instant.now())
+                .build();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
+        RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(runRepositoryRepository.findByRunIdAndAlias(runId, "web")).thenReturn(Optional.of(webRepository));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                auditEventRepository,
+                runRepositoryRepository,
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        service.markPublishPrRejected(runId, List.of("web"), 1);
+
+        Mockito.verify(runRepositoryRepository).updatePublishState(
+                runId,
+                "web",
+                RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.FAILED,
+                "sha",
+                "https://gitverse.com/owner/web/pulls/9",
+                9
+        );
+    }
+
+    @Test
+    void markPublishPrRejectedLeavesNonAwaitingMergeRunUntouched() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.PR);
+        run.setStatus(RunStatus.COMPLETED);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        PublishPipelineTxService service = new PublishPipelineTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                Mockito.mock(ExecutionAuditEventRepository.class),
+                Mockito.mock(RunRepositoryRepository.class),
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(AfterCommitHookDispatcher.class)
+        );
+
+        RunEntity updated = service.markPublishPrRejected(runId, List.of("web"), 1);
+
+        Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
         Mockito.verify(runRepository, Mockito.never()).save(ArgumentMatchers.any(RunEntity.class));
     }
 
@@ -256,6 +379,7 @@ class PublishPipelineTxServiceTest {
                 runScheduleRepository,
                 nodeExecutionRepository,
                 auditEventRepository,
+                Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class)
         );

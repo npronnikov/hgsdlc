@@ -146,6 +146,57 @@ class ScmApiClientTest {
     }
 
     @Test
+    void gitVerseClientFallsBackToExistingPrOnDuplicateValidationError() throws Exception {
+        // GitVerse отвечает 400 VALIDATION_ERROR (а не Gitea-409) на дубликат открытого PR
+        // и отвергает параметр limit — фолбэк ищет пары веток в ?state=open&per_page=..&page=..
+        GitVerseScmApiClient gitVerseClient = new GitVerseScmApiClient(ScmProviderTestProperties.create());
+        List<RequestCapture> requests = new ArrayList<>();
+        server.createContext("/repos/PRJ/catalog/pulls", exchange -> {
+            RequestCapture capture = capture(exchange);
+            requests.add(capture);
+            if ("POST".equals(exchange.getRequestMethod())) {
+                respond(exchange, 400, """
+                        {"error":{"code":"VALIDATION_ERROR","message":"Invalid request parameters","status":"400"}}
+                        """);
+                return;
+            }
+            Assertions.assertEquals("GET", exchange.getRequestMethod());
+            Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+            Assertions.assertEquals("open", query.get("state"));
+            Assertions.assertEquals("50", query.get("per_page"));
+            Assertions.assertNull(query.get("limit"));
+            respond(exchange, 200, """
+                    [
+                      {
+                        "number": 88,
+                        "state": "open",
+                        "html_url": "http://127.0.0.1/repos/PRJ/catalog/pulls/88",
+                        "base": {"ref": "main"},
+                        "head": {"ref": "feature/gitea"}
+                      }
+                    ]
+                    """);
+        });
+        server.start();
+
+        PrResult result = gitVerseClient.createOrFindPullRequest(
+                "https://gitverse.ru/PRJ/catalog.git",
+                "main",
+                "gitea",
+                baseUrl(),
+                "secret",
+                "git-bot",
+                "feature/gitea",
+                "Publish Catalog",
+                "Body"
+        );
+
+        Assertions.assertEquals("http://127.0.0.1/repos/PRJ/catalog/pulls/88", result.url());
+        Assertions.assertEquals(88, result.number());
+        Assertions.assertEquals(2, requests.size());
+    }
+
+    @Test
     void sourceControlClientUsesTenantAwarePullRequestEndpoint() throws Exception {
         SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
         List<RequestCapture> requests = new ArrayList<>();
