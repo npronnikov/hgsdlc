@@ -398,9 +398,15 @@ export class World {
 
   private async saveFlow(name: string, publish: boolean): Promise<this> {
     const path = name === 'smoke' ? SMOKE_FLOW_PATH : resolve(FLOWS_DIR, `${name}.yaml`);
-    const yaml = readFileSync(path, 'utf8');
-    const { id, canonical } = flowMeta(yaml);
-    if (!id) throw new Error(`saveFlow(${name}): no 'id:' in ${path}`);
+    const fixtureYaml = readFileSync(path, 'utf8');
+    const fixture = flowMeta(fixtureYaml);
+    if (!fixture.id) throw new Error(`saveFlow(${name}): no 'id:' in ${path}`);
+    // Каждый импорт независим: параллельные тесты не создают/меняют один draft.
+    const id = `${fixture.id}-${runTag()}`;
+    const canonical = `${id}@${fixture.canonical!.split('@')[1]}`;
+    const yaml = fixtureYaml
+      .replace(/^id:.*$/m, `id: ${id}`)
+      .replace(/^canonical_name:.*$/m, `canonical_name: ${canonical}`);
     const res = await this.request.post(`/api/flows/${id}/save`, {
       headers: this.authHeaders(this.adminToken, this.idempotent()),
       data: {
@@ -424,7 +430,7 @@ export class World {
         resource_version: 0,
       },
     });
-    if (!res.ok() && res.status() !== 409) {
+    if (!res.ok()) {
       throw new Error(`saveFlow(${name}) failed: HTTP ${res.status()} ${await res.text()}`);
     }
     const data = (await unwrap(res)) as { canonical_name?: string } | null;

@@ -24,6 +24,8 @@ CI подключён; фактический результат зависит 
 
 - **Независимость важнее связного сценария.** Каждый `test()` зелёный и запускается сам по себе — нет
   каскадных ошибок, за прогон видны все проблемы, любой сценарий можно найти через grep и запустить для PR.
+  `World.importFlow()` сохраняет фикстуру с уникальными `id` и `canonical_name`, чтобы параллельные
+  сценарии не создавали и не меняли один общий черновик.
 - **UI только там, где он проверяется.** Подготовка данных идёт через API (быстро и детерминированно);
   мы не ведём браузер через несколько экранов ради одного гейта.
 - **`data-testid` вместо AntD-CSS/`.first()`.** Стабильный контракт локаторов на уровне предметной области.
@@ -37,7 +39,7 @@ CI подключён; фактический результат зависит 
 | gates | `gate-approval` | Approve на human_approval → run completed |
 | gates | `gate-takeover` | Human Takeover: start → `human_takeover`, continue (без новых коммитов) → `completed` |
 | gates | `gate-human-input` | Заполнение опросника в UI двигает ран к human_approval |
-| gates | `gate-rbac-inbox` | PRODUCT_OWNER видит свой гейт (положительная проверка через API), admin без роли — нет |
+| gates | `gate-rbac-inbox` | PRODUCT_OWNER и admin видят гейт; TEAM_MEMBER той же команды без разрешённой роли — нет |
 | gates | `gate-rework` | Rework (3 строки + целый файл) перезапускает ai-ноду, повторный approve → `completed`; решение зафиксировано в аудите (`gate_rework_requested`) |
 | runtime | `flow-happy-journey` | smoke-flow: input(UI) → approve(UI) → completed (сквозной) |
 | runtime | `run-artifacts` | Артефакт опросника сохранён, его **контент** читается (`/artifacts/{v}/content`) и отображается на Artifacts |
@@ -65,7 +67,7 @@ CI подключён; фактический результат зависит 
 | Гейт `human_approval`: Approve | `gate-approval`, `flow-happy-journey` | run → `completed` |
 | Гейт `human_approval`: Human Takeover | `gate-takeover` | start → `human_takeover`; continue (`allow_unchanged_takeover`) → `completed` + аудит `human_takeover_completed` |
 | Гейт `human_approval`: Rework | `gate-rework` | rework перезапускает ai-ноду (attempt 2), повторный approve → `completed`; аудит `gate_rework_requested` с инструкцией |
-| RBAC: role-scoped gate inbox | `gate-rbac-inbox` | положительная проверка (PO видит гейт через API), затем admin без team-роли его не видит |
+| RBAC: role-scoped gate inbox | `gate-rbac-inbox` | PO видит гейт через API и открывает его из UI; TEAM_MEMBER без разрешённой роли его не видит; admin видит гейт по операторским правам |
 | Артефакты рана (аудит выполнения) | `run-artifacts` | артефакт есть в API, его **контент** читается и отображается на Artifacts |
 | Работа с кодом рана | `run-code-editor` | `GET /changes` непуст (workspace_ready), `GET /file` даёт hash, `PUT /file` (на гейте, не terminal/running) меняет content-hash, повторное чтение подтверждает |
 | Размер полей instruction | `instruction-resizing` | Реальные страницы Flow и gate с API-фикстурами: ручной resize семи вариантов полей, ввод без сброса высоты, сериализация/повторное открытие, защищённый draft и прокрутка на низком viewport; Monaco загружается из локальных frontend-зависимостей |

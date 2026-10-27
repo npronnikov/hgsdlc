@@ -10,6 +10,8 @@ export class GateConsole {
 
   async approve(comment?: string): Promise<void> {
     await this.page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
+    // С reviewers прямое одобрение находится в подменю, открываемом наведением.
+    await this.page.getByRole('menu').getByText(/^(Approve|Одобрить)$/).hover();
     await this.page.getByTestId(TESTIDS.gate.approveOpen).click();
     const drawer = this.page.getByTestId(TESTIDS.gate.actionDrawer);
     await drawer.waitFor({ state: 'visible' });
