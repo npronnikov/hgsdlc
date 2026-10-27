@@ -52,6 +52,11 @@ public final class HumanApprovalContract {
                 : TeamRole.valueOf(node.getAssignee().trim().toUpperCase(Locale.ROOT));
     }
 
+    public static List<TeamRole> assigneeRoles(NodeModel node) {
+        TeamRole snapshotRole = assignee(node);
+        return RoleAssignments.approvalAssigneeRoles(node.getAssignee() == null ? null : snapshotRole);
+    }
+
     public static List<String> reviewers(NodeModel node) {
         return node.getReviewers() == null ? List.of() : node.getReviewers().stream()
                 .map(role -> TeamRole.valueOf(role.trim().toUpperCase(Locale.ROOT)).name()).toList();

@@ -72,7 +72,8 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         String marker = "{\"human_approval_contract\":\"role_review_v1\"}";
         run = runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
                 .targetBranch("main").flowCanonicalName("comments@1.0")
-                .flowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"reviewers\":[\"QA\",\"SA\"]}]}")
+                .flowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"node_kind\":\"human_approval\","
+                        + "\"assignee\":\"DEV\",\"reviewers\":[\"QA\",\"SA\"]}]}")
                 .launchParamsJson(marker).status(RunStatus.WAITING_GATE).currentNodeId("approval")
                 .featureRequest("review").workspaceRoot(tempDir.toString()).createdBy("test")
                 .createdAt(Instant.now()).build());
@@ -306,7 +307,8 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void devAndQaCommentWithIndependentSlotVersionsAndNoCycleOrGateVersionChange() throws Exception {
-        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"reviewers\":[\"DEV\",\"QA\",\"SA\"]}]}");
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"node_kind\":\"human_approval\","
+                + "\"assignee\":\"TEAM_MEMBER\",\"reviewers\":[\"DEV\",\"QA\",\"SA\"]}]}");
         runRepository.save(run);
         gate.setAssigneeRole("TEAM_MEMBER");
         gate = gateInstanceRepository.save(gate);

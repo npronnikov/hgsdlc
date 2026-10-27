@@ -2203,6 +2203,18 @@ describe('server assignment controls', () => {
     expect(screen.getByTitle('Label NewServerRole')).toBeInTheDocument();
     expect(screen.queryAllByTitle('Label Assignee')).toHaveLength(1);
   });
+  it('shows all default assignee roles without turning them into an explicit assignment', () => {
+    const metadata = catalog();
+    Object.assign(metadata.defaults, { approval_assignee_roles: ['Assignee', 'NewServerRole'] });
+    auth.roleCatalog = metadata;
+    const instance = editor();
+    render(<NodeBasicFields editor={instance} />);
+    expect(screen.getByText('Default: Label Assignee, Label NewServerRole')).toBeInTheDocument();
+    expect(instance.updateSelectedNode).not.toHaveBeenCalled();
+    fireEvent.mouseDown(selectFor('Assignee role').querySelector('.ant-select-selector')!);
+    fireEvent.click(screen.getByTitle('Label Assignee'));
+    expect(instance.updateSelectedNode).toHaveBeenCalledWith({ assignee: 'Assignee' });
+  });
   it.each([true, false])('filters reviewers only when the server constraint is %s', exclude => {
     auth.roleCatalog = catalog(exclude);
     const instance = editor({ assignee: 'Assignee', reviewers: ['NewServerRole'] });

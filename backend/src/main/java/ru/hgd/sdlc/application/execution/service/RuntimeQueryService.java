@@ -174,6 +174,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
                 .filter(gate -> gate.getGateKind() != GateKind.HUMAN_APPROVAL || approvalInboxTask(gate, user))
                 .filter((gate) -> {
                     if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) return true;
+                    if (gate.getGateKind() == GateKind.HUMAN_INPUT) return inputInboxTask(gate, user);
                     String role = gate.getAssigneeRole();
                     if (role == null || role.isBlank()) {
                         role = ru.hgd.sdlc.domain.auth.RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
@@ -181,6 +182,14 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
                     return user.hasRoleName(role);
                 })
                 .toList();
+    }
+
+    private boolean inputInboxTask(GateInstanceEntity gate, User user) {
+        try {
+            return reviewPolicy.inputPermissions(gate, user).permissions().canSubmit();
+        } catch (ForbiddenException | NotFoundException | ConflictException | ValidationException ex) {
+            return false;
+        }
     }
 
     private boolean approvalInboxTask(GateInstanceEntity gate, User user) {

@@ -38,9 +38,11 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
   const metadataUnavailable = !roleCatalog || roleCatalogLoading || Boolean(roleCatalogError);
   const optionsFor = (ids: string[] = []) => ids.map(id => ({ value: id, label: roleCatalog?.roles.find(role => role.id === id)?.label ?? id }));
   const normalized = editor.normalizedAssignments?.[selectedNode?.id ?? ''];
+  const defaultAssigneeRoles = roleCatalog?.defaults.approval_assignee_roles;
   const assignee = typeof data.assignee === 'string'
     ? (normalized?.assignee ?? data.assignee)
-    : (data.assignee === undefined ? roleCatalog?.defaults.approval_assignee : undefined);
+    : (data.assignee === undefined && !defaultAssigneeRoles ? roleCatalog?.defaults.approval_assignee : undefined);
+  const reviewerExcludedRole = assignee ?? roleCatalog?.defaults.approval_assignee;
   const reviewers = Array.isArray(data.reviewers) && data.reviewers.every(role => typeof role === 'string')
     ? (normalized?.reviewers ?? data.reviewers as string[]) : undefined;
   const allowedRoles = Array.isArray(data.allowedRoles) && data.allowedRoles.every(role => typeof role === 'string')
@@ -172,9 +174,13 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
                 value={assignee}
                 options={optionsFor(roleCatalog?.assignments.approval_assignees)}
                 disabled={isReadOnly || metadataUnavailable}
-                onChange={(assignee: string) => {
+                allowClear
+                placeholder={defaultAssigneeRoles && t('flowEditor.defaultAssigneeRoles', {
+                  roles: optionsFor(defaultAssigneeRoles).map(option => option.label).join(', '),
+                })}
+                onChange={(assignee: string | undefined) => {
                   if (roleCatalog?.constraints.reviewers_exclude_assignee && Array.isArray(data.reviewers)) {
-                    const nextReviewers = (reviewers ?? data.reviewers).filter(role => role !== assignee);
+                    const nextReviewers = (reviewers ?? data.reviewers).filter(role => role !== (assignee ?? roleCatalog.defaults.approval_assignee));
                     updateSelectedNode({ assignee, reviewers: nextReviewers.length ? nextReviewers : undefined });
                   } else {
                     updateSelectedNode({ assignee });
@@ -190,7 +196,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
               <Select
                 mode="multiple"
                 value={reviewers}
-                options={optionsFor(roleCatalog?.assignments.approval_reviewers.filter(id => !roleCatalog.constraints.reviewers_exclude_assignee || id !== assignee))}
+                options={optionsFor(roleCatalog?.assignments.approval_reviewers.filter(id => !roleCatalog.constraints.reviewers_exclude_assignee || id !== reviewerExcludedRole))}
                 disabled={isReadOnly || metadataUnavailable}
                 allowClear
                 onChange={(reviewers: string[]) => updateSelectedNode({ reviewers: reviewers.length ? reviewers : undefined })}

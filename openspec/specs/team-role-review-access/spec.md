@@ -38,7 +38,7 @@ DEV, QA и SA SHALL иметь общие командные возможнос�
 
 ### Requirement: Exact assignee role authorization
 
-Прямое решение, отправка на ревью и окончательное решение SHALL быть доступны активному пользователю с доступом к run и точной эффективной assignee-ролью либо платформенному оператору. Assignee SHALL обозначать роль, а не назначенного человека; начальное и финальное действия SHALL допускать разных пользователей этой роли. Права общих командных операций SHALL NOT делать DEV, QA или SA совпадающими с assignee TEAM_MEMBER.
+Прямое решение, отправка на ревью и окончательное решение SHALL быть доступны активному пользователю с доступом к run и точной явно заданной assignee-ролью либо платформенному оператору. При отсутствии assignee в сохранённом flow snapshot эти действия SHALL быть доступны TEAM_MEMBER, DEV, QA и SA. Assignee SHALL обозначать роль, а не назначенного человека; начальное и финальное действия SHALL допускать разных пользователей разрешённых ролей. Явный assignee TEAM_MEMBER SHALL NOT совпадать с DEV, QA или SA. Этот же выбор между дефолтом и явным назначением SHALL применяться к takeover, комментариям, редактированию файлов, assistant mutation и inbox.
 
 #### Scenario: Different product owners make initial and final decisions
 - **WHEN** один PRODUCT_OWNER отправил gate с assignee PRODUCT_OWNER на ревью, а другой доступный PRODUCT_OWNER принимает окончательное решение после расхождения
@@ -48,9 +48,17 @@ DEV, QA и SA SHALL иметь общие командные возможнос�
 - **WHEN** TEAM_MEMBER пытается выполнить assignee-действие gate с assignee QA
 - **THEN** API возвращает `403` без изменения gate
 
-#### Scenario: Fallback role is still exact
-- **WHEN** DEV пытается выполнить assignee-действие gate без явно заданного assignee
-- **THEN** система применяет assignee TEAM_MEMBER и отклоняет действие DEV с `403`
+#### Scenario: Default assignee includes general team roles
+- **WHEN** TEAM_MEMBER, DEV, QA либо SA выполняет assignee-действие gate без явно заданного assignee
+- **THEN** система разрешает действие при соблюдении ограничений команды, фазы, активности аккаунта и режима запуска
+
+#### Scenario: Explicit team member remains exact
+- **WHEN** DEV, QA либо SA пытается выполнить assignee-действие gate с явным assignee TEAM_MEMBER
+- **THEN** система отклоняет действие с `403`
+
+#### Scenario: Input inbox uses the complete role list
+- **WHEN** human_input не содержит allowed_roles либо содержит несколько явно разрешённых ролей
+- **THEN** inbox применяет тот же дефолт TEAM_MEMBER/DEV/QA/SA либо полный явный список, что и submit permissions, а не только scalar assignee_role гейта
 
 ### Requirement: Reviewer candidate eligibility
 

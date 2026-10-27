@@ -40,7 +40,7 @@ Legacy-алиасы (нормализуются ДО валидации): `type:
 
 Вид ноды фиксирован при создании — сменить kind нельзя, только удалить и пересоздать. `on_failure` у ai/command ЗАПРЕЩЁН валидатором (unrecoverable-ошибки идут неявно в `failure_node_id` — см. flow-validation); значение `on_failure` в enum TransitionName существует только для этого неявного маршрута.
 
-Human approval: `assignee` — одна из PRODUCT_OWNER, TEAM_MEMBER, DEV, QA, SA (по умолчанию TEAM_MEMBER). `reviewers` — необязательный непустой массив уникальных ролей без assignee; регистр нормализуется. Старое `allowed_roles` запрещено, включая null/пустой массив. Human input сохраняет `allowed_roles`.
+Human approval: явный `assignee` — одна точная роль из PRODUCT_OWNER, TEAM_MEMBER, DEV, QA, SA. При отсутствии `assignee` доступны TEAM_MEMBER, DEV, QA и SA; явный TEAM_MEMBER не включает новые роли. `reviewers` — необязательный непустой массив уникальных ролей без явного assignee (без TEAM_MEMBER при отсутствующем assignee); регистр нормализуется. Старое `allowed_roles` запрещено, включая null/пустой массив. Human input использует `allowed_roles`; отсутствующий или пустой список разрешает TEAM_MEMBER, DEV, QA и SA.
 
 ## Handlers и HandlerConfig
 - `ai`/`command`: предопределённые `on_success`, `on_failure` + КАСТОМНЫЕ `on_<route>` (любой ключ `on_*` кроме системных; нужны для `routing_type: dynamic`). Поля handler: `transition` (обязат., target node id), `max_loop_count` (≥1), `session_policy`, `keep_changes`.

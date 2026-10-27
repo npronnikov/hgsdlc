@@ -525,10 +525,8 @@ public class AuthorizationService implements AuthorizeUseCase {
     }
 
     private boolean hasTeamMemberCapabilities(User user) {
-        return user != null && (user.hasTeamRole(TeamRole.TEAM_MEMBER)
-                || user.hasTeamRole(TeamRole.DEV)
-                || user.hasTeamRole(TeamRole.QA)
-                || user.hasTeamRole(TeamRole.SA));
+        return user != null && user.getTeamRole() != null
+                && ru.hgd.sdlc.domain.auth.RoleAssignments.TEAM_MEMBER_ROLES.contains(user.getTeamRole());
     }
 
     private void ensureTeamExists(UUID teamId) {

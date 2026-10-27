@@ -803,6 +803,7 @@
     "fieldNodeType": "Node type",
     "tipNodeType": "Node type is set when node is created and cannot be changed.",
     "fieldAssigneeRole": "Assignee role",
+    "defaultAssigneeRoles": "Default: {{roles}}",
     "fieldReviewerRoles": "Reviewer roles (optional)",
     "fieldApproveInputRole": "Approve/Input role",
     "phUserRolePassGate": "User role to pass gate",

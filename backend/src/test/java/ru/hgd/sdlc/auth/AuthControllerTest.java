@@ -55,6 +55,10 @@ class AuthControllerTest {
                         .header("Accept-Language", "ru"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.defaults.approval_assignee").value("TEAM_MEMBER"))
+                .andExpect(jsonPath("$.data.defaults.approval_assignee_roles",
+                        org.hamcrest.Matchers.contains("TEAM_MEMBER", "DEV", "QA", "SA")))
+                .andExpect(jsonPath("$.data.defaults.human_input_roles",
+                        org.hamcrest.Matchers.contains("TEAM_MEMBER", "DEV", "QA", "SA")))
                 .andExpect(jsonPath("$.data.assignments.human_input_roles", org.hamcrest.Matchers.hasItems("DEV", "QA", "SA")))
                 .andExpect(jsonPath("$.data.roles[0].label").value("Администратор"));
 

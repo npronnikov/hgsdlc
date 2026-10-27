@@ -8,11 +8,11 @@
 
 ### Requirement: Role-based approval YAML contract
 
-Нода human_approval SHALL принимать необязательный scalar assignee и необязательный reviewers — массив командных ролей PRODUCT_OWNER, TEAM_MEMBER, DEV, QA, SA. При отсутствии assignee эффективной ролью SHALL быть TEAM_MEMBER. Значения SHALL нормализоваться без учёта регистра. Указанный assignee SHALL быть непустой строкой допустимой роли; указанный reviewers SHALL быть непустым массивом непустых допустимых ролей без дублей после нормализации и без эффективной assignee-роли. Глобальные роли SHALL NOT приниматься в этих полях.
+Нода human_approval SHALL принимать необязательный scalar assignee и необязательный reviewers — массив командных ролей PRODUCT_OWNER, TEAM_MEMBER, DEV, QA, SA. При отсутствии assignee разрешёнными assignee-ролями SHALL быть TEAM_MEMBER, DEV, QA и SA; scalar snapshot label SHALL оставаться TEAM_MEMBER. Явный assignee SHALL разрешать только указанную роль. Значения SHALL нормализоваться без учёта регистра. Указанный assignee SHALL быть непустой строкой допустимой роли; указанный reviewers SHALL быть непустым массивом непустых допустимых ролей без дублей после нормализации и без явно заданной assignee-роли либо TEAM_MEMBER при отсутствующем assignee. Глобальные роли SHALL NOT приниматься в этих полях.
 
 #### Scenario: No assignment fields
 - **WHEN** валидируется human_approval без assignee и reviewers
-- **THEN** нода принимается с эффективным assignee TEAM_MEMBER и без review cycle configuration
+- **THEN** нода принимается с разрешёнными assignee-ролями TEAM_MEMBER, DEV, QA, SA и без review cycle configuration; поле assignee остаётся отсутствующим
 
 #### Scenario: Lowercase roles
 - **WHEN** assignee равен product_owner, а reviewers равен [dev, qa]
@@ -61,7 +61,8 @@
 
 #### Scenario: Absent assignee uses a server default without rewriting YAML
 - **WHEN** редактор открывает ноду без assignee и получает default из backend catalog
-- **THEN** selector показывает этот default, но round-trip без пользовательского изменения не добавляет assignee в YAML
+- **THEN** selector показывает полный список default assignee roles, но round-trip без пользовательского изменения не добавляет assignee в YAML
+- **AND** явный выбор TEAM_MEMBER остаётся отличимым от отсутствия assignee; очистка выбора восстанавливает дефолт
 
 #### Scenario: Server supplies a client-unknown role
 - **WHEN** backend catalog и validation допускают role id, не известный предыдущей сборке frontend

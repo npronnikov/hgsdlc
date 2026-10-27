@@ -63,7 +63,8 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
         var cycle = cycles.findByGateId(gateId).orElse(null);
         var allSlots = cycle == null ? List.<GateReviewSlotEntity>of() : slots.findByCycleId(cycle.getId());
         var role = TeamRole.valueOf(gate.getAssigneeRole());
-        var participantRoles = java.util.EnumSet.of(role);
+        var assigneeRoles = HumanApprovalContract.assigneeRoles(node);
+        var participantRoles = java.util.EnumSet.copyOf(assigneeRoles);
         HumanApprovalContract.reviewers(node).forEach(reviewer -> participantRoles.add(TeamRole.valueOf(reviewer)));
         var state = stateResults.snapshot(gate, cycle, allSlots);
         boolean assignee = allowed(() -> {
@@ -108,12 +109,12 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
                         reviewerSlot == null ? null : reviewerSlot.getId(),
                         reviewerSlot == null ? null : reviewerSlot.getResourceVersion()),
                 new GateReviewReadResult.CommentSummary(history.size(), history.isEmpty() ? null
-                        : history.get(history.size() - 1).getCreatedAt()), roleCandidates.resolve(run, participantRoles));
+                        : history.get(history.size() - 1).getCreatedAt()), roleCandidates.resolve(run, participantRoles), assigneeRoles);
     }
 
     private boolean allowed(Supplier<Boolean> action) {
         try { return action.get(); }
-        catch (ForbiddenException | ConflictException | NotFoundException ex) { return false; }
+        catch (ForbiddenException | ConflictException | NotFoundException | ValidationException ex) { return false; }
     }
 
     @Override public GateReviewStateViewResult startReview(UUID id, StartGateReviewCommand command, User actor) {
@@ -143,7 +144,7 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
         var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
             policy.requireMutationAccess(gate.getRunId(), actor);
-            policy.requireAssignee(gate.getRunId(), TeamRole.valueOf(gate.getAssigneeRole()), actor);
+            policy.requireAssignee(gate, actor);
         }
     }
 }

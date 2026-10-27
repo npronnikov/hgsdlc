@@ -886,6 +886,22 @@ function hook(state: GateReview): UseGateReviewResult {
 }
 beforeEach(async () => { await i18n.changeLanguage('en'); });
 describe('GateReviewPanel', () => {
+  it('shows candidates from every default assignee role', () => {
+    const state = reviewFixture({ assignee_role: 'TEAM_MEMBER' });
+    Object.assign(state, {
+      assignee_roles: ['TEAM_MEMBER', 'DEV', 'QA', 'SA'],
+      role_candidates: [
+        { user_id: 'dev', role: 'DEV', username: 'dev-login', display_name: 'Developer' },
+        { user_id: 'qa', role: 'QA', username: 'qa-login', display_name: 'Tester' },
+      ],
+    });
+    render(<GateReviewPanel display="participants" review={hook(state)}
+      decisionComment="" onDecisionCommentChange={vi.fn()} />);
+    expect(screen.getByText('Developer')).toBeInTheDocument();
+    expect(screen.getByText('Tester')).toBeInTheDocument();
+    expect(screen.getByText('DEV · assignee')).toBeInTheDocument();
+    expect(screen.getByText('QA · assignee')).toBeInTheDocument();
+  });
   it('shows profile display names for project-team candidates before a review starts', () => {
     const state = reviewFixture();
     Object.assign(state, { role_candidates: [

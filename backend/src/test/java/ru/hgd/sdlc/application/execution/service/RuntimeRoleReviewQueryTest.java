@@ -11,6 +11,53 @@ class RuntimeRoleReviewQueryTest extends GateReviewDecisionTestBase {
     @Autowired RuntimeQueryService query;
     @Autowired ru.hgd.sdlc.application.dashboard.OverviewService overview;
     @Autowired ru.hgd.sdlc.application.execution.RunStateTxService state;
+    @Autowired GateReviewQueryService reviewQuery;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = TeamRole.class,
+            names = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void defaultApprovalIncludesGeneralTeamRolesInPermissionsAndInbox(TeamRole role) {
+        run.setFlowSnapshotJson(FLOW.replace("\"assignee\":\"DEV\",", ""));
+        run = runRepository.save(run);
+        gate.setAssigneeRole("TEAM_MEMBER");
+        gate = gateInstanceRepository.save(gate);
+        var user = actor(role);
+
+        var review = reviewQuery.getReview(gate.getId(), user);
+        assertTrue(review.permissions().canApprove());
+        assertTrue(review.permissions().canRework());
+        assertTrue(review.permissions().canStartReview());
+        assertTrue(review.permissions().canTakeover());
+        assertTrue(review.permissions().canComment());
+        assertEquals(1, query.findGateInbox(user).size());
+        assertDoesNotThrow(() -> reviewQuery.requireAssistantMutationAccess(gate.getId(), user));
+
+        run.setFlowSnapshotJson(FLOW.replace("\"assignee\":\"DEV\"", "\"assignee\":\"TEAM_MEMBER\""));
+        run = runRepository.save(run);
+        assertEquals(role == TeamRole.TEAM_MEMBER, reviewQuery.getReview(gate.getId(), user).permissions().canApprove());
+        assertEquals(role == TeamRole.TEAM_MEMBER ? 1 : 0, query.findGateInbox(user).size());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = TeamRole.class,
+            names = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void inputInboxUsesAllEffectiveRolesInsteadOfFirstStoredRole(TeamRole role) {
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"node_kind\":\"human_input\"}]}");
+        run = runRepository.save(run);
+        gate.setGateKind(GateKind.HUMAN_INPUT);
+        gate.setStatus(GateStatus.AWAITING_INPUT);
+        gate.setAssigneeRole("TEAM_MEMBER");
+        gate = gateInstanceRepository.save(gate);
+        var user = actor(role);
+
+        assertEquals(1, query.findGateInbox(user).size());
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"node_kind\":\"human_input\","
+                + "\"allowed_roles\":[\"QA\",\"SA\"]}]}");
+        run = runRepository.save(run);
+        gate.setAssigneeRole("QA");
+        gate = gateInstanceRepository.save(gate);
+        assertEquals(role == TeamRole.QA || role == TeamRole.SA ? 1 : 0, query.findGateInbox(user).size());
+    }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.EnumSource(value = GateStatus.class, names = {

@@ -40,7 +40,7 @@ export interface RoleCatalog {
     approval_reviewers: string[];
     human_input_roles: string[];
   };
-  defaults: { approval_assignee: string; human_input_roles: string[] };
+  defaults: { approval_assignee: string; approval_assignee_roles?: string[]; human_input_roles: string[] };
   constraints: { reviewers_exclude_assignee: boolean };
 }
 
@@ -69,6 +69,9 @@ export function isRoleCatalog(value: unknown): value is RoleCatalog {
   }
   return typeof catalog.defaults.approval_assignee === 'string'
     && catalog.assignments.approval_assignees.includes(catalog.defaults.approval_assignee)
+    && (catalog.defaults.approval_assignee_roles === undefined
+      || (stringList(catalog.defaults.approval_assignee_roles) && catalog.defaults.approval_assignee_roles.length > 0
+        && catalog.defaults.approval_assignee_roles.every((id) => catalog.assignments.approval_assignees.includes(id))))
     && stringList(catalog.defaults.human_input_roles)
     && catalog.defaults.human_input_roles.every((id) => catalog.assignments.human_input_roles.includes(id));
 }

@@ -75,12 +75,13 @@ class GateReviewPolicyServiceTest {
         assertThrows(ForbiddenException.class, () -> policy.requireAssignee(runId, different, user));
     }
 
-    @Test
-    void omittedAssigneeMeansExactTeamMember() {
+    @ParameterizedTest
+    @EnumSource(value = TeamRole.class, names = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void omittedAssigneeAllowsGeneralTeamRoles(TeamRole role) {
         accessibleTeamRun();
         activeProjectTeam();
-        assertDoesNotThrow(() -> policy.requireAssignee(runId, null, actor(TeamRole.TEAM_MEMBER)));
-        assertThrows(ForbiddenException.class, () -> policy.requireAssignee(runId, null, actor(TeamRole.DEV)));
+        assertDoesNotThrow(() -> policy.requireAssignee(runId, null, actor(role)));
+        assertThrows(ForbiddenException.class, () -> policy.requireAssignee(runId, null, actor(TeamRole.PRODUCT_OWNER)));
     }
 
     @ParameterizedTest

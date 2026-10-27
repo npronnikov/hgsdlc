@@ -41,6 +41,7 @@ public class RoleCatalogService {
                 "approval_assignees", teamRoles, "approval_reviewers", teamRoles,
                 "human_input_roles", roles.stream().map(RoleCatalogResult.Descriptor::id).toList()),
                 Map.of("approval_assignee", RoleAssignments.DEFAULT_APPROVAL_ASSIGNEE.name(),
+                        "approval_assignee_roles", RoleAssignments.DEFAULT_APPROVAL_ASSIGNEES.stream().map(Enum::name).toList(),
                         "human_input_roles", RoleAssignments.DEFAULT_INPUT_ROLES),
                 Map.of("reviewers_exclude_assignee", true));
     }

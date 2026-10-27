@@ -17,24 +17,26 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
   const initial = state?.phase === 'AWAITING_ASSIGNEE_DECISION' && !state.cycle;
   const people: { key: string; name: string; role: string; assignee?: boolean; status: GateReviewSlot['status']; label: string }[] = [];
   if (state) {
-    const addRole = (key: string, role: string, status: GateReviewSlot['status'], actor?: string | null, assignee = false, decisionLabel?: string) => {
+    const addRole = (key: string, role: string, status: GateReviewSlot['status'], actor?: string | null, assignee = false, decisionLabel?: string, candidateRoles: readonly string[] = [role]) => {
       const label = `${role}: ${decisionLabel || t(`gate.review.slot.${status}`)}`;
       if (actor) {
         people.push({ key, name: actor, role, assignee, status, label: `${label} · ${actor}` });
         return;
       }
-      const candidates = state.role_candidates?.filter((person) => person.role === role) ?? [];
+      const candidates = state.role_candidates?.filter((person) => candidateRoles.includes(person.role)) ?? [];
       if (candidates.length) {
         for (const candidate of candidates) {
           const name = candidate.display_name?.trim() || candidate.username;
-          people.push({ key: `${key}:${candidate.user_id}`, name, role, assignee, status, label: `${label} · ${name}` });
+          people.push({ key: `${key}:${candidate.user_id}`, name, role: candidate.role, assignee, status,
+            label: `${candidate.role}: ${decisionLabel || t(`gate.review.slot.${status}`)} · ${name}` });
         }
       } else people.push({ key, name: state.role_candidates ? t('gate.review.people.unassigned') : role, role, assignee, status, label });
     };
     const verdict = state.initial_verdict || state.final_decision?.verdict;
     const status = verdict === 'APPROVE' ? 'APPROVED' : verdict === 'REWORK' ? 'REWORK_REQUESTED' : initial ? 'PENDING' : 'IN_PROGRESS';
-    addRole('assignee', state.assignee_role, status, initialActor || finalActor, true, state.initial_verdict
-      ? `${t('gate.review.initialVerdict')}: ${t(`gate.review.verdict.${state.initial_verdict}`)}` : undefined);
+    const assigneeRoles = state.assignee_roles ?? [state.assignee_role];
+    addRole('assignee', assigneeRoles.join(', '), status, initialActor || finalActor, true, state.initial_verdict
+      ? `${t('gate.review.initialVerdict')}: ${t(`gate.review.verdict.${state.initial_verdict}`)}` : undefined, assigneeRoles);
     if (initial) for (const role of reviewerRoles) addRole(`planned:${role}`, role, 'PENDING');
     else for (const slot of state.slots) {
       const actor = slot.reviewer_display_name?.trim() || slot.reviewer_username;

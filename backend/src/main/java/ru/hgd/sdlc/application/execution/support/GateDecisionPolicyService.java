@@ -122,9 +122,9 @@ public class GateDecisionPolicyService {
             throw new ForbiddenException("An active account is required to act on a gate");
         }
         if (NodeKind.HUMAN_APPROVAL.equals(normalizeNodeKind(node))) {
-            var assignee = HumanApprovalContract.assignee(node);
-            if (user == null || !user.isEnabled() || (!isPlatformOperator(user) && !user.hasTeamRole(assignee))) {
-                throw new ForbiddenException("Actor does not have the exact assignee role");
+            var assignees = HumanApprovalContract.assigneeRoles(node);
+            if (!isPlatformOperator(user) && assignees.stream().noneMatch(user::hasTeamRole)) {
+                throw new ForbiddenException("Actor role is not allowed as gate assignee");
             }
             return;
         }

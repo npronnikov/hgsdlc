@@ -19,7 +19,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -33,7 +33,6 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 @Service
 public class RunGateOrchestrationService {
 
-    private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TEAM_MEMBER.name();
     // on_timeout внешнего гейта ведёт в терминал «не успели» — это провальный
     // исход рана, а не успех: без него resolveTerminalStatus посчитает COMPLETED
     private static final Set<String> FAILURE_TRANSITIONS = Set.of(
@@ -193,13 +192,13 @@ public class RunGateOrchestrationService {
 
     private String firstAllowedRole(List<String> allowedRoles) {
         if (allowedRoles == null || allowedRoles.isEmpty()) {
-            return DEFAULT_GATE_ASSIGNEE_ROLE;
+            return RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
         }
         for (String role : allowedRoles) {
             if (role != null && !role.isBlank()) {
                 return role;
             }
         }
-        return DEFAULT_GATE_ASSIGNEE_ROLE;
+        return RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
     }
 }

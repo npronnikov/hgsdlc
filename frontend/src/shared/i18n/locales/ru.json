@@ -805,6 +805,7 @@
     "fieldNodeType": "Тип узла",
     "tipNodeType": "Тип узла задаётся при создании и не может быть изменён.",
     "fieldAssigneeRole": "Роль принимающего решение",
+    "defaultAssigneeRoles": "По умолчанию: {{roles}}",
     "fieldReviewerRoles": "Роли ревьюеров (необязательно)",
     "fieldApproveInputRole": "Роль для одобрения/ввода",
     "phUserRolePassGate": "Роль пользователя для прохождения гейта",

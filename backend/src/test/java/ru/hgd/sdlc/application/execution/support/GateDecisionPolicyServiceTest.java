@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -70,6 +71,60 @@ class GateDecisionPolicyServiceTest {
                     () -> service.validateReworkGateState(gate, 1L));
             Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
                     () -> service.validateStartTakeoverGateState(gate, 1L));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = TeamRole.class,
+            names = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void inputWithoutAllowedRolesAllowsGeneralTeamRoles(TeamRole role) {
+        var user = User.builder().enabled(true).teamRole(role).build();
+        var node = NodeModel.builder().nodeKind("human_input").build();
+
+        Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, user));
+        Assertions.assertDoesNotThrow(() -> service.enforceGateReadRole(node, user));
+
+        node.setAllowedRoles(List.of());
+        Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, user));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = TeamRole.class,
+            names = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void explicitInputAllowedRolesStillRestrictGeneralTeamRoles(TeamRole role) {
+        var user = User.builder().enabled(true).teamRole(role).build();
+        var node = NodeModel.builder().nodeKind("human_input")
+                .allowedRoles(List.of("PRODUCT_OWNER")).build();
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ForbiddenException.class,
+                () -> service.enforceGateRole(node, user));
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ForbiddenException.class,
+                () -> service.enforceGateReadRole(node, user));
+    }
+
+    @Test
+    void inputWithoutAllowedRolesStillRejectsProductOwner() {
+        var user = User.builder().enabled(true).teamRole(TeamRole.PRODUCT_OWNER).build();
+        var node = NodeModel.builder().nodeKind("human_input").build();
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ForbiddenException.class,
+                () -> service.enforceGateRole(node, user));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = TeamRole.class,
+            names = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void approvalWithoutAssigneeAllowsGeneralTeamRoles(TeamRole role) {
+        var user = User.builder().enabled(true).teamRole(role).build();
+        var node = NodeModel.builder().nodeKind("human_approval").build();
+
+        Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, user));
+        node.setAssignee("TEAM_MEMBER");
+        if (role == TeamRole.TEAM_MEMBER) {
+            Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, user));
+        } else {
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ForbiddenException.class,
+                    () -> service.enforceGateRole(node, user));
         }
     }
 

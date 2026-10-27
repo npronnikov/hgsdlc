@@ -274,8 +274,7 @@ public class RuntimeCommandService implements
                 ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION,
                 ru.hgd.sdlc.domain.execution.GateStatus.TAKEOVER_IN_PROGRESS))
                 .filter(gate -> gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL)
-                .ifPresent(gate -> reviewPolicy.requireAssignee(runId,
-                        ru.hgd.sdlc.domain.auth.TeamRole.valueOf(gate.getAssigneeRole()), user));
+                .ifPresent(gate -> reviewPolicy.requireAssignee(gate, user));
         return runCodeEditService.saveFile(runId, path, content, baseHash);
     }
 }

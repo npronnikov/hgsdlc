@@ -24,7 +24,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.team.TeamStatus;
 
-/** Current access, exact roles and phase checks shared by application mutations. */
+/** Current access, configured/default assignee roles, exact reviewer roles and phase checks. */
 @Component
 public class GateReviewPolicyService {
     private final HumanApprovalContract approvalContract;
@@ -113,12 +113,32 @@ public class GateReviewPolicyService {
 
     public void requireAssignee(UUID runId, TeamRole assignee, User actor) {
         RunEntity run = requireReadAccess(runId, actor);
+        requireAssignee(run, assignee, actor);
+    }
+
+    public void requireAssignee(GateInstanceEntity gate, User actor) {
+        RunEntity run = requireReadAccess(gate.getRunId(), actor);
+        var node = assigneeNode(gate, run);
+        requireAssignee(run, node.getAssignee() == null ? null : HumanApprovalContract.assignee(node), actor);
+    }
+
+    private void requireAssignee(RunEntity run, TeamRole assignee, User actor) {
         requireHumanWriteAccess(run, actor);
         requireActiveProjectTeam(run);
-        TeamRole effectiveAssignee = assignee == null ? RoleAssignments.DEFAULT_APPROVAL_ASSIGNEE : assignee;
-        if (!authorization.isPlatformOperator(actor) && !actor.hasTeamRole(effectiveAssignee)) {
-            throw new ForbiddenException("Actor does not have the exact assignee role");
+        if (!authorization.isPlatformOperator(actor)
+                && RoleAssignments.approvalAssigneeRoles(assignee).stream().noneMatch(actor::hasTeamRole)) {
+            throw new ForbiddenException("Actor role is not allowed as gate assignee");
         }
+    }
+
+    private ru.hgd.sdlc.application.catalog.workflow.result.NodeModel assigneeNode(
+            GateInstanceEntity gate, RunEntity run) {
+        var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
+        if (!"human_approval".equals(decisions.normalizeNodeKind(node))
+                || !HumanApprovalContract.assignee(node).name().equals(gate.getAssigneeRole())) {
+            throw new ru.hgd.sdlc.domain.shared.ValidationException("Approval gate does not match its launch snapshot");
+        }
+        return node;
     }
 
     public void requireReviewer(UUID runId, TeamRole reviewerRole, UUID ownerId, User actor) {
@@ -148,7 +168,7 @@ public class GateReviewPolicyService {
         if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             throw new ConflictException("Gate is not awaiting an assignee decision");
         }
-        requireAssignee(run.getId(), TeamRole.valueOf(gate.getAssigneeRole()), actor);
+        requireAssignee(gate, actor);
     }
 
     public void requireTakeoverAction(GateInstanceEntity gate, RunEntity run, User actor) {
@@ -160,7 +180,7 @@ public class GateReviewPolicyService {
                 && gate.getStatus() != GateStatus.TAKEOVER_IN_PROGRESS) {
             throw new ConflictException("Takeover is unavailable during review");
         }
-        requireAssignee(run.getId(), TeamRole.valueOf(gate.getAssigneeRole()), actor);
+        requireAssignee(gate, actor);
     }
 
     public void requireReviewerAction(GateInstanceEntity gate, RunEntity run,
@@ -184,9 +204,9 @@ public class GateReviewPolicyService {
         if (!actor.isTeamUser() || !actor.belongsToTeam(teamId) || actor.getId() == null) {
             throw new ForbiddenException("Discussion requires current project team membership");
         }
-        if (actor.hasTeamRole(TeamRole.valueOf(gate.getAssigneeRole()))
+        var node = assigneeNode(gate, run);
+        if (HumanApprovalContract.assigneeRoles(node).stream().anyMatch(actor::hasTeamRole)
                 || slots.stream().anyMatch(slot -> actor.getId().equals(slot.getReviewerUserId()))) return;
-        var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
         if (HumanApprovalContract.reviewers(node).stream()
                 .anyMatch(role -> actor.hasTeamRole(TeamRole.valueOf(role)))) return;
         throw new ForbiddenException("Actor does not have a configured discussion role or owned reviewer slot");

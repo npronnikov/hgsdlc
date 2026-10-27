@@ -38,6 +38,7 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
   const verdict = activeVerdict === undefined ? localVerdict : activeVerdict;
   const setVerdict = onVerdictChange ?? setLocalVerdict;
   const { state, error, conflict, canRetry, submitting } = review;
+  const assigneeLabel = state && (state.assignee_roles ?? [state.assignee_role]).join(', ');
   const closed = isReviewClosed(state?.phase);
   const initialActor = state?.cycle?.initiated_by_display_name?.trim()
     ? state.cycle.initiated_by_display_name : state?.cycle?.initiated_by_username;
@@ -57,8 +58,8 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
           <div className="gate-review-status-row">
             {state.phase !== 'REVIEW_IN_PROGRESS' && <Tag>{t(`gate.review.phase.${state.phase}`)}</Tag>}
             {awaitingInitialDecision && <>
-              <Tag>{state.assignee_role} <StatusIcon
-                label={`${state.assignee_role}: ${t('gate.review.slot.PENDING')}`}
+              <Tag>{assigneeLabel} <StatusIcon
+                label={`${assigneeLabel}: ${t('gate.review.slot.PENDING')}`}
                 status="PENDING" getContainer={getContainer} />{display === 'participants' && t('gate.review.slot.PENDING')}</Tag>
               {reviewerRoles.map((role) => <Tag key={role}>{role} <StatusIcon
                 label={`${role}: ${t('gate.review.slot.PENDING')}`}
@@ -67,8 +68,8 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
             {closed && <Text type="secondary">{t('gate.review.closedHistory')}</Text>}
             {state.phase === 'REVIEW_IN_PROGRESS' && state.cycle?.status === 'COMPLETED_UNANIMOUS'
               && <Text type="secondary">{t('gate.review.pendingApplication')}</Text>}
-            {state.initial_verdict && <Tag>{state.assignee_role}{initialActor && <> · <span>{initialActor}</span></>} <StatusIcon
-              label={`${state.assignee_role}: ${t('gate.review.initialVerdict')}: ${t(`gate.review.verdict.${state.initial_verdict}`)}${initialActor ? ` · ${initialActor}` : ''}`}
+            {state.initial_verdict && <Tag>{assigneeLabel}{initialActor && <> · <span>{initialActor}</span></>} <StatusIcon
+              label={`${assigneeLabel}: ${t('gate.review.initialVerdict')}: ${t(`gate.review.verdict.${state.initial_verdict}`)}${initialActor ? ` · ${initialActor}` : ''}`}
               status={state.initial_verdict === 'APPROVE' ? 'APPROVED' : 'REWORK_REQUESTED'} getContainer={getContainer} />{display === 'participants' && t(`gate.review.slot.${state.initial_verdict === 'APPROVE' ? 'APPROVED' : 'REWORK_REQUESTED'}`)}</Tag>}
             {state.slots.map((slot) => {
               const actor = slot.reviewer_display_name?.trim() ? slot.reviewer_display_name : slot.reviewer_username;

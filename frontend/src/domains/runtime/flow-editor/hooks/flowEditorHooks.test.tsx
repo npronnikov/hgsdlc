@@ -720,7 +720,7 @@ describe('useFlowCatalog draft handling', () => {
         if (failSkills) {
           throw new Error('skills unavailable');
         }
-        return [
+        const skills = [
           {
             skill_id: 'my-skill', name: 'My Skill', canonical_name: 'my-skill@1.0',
             version: '1.0', status: 'published', coding_agent: 'claude', scope: 'organization',
@@ -730,6 +730,7 @@ describe('useFlowCatalog draft handling', () => {
             version: '1.1', status: 'draft', coding_agent: 'claude', scope: 'organization',
           },
         ];
+        return path.includes('include_drafts=true') ? skills : skills.slice(0, 1);
       }
       if (path === '/settings/mcp-servers') {
         return [{
@@ -744,16 +745,42 @@ describe('useFlowCatalog draft handling', () => {
     });
   });
 
-  it('requests catalog lists with include_drafts', async () => {
-    renderHook(() => useFlowCatalog({ codingAgent: 'claude' }));
+  it.each([false, true])('uses catalog edit capability for loading and reloading drafts (%s)', async (canManageCatalog) => {
+    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude', canManageCatalog }));
 
-    await waitFor(() => expect(requested.length).toBeGreaterThan(0));
-    expect(requested).toContain('/skills?include_drafts=true');
-    expect(requested).toContain('/subagents?include_drafts=true');
+    await waitFor(() => expect(result.current.skillOptions).toHaveLength(canManageCatalog ? 2 : 1));
+    const suffix = canManageCatalog ? '?include_drafts=true' : '';
+    expect(requested).toContain(`/skills${suffix}`);
+    expect(requested).toContain(`/subagents${suffix}`);
+    expect(requested.filter((path) => path.includes('include_drafts=true'))).toHaveLength(canManageCatalog ? 2 : 0);
+
+    requested.length = 0;
+    await act(async () => { result.current.reload(); });
+    expect(requested).toContain(`/skills${suffix}`);
+    expect(requested).toContain(`/subagents${suffix}`);
+    expect(requested.filter((path) => path.includes('include_drafts=true'))).toHaveLength(canManageCatalog ? 2 : 0);
+  });
+
+  it('refreshes catalogs when edit capability is revoked and restored', async () => {
+    const { result, rerender } = renderHook(
+      ({ canManageCatalog }) => useFlowCatalog({ codingAgent: 'claude', canManageCatalog }),
+      { initialProps: { canManageCatalog: true } },
+    );
+    await waitFor(() => expect(result.current.skillOptions).toHaveLength(2));
+
+    requested.length = 0;
+    rerender({ canManageCatalog: false });
+    await waitFor(() => expect(result.current.skillOptions.map((option) => option.value)).toEqual(['my-skill@1.0']));
+    expect(requested).toContain('/skills');
+    expect(requested).toContain('/subagents');
+    expect(requested.some((path) => path.includes('include_drafts=true'))).toBe(false);
+
+    rerender({ canManageCatalog: true });
+    await waitFor(() => expect(result.current.skillOptions).toHaveLength(2));
   });
 
   it('offers a draft alongside the published version and never disables it', async () => {
-    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude' }));
+    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude', canManageCatalog: true }));
 
     await waitFor(() => expect(result.current.skillOptions).toHaveLength(2));
     const values = result.current.skillOptions.map((option) => option.value);
@@ -769,7 +796,7 @@ describe('useFlowCatalog draft handling', () => {
   it('finishes loading the MCP catalog when an unrelated catalog request fails', async () => {
     failSkills = true;
 
-    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude' }));
+    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude', canManageCatalog: true }));
 
     await waitFor(() => expect(result.current.mcpServersLoaded).toBe(true));
     expect(result.current.mcpServersCatalog.map((server) => server.canonical)).toEqual(['github']);
@@ -778,7 +805,7 @@ describe('useFlowCatalog draft handling', () => {
   it('finishes loading the MCP catalog without waiting for an unrelated request', async () => {
     hangSkills = true;
 
-    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude' }));
+    const { result } = renderHook(() => useFlowCatalog({ codingAgent: 'claude', canManageCatalog: true }));
 
     await waitFor(() => expect(result.current.mcpServersLoaded).toBe(true));
     expect(result.current.mcpServersCatalog.map((server) => server.canonical)).toEqual(['github']);
@@ -3859,6 +3886,27 @@ describe('server validation in the editor lifecycle', () => {
 });
 
 describe('catalog editor capability authority', () => {
+  it.each([
+    { role: 'DEV', allowed: false },
+    { role: 'ADMIN', allowed: false },
+    { role: 'NewServerRole', allowed: true },
+  ])('requests catalog drafts only with edit capability ($role: $allowed)', async ({ role, allowed }) => {
+    authState.user = { username: 'viewer', roles: [role], permissions: { catalog_edit: allowed } };
+    vi.mocked(apiRequest).mockReset().mockImplementation(async path => path === '/flows/validate'
+      ? { valid: true, errors: [], normalized_assignments: {} } : []);
+
+    renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
+    await flush();
+
+    const suffix = allowed ? '?include_drafts=true' : '';
+    expect(apiRequest).toHaveBeenCalledWith(`/skills${suffix}`);
+    expect(apiRequest).toHaveBeenCalledWith(`/subagents${suffix}`);
+    if (!allowed) {
+      expect(apiRequest).not.toHaveBeenCalledWith('/skills?include_drafts=true');
+      expect(apiRequest).not.toHaveBeenCalledWith('/subagents?include_drafts=true');
+    }
+  });
+
   it.each([true, false])('retains metadata, nodes and raw YAML when capability is revoked and restored (create: %s)', async (create) => {
     vi.mocked(apiRequest).mockReset().mockImplementation(async path => {
       if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };

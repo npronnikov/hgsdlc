@@ -37,7 +37,7 @@ public class GateReviewRestMapper {
 
     public Map<String, Object> review(GateReviewReadResult result) {
         return responses.convertValue(new ReviewResponse(project(result.state()), result.gate(),
-                result.finalDecision(), result.permissions(), result.commentSummary(), result.roleCandidates()), RESPONSE_MAP);
+                result.finalDecision(), result.permissions(), result.commentSummary(), result.roleCandidates(), result.assigneeRoles()), RESPONSE_MAP);
     }
 
     public Map<String, Object> comment(GateReviewCommentResult comment) {
@@ -75,7 +75,8 @@ public class GateReviewRestMapper {
 
     private record ReviewResponse(@JsonUnwrapped StateResponse state, GateReviewReadResult.Gate gate,
             GateReviewReadResult.FinalDecision finalDecision, GateReviewReadResult.Permissions permissions,
-            GateReviewReadResult.CommentSummary commentSummary, List<GateReviewReadResult.RoleCandidate> roleCandidates) {}
+            GateReviewReadResult.CommentSummary commentSummary, List<GateReviewReadResult.RoleCandidate> roleCandidates,
+            List<TeamRole> assigneeRoles) {}
 
     private record CycleResponse(
             @JsonUnwrapped @JsonIgnoreProperties("initial_decision_payload_json") GateReviewStateResult.Cycle cycle,

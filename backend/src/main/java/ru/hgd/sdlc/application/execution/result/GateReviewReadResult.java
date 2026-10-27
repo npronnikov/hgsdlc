@@ -11,8 +11,12 @@ import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 
 /** Current selected-gate view. Command receipts continue to hold only their original acknowledgment. */
 public record GateReviewReadResult(Gate gate, GateReviewStateViewResult state, FinalDecision finalDecision,
-        Permissions permissions, CommentSummary commentSummary, List<RoleCandidate> roleCandidates) {
-    public GateReviewReadResult { roleCandidates = List.copyOf(roleCandidates); }
+        Permissions permissions, CommentSummary commentSummary, List<RoleCandidate> roleCandidates,
+        List<TeamRole> assigneeRoles) {
+    public GateReviewReadResult {
+        roleCandidates = List.copyOf(roleCandidates);
+        assigneeRoles = List.copyOf(assigneeRoles);
+    }
     public record RoleCandidate(UUID userId, TeamRole role, String username, String displayName) {}
     public record Gate(UUID id, UUID runId, String nodeId, UUID nodeExecutionId, GateKind gateKind,
             GateStatus status, TeamRole assigneeRole, Instant openedAt, Instant closedAt, long resourceVersion) {}

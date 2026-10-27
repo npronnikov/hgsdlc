@@ -8,9 +8,17 @@ import java.util.Locale;
 
 /** Canonical gate defaults and conversion of legacy persisted roles. */
 public final class RoleAssignments {
+    public static final List<TeamRole> TEAM_MEMBER_ROLES = List.of(
+            TeamRole.TEAM_MEMBER, TeamRole.DEV, TeamRole.QA, TeamRole.SA);
+    public static final List<TeamRole> DEFAULT_APPROVAL_ASSIGNEES = TEAM_MEMBER_ROLES;
+    /** Stable scalar snapshot label; omitted-assignee authorization uses DEFAULT_APPROVAL_ASSIGNEES. */
     public static final TeamRole DEFAULT_APPROVAL_ASSIGNEE = TeamRole.TEAM_MEMBER;
-    public static final List<String> DEFAULT_INPUT_ROLES = List.of(TeamRole.TEAM_MEMBER.name());
+    public static final List<String> DEFAULT_INPUT_ROLES = TEAM_MEMBER_ROLES.stream().map(Enum::name).toList();
     private RoleAssignments() {}
+
+    public static List<TeamRole> approvalAssigneeRoles(TeamRole configuredAssignee) {
+        return configuredAssignee == null ? DEFAULT_APPROVAL_ASSIGNEES : List.of(configuredAssignee);
+    }
 
     public static String normalizeName(String value) {
         String name = value.trim().toUpperCase(Locale.ROOT);
