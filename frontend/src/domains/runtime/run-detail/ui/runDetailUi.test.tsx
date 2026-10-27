@@ -9,6 +9,7 @@ import type { CodeChangesWorkbenchProps } from '../../code/ui/CodeChangesWorkben
 import { inputPermissionsFixture } from '../../gate/testing/inputPermissionsFixture';
 import { reviewFixture, activeReviewFixture } from '../../gate/testing/reviewFixtures';
 import { fireEvent, render, screen, waitFor, within, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { HumanGatePanel } from './HumanGatePanel';
 import { Modal } from 'antd';
 import type { GateReview } from '../../gate/model/reviewTypes';
@@ -505,7 +506,12 @@ function mockGateApi(options: MockOptions = {}): MockState {
 async function openGateMenuItem(label: string | RegExp) {
   fireEvent.click(await screen.findByRole('button', { name: i18n.t('gate.review.actions') }));
   const menuLabel = label === 'Rework' || String(label) === '/^rework$/i' ? 'Send for rework' : label;
-  fireEvent.click(await screen.findByText(menuLabel));
+  const item = await screen.findByText(menuLabel);
+  if (item.closest('[role="menuitem"]')?.getAttribute('aria-haspopup') === 'true') {
+    await userEvent.hover(item);
+  } else {
+    fireEvent.click(item);
+  }
 }
 
 describe('HumanGatePanel — approve (characterization)', () => {
@@ -1021,13 +1027,13 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     await screen.findByText('src/a.js');
 
     await openGateMenuItem(/^rework$/i);
-    const switchEl = await screen.findByRole('checkbox', { name: 'Keep changes' });
+    const switchEl = await screen.findByRole('switch', { name: 'Changes handling policy' });
     expect(switchEl).toBeChecked();
     fireEvent.click(switchEl);
     expect(switchEl).not.toBeChecked();
 
     fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'discard and redo' } });
-    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
 
     await waitFor(() => expect(state.rework).toBeTruthy());
     expect(state.rework?.keep_changes).toBe(false);
@@ -1048,7 +1054,7 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     expect(combo).toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'please tweak' } });
-    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
 
     await waitFor(() => expect(state.rework).toBeTruthy());
     expect(state.rework?.keep_changes).toBe(true);
@@ -1068,7 +1074,7 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     expect(screen.getByText('Session mode is fixed at run level.')).toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'please tweak again' } });
-    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
 
     await waitFor(() => expect(state.rework).toBeTruthy());
     expect(state.rework?.keep_changes).toBe(true);
@@ -1092,8 +1098,9 @@ describe('HumanGatePanel optional role review', () => {
       fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     } else {
       await openGateMenuItem('Rework');
+      fireEvent.click(await screen.findByTestId('gate-rework-review-open'));
       fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix' } });
-      fireEvent.click(await screen.findByRole('button', { name: 'Send for review' }));
+      fireEvent.click(screen.getByTestId('gate-rework-confirm'));
     }
     fireEvent.click(screen.getByRole('button', { name: 'Approval participants' }));
     await screen.findByRole('img', { name: 'QA: Pending' });
@@ -1594,7 +1601,7 @@ describe('HumanGatePanel — rework requests (behavior to preserve)', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /^send for rework$/i }));
     const ta = await screen.findByTestId('gate-rework-instruction');
     fireEvent.change(ta, { target: { value: 'please fix imports' } });
-    fireEvent.click(screen.getByRole('button', { name: /send for rework/i }));
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
     await waitFor(() => expect(lastRework.value).toBeTruthy());
     const rework = lastRework.value as { instruction: string; keep_changes: boolean; review_comments_included: boolean };
     expect(rework.instruction).toBe('please fix imports');
