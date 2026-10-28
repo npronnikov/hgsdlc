@@ -176,6 +176,11 @@
     "debug": "Отладка",
     "benchmark": "Бенчмарки"
   },
+  "navGroups": {
+    "execution": "Исполнение",
+    "management": "Управление",
+    "catalog": "Каталог"
+  },
   "route": {
     "analytics": "Аналитика",
     "overview": "Обзор",

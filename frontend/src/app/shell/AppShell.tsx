@@ -51,49 +51,53 @@ interface NavItem {
   label: string;
 }
 
-// Разделитель блоков меню (AntD рисует inset-линию, не на всю ширину).
-interface NavDivider {
+interface NavGroup {
   key: string;
-  type: 'divider';
+  type: 'group';
+  label: string;
+  children: NavItem[];
 }
 
 interface NavT {
   (key: string, options?: Record<string, unknown>): string;
 }
 
-export function buildNavItems(user: PermissionHaver, t: NavT): (NavItem | NavDivider)[] {
-  const items: (NavItem | NavDivider)[] = [];
-  const analytics = { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') };
+export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
+  const execution: NavItem[] = [];
   if (canUseRunConsole(user)) {
-    items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
+    execution.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
   }
   if (canUseRunList(user)) {
-    items.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: t('nav.runs') });
-  }
-  if (canUseRunConsole(user)) {
-    items.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
+    execution.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: t('nav.runs') });
   }
   if (canUseProductLaunch(user)) {
-    items.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: t('nav.ideaToDev') });
+    execution.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: t('nav.ideaToDev') });
   }
-  if (items.length > 0) {
-    items.push({ key: 'nav-run-section-divider', type: 'divider' });
+  if (canUseRunConsole(user)) {
+    execution.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
   }
-  items.push(analytics);
-  items.push({ key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') });
+  const management: NavItem[] = [
+    { key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') },
+    { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') },
+  ];
+  const catalog: NavItem[] = [];
   // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
   // кликает по видимому пункту и упирается в отказ по правам.
   if (canViewCatalog(user)) {
-    items.push(
+    catalog.push(
       { key: '/flows', icon: <ApartmentOutlined />, label: t('nav.flows') },
       { key: '/skills', icon: <RobotOutlined />, label: t('nav.skills') },
       { key: '/subagents', icon: <UserSwitchOutlined />, label: t('nav.subagents') },
     );
   }
   if (canViewPublicationQueue(user)) {
-    items.push({ key: '/requests', icon: <GithubOutlined />, label: t('nav.catalogRequests') });
+    catalog.push({ key: '/requests', icon: <GithubOutlined />, label: t('nav.catalogRequests') });
   }
-  return items;
+  return [
+    ...(execution.length > 0 ? [{ key: 'execution', type: 'group' as const, label: t('navGroups.execution'), children: execution }] : []),
+    { key: 'management', type: 'group', label: t('navGroups.management'), children: management },
+    ...(catalog.length > 0 ? [{ key: 'catalog', type: 'group' as const, label: t('navGroups.catalog'), children: catalog }] : []),
+  ];
 }
 
 const LOGO_GRADIENT_CYCLE_MS = 42000;

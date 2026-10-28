@@ -83,8 +83,44 @@ describe('AppShell version dialog (v2: VersionModal)', () => {
 
 describe('AppShell.navigation.test', () => {
 describe('AppShell navigation', () => {
+  it('orders groups and their items as requested', () => {
+    const groups = buildNavItems({
+      permissions: {
+        run_console: true,
+        run_list: true,
+        product_launch: true,
+        catalog_view: true,
+        publication_view: true,
+      },
+    }, (key) => key);
+
+    expect(groups.map((group) => ({
+      key: group.key,
+      label: group.label,
+      children: group.children.map((item) => item.key),
+    }))).toEqual([
+      {
+        key: 'execution',
+        label: 'navGroups.execution',
+        children: ['/run-launch', '/run-console', '/product-pipeline', '/schedule'],
+      },
+      {
+        key: 'management',
+        label: 'navGroups.management',
+        children: ['/projects', '/analytics'],
+      },
+      {
+        key: 'catalog',
+        label: 'navGroups.catalog',
+        children: ['/flows', '/skills', '/subagents', '/requests'],
+      },
+    ]);
+  });
+
   it('uses server capabilities for a client-unknown role', () => {
-    const keys = buildNavItems({ roles: ['NEW_SERVER_ROLE'], permissions: { catalog_view: true, product_launch: true, run_list: true } }, (key) => key).map((item) => item.key);
+    const groups = buildNavItems({ roles: ['NEW_SERVER_ROLE'], permissions: { catalog_view: true, product_launch: true, run_list: true } }, (key) => key);
+    const keys = groups.flatMap((group) => group.children.map((item) => item.key));
+    expect(groups.map((group) => group.key)).toEqual(['execution', 'management', 'catalog']);
     expect(keys).toContain('/flows');
     expect(keys).toContain('/run-console');
     expect(keys).toContain('/product-pipeline');
@@ -93,8 +129,9 @@ describe('AppShell navigation', () => {
     expect(keys).not.toContain('/benchmark');
   });
   it('does not restore missing capabilities from familiar roles', () => {
-    const keys = buildNavItems({ roles: ['ADMIN'] }, (key) => key).map((item) => item.key);
-    expect(keys).toEqual(['/analytics', '/projects']);
+    const groups = buildNavItems({ roles: ['ADMIN'] }, (key) => key);
+    expect(groups.map((group) => group.key)).toEqual(['management']);
+    expect(groups[0]?.children.map((item) => item.key)).toEqual(['/projects', '/analytics']);
   });
 });
 });
