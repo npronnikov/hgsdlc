@@ -10,8 +10,8 @@
  */
 
 import { loader } from '@monaco-editor/react';
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker.js?worker';
+import editorWorker from 'monaco-editor/editor/editor.worker.js?worker';
+import jsonWorker from 'monaco-editor/languages/features/json/json.worker.js?worker';
 import yamlWorker from '../workers/yamlWorker?worker';
 
 // Приложение использует языки: yaml (flow/адаптеры/draft), json (настройки
@@ -29,10 +29,9 @@ self.MonacoEnvironment = {
   },
 };
 
-// Точечный импорт вместо корня 'monaco-editor': корень тянет все языковые
-// контрибуции (~13 МБ чанк, включая ts.worker). Приложению нужны editor.api +
-// базовая подсветка yaml/markdown/shell + json-воркер для json-редакторов.
-type MonacoModule = typeof import('monaco-editor/esm/vs/editor/editor.api');
+// Точечный импорт вместо корня 'monaco-editor': корень тянет все языки.
+// Приложению нужны editor + editor features, три определения языков и JSON.
+type MonacoModule = typeof import('monaco-editor/editor');
 
 let monacoPromise: Promise<MonacoModule> | null = null;
 
@@ -46,27 +45,26 @@ export function isMonacoReady(): boolean {
 /** Гарантирует сконфигурированный локальный monaco (один инстанс на страницу). */
 export function ensureMonaco(): Promise<MonacoModule> {
   monacoPromise ??= Promise.all([
-    import('monaco-editor/esm/vs/editor/editor.api'),
-    // editor-контрибуции (suggest/hover/find/folding…): editor.api их не
-    // включает, а без suggestController не откроется автодополнение
-    import('monaco-editor/esm/vs/editor/editor.all'),
-    import('monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution'),
-    import('monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution'),
-    import('monaco-editor/esm/vs/basic-languages/shell/shell.contribution'),
-    import('monaco-editor/esm/vs/language/json/monaco.contribution'),
+    import('monaco-editor/editor'),
+    // editor-контрибуции (suggest/hover/find/folding…) подключаются явно.
+    import('monaco-editor/features/register.all'),
+    import('monaco-editor/languages/definitions/yaml/register'),
+    import('monaco-editor/languages/definitions/markdown/register'),
+    import('monaco-editor/languages/definitions/shell/register'),
+    import('monaco-editor/languages/features/json/register.js'),
   ]).then(([monaco]) => {
-    // editor.api не содержит обёртку createWebWorker из editor.main (не тянем
-    // все языковые контрибуции ради неё). ESM-воркеры (monaco-worker-manager и
-    // языковые) ждут праймер: 'ignore' + createData — воспроизводим 1:1
-    // (см. editor.main.js в monaco-editor@0.54)
+    // Встроенные языки 0.56 уже передают подготовленный worker. Путь для
+    // monaco-yaml через monaco-worker-manager@2 всё ещё передаёт label и
+    // createData, поэтому для него создаём и инициализируем worker здесь.
     const coreCreateWebWorker = monaco.editor.createWebWorker.bind(monaco.editor);
     monaco.editor.createWebWorker = ((options: {
+      worker?: Promise<Worker>;
       label?: string;
       createData?: unknown;
       host?: unknown;
       keepIdleModels?: boolean;
     }) => coreCreateWebWorker({
-      worker: Promise.resolve(
+      worker: options.worker ?? Promise.resolve(
         self.MonacoEnvironment!.getWorker!('workerMain.js', options.label ?? 'monaco-editor-worker') as Worker,
       ).then((worker) => {
         const live = worker as Worker;

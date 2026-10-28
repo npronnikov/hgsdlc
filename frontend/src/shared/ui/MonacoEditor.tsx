@@ -24,7 +24,7 @@ function useMonacoReady(): boolean {
   useEffect(() => {
     let cancelled = false;
     void ensureMonaco().then(() => {
-      if (!cancelled && !isMonacoReady()) {
+      if (!cancelled) {
         forceUpdate((n) => n + 1);
       }
     });

@@ -31,6 +31,9 @@ export default defineConfig({
       '@shared': src('shared'),
       '@domains': src('domains'),
       '@app': src('app'),
+      // monaco-worker-manager@2 (через monaco-yaml) импортирует старый ESM-путь.
+      // Monaco 0.56 экспортирует тот же worker только через новый subpath.
+      'monaco-editor/esm/vs/editor/editor.worker.js': 'monaco-editor/editor/editor.worker.js',
     },
   },
   server: {
