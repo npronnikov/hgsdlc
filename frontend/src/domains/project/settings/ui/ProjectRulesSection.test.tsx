@@ -11,9 +11,12 @@ import {
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'react';
+import i18n from 'i18next';
 
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { apiRequest } from '@shared/api/request';
+import en from '@shared/i18n/locales/en.json';
+import ru from '@shared/i18n/locales/ru.json';
 
 vi.mock('@shared/api/request', async () => {
   const actual = await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request');
@@ -64,14 +67,49 @@ function renderSection(projectId = 'project-1'): ReturnType<typeof render> {
 }
 
 describe('ProjectRulesSection', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.mocked(apiRequest).mockReset();
+    await i18n.changeLanguage('en');
   });
 
   afterEach(() => {
     vi.clearAllMocks();
     document.body.innerHTML = '';
   });
+
+  it.each([['en', en.projectSettings], ['ru', ru.projectSettings]] as const)(
+    'shows only the coding agent name in the selected template chip in %s',
+    async (language, labels) => {
+      await i18n.changeLanguage(language);
+      vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+        if (path === '/projects/project-1/rules') {
+          return { rules_bootstrap_markdown: '', generated_repository_rules_markdown: '', resource_version: 1 };
+        }
+        if (path.startsWith('/projects/project-1/rules/templates/')) {
+          return { template: '# Agent rules', target_file: 'AGENTS.md' };
+        }
+        throw new Error(`Unexpected API path: ${path}`);
+      });
+
+      const user = userEvent.setup();
+      const { container } = renderSection();
+      await screen.findByLabelText('Project rules editor');
+
+      for (const [label, agent] of [
+        [labels.bootstrapTemplateClaude, 'Claude'],
+        [labels.bootstrapTemplateQwen, 'Qwen'],
+        [labels.bootstrapTemplateGigacode, 'Gigacode'],
+        [labels.bootstrapTemplateCodex, 'Codex'],
+        [labels.bootstrapTemplateOpencode, 'OpenCode'],
+      ]) {
+        await user.click(screen.getByRole('button', { name: labels.loadBootstrapTemplate }));
+        await user.click(await screen.findByRole('menuitem', { name: label }));
+        await waitFor(() => {
+          expect(container.querySelector('.rule-template-chip')?.textContent).toBe(agent);
+        });
+      }
+    },
+  );
 
   it('loads project rules and saves bootstrap template with generated repository rules preview', async () => {
     const user = userEvent.setup();

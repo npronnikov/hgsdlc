@@ -21,14 +21,15 @@ import {
 export interface ProjectRulesTemplateOption {
   key: string;
   labelKey: string;
+  agentName: string;
 }
 
 export const PROJECT_RULES_TEMPLATE_OPTIONS: ProjectRulesTemplateOption[] = [
-  { key: 'claude', labelKey: 'projectSettings.bootstrapTemplateClaude' },
-  { key: 'qwen', labelKey: 'projectSettings.bootstrapTemplateQwen' },
-  { key: 'gigacode', labelKey: 'projectSettings.bootstrapTemplateGigacode' },
-  { key: 'codex', labelKey: 'projectSettings.bootstrapTemplateCodex' },
-  { key: 'opencode', labelKey: 'projectSettings.bootstrapTemplateOpencode' },
+  { key: 'claude', labelKey: 'projectSettings.bootstrapTemplateClaude', agentName: 'Claude' },
+  { key: 'qwen', labelKey: 'projectSettings.bootstrapTemplateQwen', agentName: 'Qwen' },
+  { key: 'gigacode', labelKey: 'projectSettings.bootstrapTemplateGigacode', agentName: 'Gigacode' },
+  { key: 'codex', labelKey: 'projectSettings.bootstrapTemplateCodex', agentName: 'Codex' },
+  { key: 'opencode', labelKey: 'projectSettings.bootstrapTemplateOpencode', agentName: 'OpenCode' },
 ];
 
 export interface UseProjectRulesResult {
@@ -138,8 +139,8 @@ export function useProjectRules(
     try {
       const tpl = await getProjectRulesTemplate(projectId, provider);
       setRulesBootstrapMarkdown(tpl.template);
-      const optionLabelKey = PROJECT_RULES_TEMPLATE_OPTIONS.find((item) => item.key === provider)?.labelKey;
-      setLoadedTemplateLabel(optionLabelKey ? t(optionLabelKey) : '');
+      const agentName = PROJECT_RULES_TEMPLATE_OPTIONS.find((item) => item.key === provider)?.agentName;
+      setLoadedTemplateLabel(agentName ?? '');
       setLoadedTemplateTargetFile(tpl.target_file ?? '');
       message.success(t('projectSettings.bootstrapTemplateLoaded'));
     } catch (err) {
