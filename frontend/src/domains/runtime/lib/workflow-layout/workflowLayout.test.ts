@@ -1551,6 +1551,27 @@ describe('routeWorkflowGraph', () => {
     })))).toBe(true);
   });
 
+  it('keeps success on the main axis and gives timeout a clear parallel lane', () => {
+    const nodes = [
+      graphNode('gate', 0, 0, {
+        onSuccess: 'done',
+        customHandlers: [handler('on_timeout', 'done')],
+      }),
+      graphNode('done', 2, 0),
+    ];
+
+    const edges = routeWorkflowGraph(nodes).edges;
+    const success = edges.find((edge) => edge.label === 'on_success');
+    const timeout = edges.find((edge) => edge.label === 'on_timeout');
+    const successPoints = success?.data?.geometry?.points ?? [];
+    const timeoutPoints = timeout?.data?.geometry?.points ?? [];
+
+    expect(successPoints.every((point) => point.x === 150)).toBe(true);
+    expect(timeoutPoints.some((point) => point.x >= 210)).toBe(true);
+    expect(timeoutPoints[0]).toEqual({ x: 150, y: 104 });
+    expect(timeoutPoints.at(-1)).toEqual({ x: 150, y: 360 });
+  });
+
   it('totally routes same-rank-positioned parallel forward edges around asymmetric blockers', () => {
     const nodes: FlowGraphNode[] = [
       {

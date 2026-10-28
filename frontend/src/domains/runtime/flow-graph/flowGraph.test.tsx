@@ -244,6 +244,43 @@ describe('FlowEdge', () => {
     });
   });
 
+  it('keeps an allocated label when fixed handles differ by their visual radius', () => {
+    renderEdge(
+      <FlowEdge
+        id="timeout-route"
+        source="gate"
+        target="done"
+        sourceX={163.5}
+        sourceY={363}
+        targetX={163.5}
+        targetY={497}
+        sourcePosition={Position.Bottom}
+        targetPosition={Position.Top}
+        data={{
+          label: 'on_timeout',
+          routeType: 'custom',
+          geometry: {
+            points: [
+              { x: 162, y: 360 },
+              { x: 162, y: 380 },
+              { x: 180, y: 380 },
+              { x: 180, y: 480 },
+              { x: 162, y: 480 },
+              { x: 162, y: 500 },
+            ],
+            labelPosition: { x: 235, y: 432 },
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('timeout-route').dataset.path)
+      .toBe('M 163.5,363 L 163.5,380 L 180,380 L 180,480 L 163.5,480 L 163.5,497');
+    expect(screen.getByText('on_timeout')).toHaveStyle({
+      transform: 'translate(-50%, -50%) translate(235px, 432px)',
+    });
+  });
+
   it('keeps malformed backward fallback loops visually separate', () => {
     const renderFallback = (id: string, parallelEdgeIndex: number): void => renderEdge(
       <FlowEdge
@@ -285,6 +322,31 @@ describe('FlowEdge', () => {
 
     expect(screen.getByTestId('rework-left').dataset.markerEnd).toBe('url(#flow-edge-marker-rework-left)');
     expect(screen.getByTestId('flow-edge-marker-rework-left')).toHaveAttribute('markerUnits', 'userSpaceOnUse');
+  });
+
+  it('renders an on_timeout arrow marker the same size as on_rework', () => {
+    renderEdge(
+      <FlowEdge
+        id="timeout-compact"
+        source="gate"
+        target="done"
+        sourceX={150}
+        sourceY={100}
+        targetX={150}
+        targetY={300}
+        sourcePosition={Position.Bottom}
+        targetPosition={Position.Top}
+        markerEnd="url(#default-marker)"
+        data={{ label: 'on_timeout', routeType: 'custom' }}
+      />,
+    );
+
+    expect(screen.getByTestId('timeout-compact').dataset.markerEnd)
+      .toBe('url(#flow-edge-marker-timeout-compact)');
+    expect(screen.getByTestId('flow-edge-marker-timeout-compact')).toHaveAttribute('markerUnits', 'userSpaceOnUse');
+    expect(screen.getByTestId('flow-edge-marker-timeout-compact')).toHaveAttribute('markerWidth', '8');
+    expect(screen.getByTestId('flow-edge-marker-timeout-compact')).toHaveAttribute('markerHeight', '8');
+    expect(screen.getByTestId('flow-edge-marker-timeout-compact')).toHaveAttribute('viewBox', '0 0 8 8');
   });
 
   it('renders a tooltip on a highlighted existing connection', () => {

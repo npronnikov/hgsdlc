@@ -29,6 +29,7 @@ const LOOP_DISTANCE_FACTOR = 0.18;
 const LOOP_APPROACH_OFFSET = 28;
 const LOOP_PARALLEL_GAP = 32;
 const VERTICAL_LOOP_EXTRA_OUTSET = 72;
+const FIXED_HANDLE_RADIUS = 4;
 
 function toMarkerId(edgeId: string): string {
   return `flow-edge-marker-${edgeId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -177,10 +178,10 @@ export function FlowEdge({
   const secondGeometryPoint = edgeData.geometry?.points[1];
   const lastGeometryPoint = edgeData.geometry?.points.at(-1);
   const geometryWithinEndpointTolerance = firstGeometryPoint && lastGeometryPoint
-    && Math.abs(firstGeometryPoint.x - sourceX) <= 1
-    && Math.abs(firstGeometryPoint.y - sourceY) <= 1
-    && Math.abs(lastGeometryPoint.x - targetX) <= 1
-    && Math.abs(lastGeometryPoint.y - targetY) <= 1;
+    && Math.abs(firstGeometryPoint.x - sourceX) <= FIXED_HANDLE_RADIUS
+    && Math.abs(firstGeometryPoint.y - sourceY) <= FIXED_HANDLE_RADIUS
+    && Math.abs(lastGeometryPoint.x - targetX) <= FIXED_HANDLE_RADIUS
+    && Math.abs(lastGeometryPoint.y - targetY) <= FIXED_HANDLE_RADIUS;
   const snappedGeometryPoints = firstGeometryPoint && secondGeometryPoint
     && lastGeometryPoint
     ? snapGeometryToHandles(
@@ -231,19 +232,23 @@ export function FlowEdge({
       return { path, labelX: labelPosX, labelY: labelPosY };
       })());
   const edgeLabel = edgeData.label ?? label ?? '';
+  const isTimeoutEdge = edgeData.routeType === 'custom' && edgeLabel === 'on_timeout';
   const existingConnectionTooltip = typeof edgeData.existingConnectionTooltip === 'string'
     ? edgeData.existingConnectionTooltip
     : undefined;
-  const reworkMarkerId = toMarkerId(id);
-  const resolvedMarkerEnd = isReworkEdge ? `url(#${reworkMarkerId})` : markerEnd;
+  const fixedMarkerId = toMarkerId(id);
+  const fixedMarkerColor = isReworkEdge
+    ? 'var(--danger)'
+    : isTimeoutEdge ? 'var(--text-muted)' : null;
+  const resolvedMarkerEnd = fixedMarkerColor ? `url(#${fixedMarkerId})` : markerEnd;
 
   return (
     <>
-      {isReworkEdge ? (
+      {fixedMarkerColor ? (
         <defs>
           <marker
-            id={reworkMarkerId}
-            data-testid={reworkMarkerId}
+            id={fixedMarkerId}
+            data-testid={fixedMarkerId}
             markerHeight="8"
             markerUnits="userSpaceOnUse"
             markerWidth="8"
@@ -254,7 +259,12 @@ export function FlowEdge({
           >
             <path
               d="M 0 0 L 8 4 L 0 8 z"
-              style={{ fill: 'var(--danger)', stroke: 'var(--danger)', strokeDasharray: 'none' }}
+              style={{
+                fill: fixedMarkerColor,
+                stroke: fixedMarkerColor,
+                strokeDasharray: 'none',
+                strokeWidth: 2.5,
+              }}
             />
           </marker>
         </defs>

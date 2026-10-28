@@ -41,6 +41,7 @@ interface ForwardEndpointFanout {
 }
 
 const PARALLEL_ROUTE_GAP = 36;
+const TWO_ROUTE_BRANCH_GAP = 72;
 const ROUTE_NODE_CLEARANCE = 12;
 const PORT_ESCAPE = 24;
 
@@ -326,6 +327,10 @@ function lateralGeometry(
 
 function parallelOffset(index: number, count: number): number {
   return (index - (count - 1) / 2) * PARALLEL_ROUTE_GAP;
+}
+
+function forwardParallelOffset(index: number, count: number): number {
+  return count === 2 ? index * TWO_ROUTE_BRANCH_GAP : parallelOffset(index, count);
 }
 
 function parallelRouteKey(source: string, target: string): string {
@@ -787,7 +792,7 @@ function forwardGeometry(
       const sourceEscapeX = sourcePoint.x + sourceEscapeDistance;
       const targetEscapeX = targetPoint.x - targetEscapeDistance;
       const baseLaneY = parallelRoute.count > 1
-        ? sourcePoint.y + parallelOffset(parallelRoute.index, parallelRoute.count)
+        ? sourcePoint.y + forwardParallelOffset(parallelRoute.index, parallelRoute.count)
         : endpointFanout.sourceCount > 1 && endpointFanout.targetCount === 1
           ? targetPoint.y
           : sourcePoint.y;
@@ -878,7 +883,7 @@ function forwardGeometry(
     const sourceEscapeY = sourcePoint.y + sourceEscapeDistance;
     const targetEscapeY = targetPoint.y - targetEscapeDistance;
     const baseLaneX = parallelRoute.count > 1
-      ? sourcePoint.x + parallelOffset(parallelRoute.index, parallelRoute.count)
+      ? sourcePoint.x + forwardParallelOffset(parallelRoute.index, parallelRoute.count)
       : endpointFanout.sourceCount > 1 && endpointFanout.targetCount === 1
         ? targetPoint.x
         : sourcePoint.x;
