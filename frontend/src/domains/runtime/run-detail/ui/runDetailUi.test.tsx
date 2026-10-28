@@ -641,14 +641,11 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Actions' })).toBeInTheDocument();
-    // Pull Diff доступен во время takeover.
-    expect(screen.getByRole('button', { name: /Pull Diff/i })).toBeInTheDocument();
-
     await openGateMenuItem(/^End Takeover$/i);
     fireEvent.click(await screen.findByText('End and approve'));
     expect(await screen.findByText('End takeover and approve')).toBeInTheDocument();
-    expect(screen.getByText('Flow will continue')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'End and approve' }));
+    expect(screen.getByText('Push your commits to the branch below. We will fetch them, create an approval commit, and continue the flow.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch changes and approve' }));
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
     expect(state.takeoverContinueCalls?.[0]).toEqual({
@@ -678,7 +675,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
   it('takeover continue конфликт "no new commits" -> Modal.confirm -> повтор с allow_unchanged_takeover: true', async () => {
     const state = mockGateApi({
-      gate: baseGate({ status: 'takeover_in_progress' }),
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'ide', human_input_artifacts: [] },
+      }),
       run: baseRun({ status: 'human_takeover' }),
       extra: {
         continueBehavior: (body: { allow_unchanged_takeover: boolean }) => {
@@ -694,7 +694,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
     await openGateMenuItem(/^End Takeover$/i);
     fireEvent.click(await screen.findByText('End and approve'));
-    fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Fetch changes and approve' }));
 
     // Первый вызов бросает конфликт -> компонент должен вызвать Modal.confirm вместо message.error.
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
@@ -725,7 +725,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
   it('End without approval (dropdown) шлёт return_to_gate и сохраняет mode в retry', async () => {
     const state = mockGateApi({
-      gate: baseGate({ status: 'takeover_in_progress' }),
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'ide', human_input_artifacts: [] },
+      }),
       run: baseRun({ status: 'human_takeover' }),
       extra: {
         continueBehavior: (body: { allow_unchanged_takeover: boolean }) => {
@@ -822,7 +825,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
   it('failed approve-and-continue completion uses the shared end-takeover error and refreshes', async () => {
     const failure = new Error('approve completion failed');
     const state = mockGateApi({
-      gate: baseGate({ status: 'takeover_in_progress' }),
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'ide', human_input_artifacts: [] },
+      }),
       run: baseRun({ status: 'human_takeover' }),
       extra: {
         continueBehavior: () => {
@@ -837,7 +843,7 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
     await openGateMenuItem(/^End Takeover$/i);
     fireEvent.click(await screen.findByText('End and approve'));
-    fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Fetch changes and approve' }));
 
     await waitFor(() => expect(state.takeoverContinueCalls).toHaveLength(1));
     await waitFor(() => expect(errorFromSpy).toHaveBeenCalledWith(failure, 'Failed to end takeover'));
@@ -850,7 +856,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
   it('forced unchanged retry preserves every option and reports retry failure without resolving', async () => {
     const forcedRetryFailure = new Error('forced retry failed');
     const state = mockGateApi({
-      gate: baseGate({ status: 'takeover_in_progress' }),
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'ide', human_input_artifacts: [] },
+      }),
       run: baseRun({ status: 'human_takeover' }),
       extra: {
         continueBehavior: (body: { allow_unchanged_takeover: boolean }) => {
@@ -1126,14 +1135,17 @@ describe('HumanGatePanel optional role review', () => {
 it('does not resolve takeover from requested completion mode without an actual final receipt', async () => {
   await i18n.changeLanguage('en');
   vi.mocked(apiRequest).mockReset();
-  mockGateApi({ gate: baseGate({ status: 'takeover_in_progress' }),
+  mockGateApi({ gate: baseGate({
+    status: 'takeover_in_progress',
+    payload: { user_instructions: 'Review.', takeover_mode: 'ide', human_input_artifacts: [] },
+  }),
     run: baseRun({ status: 'human_takeover' }),
     extra: { continueBehavior: () => ({ status: 'takeover_in_progress' }) } });
   const onResolved = vi.fn();
   render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
   await openGateMenuItem(/^End Takeover$/i);
   fireEvent.click(await screen.findByText('End and approve'));
-  fireEvent.click(await screen.findByRole('button', { name: 'End and approve' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Fetch changes and approve' }));
   await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([p]) => p.endsWith('/takeover/continue'))).toBe(true));
   await waitFor(() => expect(screen.queryByText('End takeover and approve')).toBeNull());
   expect(onResolved).not.toHaveBeenCalled();

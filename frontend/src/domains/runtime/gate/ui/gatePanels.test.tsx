@@ -1321,6 +1321,55 @@ describe('GateTakeoverEmptyDiff', () => {
 });
 
 describe('GateTakeoverPanel', () => {
+  it('keeps browser-editor approval focused on the decision and its effects', async () => {
+    render(
+      <GateTakeoverPanel
+        {...base}
+        panelConfig={TAKEOVER_PANEL_CONFIG.continueApprove}
+        payload={{ takeover_mode: 'local', takeover_branch: 'run/example', takeover_base_head_sha: 'abc123def456' }}
+      />,
+    );
+
+    expect(screen.getByText('Project changes will be included in an approval commit. Run artifacts in .hgsdlc will stay in the run workspace. The flow will then continue.')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Approval comment (optional)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve and continue' })).toBeInTheDocument();
+    expect(screen.queryByText('Current action')).not.toBeInTheDocument();
+    expect(screen.queryByText('Flow will continue')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Run-scope artifacts .* can be edited only/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Expected remote HEAD SHA' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Base HEAD')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Technical details/ }));
+    expect(screen.getByText('Base HEAD')).toBeInTheDocument();
+  });
+
+  it('shows the IDE push branch and keeps the SHA check in technical details', async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      render(
+        <GateTakeoverPanel
+          {...base}
+          panelConfig={TAKEOVER_PANEL_CONFIG.continueApprove}
+          takeoverMode="ide"
+          payload={{ takeover_mode: 'ide', takeover_branch: 'run/example', takeover_base_head_sha: 'abc123def456' }}
+        />,
+      );
+
+      expect(screen.getByText('Branch to push')).toBeInTheDocument();
+      expect(screen.getByText('run/example')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Fetch changes and approve' })).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Expected remote HEAD SHA' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('run/example'));
+      fireEvent.click(screen.getByRole('button', { name: /Technical details/ }));
+      expect(screen.getByRole('textbox', { name: 'Expected remote HEAD SHA' })).toBeInTheDocument();
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('hides a body-mounted takeover drawer and keeps its owned comment on access restore', () => {
     const onSubmit = vi.fn();
     const props = { ...base, comment: 'Unsaved takeover comment', onSubmit };
@@ -1347,16 +1396,19 @@ describe('GateTakeoverPanel', () => {
       <GateTakeoverPanel
         {...base}
         panelConfig={TAKEOVER_PANEL_CONFIG.continueApprove}
+        takeoverMode="ide"
+        payload={{ takeover_mode: 'ide' }}
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /Technical details/ }));
     expect(
       screen.getByRole('textbox', { name: 'Expected remote HEAD SHA' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Comment' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Approval comment (optional)' })).toBeInTheDocument();
   });
 
-  it('approve-and-continue показывает approval outcome до завершения takeover', () => {
+  it('approve-and-continue summarizes approval and flow continuation', () => {
     render(
       <GateTakeoverPanel
         {...base}
@@ -1366,11 +1418,10 @@ describe('GateTakeoverPanel', () => {
     expect(screen.getByText('End takeover and approve')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Import the latest takeover changes and approve this gate. An approval commit will be created.',
+        'Project changes will be included in an approval commit. Run artifacts in .hgsdlc will stay in the run workspace. The flow will then continue.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('Flow will continue')).toHaveClass('ant-tag-success');
-    expect(screen.getByRole('button', { name: 'End and approve' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve and continue' })).toBeInTheDocument();
   });
 
   it('return-to-gate показывает open-gate outcome до завершения takeover', () => {
@@ -1438,10 +1489,10 @@ describe('GateTakeoverPanel', () => {
 
     expect(
       screen.getByText(
-        'Внесённые изменения будут одобрены. Будет создан коммит одобрения.',
+        'Изменения проекта попадут в коммит одобрения. Артефакты запуска в .hgsdlc останутся в рабочем пространстве запуска. Затем сценарий продолжится.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('Сценарий продолжится')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Одобрить и продолжить' })).toBeInTheDocument();
   });
 
   it('start-режим НЕ показывает expected remote HEAD SHA', () => {

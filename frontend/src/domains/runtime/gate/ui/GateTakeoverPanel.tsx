@@ -1,6 +1,6 @@
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { useId } from 'react';
-import { Button, Drawer, Empty, Input, Space, Tag, Typography } from 'antd';
+import { Button, Collapse, Drawer, Empty, Input, message, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { shortSha, takeoverModeLabel } from '../model/gateUtils';
@@ -52,12 +52,35 @@ export function GateTakeoverPanel({
   const expectedRemoteHeadShaHintId = useId();
   const commentLabelId = useId();
   const effectiveTakeoverMode = takeoverMode || (payload?.takeover_mode as string) || '';
+  const isIdeMode = effectiveTakeoverMode === 'ide';
+  const isApprovalCompletion = panelConfig?.mode === 'continue'
+    && panelConfig.completionMode === 'approve_and_continue';
   const modeWarning = TAKEOVER_MODE_WARNING[effectiveTakeoverMode] || null;
   const takeoverBranch = String(payload.takeover_branch || '');
+  const baseHeadSha = String(payload.takeover_base_head_sha || '') || takeoverReview.baseHeadSha;
+  const showExpectedRemoteHeadSha = panelConfig?.showExpectedRemoteHeadSha && isIdeMode;
+  const technicalDetails = isApprovalCompletion && (baseHeadSha || (!isIdeMode && takeoverBranch) || showExpectedRemoteHeadSha);
+  const expectedShaField = (
+    <>
+      <Text id={expectedRemoteHeadShaLabelId} className="muted">
+        {t('gate.expectedRemoteHeadSha')}
+      </Text>
+      <Input
+        aria-labelledby={expectedRemoteHeadShaLabelId}
+        aria-describedby={expectedRemoteHeadShaHintId}
+        value={expectedRemoteHeadSha}
+        onChange={(event) => onExpectedRemoteHeadShaChange(event.target.value)}
+        placeholder={takeoverReview.headSha || t('gate.optionalVerificationSha')}
+      />
+      <Text id={expectedRemoteHeadShaHintId} type="secondary">
+        {t('gate.expectedShaHint')}
+      </Text>
+    </>
+  );
   return (
     <Drawer
       rootStyle={{ display: visible ? undefined : 'none' }}
-      title={t(panelConfig?.drawerTitle || 'gate.humanTakeover')}
+      title={t(isApprovalCompletion ? panelConfig.title : panelConfig?.drawerTitle || 'gate.humanTakeover')}
       placement="right"
       width={460}
       getContainer={getContainer}
@@ -67,14 +90,22 @@ export function GateTakeoverPanel({
       <div className="human-gate-drawer-content">
         <div className="human-gate-drawer-body">
           <div className="human-gate-drawer-hero">
-            <Text className="human-gate-drawer-kicker">
-              {t(panelConfig?.kicker || 'gate.currentAction')}
-            </Text>
-            <Text className="human-gate-drawer-title">
-              {t(panelConfig?.title || 'gate.humanTakeoverAction')}
-            </Text>
+            {!isApprovalCompletion && (
+              <>
+                <Text className="human-gate-drawer-kicker">
+                  {t(panelConfig?.kicker || 'gate.currentAction')}
+                </Text>
+                <Text className="human-gate-drawer-title">
+                  {t(panelConfig?.title || 'gate.humanTakeoverAction')}
+                </Text>
+              </>
+            )}
             {panelConfig?.description && (
-              <Text className="human-gate-drawer-copy">{t(panelConfig.description)}</Text>
+              <Text className="human-gate-drawer-copy">
+                {t(isApprovalCompletion
+                  ? isIdeMode ? 'gate.takeoverApproveIdeDesc' : 'gate.takeoverApproveLocalDesc'
+                  : panelConfig.description)}
+              </Text>
             )}
             {panelConfig?.followUp && (
               <Text
@@ -86,38 +117,53 @@ export function GateTakeoverPanel({
           </div>
 
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            {takeoverBranch ? (
+            {takeoverBranch && (!isApprovalCompletion || isIdeMode) ? (
               <>
-                <Text className="muted">{t('gate.takeoverBranch')}</Text>
-                <Tag
-                  className="mono"
-                  title={takeoverBranch}
-                  style={{
-                    display: 'block',
-                    maxWidth: '100%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    width: 'fit-content',
-                  }}
-                >
-                  {takeoverBranch}
-                </Tag>
+                <Text className="muted">{t(isApprovalCompletion ? 'gate.branchToPush' : 'gate.takeoverBranch')}</Text>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: '100%', minWidth: 0 }}>
+                  <Tag
+                    className="mono"
+                    title={takeoverBranch}
+                    style={{
+                      display: 'block',
+                      flex: '0 1 auto',
+                      marginInlineEnd: 0,
+                      maxWidth: '100%',
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      width: 'fit-content',
+                    }}
+                  >
+                    {takeoverBranch}
+                  </Tag>
+                  {isApprovalCompletion && (
+                    <Button size="small" style={{ flexShrink: 0 }} onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(takeoverBranch);
+                        message.success(t('common.copied'));
+                      } catch {
+                        message.error(t('gate.copyBranchFailed'));
+                      }
+                    }}>
+                      {t('common.copy')}
+                    </Button>
+                  )}
+                </div>
               </>
             ) : null}
 
-            {(payload.takeover_base_head_sha || takeoverReview.baseHeadSha) ? (
+            {!isApprovalCompletion && baseHeadSha ? (
               <>
                 <Text className="muted">{t('gate.baseHead')}</Text>
                 <Tag className="mono" style={{ width: 'fit-content' }}>
-                  {shortSha(
-                    String(payload.takeover_base_head_sha || '') || takeoverReview.baseHeadSha,
-                  )}
+                  {shortSha(baseHeadSha)}
                 </Tag>
               </>
             ) : null}
 
-            {effectiveTakeoverMode && (
+            {effectiveTakeoverMode && !isApprovalCompletion && (
               <>
                 <Text className="muted">{t('gate.mode')}</Text>
                 <Tag style={{ width: 'fit-content' }}>
@@ -135,7 +181,7 @@ export function GateTakeoverPanel({
               </>
             )}
 
-            {panelConfig?.mode === 'continue' && (
+            {panelConfig?.mode === 'continue' && !isApprovalCompletion && (
               <>
                 <Text className="muted">{t('gate.outcome')}</Text>
                 <Tag color={panelConfig.outcomeColor} style={{ width: 'fit-content' }}>
@@ -144,32 +190,46 @@ export function GateTakeoverPanel({
               </>
             )}
 
-            {panelConfig?.showExpectedRemoteHeadSha && (
-              <>
-                <Text id={expectedRemoteHeadShaLabelId} className="muted">
-                  {t('gate.expectedRemoteHeadSha')}
-                </Text>
-                <Input
-                  aria-labelledby={expectedRemoteHeadShaLabelId}
-                  aria-describedby={expectedRemoteHeadShaHintId}
-                  value={expectedRemoteHeadSha}
-                  onChange={(event) => onExpectedRemoteHeadShaChange(event.target.value)}
-                  placeholder={takeoverReview.headSha || t('gate.optionalVerificationSha')}
-                />
-                <Text id={expectedRemoteHeadShaHintId} type="secondary">
-                  {t('gate.expectedShaHint')}
-                </Text>
-              </>
+            {showExpectedRemoteHeadSha && !isApprovalCompletion && expectedShaField}
+
+            {technicalDetails && (
+              <Collapse
+                ghost
+                size="small"
+                items={[{
+                  key: 'technical',
+                  label: t('gate.technicalDetails'),
+                  children: (
+                    <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                      {!isIdeMode && takeoverBranch && (
+                        <>
+                          <Text className="muted">{t('gate.takeoverBranch')}</Text>
+                          <Tag className="mono" title={takeoverBranch} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: 'fit-content' }}>
+                            {takeoverBranch}
+                          </Tag>
+                        </>
+                      )}
+                      {baseHeadSha && (
+                        <>
+                          <Text className="muted">{t('gate.baseHead')}</Text>
+                          <Tag className="mono" style={{ width: 'fit-content' }}>{shortSha(baseHeadSha)}</Tag>
+                        </>
+                      )}
+                      {showExpectedRemoteHeadSha && expectedShaField}
+                    </Space>
+                  ),
+                }]}
+              />
             )}
 
             <Text id={commentLabelId} className="muted">
-              {t('gate.comment')}
+              {t(isApprovalCompletion ? 'gate.approvalCommentOptional' : 'gate.comment')}
             </Text>
             <Input.TextArea
               aria-labelledby={commentLabelId}
               value={comment}
               onChange={(event) => onCommentChange(event.target.value)}
-              placeholder={t(panelConfig?.mode === 'start'
+              placeholder={isApprovalCompletion ? undefined : t(panelConfig?.mode === 'start'
                 ? 'gate.takeoverStartCommentPlaceholder'
                 : 'gate.takeoverCommentPlaceholder')}
               autoSize={{ minRows: 2, maxRows: 4 }}
@@ -191,7 +251,9 @@ export function GateTakeoverPanel({
             }}
             loading={submitting === panelConfig?.submitAction}
           >
-            {t(panelConfig?.submitText || 'common.confirm')}
+            {t(isApprovalCompletion
+              ? isIdeMode ? 'gate.fetchChangesAndApprove' : 'gate.approveAndContinue'
+              : panelConfig?.submitText || 'common.confirm')}
           </Button>
         </div>
       </div>
