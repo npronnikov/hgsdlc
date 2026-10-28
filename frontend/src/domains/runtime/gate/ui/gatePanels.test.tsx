@@ -191,7 +191,7 @@ describe('selected gate persisted comments and10.3 integration', () => {
     stored = [commentFixture({ body: 'persisted inline body' })]; review = reviewFixture(); review.permissions.can_start_review = true;
     render(<GatePanel runId="run-1" gateId="gate-1" />); await screen.findByText('persisted inline body');
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-    await userEvent.hover(await screen.findByText('Send for rework'));
+    await userEvent.hover(await screen.findByText('Rework'));
     fireEvent.click(await screen.findByTestId(kind === 'start' ? 'gate-rework-review-open' : 'gate-rework-open'));
     fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'general only' } });
     expect(screen.queryByText('No rework requests yet')).toBeNull(); expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
@@ -360,12 +360,14 @@ describe('GatePanel actor and phase permissions', () => {
   const copy = {
     ru: {
       startApprove: 'Ревью', startRework: 'Ревью',
-      approve: 'Одобрить', rework: 'Доработка', ok: 'Ок',
+      approve: 'Одобрить результат', rework: 'Отправить на доработку',
+      withReview: 'С ревью', withoutReview: 'Без ревью', ok: 'Ок',
       hint: 'Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами',
     },
     en: {
       startApprove: 'Send for review', startRework: 'Send for review',
-      approve: 'Approve', rework: 'Send for rework', ok: 'OK',
+      approve: 'Approve', rework: 'Rework',
+      withReview: 'With review', withoutReview: 'Without review', ok: 'OK',
       hint: 'Reviewers will check your decision. If they disagree, the final decision remains yours.',
     },
   };
@@ -377,6 +379,8 @@ describe('GatePanel actor and phase permissions', () => {
       await openActions();
       const text = copy[language];
       await userEvent.hover(await screen.findByText(text.approve));
+      expect(await screen.findByTestId('gate-approve-review-open')).toHaveTextContent(text.withReview);
+      expect(await screen.findByTestId('gate-approve-open')).toHaveTextContent(text.withoutReview);
       fireEvent.click(await screen.findByTestId('gate-approve-review-open'));
       expect(screen.getByTestId('gate-approve-confirm')).toHaveTextContent(text.ok);
       expect(screen.queryByRole('button', { name: text.startApprove })).toBeNull();
@@ -400,6 +404,8 @@ describe('GatePanel actor and phase permissions', () => {
       await openActions();
       const text = copy[language];
       await userEvent.hover(await screen.findByText(text.rework));
+      expect(await screen.findByTestId('gate-rework-review-open')).toHaveTextContent(text.withReview);
+      expect(await screen.findByTestId('gate-rework-open')).toHaveTextContent(text.withoutReview);
       fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-rework-review-open' : 'gate-rework-open'));
       const confirm = screen.getByTestId('gate-rework-confirm');
       expect(confirm).toHaveTextContent(text.ok);
@@ -447,12 +453,12 @@ describe('GatePanel actor and phase permissions', () => {
     render(<GatePanel runId="run-1" gateId="gate-1" />);
     await openActions();
     if (panel === 'approve') {
-      await userEvent.hover(await screen.findByText(i18n.t('common.approve')));
+      await userEvent.hover(await screen.findByText(i18n.t('gate.review.actionApprove')));
       fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-approve-review-open' : 'gate-approve-open'));
       fireEvent.change(screen.getByTestId('gate-approve-comment'), { target: { value: 'decision note' } });
       fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     } else {
-      await userEvent.hover(await screen.findByText(i18n.t('gate.review.confirmRework')));
+      await userEvent.hover(await screen.findByText(i18n.t('gate.review.actionRework')));
       fireEvent.click(await screen.findByTestId(kind === 'review' ? 'gate-rework-review-open' : 'gate-rework-open'));
       fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix validation' } });
       fireEvent.click(screen.getByTestId('gate-rework-confirm'));
@@ -472,7 +478,7 @@ describe('GatePanel actor and phase permissions', () => {
     review.permissions.can_start_review = false;
     render(<GatePanel runId="run-1" gateId="gate-1" />);
     await openActions();
-    fireEvent.click(await screen.findByRole('menuitem', { name: action === 'Rework' ? 'Send for rework' : action }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: action }));
     expect(screen.queryByRole('button', { name: /send for review/i })).toBeNull();
     expect(screen.getByTestId(action === 'Approve' ? 'gate-approve-confirm' : 'gate-rework-confirm')).toBeInTheDocument();
   });
@@ -1381,7 +1387,7 @@ describe('GateTakeoverPanel', () => {
     );
 
     expect(
-      screen.getByText('Изменения из перехвата будут импортированы и останутся без одобрения.'),
+      screen.getByText('Внесённые изменения останутся без одобрения. Вы сможете проверить их и принять решение.'),
     ).toBeInTheDocument();
     expect(screen.getByText('Гейт останется открытым')).toBeInTheDocument();
     expect(screen.getByText('Коммит одобрения не будет создан.')).toBeInTheDocument();
@@ -1398,7 +1404,7 @@ describe('GateTakeoverPanel', () => {
 
     expect(
       screen.getByText(
-        'Изменения из перехвата будут импортированы и одобрены. Будет создан коммит одобрения.',
+        'Внесённые изменения будут одобрены. Будет создан коммит одобрения.',
       ),
     ).toBeInTheDocument();
     expect(screen.getByText('Сценарий продолжится')).toBeInTheDocument();

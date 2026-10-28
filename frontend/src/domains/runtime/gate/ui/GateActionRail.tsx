@@ -180,34 +180,34 @@ export function GateActionRail({
   if (!isTakeoverInProgress && canApprove && canStartReview) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
-    label: actionLabel(t('common.approve')),
+    label: actionLabel(t('gate.review.actionApprove')),
     children: [
       { key: 'approve:review', disabled: actionsDisabled,
-        label: <span data-testid={TESTIDS.gate.approveReviewOpen}>{t('gate.review.sendForReview')}</span> },
+        label: <span data-testid={TESTIDS.gate.approveReviewOpen}>{t('gate.review.withReview')}</span> },
       { key: 'approve:direct', disabled: actionsDisabled,
-        label: <span data-testid={TESTIDS.gate.approveOpen}>{t('common.approve')}</span> },
+        label: <span data-testid={TESTIDS.gate.approveOpen}>{t('gate.review.withoutReview')}</span> },
     ],
   });
   else if (!isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
-    label: actionLabel(t('common.approve'), canApprove ? TESTIDS.gate.approveOpen : undefined),
+    label: actionLabel(t('gate.review.actionApprove'), canApprove ? TESTIDS.gate.approveOpen : undefined),
   });
   if (!isTakeoverInProgress && canRework && canStartReview) actionItems.push({
     key: 'rework', disabled: actionsDisabled,
     icon: <GateReviewIcon name="close" className="gate-review-outline-icon is-rework" />,
-    label: actionLabel(t('gate.review.confirmRework')),
+    label: actionLabel(t('gate.review.actionRework')),
     children: [
       { key: 'rework:review', disabled: actionsDisabled,
-        label: <span data-testid={TESTIDS.gate.reworkReviewOpen}>{t('gate.review.sendForReview')}</span> },
+        label: <span data-testid={TESTIDS.gate.reworkReviewOpen}>{t('gate.review.withReview')}</span> },
       { key: 'rework:direct', disabled: actionsDisabled,
-        label: <span data-testid={TESTIDS.gate.reworkOpen}>{t('gate.review.confirmRework')}</span> },
+        label: <span data-testid={TESTIDS.gate.reworkOpen}>{t('gate.review.withoutReview')}</span> },
     ],
   });
   else if (!isTakeoverInProgress && (canRework || canReviewDecide)) actionItems.push({
     key: 'rework', disabled: actionsDisabled,
     icon: <GateReviewIcon name="close" className="gate-review-outline-icon is-rework" />,
-    label: actionLabel(t('gate.review.confirmRework'), canRework ? TESTIDS.gate.reworkOpen : undefined),
+    label: actionLabel(t('gate.review.actionRework'), canRework ? TESTIDS.gate.reworkOpen : undefined),
   });
   if ((canStartTakeover || canContinueTakeover) && actionItems.length) actionItems.push({ type: 'divider' });
   if (canStartTakeover) actionItems.push({ key: 'takeover', icon: <GateReviewIcon name="takeover" />,

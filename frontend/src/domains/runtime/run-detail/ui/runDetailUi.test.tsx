@@ -510,8 +510,7 @@ function mockGateApi(options: MockOptions = {}): MockState {
 
 async function openGateMenuItem(label: string | RegExp) {
   fireEvent.click(await screen.findByRole('button', { name: i18n.t('gate.review.actions') }));
-  const menuLabel = label === 'Rework' || String(label) === '/^rework$/i' ? 'Send for rework' : label;
-  const item = await screen.findByText(menuLabel);
+  const item = await screen.findByText(label);
   if (item.closest('[role="menuitem"]')?.getAttribute('aria-haspopup') === 'true') {
     await userEvent.hover(item);
   } else {
@@ -917,10 +916,10 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     await screen.findByText('src/a.js');
 
     await openGateMenuItem(i18n.t('gate.endTakeover'));
-    fireEvent.click(await screen.findByText('Завершить без одобрения'));
-    expect(await screen.findByText('Завершить перехват без одобрения')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('Завершить и вернуться к проверке'));
+    expect(await screen.findByText('Завершить редактирование и вернуться к проверке')).toBeInTheDocument();
     expect(screen.getByText('Гейт останется открытым')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к проверке' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Завершить и вернуться к проверке' }));
 
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
     const confirmArgs = confirmSpy.mock.calls[0]?.[0] as {
@@ -930,9 +929,9 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     };
     expect(confirmArgs.title).toBe('Новые удалённые коммиты не найдены');
     expect(confirmArgs.content).toBe(
-      'Ветка перехвата не содержит новых удалённых коммитов с момента начала перехвата. Всё равно завершить перехват и вернуться к проверке?',
+      'В рабочей ветке нет новых удалённых коммитов с начала редактирования. Всё равно завершить и вернуться к проверке?',
     );
-    expect(confirmArgs.okText).toBe('Всё равно завершить перехват');
+    expect(confirmArgs.okText).toBe('Всё равно завершить и вернуться к проверке');
     expect(errorFromSpy).not.toHaveBeenCalled();
   });
 
@@ -1603,7 +1602,7 @@ describe('HumanGatePanel — rework requests (behavior to preserve)', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^send for rework$/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^rework$/i }));
     const ta = await screen.findByTestId('gate-rework-instruction');
     fireEvent.change(ta, { target: { value: 'please fix imports' } });
     fireEvent.click(screen.getByTestId('gate-rework-confirm'));
