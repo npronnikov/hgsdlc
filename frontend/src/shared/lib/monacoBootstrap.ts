@@ -14,8 +14,6 @@ import editorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import jsonWorker from 'monaco-editor/languages/features/json/json.worker.js?worker';
 import yamlWorker from '../workers/yamlWorker?worker';
 
-// Приложение использует языки: yaml (flow/адаптеры/draft), json (настройки
-// рантайма, артефакты), markdown/shell/plaintext (без языковых воркеров).
 // 'yaml' обслуживает monaco-yaml (схемы адаптеров — settings/lib).
 self.MonacoEnvironment = {
   getWorker(_moduleId: string, label: string): Worker {
@@ -30,7 +28,7 @@ self.MonacoEnvironment = {
 };
 
 // Точечный импорт вместо корня 'monaco-editor': корень тянет все языки.
-// Приложению нужны editor + editor features, три определения языков и JSON.
+// Приложению нужны editor + editor features и языки просмотра файлов.
 type MonacoModule = typeof import('monaco-editor/editor');
 
 let monacoPromise: Promise<MonacoModule> | null = null;
@@ -51,6 +49,17 @@ export function ensureMonaco(): Promise<MonacoModule> {
     import('monaco-editor/languages/definitions/yaml/register'),
     import('monaco-editor/languages/definitions/markdown/register'),
     import('monaco-editor/languages/definitions/shell/register'),
+    import('monaco-editor/languages/definitions/javascript/register'),
+    import('monaco-editor/languages/definitions/typescript/register'),
+    import('monaco-editor/languages/definitions/java/register'),
+    import('monaco-editor/languages/definitions/python/register'),
+    import('monaco-editor/languages/definitions/xml/register'),
+    import('monaco-editor/languages/definitions/html/register'),
+    import('monaco-editor/languages/definitions/css/register'),
+    import('monaco-editor/languages/definitions/scss/register'),
+    import('monaco-editor/languages/definitions/sql/register'),
+    import('monaco-editor/languages/definitions/go/register'),
+    import('monaco-editor/languages/definitions/rust/register'),
     import('monaco-editor/languages/features/json/register.js'),
   ]).then(([monaco]) => {
     // Встроенные языки 0.56 уже передают подготовленный worker. Путь для
