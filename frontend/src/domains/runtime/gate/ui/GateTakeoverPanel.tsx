@@ -12,7 +12,7 @@ import type {
 const { Text } = Typography;
 
 const TAKEOVER_MODE_WARNING: Record<string, string[]> = {
-  local: ['gate.takeoverWarnLocal1', 'gate.takeoverWarnLocal2'],
+  local: ['gate.takeoverWarnLocal1'],
   ide: ['gate.takeoverWarnIde1', 'gate.takeoverWarnIde2'],
 };
 
@@ -169,7 +169,9 @@ export function GateTakeoverPanel({
               aria-labelledby={commentLabelId}
               value={comment}
               onChange={(event) => onCommentChange(event.target.value)}
-              placeholder={t('gate.takeoverCommentPlaceholder')}
+              placeholder={t(panelConfig?.mode === 'start'
+                ? 'gate.takeoverStartCommentPlaceholder'
+                : 'gate.takeoverCommentPlaceholder')}
               autoSize={{ minRows: 2, maxRows: 4 }}
             />
           </Space>

@@ -395,13 +395,17 @@ export function CodeChangesWorkbench({
   }, [defaultPanel, hasEditableTab, runChanges.length, runScopeTab, showFullTree, visibleChanges.length]);
 
   const panelOptions = useMemo(() => {
-    const opts: Array<{ label: string; value: Panel }> = [];
+    const opts: Array<{ label: string; value: Panel; title?: string }> = [];
     if (hasEditableTab) opts.push({ label: t('code.panelEditable', { count: editableChanges.length }), value: 'editable' });
-    opts.push({ label: t('code.panelChanges', { count: changesCount }), value: 'changes' });
-    if (runScopeTab) opts.push({ label: t('code.panelRun', { count: runChanges.length }), value: 'run' });
+    opts.push({
+      label: runScopeTab ? t('code.panelChangesShort') : t('code.panelChanges', { count: changesCount }),
+      value: 'changes',
+      title: runScopeTab ? t('code.panelChangesHint') : undefined,
+    });
+    if (runScopeTab) opts.push({ label: t('code.panelArtifacts'), value: 'run', title: t('code.panelArtifactsHint') });
     if (showFullTree) opts.push({ label: t('code.panelFiles'), value: 'tree' });
     return opts;
-  }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, runChanges.length, showFullTree, t]);
+  }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, showFullTree, t]);
 
   const panelChanges: CodeChange[] =
     panel === 'editable' ? editableChanges : panel === 'run' ? runChanges : nonEditableChanges;

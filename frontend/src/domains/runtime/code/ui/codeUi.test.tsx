@@ -1131,7 +1131,7 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     );
   });
 
-  it('human_approval: Run tab shows run-scope artifacts separately from git changes', async () => {
+  it('human_approval: Artifacts tab shows run-scope artifacts separately from git changes', async () => {
     const runDs: DataSourceAdapter = {
       fullTree: false,
       loadChanges: vi.fn().mockResolvedValue({
@@ -1158,16 +1158,16 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     expect(
       screen.queryByText('.hgsdlc/nodes/ai/attempt-1/report.md'),
     ).not.toBeInTheDocument();
-    expect(screen.getByText('Run (1)')).toBeInTheDocument();
+    expect(screen.getByText('Artifacts')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Run (1)'));
+    fireEvent.click(screen.getByText('Artifacts'));
     expect(
       await screen.findByText('.hgsdlc/nodes/ai/attempt-1/report.md'),
     ).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('src/App.java')).not.toBeInTheDocument());
   });
 
-  it('human_approval: defaults to Run tab when only run-scope artifacts are present', async () => {
+  it('human_approval: defaults to Artifacts tab when only run-scope artifacts are present', async () => {
     const runDs: DataSourceAdapter = {
       fullTree: false,
       loadChanges: vi.fn().mockResolvedValue({
@@ -1198,7 +1198,7 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
         expect(runDs.loadFile).toHaveBeenCalledWith('.hgsdlc/nodes/ai/attempt-1/report.md'),
       { timeout: 500 },
     );
-    expect(screen.getByText('Changes (0)')).toBeInTheDocument();
+    expect(screen.getByText('Changes')).toBeInTheDocument();
   });
 
   it('human_approval: clicking a deleted run-scope entry shows an explicit deletion placeholder', async () => {
@@ -1230,7 +1230,7 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
       .toBeInTheDocument();
   });
 
-  it('human_approval: Changes counter ignores run-scope-only files', async () => {
+  it('human_approval: Changes tab excludes run-scope-only files', async () => {
     const runDs: DataSourceAdapter = {
       fullTree: false,
       loadChanges: vi.fn().mockResolvedValue({
@@ -1256,8 +1256,8 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     expect(
       await screen.findByText('.hgsdlc/nodes/ai/attempt-1/report.md'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Changes (0)')).toBeInTheDocument();
-    expect(screen.getByText('Run (1)')).toBeInTheDocument();
+    expect(screen.getByText('Changes')).toBeInTheDocument();
+    expect(screen.getByText('Artifacts')).toBeInTheDocument();
   });
 
   it('human_approval: keeps Changes as default when both git changes and run artifacts are present', async () => {
@@ -1284,8 +1284,8 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     render(<CodeChangesWorkbench dataSource={runDs} runScopeTab defaultPanel="auto" />);
 
     expect(await screen.findByText('src/App.java')).toBeInTheDocument();
-    expect(screen.getByText('Changes (1)')).toBeInTheDocument();
-    expect(screen.getByText('Run (1)')).toBeInTheDocument();
+    expect(screen.getByText('Changes')).toBeInTheDocument();
+    expect(screen.getByText('Artifacts')).toBeInTheDocument();
     expect(
       screen.queryByText('.hgsdlc/nodes/ai/attempt-1/report.md'),
     ).not.toBeInTheDocument();
