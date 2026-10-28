@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PERMISSION_KEYS } from '../../frontend/src/shared/auth/types';
 import { chooseAntSelectOption } from '../lib/antd';
 
 // Real UI with deterministic API fixtures; this suite does not exercise external SCM.
@@ -34,7 +35,11 @@ async function prepare(page: Page, language: string) {
   await page.route(/^http:\/\/127\.0\.0\.1:15173\/api\//, async route => {
     const endpoint = new URL(route.request().url()).pathname.replace('/api', '');
     let data: unknown = [];
-    if (endpoint === '/auth/me') data = { username: 'ui-test', roles: ['ADMIN'] };
+    // AppShell блокирует раздел, если /auth/me не вернёт полный набор permissions.
+    if (endpoint === '/auth/me') data = {
+      username: 'ui-test', roles: ['ADMIN'],
+      permissions: Object.fromEntries(PERMISSION_KEYS.map(key => [key, true])),
+    };
     else if (endpoint === '/projects') data = [project];
     else if (endpoint === `/projects/${project.id}`) data = project;
     else if (endpoint === '/flows') data = [flow];

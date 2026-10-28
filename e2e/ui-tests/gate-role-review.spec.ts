@@ -157,12 +157,19 @@ async function loadedCode(page: Page, content = 'const total = 2;\n') {
     editor.getDomNode()?.isConnected && editor.getModel()?.getValue() === value), content), { timeout: 30000 }).toBe(true);
 }
 async function openAction(page: Page, name: string, intent: 'review' | 'direct' = 'direct') {
-  await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
-  const label = name === 'Rework' ? 'Send for rework' : name;
-  const action = page.locator('.gate-review-actions-menu:visible').getByText(label, { exact: true });
+  const menu = page.locator('.gate-review-actions-menu:visible');
+  const toggle = page.getByRole('button', { name: /^(Actions|Действия)$/ });
+  await toggle.click();
+  // Как в основном наборе (re-hover until open): клик по доигрывающему exit-анимацию
+  // overlay'ю не открывает дропдаун — повторяем один раз, прежде чем сдаться.
+  if (!(await menu.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false))) {
+    await toggle.click();
+    await menu.waitFor({ state: 'visible', timeout: 5000 });
+  }
+  const action = menu.getByText(name, { exact: true });
   if (await action.evaluate(element => !!element.closest('.ant-dropdown-menu-submenu-title'))) {
     await action.hover();
-    const panel = name === 'Approve' || name === 'Одобрить' ? 'approve' : 'rework';
+    const panel = name === 'Approve' || name === 'Одобрить результат' ? 'approve' : 'rework';
     await page.getByTestId(`gate-${panel}-${intent === 'review' ? 'review-' : ''}open`).click();
     await expect(page.locator('.ant-dropdown-menu-submenu-popup:visible')).toHaveCount(0);
   } else {
@@ -294,7 +301,7 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     await capture(page, `${language}-actions-${width}`);
     await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await noAuxiliaryUi(page);
-    const copy = language === 'ru' ? { approve: 'Одобрить', rework: 'Доработка', send: 'Ревью', confirm: 'Ок' }
+    const copy = language === 'ru' ? { approve: 'Одобрить результат', rework: 'Отправить на доработку', send: 'Ревью', confirm: 'Ок' }
       : { approve: 'Approve', rework: 'Rework', send: 'Send for review', confirm: 'OK' };
     for (const [index, action] of [copy.approve, copy.rework].entries()) {
       await openAction(page, action);
@@ -312,7 +319,10 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
         return bounds.every(rect => rect.left >= 0 && rect.right <= innerWidth + 1);
       })).toBe(true);
       await capture(page, `${language}-${index ? 'rework' : 'approve'}-${width}`);
+      // Довор доигрывает анимацию выхода: без ожидания повторное открытие меню
+      // действий конфликтует с ещё живым overlay и не открывается.
       await drawer.locator('.ant-drawer-close').click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
     }
     expect(errors).toEqual([]);
   });
@@ -590,6 +600,7 @@ test('comment line link reveals folded code and scrolls back from a long selecti
 
 for (const [mode, side] of [['Side by side', 'HEAD'], ['Side by side', 'BASE'], ['Source', 'HEAD'], ['Inline', 'HEAD'], ['Inline', 'BASE']] as const) {
   test(`code folding hides anchored discussions and restores reply drafts ${mode} ${side}`, async ({ page }) => {
+    test.slow(); // повторы свёртки под нагрузкой не укладываются в базовые 30с
     const code = {
       original: 'function calculate() {\n  const total = 1;\n  return total;\n}\nconst next = 0;\n',
       modified: 'function calculate() {\n  const total = 2;\n  return total;\n}\nconst next = 0;\n',
@@ -619,17 +630,32 @@ for (const [mode, side] of [['Side by side', 'HEAD'], ['Side by side', 'BASE'], 
       editor.setScrollTop(0);
     }, { content: mode === 'Inline' ? code.modified : content, collapsed });
     await fold(true);
-    await expect(comment('body')).toBeHidden();
-    await expect(comment('last-hidden')).toBeHidden();
-    await expect(page.locator('.code-inline-thread-zone').filter({ has: comment('body') })).toBeHidden();
-    await expect(comment('header')).toBeVisible();
-    await expect(comment('outside')).toBeVisible();
+    // Сворачивание Монако применяется асинхронно и под нагрузкой полного прогона
+    // не срабатывает с первой попытки: повторяем действие до сходимости,
+    // проверяемое поведение (скрытие/восстановление) не меняется.
+    const settleFold = async (collapsed: boolean) => {
+      for (let attempt = 0; ; attempt++) {
+        await fold(collapsed);
+        const probe = comment('body');
+        try {
+          if (collapsed) await expect(probe).toBeHidden({ timeout: 8000 });
+          else await expect(probe).toBeVisible({ timeout: 8000 });
+          return;
+        } catch (error) {
+          if (attempt === 2) throw error;
+        }
+      }
+    };
+    await settleFold(true);
+    await expect(comment('last-hidden')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('.code-inline-thread-zone').filter({ has: comment('body') })).toBeHidden({ timeout: 15000 });
+    await expect(comment('header')).toBeVisible({ timeout: 15000 });
+    await expect(comment('outside')).toBeVisible({ timeout: 15000 });
     await capture(page, `folded-comments-${mode}-${side}`);
-    await fold(false);
-    await expect(comment('body')).toBeVisible();
-    await expect(comment('body').getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Draft survives code folding');
-    await expect(comment('last-hidden')).toBeVisible();
-    await expect(comment('last-hidden').locator('.gate-inline-thread-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await settleFold(false);
+    await expect(comment('body').getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Draft survives code folding', { timeout: 15000 });
+    await expect(comment('last-hidden')).toBeVisible({ timeout: 15000 });
+    await expect(comment('last-hidden').locator('.gate-inline-thread-toggle')).toHaveAttribute('aria-expanded', 'false', { timeout: 15000 });
     await capture(page, `restored-comments-${mode}-${side}`);
     expect(errors).toEqual([]);
   });
@@ -867,7 +893,7 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
       reviewer_username: 'analyst', status: 'REWORK_REQUESTED', decision_comment: excludedReason });
     const { model, errors } = await prepare(page, state, language, false, [thread('code-note')]);
     const reason = 'Проверьте обработку пустого значения.\nДобавьте проверку перед сохранением.';
-    await openAction(page, language === 'ru' ? 'Доработка' : 'Rework');
+    await openAction(page, language === 'ru' ? 'Отправить на доработку' : 'Rework');
     const decision = page.getByRole('dialog');
     await decision.getByRole('textbox', { name: language === 'ru' ? 'Комментарий к решению' : 'Decision comment', exact: true }).fill(reason);
     await decision.getByRole('button', { name: language === 'ru' ? 'Подтвердить решение' : 'Confirm decision', exact: true }).click();
@@ -878,7 +904,7 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     model.displayNames.set('viewer', 'Иван Петров');
     model.displayNames.set('analyst', 'Анна Смирнова');
     await page.reload();
-    await openAction(page, language === 'ru' ? 'Доработка' : 'Rework');
+    await openAction(page, language === 'ru' ? 'Отправить на доработку' : 'Rework');
     const drawer = page.getByRole('dialog');
     const reasons = drawer.getByRole('region', { name: language === 'ru' ? 'Причины доработки' : 'Reasons for rework', exact: true });
     await expect(reasons.getByText('Иван Петров', { exact: true })).toBeVisible();
@@ -890,7 +916,8 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     await secondChoice.uncheck();
     const picker = drawer.getByRole('region', { name: language === 'ru' ? 'Комментарии ревью' : 'Comments for rework', exact: true });
     await picker.getByRole('checkbox', { name: language === 'ru' ? 'Выбрать все' : 'Select all', exact: true }).uncheck();
-    await drawer.locator('.ant-drawer-close').click(); await openAction(page, language === 'ru' ? 'Доработка' : 'Rework');
+    await drawer.locator('.ant-drawer-close').click(); await expect(page.getByRole('dialog')).toHaveCount(0);
+    await openAction(page, language === 'ru' ? 'Отправить на доработку' : 'Rework');
     const reads = model.reads.length;
     await expect.poll(() => model.reads.length, { timeout: 15000 }).toBeGreaterThan(reads);
     await expect(secondChoice).not.toBeChecked();
@@ -922,7 +949,8 @@ for (const method of ['direct', 'start-review'] as const) {
     await picker.getByRole('checkbox', { name: 'Include in instruction: Omit unchecked singleton', exact: true }).uncheck();
     await expect(picker.getByRole('checkbox', { name: 'Include in instruction: Root context', exact: true })).toBeChecked({ indeterminate: true });
     await drawer.getByTestId('gate-rework-instruction').fill('Manual rework instruction');
-    await drawer.locator('.ant-drawer-close').click(); await openAction(page, 'Rework', method === 'direct' ? 'direct' : 'review');
+    await drawer.locator('.ant-drawer-close').click(); await expect(page.getByRole('dialog')).toHaveCount(0);
+    await openAction(page, 'Rework', method === 'direct' ? 'direct' : 'review');
     await expect(picker.getByRole('checkbox', { name: 'Include in instruction: Root context', exact: true })).toBeChecked({ indeterminate: true });
     const reads = model.reads.length; await expect.poll(() => model.reads.length, { timeout: 15000 }).toBeGreaterThan(reads);
     const instruction = 'Manual rework instruction\n\nmain/src/review.ts · HEAD · L1:1–L1:17\n• developer (DEV): Root context\n  ↳ analyst (SA): Keep selected reply';

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { editor } from '../../frontend/node_modules/monaco-editor/esm/vs/editor/editor.api';
+import { PERMISSION_KEYS } from '../../frontend/src/shared/auth/types';
 
 const monacoAssets = fileURLToPath(new URL('../../frontend/node_modules/monaco-editor/min/vs/', import.meta.url));
 const lines = (prefix: string, count = 100) => Array.from({ length: count }, (_, i) => `${prefix} line ${i}`).join('\n');
@@ -23,7 +24,11 @@ async function prepare(page: Page, debuggerView = false, running = true) {
     const url = new URL(route.request().url());
     const endpoint = url.pathname.replace('/api', '');
     let data: unknown = [];
-    if (endpoint === '/auth/me') data = { username: 'ui-test', roles: ['ADMIN'] };
+    // AppShell блокирует раздел, если /auth/me не вернёт полный набор permissions.
+    if (endpoint === '/auth/me') data = {
+      username: 'ui-test', roles: ['ADMIN'],
+      permissions: Object.fromEntries(PERMISSION_KEYS.map(key => [key, true])),
+    };
     else if (endpoint === '/flows/log-flow') data = {
       flow_id: 'log-flow', canonical_name: 'log-flow@1.0', title: 'Log flow',
       flow_yaml: 'id: log-flow\nnodes:\n  - id: logger\n    type: command\n    command: echo logs\n',
@@ -383,8 +388,15 @@ test('animates both visibility directions and reverses without intercepting hidd
   const bottom = (await metrics(page)).top;
   const jump = page.locator('.node-detail-log-jump');
   await setLogTop(page, bottom - 100);
-  const entry = await jump.evaluate(el => {
-    const transitions = el.getAnimations() as CSSTransition[];
+  // Переход стартует после асинхронного React-ререндера: без ожидания проба берётся
+  // до применения класса и видит пустой список анимаций (под нагрузкой — регулярно).
+  const entry = await jump.evaluate(async el => {
+    const deadline = performance.now() + 5000;
+    let transitions = el.getAnimations() as CSSTransition[];
+    while (!transitions.some(a => a.playState === 'running') && performance.now() < deadline) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      transitions = el.getAnimations() as CSSTransition[];
+    }
     for (const animation of transitions) { animation.pause(); animation.currentTime = 80; }
     return { properties: transitions.map(a => a.transitionProperty), opacity: Number(getComputedStyle(el).opacity) };
   });
@@ -394,8 +406,13 @@ test('animates both visibility directions and reverses without intercepting hidd
   await jump.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
   await jump.focus();
   await setLogTop(page, bottom);
-  const exit = await jump.evaluate(el => {
-    const transitions = el.getAnimations() as CSSTransition[];
+  const exit = await jump.evaluate(async el => {
+    const deadline = performance.now() + 5000;
+    let transitions = el.getAnimations() as CSSTransition[];
+    while (!transitions.some(a => a.playState === 'running') && performance.now() < deadline) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      transitions = el.getAnimations() as CSSTransition[];
+    }
     for (const animation of transitions) { animation.pause(); animation.currentTime = 80; }
     return { opacity: Number(getComputedStyle(el).opacity), pointer: getComputedStyle(el).pointerEvents, tabIndex: (el as HTMLElement).tabIndex };
   });
