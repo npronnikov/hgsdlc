@@ -113,6 +113,7 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
                 <HumanGatePanel
                   runId={selectedRunId}
                   gateId={run.current_gate.gate_id}
+                  active={centerTab === 'gate'}
                   onResolved={async () => {
                     await onRefreshAfterGateResolve();
                     setCenterTab('graph');

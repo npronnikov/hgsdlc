@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, ConfigProvider, Row, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
@@ -30,6 +30,7 @@ export interface GatePanelProps {
   gateId?: string | null;
   onResolved?: () => void | Promise<void>;
   compact?: boolean;
+  active?: boolean;
   onOpenCodeTab?: () => void;
   onTakeoverStarted?: (result: { mode: TakeoverStartMode }) => void;
 }
@@ -39,6 +40,7 @@ export function GatePanel({
   gateId,
   onResolved,
   compact = false,
+  active = true,
   onOpenCodeTab,
   onTakeoverStarted,
 }: GatePanelProps): JSX.Element {
@@ -46,6 +48,11 @@ export function GatePanel({
   const visible = usePermissionVisibility();
   const parentConfig = useContext(ConfigProvider.ConfigContext);
   const g = useGate({ runId, gateId, onResolved });
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) void g.refresh();
+    wasActive.current = active;
+  }, [active, g.refresh]);
   const {
     gate,
     summary,

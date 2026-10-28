@@ -111,6 +111,25 @@ async function draft() {
   fireEvent.change(await screen.findByRole('textbox', { name: 'Review comment' }), { target: { value: 'saved inline body' } });
 }
 describe('selected gate persisted comments and10.3 integration', () => {
+  it('refreshes gate changes when its kept-alive tab becomes active again', async () => {
+    workbenchMock.Component = ({ refreshKey }) => <div data-testid="workbench" data-refresh-key={refreshKey} />;
+    let changedFiles = 1;
+    const original = vi.mocked(apiRequest).getMockImplementation()!;
+    vi.mocked(apiRequest).mockImplementation((path, options) => path === '/gates/gate-1/changes'
+      ? Promise.resolve({ git_summary: { files_changed: changedFiles } })
+      : original(path, options));
+
+    const { rerender } = render(<GatePanel runId="run-1" gateId="gate-1" active />);
+    await screen.findByText('1 file changed');
+    const refreshBefore = Number(screen.getByTestId('workbench').getAttribute('data-refresh-key'));
+
+    rerender(<GatePanel runId="run-1" gateId="gate-1" active={false} />);
+    changedFiles = 2;
+    rerender(<GatePanel runId="run-1" gateId="gate-1" active />);
+
+    await screen.findByText('2 files changed');
+    expect(Number(screen.getByTestId('workbench').getAttribute('data-refresh-key'))).toBeGreaterThan(refreshBefore);
+  });
   it('reviewer saves immediately, freezes context over file switch, refreshes claimed owner, observes list and never resolves', async () => {
     const onResolved = vi.fn(); render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
     await draft(); fireEvent.click(screen.getByRole('button', { name: 'Switch file' }));
@@ -641,14 +660,29 @@ describe('GateActionRail', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
-  it('Browser Editor takeover скрывает Pull Diff', () => {
-    render(<GateActionRail {...base} isTakeoverInProgress showPullDiff={false} />);
-    expect(screen.queryByRole('button', { name: /Pull Diff/i })).not.toBeInTheDocument();
+  it('Browser Editor takeover offers Refresh in Actions', async () => {
+    const onPullDiff = vi.fn();
+    render(<GateActionRail {...base} isTakeoverInProgress showPullDiff={false} onPullDiff={onPullDiff} />);
+    expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Refresh/ }));
+    expect(onPullDiff).toHaveBeenCalledOnce();
   });
 
-  it('External IDE takeover показывает Pull Diff', () => {
+  it('offers Refresh in Actions for a non-approval gate during takeover', async () => {
+    const onPullDiff = vi.fn();
+    render(<GateActionRail {...base} isApproval={false} isTakeoverInProgress
+      canStartTakeover={false} canContinueTakeover onPullDiff={onPullDiff} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Refresh/ }));
+    expect(onPullDiff).toHaveBeenCalledOnce();
+  });
+
+  it('External IDE takeover offers Pull Diff in Actions', async () => {
     render(<GateActionRail {...base} isTakeoverInProgress showPullDiff />);
-    expect(screen.getByRole('button', { name: /Pull Diff/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Pull Diff/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(await screen.findByRole('menuitem', { name: /Pull Diff/i })).toBeInTheDocument();
   });
 
   it.each([

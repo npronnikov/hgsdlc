@@ -687,6 +687,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         <HumanGatePanel
                           runId={runId}
                           gateId={run.current_gate.gate_id}
+                          active={centerTab === 'gate'}
                           onResolved={() => {
                             void reload({ silent: true });
                             setCenterTab('graph');

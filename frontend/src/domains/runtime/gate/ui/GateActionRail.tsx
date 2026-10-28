@@ -220,8 +220,18 @@ export function GateActionRail({
     { key: 'continue:with_approval', label: t('gate.endTakeoverWithApproval'), disabled: actionsDisabled },
     { key: 'continue:without_approval', label: t('gate.endTakeoverWithoutApproval'), disabled: actionsDisabled },
   ] });
+  const refreshAction: NonNullable<MenuProps['items']>[number] = {
+    key: 'refresh', icon: <ReloadOutlined />, disabled: loading,
+    label: actionLabel(t(showPullDiff ? 'gate.pullDiff' : 'common.refresh')),
+  };
+  if (isTakeoverInProgress) {
+    if (actionItems.length) actionItems.push({ type: 'divider' });
+    actionItems.push(refreshAction);
+  }
   const onAction: MenuProps['onClick'] = ({ key }) => {
-    if (!visible || actionsDisabled) return;
+    if (!visible) return;
+    if (key === 'refresh' && isTakeoverInProgress && !loading) { onPullDiff(); return; }
+    if (actionsDisabled) return;
     if (key === 'approve:review' && canStartReview) { setApproveIntent('review'); onApproveOpen(); }
     else if (key === 'approve:direct') { setApproveIntent('direct'); onApproveOpen(); }
     else if (key === 'approve') { if (canReviewDecide) onReviewApproveOpen?.(); else if (canApprove) { setApproveIntent('direct'); onApproveOpen(); } }
@@ -271,7 +281,6 @@ export function GateActionRail({
             )}
           </Space>
           {isApproval ? <Space className="human-approval-summary-actions">
-            {isTakeoverInProgress && showPullDiff && <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>{t('gate.pullDiff')}</Button>}
             {participants && <Popover trigger="click" placement="bottomRight" arrow={false}
               align={{ overflow: { shiftX: true, adjustX: true, adjustY: true } }}
               open={visible ? undefined : false} content={participants} overlayClassName="gate-participants-popover"
@@ -287,11 +296,6 @@ export function GateActionRail({
             </Dropdown>}
           </Space> : !isGateWaitingForAnotherRole && (
             <Space className="human-approval-summary-actions">
-              {isTakeoverInProgress && showPullDiff && (
-                <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>
-                  {t('gate.pullDiff')}
-                </Button>
-              )}
               {isApproval && canApprove && !isTakeoverInProgress && (
                 <Button
                   size="small"
@@ -362,6 +366,15 @@ export function GateActionRail({
                   </Button>
                 </Dropdown>
               )}
+              {isTakeoverInProgress && <Dropdown
+                overlayClassName="gate-review-actions-menu"
+                destroyOnHidden
+                trigger={['click']}
+                open={visible ? undefined : false}
+                menu={{ items: [refreshAction], onClick: onAction }}
+                getPopupContainer={() => getContainer || document.body}>
+                <Button type="primary">{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
+              </Dropdown>}
             </Space>
           )}
         </div>
