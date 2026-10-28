@@ -740,7 +740,7 @@
     "modalCancelEditContentCreate": "Несохранённые изменения будут потеряны.",
     "modalCancelEditContentEdit": "Несохранённые изменения будут потеряны, а сохранённая версия сценария будет восстановлена.",
     "modalDiscardChanges": "Отменить изменения",
-    "modalKeepEditing": "Продолжить редактирование",
+    "modalKeepEditing": "Продолжить",
     "modalDeleteNodeTitle": "Удалить узел?",
     "modalDeleteNodeContent": "Узел {{nodeId}} будет удалён вместе со связями.",
     "modalRequestPubTitle": "Запросить публикацию",
