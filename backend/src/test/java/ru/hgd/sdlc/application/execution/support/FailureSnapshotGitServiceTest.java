@@ -175,6 +175,15 @@ class FailureSnapshotGitServiceTest {
         assertEquals(List.of("main.txt"), git(main.repository.root(), "ls-tree", "-r", "--name-only", first.snapshotSha()).lines().toList());
         assertEquals(List.of("other.txt"), git(otherRoot, "ls-tree", "-r", "--name-only", second.snapshotSha()).lines().toList());
         assertEquals("runtime", Files.readString(runRoot.resolve(".hgsdlc/private.txt")));
+
+        Path nestedWithoutCheckout = Files.createDirectory(main.repository.root().resolve("nested"));
+        Files.writeString(nestedWithoutCheckout.resolve("partial.txt"), "wrong root");
+        RunRepositoryWorkspace wrongRoot = new RunRepositoryWorkspace(main.run.getId(), "nested",
+                nestedWithoutCheckout, main.repository.repoUrl(), "main", "work", null);
+        var rejected = assertThrows(FailureSnapshotGitService.SnapshotException.class,
+                () -> main.service.capture(main.run, wrongRoot, UUID.randomUUID()));
+        assertEquals("FAILURE_SNAPSHOT_CHECKOUT_INVALID", rejected.errorCode());
+        assertEquals(first.snapshotSha(), git(main.repository.root(), "rev-parse", "refs/heads/failure/" + main.run.getId()));
     }
 
     @Test

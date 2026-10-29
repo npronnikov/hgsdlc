@@ -68,6 +68,7 @@ public class FailureSnapshotGitService {
         validate(run, repository, operationId);
         Path temporary = temporaryDirectory();
         try {
+            validateCheckoutRoot(run, repository, temporary);
             Optional<CaptureResult> existing = findPinnedSnapshot(run, repository, operationId, temporary);
             if (existing.isPresent()) {
                 return existing.get();
@@ -153,7 +154,21 @@ public class FailureSnapshotGitService {
         validate(run, repository, operationId);
         Path temporary = temporaryDirectory();
         try {
+            validateCheckoutRoot(run, repository, temporary);
             return findPinnedSnapshot(run, repository, operationId, temporary);
+        } finally {
+            deleteTemporaryDirectory(temporary);
+        }
+    }
+
+    /** Reads the operation pin without remote I/O or branch repair, for push retry during outages. */
+    public Optional<CaptureResult> findPinnedSnapshotLocally(RunEntity run, RunRepositoryWorkspace repository,
+                                                              UUID operationId) {
+        validate(run, repository, operationId);
+        Path temporary = temporaryDirectory();
+        try {
+            validateCheckoutRoot(run, repository, temporary);
+            return readPinnedSnapshot(run, repository, operationId, temporary);
         } finally {
             deleteTemporaryDirectory(temporary);
         }
@@ -165,6 +180,11 @@ public class FailureSnapshotGitService {
         }
         Path temporary = temporaryDirectory();
         try {
+            try {
+                validateCheckoutRoot(run, repository, temporary);
+            } catch (SnapshotException ex) {
+                return new PushOutcome(PushStatus.FAILED, null, ex.errorCode());
+            }
             if (!snapshotSha.equals(resolveRef(run, repository, snapshotSha + "^{commit}", temporary))) {
                 return new PushOutcome(PushStatus.FAILED, null, "FAILURE_SNAPSHOT_INVALID_SHA");
             }
@@ -239,13 +259,19 @@ public class FailureSnapshotGitService {
 
     private Optional<CaptureResult> findPinnedSnapshot(RunEntity run, RunRepositoryWorkspace repository,
                                                         UUID operationId, Path temporary) {
+        Optional<CaptureResult> pinned = readPinnedSnapshot(run, repository, operationId, temporary);
+        pinned.ifPresent(snapshot -> repairBranch(run, repository, snapshot.snapshotSha(), temporary));
+        return pinned;
+    }
+
+    private Optional<CaptureResult> readPinnedSnapshot(RunEntity run, RunRepositoryWorkspace repository,
+                                                       UUID operationId, Path temporary) {
         String pinned = resolveRef(run, repository, operationRef(operationId), temporary);
         if (pinned == null) {
             return Optional.empty();
         }
         SnapshotMetadata metadata = readSnapshotMetadata(run, repository, pinned, operationId, temporary,
                 "FAILURE_SNAPSHOT_PIN_INVALID");
-        repairBranch(run, repository, pinned, temporary);
         return Optional.of(new CaptureResult(metadata.sourceHead(), pinned));
     }
 
@@ -585,6 +611,27 @@ public class FailureSnapshotGitService {
         if (run == null || run.getId() == null || repository == null || operationId == null
                 || !run.getId().equals(repository.runId())) {
             throw failure("FAILURE_SNAPSHOT_INVALID_INPUT");
+        }
+    }
+
+    private void validateCheckoutRoot(RunEntity run, RunRepositoryWorkspace repository, Path temporary) {
+        if (!Files.isDirectory(repository.root())) {
+            throw failure("FAILURE_SNAPSHOT_CHECKOUT_INVALID");
+        }
+        CommandResult inside = runGit(run, repository, temporary, "verify_inside_worktree",
+                List.of("git", "rev-parse", "--is-inside-work-tree"), Map.of(), false);
+        CommandResult topLevel = runGit(run, repository, temporary, "verify_checkout_root",
+                List.of("git", "rev-parse", "--show-toplevel"), Map.of(), false);
+        if (inside.exitCode() != 0 || inside.stdout() == null || !"true".equals(inside.stdout().strip())
+                || topLevel.exitCode() != 0 || topLevel.stdout() == null) {
+            throw failure("FAILURE_SNAPSHOT_CHECKOUT_INVALID");
+        }
+        try {
+            if (!repository.root().toRealPath().equals(Path.of(topLevel.stdout().strip()).toRealPath())) {
+                throw failure("FAILURE_SNAPSHOT_CHECKOUT_INVALID");
+            }
+        } catch (IOException | RuntimeException ex) {
+            throw failure("FAILURE_SNAPSHOT_CHECKOUT_INVALID");
         }
     }
 
