@@ -1,0 +1,622 @@
+package ru.hgd.sdlc.application.execution.support;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Captures a run repository's working tree without changing its HEAD or real index. */
+@Service
+@RequiredArgsConstructor
+public class FailureSnapshotGitService {
+    private static final String ZERO_SHA = "0000000000000000000000000000000000000000";
+    private static final Pattern OBJECT_ID = Pattern.compile("(?:[0-9a-f]{40}|[0-9a-f]{64})");
+    private static final Pattern SNAPSHOT_SUBJECT = Pattern.compile(
+            "hgdlc\\(failure-snapshot\\): run=([0-9a-f-]+) operation=([0-9a-f-]+)");
+    private static final int LOCAL_TIMEOUT_SECONDS = 30;
+    private static final int REMOTE_TIMEOUT_SECONDS = 60;
+
+    private final RunGitCommandRunner gitCommandRunner;
+    private final SettingsService settingsService;
+    private final ProjectRepository projectRepository;
+    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmGitAuthService scmGitAuthService;
+
+    public record CaptureResult(String sourceHeadSha, String snapshotSha) {
+    }
+
+    public enum PushStatus { PUSHED, FAILED, UNVERIFIED }
+
+    public record PushOutcome(PushStatus status, String remoteSha, String errorCode) {
+    }
+
+    public static final class SnapshotException extends RuntimeException {
+        private final String errorCode;
+
+        public SnapshotException(String errorCode, String message) {
+            super(message);
+            this.errorCode = errorCode;
+        }
+
+        public String errorCode() {
+            return errorCode;
+        }
+    }
+
+    public CaptureResult capture(RunEntity run, RunRepositoryWorkspace repository, UUID operationId) {
+        validate(run, repository, operationId);
+        Path temporary = temporaryDirectory();
+        try {
+            Optional<CaptureResult> existing = findPinnedSnapshot(run, repository, operationId, temporary);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+
+            String sourceHead = resolveRef(run, repository, "HEAD^{commit}", temporary);
+            String failureRef = failureRef(run);
+            String localTip = resolveRef(run, repository, failureRef, temporary);
+            if (localTip != null) {
+                readSnapshotMetadata(run, repository, localTip, null, temporary, "FAILURE_SNAPSHOT_LOCAL_UNKNOWN");
+            }
+            String remoteTip = knownRemoteTip(run, repository, temporary);
+            String parentTip;
+            if (localTip == null) {
+                parentTip = remoteTip;
+                if (remoteTip != null) {
+                    ensureSuccess(runGit(run, repository, temporary, "anchor_remote_tip",
+                            List.of("git", "update-ref", failureRef, remoteTip, ZERO_SHA), Map.of(), false),
+                            "FAILURE_SNAPSHOT_BRANCH_CONFLICT");
+                    localTip = remoteTip;
+                }
+            } else if (remoteTip == null || remoteTip.equals(localTip)) {
+                parentTip = localTip;
+            } else {
+                Boolean localBeforeRemote = isAncestor(run, repository, localTip, remoteTip, temporary);
+                if (localBeforeRemote == null) {
+                    throw failure("FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+                }
+                if (localBeforeRemote) {
+                    parentTip = remoteTip;
+                } else {
+                    Boolean remoteBeforeLocal = isAncestor(run, repository, remoteTip, localTip, temporary);
+                    if (remoteBeforeLocal == null) {
+                        throw failure("FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+                    }
+                    if (!remoteBeforeLocal) {
+                        throw failure("FAILURE_SNAPSHOT_REMOTE_DIVERGED");
+                    }
+                    parentTip = localTip;
+                }
+            }
+
+            Path index = temporary.resolve("snapshot.index");
+            Map<String, String> indexEnvironment = Map.of("GIT_INDEX_FILE", index.toString());
+            List<String> readTree = sourceHead == null
+                    ? List.of("git", "read-tree", "--empty")
+                    : List.of("git", "read-tree", sourceHead);
+            ensureSuccess(runGit(run, repository, temporary, "read_tree", readTree, indexEnvironment, false),
+                    "FAILURE_SNAPSHOT_INDEX_FAILED");
+            ensureSuccess(runGit(run, repository, temporary, "add", List.of("git", "add", "-A", "--", "."),
+                    indexEnvironment, false), "FAILURE_SNAPSHOT_INDEX_FAILED");
+            String tree = requireObjectId(runGit(run, repository, temporary, "write_tree",
+                    List.of("git", "write-tree"), indexEnvironment, false), "FAILURE_SNAPSHOT_TREE_FAILED");
+
+            String parent = parentTip == null ? sourceHead : parentTip;
+            List<String> commitCommand = new ArrayList<>(List.of("git", "commit-tree", tree));
+            if (parent != null) {
+                commitCommand.addAll(List.of("-p", parent));
+            }
+            commitCommand.addAll(List.of("-m", commitMessage(run, operationId, sourceHead)));
+            Map<String, String> commitEnvironment = commitEnvironment();
+            String snapshot = requireObjectId(runGit(run, repository, temporary, "commit_tree",
+                    commitCommand, commitEnvironment, false), "FAILURE_SNAPSHOT_COMMIT_FAILED");
+            if (!Objects.equals(sourceHead, resolveRef(run, repository, "HEAD^{commit}", temporary))) {
+                throw failure("FAILURE_SNAPSHOT_HEAD_CHANGED");
+            }
+            String operationRef = operationRef(operationId);
+            CommandResult pin = runGit(run, repository, temporary, "pin_operation",
+                    List.of("git", "update-ref", operationRef, snapshot, ZERO_SHA), Map.of(), false);
+            if (pin.exitCode() != 0) {
+                return findPinnedSnapshot(run, repository, operationId, temporary)
+                        .orElseThrow(() -> failure("FAILURE_SNAPSHOT_PIN_FAILED"));
+            }
+            advanceBranch(run, repository, snapshot, localTip, temporary);
+            return new CaptureResult(sourceHead, snapshot);
+        } finally {
+            deleteTemporaryDirectory(temporary);
+        }
+    }
+
+    /** Returns the durable operation pin and repairs a branch update interrupted after pinning. */
+    public Optional<CaptureResult> findPinnedSnapshot(RunEntity run, RunRepositoryWorkspace repository, UUID operationId) {
+        validate(run, repository, operationId);
+        Path temporary = temporaryDirectory();
+        try {
+            return findPinnedSnapshot(run, repository, operationId, temporary);
+        } finally {
+            deleteTemporaryDirectory(temporary);
+        }
+    }
+
+    public PushOutcome pushAndVerify(RunEntity run, RunRepositoryWorkspace repository, String snapshotSha) {
+        if (run == null || repository == null || !isObjectId(snapshotSha)) {
+            return new PushOutcome(PushStatus.FAILED, null, "FAILURE_SNAPSHOT_INVALID_SHA");
+        }
+        Path temporary = temporaryDirectory();
+        try {
+            if (!snapshotSha.equals(resolveRef(run, repository, snapshotSha + "^{commit}", temporary))) {
+                return new PushOutcome(PushStatus.FAILED, null, "FAILURE_SNAPSHOT_INVALID_SHA");
+            }
+            try {
+                readSnapshotMetadata(run, repository, snapshotSha, null, temporary, "FAILURE_SNAPSHOT_INVALID_SHA");
+            } catch (SnapshotException ex) {
+                return new PushOutcome(PushStatus.FAILED, null, ex.errorCode());
+            }
+            RemoteTip beforePush = queryRemoteTip(run, repository, temporary);
+            if (!beforePush.verified()) {
+                return new PushOutcome(PushStatus.UNVERIFIED, null, "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+            }
+            if (beforePush.sha() != null) {
+                if (beforePush.sha().equals(snapshotSha)) {
+                    return new PushOutcome(PushStatus.PUSHED, beforePush.sha(), null);
+                }
+                Boolean alreadyReachable = remoteContains(run, repository, snapshotSha, beforePush.sha(), temporary);
+                if (alreadyReachable == null) {
+                    return new PushOutcome(PushStatus.UNVERIFIED, beforePush.sha(), "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+                }
+                if (alreadyReachable) {
+                    return new PushOutcome(PushStatus.PUSHED, beforePush.sha(), null);
+                }
+                Boolean remoteBeforeSnapshot = isAncestor(run, repository, beforePush.sha(), snapshotSha, temporary);
+                if (remoteBeforeSnapshot == null) {
+                    return new PushOutcome(PushStatus.UNVERIFIED, beforePush.sha(), "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+                }
+                if (!remoteBeforeSnapshot) {
+                    return new PushOutcome(PushStatus.FAILED, beforePush.sha(), "FAILURE_SNAPSHOT_REMOTE_DIVERGED");
+                }
+                try {
+                    readSnapshotMetadata(run, repository, beforePush.sha(), null, temporary,
+                            "FAILURE_SNAPSHOT_REMOTE_UNKNOWN");
+                } catch (SnapshotException ex) {
+                    return new PushOutcome(PushStatus.FAILED, beforePush.sha(), ex.errorCode());
+                }
+            }
+            boolean pushSucceeded;
+            try {
+                CommandResult push = runGit(run, repository, temporary, "push", authenticated(run, repository, temporary,
+                        List.of("git", "push", repository.repoUrl(), snapshotSha + ":" + failureRef(run))),
+                        Map.of("GIT_TERMINAL_PROMPT", "0"), true);
+                pushSucceeded = push.exitCode() == 0;
+            } catch (SnapshotException ex) {
+                pushSucceeded = false;
+            }
+            RemoteTip observed = queryRemoteTip(run, repository, temporary);
+            if (!observed.verified()) {
+                return new PushOutcome(PushStatus.UNVERIFIED, null, "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+            }
+            if (observed.sha() == null) {
+                return new PushOutcome(pushSucceeded ? PushStatus.UNVERIFIED : PushStatus.FAILED,
+                        null, pushSucceeded ? "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED" : "FAILURE_SNAPSHOT_PUSH_FAILED");
+            }
+            if (observed.sha().equals(snapshotSha)) {
+                return new PushOutcome(PushStatus.PUSHED, observed.sha(), null);
+            }
+            Boolean reachable = remoteContains(run, repository, snapshotSha, observed.sha(), temporary);
+            if (reachable == null) {
+                return new PushOutcome(PushStatus.UNVERIFIED, observed.sha(), "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+            }
+            if (reachable) {
+                return new PushOutcome(PushStatus.PUSHED, observed.sha(), null);
+            }
+            return new PushOutcome(PushStatus.FAILED, observed.sha(), "FAILURE_SNAPSHOT_REMOTE_DIVERGED");
+        } catch (SnapshotException ex) {
+            return new PushOutcome(PushStatus.UNVERIFIED, null, ex.errorCode());
+        } finally {
+            deleteTemporaryDirectory(temporary);
+        }
+    }
+
+    private Optional<CaptureResult> findPinnedSnapshot(RunEntity run, RunRepositoryWorkspace repository,
+                                                        UUID operationId, Path temporary) {
+        String pinned = resolveRef(run, repository, operationRef(operationId), temporary);
+        if (pinned == null) {
+            return Optional.empty();
+        }
+        SnapshotMetadata metadata = readSnapshotMetadata(run, repository, pinned, operationId, temporary,
+                "FAILURE_SNAPSHOT_PIN_INVALID");
+        repairBranch(run, repository, pinned, temporary);
+        return Optional.of(new CaptureResult(metadata.sourceHead(), pinned));
+    }
+
+    private void repairBranch(RunEntity run, RunRepositoryWorkspace repository, String pinned, Path temporary) {
+        String current = resolveRef(run, repository, failureRef(run), temporary);
+        boolean hadLocalTip = current != null;
+        if (current != null) {
+            readSnapshotMetadata(run, repository, current, null, temporary, "FAILURE_SNAPSHOT_LOCAL_UNKNOWN");
+        }
+        String remote = knownRemoteTip(run, repository, temporary);
+        if (current == null) {
+            if (remote != null) {
+                CommandResult anchor = runGit(run, repository, temporary, "anchor_remote_tip",
+                        List.of("git", "update-ref", failureRef(run), remote, ZERO_SHA), Map.of(), false);
+                current = anchor.exitCode() == 0 ? remote : resolveRef(run, repository, failureRef(run), temporary);
+                if (current == null) {
+                    throw failure("FAILURE_SNAPSHOT_BRANCH_CONFLICT");
+                }
+            }
+        }
+        if (!hadLocalTip && current != null) {
+            readSnapshotMetadata(run, repository, current, null, temporary, "FAILURE_SNAPSHOT_LOCAL_UNKNOWN");
+        }
+        if (current != null && remote != null && !current.equals(remote)) {
+            Boolean localBeforeRemote = isAncestor(run, repository, current, remote, temporary);
+            Boolean remoteBeforeLocal = isAncestor(run, repository, remote, current, temporary);
+            if (localBeforeRemote == null || remoteBeforeLocal == null) {
+                throw failure("FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+            }
+            if (!localBeforeRemote && !remoteBeforeLocal) {
+                throw failure("FAILURE_SNAPSHOT_REMOTE_DIVERGED");
+            }
+        }
+        if (pinned.equals(current)) {
+            return;
+        }
+        Boolean pinnedIsAncestor = current == null ? false : isAncestor(run, repository, pinned, current, temporary);
+        if (Boolean.TRUE.equals(pinnedIsAncestor)) {
+            return;
+        }
+        if (pinnedIsAncestor == null) {
+            throw failure("FAILURE_SNAPSHOT_BRANCH_UNVERIFIED");
+        }
+        Boolean currentIsAncestor = current == null ? true : isAncestor(run, repository, current, pinned, temporary);
+        if (currentIsAncestor == null) {
+            throw failure("FAILURE_SNAPSHOT_BRANCH_UNVERIFIED");
+        }
+        if (!currentIsAncestor) {
+            throw failure("FAILURE_SNAPSHOT_BRANCH_DIVERGED");
+        }
+        advanceBranch(run, repository, pinned, current, temporary);
+    }
+
+    private void advanceBranch(RunEntity run, RunRepositoryWorkspace repository, String target, String expected,
+                               Path temporary) {
+        CommandResult update = runGit(run, repository, temporary, "advance_branch",
+                List.of("git", "update-ref", failureRef(run), target, expected == null ? ZERO_SHA : expected),
+                Map.of(), false);
+        if (update.exitCode() == 0) {
+            return;
+        }
+        String current = resolveRef(run, repository, failureRef(run), temporary);
+        if (current != null) {
+            readSnapshotMetadata(run, repository, current, null, temporary, "FAILURE_SNAPSHOT_LOCAL_UNKNOWN");
+        }
+        Boolean targetIsAncestor = current == null ? false : isAncestor(run, repository, target, current, temporary);
+        if (targetIsAncestor == null) {
+            throw failure("FAILURE_SNAPSHOT_BRANCH_UNVERIFIED");
+        }
+        if (!targetIsAncestor) {
+            throw failure("FAILURE_SNAPSHOT_BRANCH_CONFLICT");
+        }
+    }
+
+    private String knownRemoteTip(RunEntity run, RunRepositoryWorkspace repository, Path temporary) {
+        RemoteTip remote = queryRemoteTip(run, repository, temporary);
+        if (!remote.verified()) {
+            throw failure("FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+        }
+        if (remote.sha() == null) {
+            return null;
+        }
+        ensureSuccess(runGit(run, repository, temporary, "fetch_remote_tip", authenticated(run, repository, temporary,
+                        List.of("git", "fetch", "--no-tags", repository.repoUrl(), failureRef(run))),
+                Map.of("GIT_TERMINAL_PROMPT", "0"), true), "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+        String fetched = resolveRef(run, repository, "FETCH_HEAD^{commit}", temporary);
+        if (!remote.sha().equals(fetched)) {
+            throw failure("FAILURE_SNAPSHOT_REMOTE_UNVERIFIED");
+        }
+        readSnapshotMetadata(run, repository, fetched, null, temporary, "FAILURE_SNAPSHOT_REMOTE_UNKNOWN");
+        return fetched;
+    }
+
+    private SnapshotMetadata readSnapshotMetadata(RunEntity run, RunRepositoryWorkspace repository, String sha,
+                                                  UUID expectedOperationId, Path temporary, String failureCode) {
+        CommandResult result = runGit(run, repository, temporary, "read_snapshot_message",
+                List.of("git", "show", "-s", "--format=%B", sha), Map.of(), false);
+        if (result.exitCode() != 0 || result.stdout() == null) {
+            throw failure(failureCode);
+        }
+        String[] lines = result.stdout().split("\\R");
+        if (lines.length < 5) {
+            throw failure(failureCode);
+        }
+        Matcher subject = SNAPSHOT_SUBJECT.matcher(lines[0]);
+        if (!subject.matches()) {
+            throw failure(failureCode);
+        }
+        UUID subjectRun = parseCanonicalUuid(subject.group(1));
+        UUID subjectOperation = parseCanonicalUuid(subject.group(2));
+        UUID trailerRun = parseCanonicalUuid(singleTrailer(lines, "Run-Id: "));
+        UUID trailerOperation = parseCanonicalUuid(singleTrailer(lines, "Operation-Id: "));
+        String sourceHead = singleTrailer(lines, "Source-Head: ");
+        String nodeId = singleTrailer(lines, "Node-Id: ");
+        if (subjectRun == null || !subjectRun.equals(run.getId())
+                || subjectOperation == null || !subjectOperation.equals(trailerOperation)
+                || !subjectRun.equals(trailerRun)
+                || (expectedOperationId != null && !expectedOperationId.equals(subjectOperation))
+                || sourceHead == null || (!"unborn".equals(sourceHead) && !isObjectId(sourceHead))
+                || nodeId == null || nodeId.isBlank()) {
+            throw failure(failureCode);
+        }
+        return new SnapshotMetadata(subjectOperation, "unborn".equals(sourceHead) ? null : sourceHead);
+    }
+
+    private String singleTrailer(String[] lines, String prefix) {
+        String value = null;
+        for (String line : lines) {
+            if (line.startsWith(prefix)) {
+                if (value != null) {
+                    return null;
+                }
+                value = line.substring(prefix.length()).trim();
+            }
+        }
+        return value;
+    }
+
+    private UUID parseCanonicalUuid(String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            UUID parsed = UUID.fromString(value);
+            return parsed.toString().equals(value) ? parsed : null;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private Boolean remoteContains(RunEntity run, RunRepositoryWorkspace repository, String snapshot,
+                                   String remote, Path temporary) {
+        CommandResult fetch = runGit(run, repository, temporary, "fetch_verified_remote", authenticated(run, repository, temporary,
+                List.of("git", "fetch", "--no-tags", repository.repoUrl(), failureRef(run))),
+                Map.of("GIT_TERMINAL_PROMPT", "0"), true);
+        if (fetch.exitCode() != 0 || !remote.equals(resolveRef(run, repository, "FETCH_HEAD^{commit}", temporary))) {
+            return null;
+        }
+        return isAncestor(run, repository, snapshot, remote, temporary);
+    }
+
+    private Boolean isAncestor(RunEntity run, RunRepositoryWorkspace repository, String ancestor, String descendant,
+                               Path temporary) {
+        try {
+            CommandResult result = runGit(run, repository, temporary, "is_ancestor",
+                    List.of("git", "merge-base", "--is-ancestor", ancestor, descendant), Map.of(), false);
+            return switch (result.exitCode()) {
+                case 0 -> true;
+                case 1 -> false;
+                default -> null;
+            };
+        } catch (SnapshotException ex) {
+            return null;
+        }
+    }
+
+    private RemoteTip queryRemoteTip(RunEntity run, RunRepositoryWorkspace repository, Path temporary) {
+        try {
+            CommandResult result = runGit(run, repository, temporary, "ls_remote", authenticated(run, repository, temporary,
+                    List.of("git", "ls-remote", repository.repoUrl(), failureRef(run))),
+                    Map.of("GIT_TERMINAL_PROMPT", "0"), true);
+            if (result.exitCode() != 0) {
+                return new RemoteTip(false, null);
+            }
+            for (String line : result.stdout().split("\\R")) {
+                String[] fields = line.split("\\s+", 2);
+                if (fields.length == 2 && failureRef(run).equals(fields[1].trim()) && isObjectId(fields[0])) {
+                    return new RemoteTip(true, fields[0]);
+                }
+            }
+            return new RemoteTip(true, null);
+        } catch (SnapshotException ex) {
+            return new RemoteTip(false, null);
+        }
+    }
+
+    private List<String> authenticated(RunEntity run, RunRepositoryWorkspace repository, Path temporary,
+                                       List<String> command) {
+        String trustedUrl = TextUtil.trimToNull(repository.repoUrl());
+        if (trustedUrl == null) {
+            throw failure("FAILURE_SNAPSHOT_REMOTE_URL_UNVERIFIED");
+        }
+        CommandResult expanded = runGit(run, repository, temporary, "resolve_remote_url",
+                List.of("git", "ls-remote", "--get-url", trustedUrl), Map.of(), false);
+        if (expanded.exitCode() != 0 || expanded.stdout() == null || !trustedUrl.equals(expanded.stdout().strip())) {
+            throw failure("FAILURE_SNAPSHOT_REMOTE_URL_REWRITTEN");
+        }
+        if (command.size() > 1 && "push".equals(command.get(1))) {
+            CommandResult pushRewrites = runGit(run, repository, temporary, "inspect_push_rewrites",
+                    List.of("git", "config", "--get-regexp", "^url\\..*\\.pushinsteadof$"), Map.of(), false);
+            if (pushRewrites.exitCode() != 0 && pushRewrites.exitCode() != 1) {
+                throw failure("FAILURE_SNAPSHOT_REMOTE_URL_UNVERIFIED");
+            }
+            if (pushRewrites.exitCode() == 0) {
+                for (String line : pushRewrites.stdout().split("\\R")) {
+                    int separator = line.indexOf(' ');
+                    if (separator < 0 || trustedUrl.startsWith(line.substring(separator + 1).trim())) {
+                        throw failure("FAILURE_SNAPSHOT_REMOTE_URL_REWRITTEN");
+                    }
+                }
+            }
+        }
+        if (!scmGitAuthService.isHttpRepoUrl(repository.repoUrl())) {
+            return command;
+        }
+        try {
+            ScmProviderConfig provider = null;
+            if (run.getProjectId() != null) {
+                provider = projectRepository.findById(run.getProjectId())
+                        .map(Project::getScmProviderId)
+                        .map(scmProviderConfigService::getRequired)
+                        .orElse(null);
+            }
+            List<String> authenticated = new ArrayList<>(
+                    scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider));
+            String globalKey = "http.extraHeader=";
+            for (int i = 0; i < authenticated.size(); i++) {
+                String argument = authenticated.get(i);
+                if (argument.startsWith(globalKey)) {
+                    authenticated.set(i, "http." + trustedUrl + ".extraHeader="
+                            + argument.substring(globalKey.length()));
+                    return List.copyOf(authenticated);
+                }
+            }
+            throw failure("FAILURE_SNAPSHOT_AUTH_FAILED");
+        } catch (RuntimeException ex) {
+            throw failure("FAILURE_SNAPSHOT_AUTH_FAILED");
+        }
+    }
+
+    private Map<String, String> commitEnvironment() {
+        SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
+        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
+        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
+        if (name == null || email == null) {
+            throw failure("FAILURE_SNAPSHOT_IDENTITY_MISSING");
+        }
+        Map<String, String> environment = new HashMap<>();
+        environment.put("GIT_AUTHOR_NAME", name);
+        environment.put("GIT_AUTHOR_EMAIL", email);
+        environment.put("GIT_COMMITTER_NAME", name);
+        environment.put("GIT_COMMITTER_EMAIL", email);
+        return environment;
+    }
+
+    private CommandResult runGit(RunEntity run, RunRepositoryWorkspace repository, Path temporary, String step,
+                                 List<String> command, Map<String, String> environment, boolean remote) {
+        Path stdout = temporary.resolve(step + "-" + System.nanoTime() + ".out");
+        Path stderr = temporary.resolve(step + "-" + System.nanoTime() + ".err");
+        try {
+            return gitCommandRunner.runGitCommand(run.getId(), command, repository.root(), environment,
+                    remote ? REMOTE_TIMEOUT_SECONDS : LOCAL_TIMEOUT_SECONDS, stdout, stderr);
+        } catch (IOException ex) {
+            throw failure(remote ? "FAILURE_SNAPSHOT_REMOTE_IO" : "FAILURE_SNAPSHOT_GIT_IO");
+        } catch (RuntimeException ex) {
+            throw failure(remote ? "FAILURE_SNAPSHOT_REMOTE_FAILED" : "FAILURE_SNAPSHOT_GIT_FAILED");
+        }
+    }
+
+    private String resolveRef(RunEntity run, RunRepositoryWorkspace repository, String ref, Path temporary) {
+        CommandResult result = runGit(run, repository, temporary, "resolve_ref",
+                List.of("git", "rev-parse", "--verify", ref), Map.of(), false);
+        if (result.exitCode() != 0) {
+            return null;
+        }
+        String sha = firstLine(result.stdout());
+        if (!isObjectId(sha)) {
+            throw failure("FAILURE_SNAPSHOT_REF_INVALID");
+        }
+        return sha;
+    }
+
+    private String requireObjectId(CommandResult result, String code) {
+        String sha = firstLine(requireSuccess(result, code).stdout());
+        if (!isObjectId(sha)) {
+            throw failure(code);
+        }
+        return sha;
+    }
+
+    private CommandResult requireSuccess(CommandResult result, String code) {
+        if (result.exitCode() != 0) {
+            throw failure(code);
+        }
+        return result;
+    }
+
+    private void ensureSuccess(CommandResult result, String code) {
+        requireSuccess(result, code);
+    }
+
+    private String firstLine(String output) {
+        return output == null ? null : output.strip().split("\\R", 2)[0].toLowerCase(Locale.ROOT);
+    }
+
+    private boolean isObjectId(String value) {
+        return value != null && OBJECT_ID.matcher(value).matches();
+    }
+
+    private String commitMessage(RunEntity run, UUID operationId, String sourceHead) {
+        return "hgdlc(failure-snapshot): run=" + run.getId() + " operation=" + operationId + "\n\n"
+                + "Operation-Id: " + operationId + "\n"
+                + "Run-Id: " + run.getId() + "\n"
+                + "Source-Head: " + (sourceHead == null ? "unborn" : sourceHead) + "\n"
+                + "Node-Id: " + (run.getCurrentNodeId() == null ? "unknown" : run.getCurrentNodeId());
+    }
+
+    private String operationRef(UUID operationId) {
+        return "refs/hgdlc/failure-snapshots/" + operationId;
+    }
+
+    private String failureRef(RunEntity run) {
+        return "refs/heads/failure/" + run.getId();
+    }
+
+    private void validate(RunEntity run, RunRepositoryWorkspace repository, UUID operationId) {
+        if (run == null || run.getId() == null || repository == null || operationId == null
+                || !run.getId().equals(repository.runId())) {
+            throw failure("FAILURE_SNAPSHOT_INVALID_INPUT");
+        }
+    }
+
+    private Path temporaryDirectory() {
+        try {
+            return Files.createTempDirectory("hgsdlc-failure-snapshot-");
+        } catch (IOException ex) {
+            throw failure("FAILURE_SNAPSHOT_TEMP_FAILED");
+        }
+    }
+
+    private void deleteTemporaryDirectory(Path temporary) {
+        try (var paths = Files.walk(temporary)) {
+            paths.sorted((left, right) -> right.compareTo(left)).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // A stale temporary log or index must not alter a completed Git result.
+                }
+            });
+        } catch (IOException ignored) {
+            // Best-effort cleanup outside every worktree.
+        }
+    }
+
+    private SnapshotException failure(String code) {
+        return new SnapshotException(code, code);
+    }
+
+    private record RemoteTip(boolean verified, String sha) {
+    }
+
+    private record SnapshotMetadata(UUID operationId, String sourceHead) {
+    }
+}
