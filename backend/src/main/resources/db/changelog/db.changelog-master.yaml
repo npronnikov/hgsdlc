@@ -217,3 +217,5 @@ databaseChangeLog:
       file: db/changelog/112-adapter-completion-db.sql
   - include:
       file: db/changelog/113-adapter-callback-api-key.sql
+  - include:
+      file: db/changelog/114-failure-snapshots.sql

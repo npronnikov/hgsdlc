@@ -3,6 +3,7 @@ package ru.hgd.sdlc.bootstrap;
 import jakarta.persistence.EntityManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
@@ -237,6 +238,14 @@ public class PersistenceAdaptersConfig {
     @Bean
     public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository) {
         return new RunRepositoryRepositoryImpl(runRepository);
+    }
+
+    @Bean
+    public FailureSnapshotRepository failureSnapshotRepository(
+            FailureSnapshotOperationJpaRepository repository,
+            PlatformTransactionManager transactionManager
+    ) {
+        return new FailureSnapshotRepositoryImpl(repository, transactionManager);
     }
 
     @Bean
