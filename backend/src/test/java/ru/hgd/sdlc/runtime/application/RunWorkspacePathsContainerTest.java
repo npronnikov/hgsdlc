@@ -31,13 +31,13 @@ class RunWorkspacePathsContainerTest {
     }
 
     @Test
-    void projectRootUsesExistingRootGitForOldWorkspaceButMainForNewWorkspace() throws Exception {
+    void projectRootAlwaysUsesMainRepositoryFolder() throws Exception {
         RunWorkspacePaths paths = paths();
-        RunEntity legacyRun = runEntityWithWorkspaceRoot(tempDir.resolve("run-2").toString());
-        Path legacyRunRoot = paths.resolveRunWorkspaceRoot(legacyRun);
-        Files.createDirectories(legacyRunRoot.resolve(".git"));
+        RunEntity runWithRootGit = runEntityWithWorkspaceRoot(tempDir.resolve("run-2").toString());
+        Path runRoot = paths.resolveRunWorkspaceRoot(runWithRootGit);
+        Files.createDirectories(runRoot.resolve(".git"));
 
-        Assertions.assertEquals(legacyRunRoot, paths.resolveProjectRoot(legacyRun));
+        Assertions.assertEquals(runRoot.resolve("main"), paths.resolveProjectRoot(runWithRootGit));
 
         RunEntity newRun = runEntityWithWorkspaceRoot(tempDir.resolve("run-3").toString());
         Assertions.assertEquals(

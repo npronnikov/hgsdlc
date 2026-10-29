@@ -55,12 +55,6 @@ public class RunRepositoryWorkspaceService {
     }
 
     private Path repositoryRoot(Path runRoot, String alias) {
-        Path primaryRoot = runRoot.resolve(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
-        if (RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG.equals(alias)
-                && !primaryRoot.toFile().exists()
-                && runRoot.resolve(".git").toFile().exists()) {
-            return runRoot.toAbsolutePath().normalize();
-        }
         return runRoot.resolve(alias).toAbsolutePath().normalize();
     }
 }

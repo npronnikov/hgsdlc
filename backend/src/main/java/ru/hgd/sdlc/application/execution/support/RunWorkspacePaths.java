@@ -41,14 +41,7 @@ public class RunWorkspacePaths {
 
     public Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
         Path runRoot = runWorkspaceRoot.toAbsolutePath().normalize();
-        Path containerPrimary = runRoot.resolve(PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
-        if (workspaceFs.exists(containerPrimary.resolve(".git"))) {
-            return containerPrimary;
-        }
-        if (workspaceFs.exists(runRoot.resolve(".git"))) {
-            return runRoot;
-        }
-        return containerPrimary;
+        return runRoot.resolve(PRIMARY_REPOSITORY_SLUG);
     }
 
     public Path resolveRunScopeRoot(Path runWorkspaceRoot) {

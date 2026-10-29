@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -76,6 +75,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo("tree"), baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .param("path", "main")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.workspace_ready").value(true))
@@ -97,15 +97,13 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
-    void treeShowsHgsdlcWhenNotGitIgnored() throws Exception {
-        // initRepoWithChanges() adds ".hgsdlc/" to .git/info/exclude, mirroring production
-        // bootstrap. Display != commit-exclusion (see
-        // docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md): since
-        // .hgsdlc IS gitignored here, it stays hidden from the tree in this scenario.
-        Path repo = repo("hgsdlc-ignored");
+    void treeShowsRunMetadataOutsideGitRepository() throws Exception {
+        // Run metadata is a sibling of the repository, so repository ignore rules do not hide it.
+        Path repo = repo("hgsdlc-outside-git");
         String baseSha = initRepoWithChanges(repo);
-        Files.createDirectories(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1"));
-        Files.writeString(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json"), "{}\n",
+        Path runScope = repo.getParent().resolve(".hgsdlc/nodes/demo-node/attempt-1");
+        Files.createDirectories(runScope);
+        Files.writeString(runScope.resolve("step-summary.json"), "{}\n",
                 StandardCharsets.UTF_8);
         RunEntity run = createRun(repo, baseSha);
 
@@ -117,48 +115,18 @@ class RunCodeEditorEndpointTest {
                 .path("data").path("nodes");
         Map<String, JsonNode> byName = new HashMap<>();
         nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
-        Assertions.assertFalse(byName.containsKey(".hgsdlc"), ".hgsdlc still hidden while gitignored");
-    }
-
-    @Test
-    void treeShowsHgsdlcWhenGitignoreDoesNotExcludeIt() throws Exception {
-        // A workspace where .hgsdlc is NOT covered by any gitignore mechanism: it must now be
-        // visible in the tree (the hardcoded ALWAYS_HIDDEN entry for .hgsdlc was removed).
-        Path repo = repo("hgsdlc-visible");
-        Files.createDirectories(repo);
-        runGit(repo, "init");
-        runGit(repo, "config", "user.email", "code-editor-test@example.com");
-        runGit(repo, "config", "user.name", "Code Editor Test");
-        Files.writeString(repo.resolve("README.md"), "line1\n", StandardCharsets.UTF_8);
-        runGit(repo, "add", ".");
-        runGit(repo, "commit", "-m", "baseline");
-        String baseSha = runGit(repo, "rev-parse", "HEAD").trim();
-        Files.createDirectories(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1"));
-        Files.writeString(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json"), "{}\n",
-                StandardCharsets.UTF_8);
-        RunEntity run = createRun(repo, baseSha);
-
-        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
-                        .header("Authorization", "Bearer " + authToken))
-                .andExpect(status().isOk())
-                .andReturn();
-        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
-                .path("data").path("nodes");
-        Map<String, JsonNode> byName = new HashMap<>();
-        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
-        Assertions.assertTrue(byName.containsKey(".hgsdlc"), ".hgsdlc visible when not gitignored");
-        Assertions.assertFalse(byName.containsKey(".git"), ".git still always hidden");
+        Assertions.assertTrue(byName.containsKey(".hgsdlc"), ".hgsdlc is outside the Git repository");
     }
 
     @Test
     void codeEditorUsesRunWorkspaceRootForContainerLayout() throws Exception {
-        Path runRoot = repo("container-layout");
+        Path runRoot = tempDir.resolve("container-layout");
         Path mainRepo = runRoot.resolve("main");
         String baseSha = initRepoWithChanges(mainRepo);
         Path artifact = runRoot.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json");
         Files.createDirectories(artifact.getParent());
         Files.writeString(artifact, "{\"ok\":true}\n", StandardCharsets.UTF_8);
-        RunEntity run = createRun(runRoot, baseSha);
+        RunEntity run = createRun(mainRepo, baseSha);
 
         MvcResult treeResult = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -196,6 +164,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .param("path", "main")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -222,7 +191,7 @@ class RunCodeEditorEndpointTest {
                 .status(RunStatus.RUNNING)
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
-                .workspaceRoot(repo.toAbsolutePath().toString())
+                .workspaceRoot(repo.getParent().toAbsolutePath().toString())
                 .baseHeadSha(baseSha)
                 .createdBy("test")
                 .createdAt(Instant.now())
@@ -231,6 +200,7 @@ class RunCodeEditorEndpointTest {
         saveRunRepository(run, repo, baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .param("path", "main")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -258,6 +228,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, null);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .param("path", "main")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -268,7 +239,7 @@ class RunCodeEditorEndpointTest {
         nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
 
         Assertions.assertTrue(byName.containsKey("pkg/one/two"), "single-child chain collapsed");
-        Assertions.assertEquals("pkg/one/two", byName.get("pkg/one/two").path("path").asText());
+        Assertions.assertEquals("main/pkg/one/two", byName.get("pkg/one/two").path("path").asText());
         Assertions.assertTrue(byName.containsKey("multi"), "multi-entry dir not collapsed");
     }
 
@@ -299,7 +270,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo("diff"), baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/diff", run.getId())
-                        .param("path", "README.md")
+                        .param("path", "main/README.md")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.diff_base").value("run_base"))
@@ -316,7 +287,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo("file"), baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
-                        .param("path", "README.md")
+                        .param("path", "main/README.md")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content").value("line1\nline2\n"))
@@ -336,7 +307,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
-                        .param("path", "logo.png")
+                        .param("path", "main/logo.png")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "image/png"))
@@ -355,7 +326,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
-                        .param("path", "diagram.svg")
+                        .param("path", "main/diagram.svg")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "image/svg+xml"));
@@ -368,7 +339,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
-                        .param("path", "does/not/exist.png")
+                        .param("path", "main/does/not/exist.png")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isNotFound());
     }
@@ -395,7 +366,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
-                        .param("path", "big.png")
+                        .param("path", "main/big.png")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isBadRequest());
     }
@@ -408,7 +379,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo, baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
-                        .param("path", "data.bin")
+                        .param("path", "main/data.bin")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "application/octet-stream"));
@@ -420,7 +391,7 @@ class RunCodeEditorEndpointTest {
         RunEntity run = createRun(repo("hash"), baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
-                        .param("path", "README.md")
+                        .param("path", "main/README.md")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -481,7 +452,7 @@ class RunCodeEditorEndpointTest {
 
         // Прочитать текущий hash README.md.
         MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
-                        .param("path", "README.md")
+                        .param("path", "main/README.md")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk()).andReturn();
         String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
@@ -491,7 +462,7 @@ class RunCodeEditorEndpointTest {
                 Map.of("content", "line1\nline2\nEDITED\n", "base_hash", baseHash));
 
         MvcResult saved = mockMvc.perform(put("/api/runs/{runId}/file", run.getId())
-                        .param("path", "README.md")
+                        .param("path", "main/README.md")
                         .header("Authorization", "Bearer " + authToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -556,7 +527,7 @@ class RunCodeEditorEndpointTest {
     // --- helpers ---
 
     private Path repo(String name) {
-        return tempDir.resolve(name);
+        return tempDir.resolve(name).resolve("main");
     }
 
     /** Initializes a git repo with a committed baseline, then applies working-tree changes. */
@@ -565,11 +536,6 @@ class RunCodeEditorEndpointTest {
         runGit(repo, "init");
         runGit(repo, "config", "user.email", "code-editor-test@example.com");
         runGit(repo, "config", "user.name", "Code Editor Test");
-        // Keep runtime metadata out of git, mirroring production bootstrap.
-        Files.writeString(
-                repo.resolve(".git/info/exclude"), "\n.hgsdlc/\n",
-                StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND
-        );
         Files.writeString(repo.resolve("README.md"), "line1\n", StandardCharsets.UTF_8);
         Files.createDirectories(repo.resolve("src"));
         Files.writeString(repo.resolve("src/App.java"), "class App {}\n", StandardCharsets.UTF_8);
@@ -583,7 +549,7 @@ class RunCodeEditorEndpointTest {
         return baseSha;
     }
 
-    private RunEntity createRun(Path workspaceRoot, String baseHeadSha) {
+    private RunEntity createRun(Path repositoryRoot, String baseHeadSha) {
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(UUID.randomUUID())
@@ -594,13 +560,13 @@ class RunCodeEditorEndpointTest {
                 .status(RunStatus.RUNNING)
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
-                .workspaceRoot(workspaceRoot.toAbsolutePath().toString())
+                .workspaceRoot(repositoryRoot.getParent().toAbsolutePath().toString())
                 .baseHeadSha(baseHeadSha)
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
         RunEntity saved = runRepository.save(run);
-        saveRunRepository(saved, workspaceRoot, baseHeadSha);
+        saveRunRepository(saved, repositoryRoot, baseHeadSha);
         return saved;
     }
 
@@ -628,7 +594,7 @@ class RunCodeEditorEndpointTest {
         return output;
     }
 
-    private RunEntity createRunWithStatus(Path workspaceRoot, String baseHeadSha, RunStatus status) {
+    private RunEntity createRunWithStatus(Path repositoryRoot, String baseHeadSha, RunStatus status) {
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(UUID.randomUUID())
@@ -639,13 +605,13 @@ class RunCodeEditorEndpointTest {
                 .status(status)
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
-                .workspaceRoot(workspaceRoot.toAbsolutePath().toString())
+                .workspaceRoot(repositoryRoot.getParent().toAbsolutePath().toString())
                 .baseHeadSha(baseHeadSha)
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
         RunEntity saved = runRepository.save(run);
-        saveRunRepository(saved, workspaceRoot, baseHeadSha);
+        saveRunRepository(saved, repositoryRoot, baseHeadSha);
         return saved;
     }
 
@@ -669,7 +635,7 @@ class RunCodeEditorEndpointTest {
 
     private String currentHash(UUID runId, String path) throws Exception {
         MvcResult r = mockMvc.perform(get("/api/runs/{runId}/file", runId)
-                        .param("path", path).header("Authorization", "Bearer " + authToken))
+                        .param("path", "main/" + path).header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk()).andReturn();
         return objectMapper.readTree(r.getResponse().getContentAsString()).path("data").path("hash").asText();
     }
@@ -681,7 +647,8 @@ class RunCodeEditorEndpointTest {
             put("base_hash", baseHash);
         }});
         return mockMvc.perform(put("/api/runs/{runId}/file", runId)
-                .param("path", path).header("Authorization", "Bearer " + authToken)
+                .param("path", path.startsWith("../") ? path : "main/" + path)
+                .header("Authorization", "Bearer " + authToken)
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 }
