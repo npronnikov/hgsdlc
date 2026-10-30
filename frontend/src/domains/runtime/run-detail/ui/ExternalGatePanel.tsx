@@ -1,10 +1,10 @@
 /**
  * ExternalGatePanel — живой статус внешнего гейта в run detail: состояние попытки,
- * deadline, ссылка на внешнюю систему, журнал exchange и step-summary.
+ * deadline, ссылка на внешнюю систему и журнал HTTP-обменов.
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Descriptions, Table, Tag, Typography } from 'antd';
+import { App, Button, Descriptions, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { apiRequest } from '@shared/index';
@@ -68,7 +68,9 @@ interface ExternalGateExchangeView {
   duplicate_count: number;
   request_method: string;
   request_url: string;
+  request_body: string | null;
   response_code: number | null;
+  response_body: string | null;
   observation: string | null;
   error_code: string | null;
   duration_ms: number | null;
@@ -77,11 +79,11 @@ interface ExternalGateExchangeView {
 
 interface ExternalGatePanelProps {
   runId: string | null | undefined;
-  nodeId: string;
+  nodeExecutionId: string;
   active: boolean;
 }
 
-export function ExternalGatePanel({ runId, nodeId, active }: ExternalGatePanelProps): JSX.Element | null {
+export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGatePanelProps): JSX.Element | null {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [execution, setExecution] = useState<ExternalGateExecutionView | null>(null);
@@ -90,20 +92,23 @@ export function ExternalGatePanel({ runId, nodeId, active }: ExternalGatePanelPr
 
 
   const reload = useCallback(async (): Promise<void> => {
-    if (!runId) {
+    if (!runId || !nodeExecutionId) {
+      setExecution(null);
       return;
     }
     try {
-      const data = await apiRequest<ExternalGateExecutionView[]>(`/runs/${runId}/external-gates`);
-      setExecution((Array.isArray(data) ? data : []).find((item) => item.node_id === nodeId) ?? null);
+      const data = await apiRequest<ExternalGateExecutionView[]>(
+        `/runs/${runId}/external-gates?nodeExecutionId=${encodeURIComponent(nodeExecutionId)}`,
+      );
+      setExecution(Array.isArray(data) ? data[0] ?? null : null);
     } catch {
       setExecution(null);
     }
-  }, [runId, nodeId]);
+  }, [runId, nodeExecutionId]);
 
   useEffect(() => {
-    // Начальная загрузка — всегда, в том числе на завершённом ране (сводка ответа
-    // адаптера должна быть видна и после completed). Живой поллинг — только активного рана.
+    // Начальная загрузка — всегда, в том числе на завершённом ране.
+    // Живой поллинг — только активного рана.
     void reload();
     if (!active) {
       return;
@@ -124,6 +129,15 @@ export function ExternalGatePanel({ runId, nodeId, active }: ExternalGatePanelPr
       setRetrying(false);
     }
   }, [message, reload, t]);
+
+  const copyBody = useCallback(async (body: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(body);
+      message.success(t('common.copied'));
+    } catch {
+      message.error(t('runDetail.externalGateBodyCopyFailed'));
+    }
+  }, [message, t]);
 
   useEffect(() => {
     // Exchange-журнал грузим, когда известен execution: на активном ране execution
@@ -208,6 +222,39 @@ export function ExternalGatePanel({ runId, nodeId, active }: ExternalGatePanelPr
         rowKey="id"
         pagination={false}
         dataSource={exchanges}
+        expandable={{
+          rowExpandable: (exchange) => Boolean(exchange.request_body || exchange.response_body),
+          expandedRowRender: (exchange) => (
+            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              {exchange.request_body && (
+                <div>
+                  <Space size={6}>
+                    <Text strong>{t('runDetail.externalGateRequestBody')}</Text>
+                    <Button size="small" type="text"
+                      aria-label={t('runDetail.externalGateCopyRequestBody')}
+                      onClick={() => void copyBody(exchange.request_body ?? '')}>
+                      {t('common.copy')}
+                    </Button>
+                  </Space>
+                  <pre className="code-block" style={{ maxHeight: 320 }}>{exchange.request_body}</pre>
+                </div>
+              )}
+              {exchange.response_body && (
+                <div>
+                  <Space size={6}>
+                    <Text strong>{t('runDetail.externalGateResponseBody')}</Text>
+                    <Button size="small" type="text"
+                      aria-label={t('runDetail.externalGateCopyResponseBody')}
+                      onClick={() => void copyBody(exchange.response_body ?? '')}>
+                      {t('common.copy')}
+                    </Button>
+                  </Space>
+                  <pre className="code-block" style={{ maxHeight: 320 }}>{exchange.response_body}</pre>
+                </div>
+              )}
+            </Space>
+          ),
+        }}
         columns={[
           { title: '#', dataIndex: 'sequence_no', width: 44 },
           { title: t('runDetail.externalGateColDir'), dataIndex: 'direction', width: 90 },

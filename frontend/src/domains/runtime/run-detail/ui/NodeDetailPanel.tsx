@@ -33,7 +33,7 @@ import {
 } from '@shared/index';
 import { useNodeDetail } from '../hooks/useNodeDetail';
 import { usePrStates } from '../hooks/usePrStates';
-import { ExternalGatePanel } from './ExternalGatePanel';
+import { ExternalGatePanel, type StepSummary } from './ExternalGatePanel';
 import { AdapterSummary } from './AdapterSummary';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
@@ -53,6 +53,24 @@ import { RunInfoTab, RunTakeoverTab } from './RunInfoTab';
 const { Text } = Typography;
 
 type TabItem = { key: string; label: string; children: ReactNode };
+
+function parseExternalGateSummary(value: unknown): StepSummary | null {
+  let parsed = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const summary = parsed as StepSummary;
+  return summary.reason && typeof summary.reason === 'object' && !Array.isArray(summary.reason)
+    ? summary
+    : null;
+}
 
 function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undefined, t: TFunction): ReactNode {
   if (!tokenUsage) {
@@ -169,7 +187,10 @@ function NodeDetailPanelImpl({
     ? run.current_gate.payload
     : {};
 
-    const isExternalGateNode = normalizedNodeKind === 'external_gate';
+  const isExternalGateNode = normalizedNodeKind === 'external_gate';
+  const externalGateSummary = isExternalGateNode && nodeExecution
+    ? parseExternalGateSummary(nodeExecution.step_summary_json)
+    : null;
 
 const copyFullUserRequest = useCallback(async (): Promise<void> => {
     if (!hasUserRequest) {
@@ -384,8 +405,9 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         {isExternalGateNode && (
           <Descriptions.Item label={t('runDetail.externalGateTitle')}>
             <ExternalGatePanel
+              key={nodeExecution.node_execution_id}
               runId={runId}
-              nodeId={String(nodeModel?.id ?? '')}
+              nodeExecutionId={String(nodeExecution.node_execution_id ?? '')}
               active={runActive && (activeTabKey === null || activeTabKey === 'info')}
             />
           </Descriptions.Item>
@@ -421,6 +443,16 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         )}
       </Descriptions>
 
+      {externalGateSummary?.reason && (
+        <div style={{ marginTop: 12 }}>
+          <AdapterSummary
+            reason={externalGateSummary.reason}
+            tests={externalGateSummary.reason.tests ?? null}
+            summary={externalGateSummary}
+          />
+        </div>
+      )}
+
       {isAiNode && (
         <NodeSkillsList
           monacoTheme={monacoTheme}
@@ -441,36 +473,6 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       <Text type="secondary">{t('runDetail.noExecution')}</Text>
     </div>
   ) : (() => {
-    // Внешний гейт: сводка = человекочитаемый ответ адаптера (reason/evidence),
-    // сырой JSON свёрнут внутри карточки
-    if (isExternalGateNode) {
-      const rawSummary = nodeExecution.step_summary_json;
-      let parsed: unknown = null;
-      try {
-        parsed = typeof rawSummary === 'string'
-          ? JSON.parse(rawSummary || 'null')
-          : rawSummary ?? null;
-      } catch {
-        parsed = null;
-      }
-      const gateSummary = parsed as import('./ExternalGatePanel').StepSummary | null;
-      if (gateSummary?.reason) {
-        return (
-          <div className="node-detail-tab-scroll" data-testid="external-gate-summary-scroll">
-            <AdapterSummary
-              reason={gateSummary.reason}
-              tests={gateSummary.reason.tests ?? null}
-              summary={gateSummary}
-            />
-          </div>
-        );
-      }
-      return (
-        <div className="node-detail-tab-fill node-detail-tab-centered">
-          <Text type="secondary">{t('runDetail.summaryUnavailable')}</Text>
-        </div>
-      );
-    }
     const summary = normalizeStepSummary(nodeExecution.step_summary_json);
     if (summary.isEmpty) {
       return (

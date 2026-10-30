@@ -64,7 +64,7 @@ late binding, два режима завершения). Vault исключён:
 | `GET/POST/PUT/DELETE /api/external-gates/adapters` | CRUD адаптеров (секрет write-only) |
 | `POST /api/external-gates/adapters/{id}/test-connection` | Безопасный GET метаданных job |
 | `GET /api/runs/external-gate-preflight?flow_canonical_name=` | Статус late binding по узлам |
-| `GET /api/runs/{runId}/external-gates`, `/api/external-gates/executions/{id}/exchanges` | UI рана |
+| `GET /api/runs/{runId}/external-gates?nodeExecutionId={id}`, `/api/external-gates/executions/{id}/exchanges` | UI выбранной попытки и её HTTP-обменов; без фильтра первый endpoint возвращает все попытки |
 | `POST /api/external-gates/executions/{id}/retry-dispatch` | Ручной retry DELIVERY_UNKNOWN |
 | `POST /api/external-gates/callback/{providerType}` | Публичный callback (permitAll) |
 

@@ -89,7 +89,9 @@ polling или входящий callback и продолжает Flow по од�
 
 ### REQ-05: Наблюдаемость
 
-- `GET /api/runs/{runId}/external-gates` — попытки; `/executions/{id}/exchanges` — журнал.
+- `GET /api/runs/{runId}/external-gates` — все попытки; с `nodeExecutionId` — только
+  выбранная попытка узла. `/executions/{id}/exchanges` — журнал с сохранёнными,
+  замаскированными и при необходимости обрезанными телами запросов и ответов.
 - Аудит: `external_gate_opened/resolved/timed_out/delivery_unknown/dispatch_retried`;
   исходящие webhook-события `EXTERNAL_GATE_WAITING/RESOLVED`.
 - `DELIVERY_UNKNOWN` (обрыв триггера после отправки) не повторяется автоматически:

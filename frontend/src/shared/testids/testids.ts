@@ -144,7 +144,6 @@ export const TESTIDS = {
     externalGatePanel: 'external-gate-panel', // панель статуса внешнего гейта в NodeDetailPanel
     externalGateRetry: 'external-gate-retry-dispatch', // Retry после DELIVERY_UNKNOWN
     externalGateSummary: 'external-gate-summary', // сводка ответа адаптера (reason/evidence)
-    externalGateSummaryScroll: 'external-gate-summary-scroll', // скроллящийся контейнер вкладки Сводка
   },
   runLaunch: {
     externalGateSection: 'run-launch-external-gates', // блок выбора адаптеров на Run Launch

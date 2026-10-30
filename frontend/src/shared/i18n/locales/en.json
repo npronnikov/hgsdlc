@@ -448,7 +448,12 @@
     "externalGateColDir": "Dir",
     "externalGateColType": "Type",
     "externalGateColCode": "Code",
-    "externalGateColObservation": "Result"
+    "externalGateColObservation": "Result",
+    "externalGateRequestBody": "Stored request body",
+    "externalGateResponseBody": "Stored response body",
+    "externalGateCopyRequestBody": "Copy stored request body",
+    "externalGateCopyResponseBody": "Copy stored response body",
+    "externalGateBodyCopyFailed": "Failed to copy exchange body"
   },
   "login": {
     "productTitle": "SDLC Platform",

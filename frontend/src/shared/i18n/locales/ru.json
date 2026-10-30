@@ -450,7 +450,12 @@
     "externalGateColDir": "Напр.",
     "externalGateColType": "Тип",
     "externalGateColCode": "Код",
-    "externalGateColObservation": "Результат"
+    "externalGateColObservation": "Результат",
+    "externalGateRequestBody": "Сохранённое тело запроса",
+    "externalGateResponseBody": "Сохранённое тело ответа",
+    "externalGateCopyRequestBody": "Скопировать сохранённое тело запроса",
+    "externalGateCopyResponseBody": "Скопировать сохранённое тело ответа",
+    "externalGateBodyCopyFailed": "Не удалось скопировать тело обмена"
   },
   "login": {
     "productTitle": "Платформа SDLC",

@@ -2097,14 +2097,6 @@ body {
   overflow: auto;
 }
 
-/* Вкладка с длинным контентом (сводка внешнего гейта): прокрутка всего таба */
-.node-detail-tab-scroll {
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 4px;
-}
-
 .node-detail-user-request {
   display: inline-flex;
   align-items: center;
