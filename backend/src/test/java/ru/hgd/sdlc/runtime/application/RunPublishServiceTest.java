@@ -11,7 +11,6 @@ import org.mockito.Mockito;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
-import ru.hgd.sdlc.application.analytics.AnalyticsErrorProperties;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -40,7 +39,6 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
-import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
@@ -49,7 +47,6 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.Base64;
 import java.nio.charset.StandardCharsets;
@@ -59,7 +56,6 @@ class RunPublishServiceTest {
     @TempDir
     Path tempDir;
 
-    private final AnalyticsErrorProperties analyticsErrorProperties = new AnalyticsErrorProperties();
 
     @Test
     void directPushFailsWhenTargetBranchIsNotAncestor() throws Exception {
@@ -898,147 +894,6 @@ class RunPublishServiceTest {
         Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any());
     }
 
-    @Test
-    void forcePublishResetsFailedRunAndDispatchesPublish() throws Exception {
-        UUID runId = UUID.randomUUID();
-        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
-        run.setStatus(RunStatus.FAILED);
-        run.setPublishStatus(RunPublishStatus.SKIPPED);
-        run.setErrorCode("AGENT_EXECUTION_FAILED");
-
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-
-        RunPublishService service = newService(
-                runRepository,
-                Mockito.mock(ProjectRepository.class),
-                publishPipelineTxService,
-                Mockito.mock(ProcessExecutionPort.class),
-                runtimeSettingsService("token-1"),
-                Runnable::run,
-                Mockito.mock(ScmProviderRegistry.class),
-                Mockito.mock(ScmPrService.class),
-                workspacePaths(run)
-        );
-
-        RunEntity updated = service.forcePublish(runId, "tester");
-
-        Mockito.verify(publishPipelineTxService).resetPublishForForce(runId, "tester");
-        Assertions.assertNotNull(updated);
-    }
-
-    @Test
-    void forcePublishRejectsNonFailedRun() throws Exception {
-        UUID runId = UUID.randomUUID();
-        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
-        run.setStatus(RunStatus.WAITING_PUBLISH);
-
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-
-        RunPublishService service = newService(
-                runRepository,
-                Mockito.mock(ProjectRepository.class),
-                publishPipelineTxService,
-                Mockito.mock(ProcessExecutionPort.class),
-                runtimeSettingsService("token-1"),
-                Runnable::run,
-                Mockito.mock(ScmProviderRegistry.class),
-                Mockito.mock(ScmPrService.class),
-                workspacePaths(run)
-        );
-
-        Assertions.assertThrows(ConflictException.class, () -> service.forcePublish(runId, "tester"));
-        Mockito.verify(publishPipelineTxService, Mockito.never()).resetPublishForForce(Mockito.any(), Mockito.any());
-    }
-
-    @Test
-    void forcePublishRejectsClearedRun() throws Exception {
-        UUID runId = UUID.randomUUID();
-        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
-        run.setStatus(RunStatus.FAILED);
-        run.setPublishStatus(RunPublishStatus.SKIPPED);
-        run.setClearedAt(Instant.now());
-
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-
-        RunPublishService service = newService(
-                runRepository,
-                Mockito.mock(ProjectRepository.class),
-                publishPipelineTxService,
-                Mockito.mock(ProcessExecutionPort.class),
-                runtimeSettingsService("token-1"),
-                Runnable::run,
-                Mockito.mock(ScmProviderRegistry.class),
-                Mockito.mock(ScmPrService.class),
-                workspacePaths(run)
-        );
-
-        ConflictException ex = Assertions.assertThrows(ConflictException.class, () -> service.forcePublish(runId, "tester"));
-        Assertions.assertTrue(ex.getMessage().contains("workspace was cleaned"));
-        Mockito.verify(publishPipelineTxService, Mockito.never()).resetPublishForForce(Mockito.any(), Mockito.any());
-    }
-
-    @Test
-    void forcePublishRejectsHumanErrorCode() throws Exception {
-        UUID runId = UUID.randomUUID();
-        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
-        run.setStatus(RunStatus.FAILED);
-        run.setPublishStatus(RunPublishStatus.SKIPPED);
-        run.setErrorCode("CHECKOUT_FAILED");
-        analyticsErrorProperties.setHumanErrorCodes(Set.of("CHECKOUT_FAILED"));
-
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-
-        RunPublishService service = newService(
-                runRepository,
-                Mockito.mock(ProjectRepository.class),
-                publishPipelineTxService,
-                Mockito.mock(ProcessExecutionPort.class),
-                runtimeSettingsService("token-1"),
-                Runnable::run,
-                Mockito.mock(ScmProviderRegistry.class),
-                Mockito.mock(ScmPrService.class),
-                workspacePaths(run)
-        );
-
-        Assertions.assertThrows(ConflictException.class, () -> service.forcePublish(runId, "tester"));
-        Mockito.verify(publishPipelineTxService, Mockito.never()).resetPublishForForce(Mockito.any(), Mockito.any());
-    }
-
-    @Test
-    void forcePublishRejectsLocalPublishMode() throws Exception {
-        UUID runId = UUID.randomUUID();
-        RunEntity run = baseRun(runId, RunPublishMode.LOCAL);
-        run.setStatus(RunStatus.FAILED);
-        run.setPublishStatus(RunPublishStatus.SKIPPED);
-
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-
-        RunPublishService service = newService(
-                runRepository,
-                Mockito.mock(ProjectRepository.class),
-                publishPipelineTxService,
-                Mockito.mock(ProcessExecutionPort.class),
-                runtimeSettingsService("token-1"),
-                Runnable::run,
-                Mockito.mock(ScmProviderRegistry.class),
-                Mockito.mock(ScmPrService.class),
-                workspacePaths(run)
-        );
-
-        Assertions.assertThrows(ConflictException.class, () -> service.forcePublish(runId, "tester"));
-        Mockito.verify(publishPipelineTxService, Mockito.never()).resetPublishForForce(Mockito.any(), Mockito.any());
-    }
-
     private RunPublishService newService(
             ExecutionRunRepository runRepository,
             ProjectRepository projectRepository,
@@ -1206,8 +1061,7 @@ class RunPublishServiceTest {
                 new InstructionTemplateRenderer(),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class),
                 providerService,
-                new RunWorkflowLockService(),
-                analyticsErrorProperties
+                new RunWorkflowLockService()
         );
     }
 

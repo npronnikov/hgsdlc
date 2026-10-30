@@ -291,7 +291,7 @@ class RuntimeRestMapperTest {
     }
 
     @Test
-    void runResponseExposesForcePublishAvailableFlag() {
+    void runResponseExposesFailureSnapshotAvailableFlag() {
         RuntimeController.RunResponse response = mapper.toRunResponse(
                 baseRun(),
                 null,
@@ -303,7 +303,7 @@ class RuntimeRestMapperTest {
                 true
         );
 
-        Assertions.assertTrue(response.forcePublishAvailable());
+        Assertions.assertTrue(response.failureSnapshotAvailable());
     }
 
     @Test

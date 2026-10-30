@@ -56,6 +56,7 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -66,6 +67,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -111,6 +113,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
+
+    @Autowired
+    private RunRepositoryRepository runRepositoryRepository;
 
     @Autowired
     private RuntimeIntegrationTestConfig.ControllableTaskExecutor controllableTaskExecutor;
@@ -1476,126 +1481,180 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void forcePublishReturns409ForNonFailedStatus() throws Exception {
-        RunEntity run = persistRun(project, "ctrl-force-publish-waiting@1.0", Instant.now().minusSeconds(600), RunStatus.WAITING_PUBLISH, false);
+    void failureSnapshotEndpointRequiresAuthorizationAndRejectsUnavailableRun() throws Exception {
+        RunEntity run = persistRun(project, "snapshot-api-auth@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        String requestKey = UUID.randomUUID().toString();
 
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Idempotency-Key", requestKey))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", requestKey))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/latest", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/by-request/{requestKey}", run.getId(), requestKey)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/latest", run.getId()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", "not-a-uuid"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/by-request/{requestKey}", run.getId(), "not-a-uuid")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isConflict());
-    }
-
-    @Test
-    void forcePublishReturns409ForClearedRun() throws Exception {
-        RunEntity run = persistRun(project, "ctrl-force-publish-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
-        run.setPublishMode(RunPublishMode.PR);
-        run.setErrorCode("AGENT_EXECUTION_FAILED");
-        run.setClearedAt(Instant.now());
-        runRepository.save(run);
-
-        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isConflict());
-    }
-
-    @Test
-    void forcePublishReturns409ForHumanErrorCode() throws Exception {
-        RunEntity run = persistRun(project, "ctrl-force-publish-human@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
-        run.setPublishMode(RunPublishMode.PR);
-        run.setErrorCode("CHECKOUT_FAILED");
-        runRepository.save(run);
-
-        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isConflict());
-    }
-
-    @Test
-    void forcePublishReturns409ForLocalPublishMode() throws Exception {
-        RunEntity run = persistRun(project, "ctrl-force-publish-local@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
-
-        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isConflict());
-    }
-
-    @Test
-    void forcePublishMovesFailedRunToWaitingPublish() throws Exception {
-        RunEntity run = persistRun(project, "ctrl-force-publish-ok@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
-        run.setPublishMode(RunPublishMode.PR);
-        run.setErrorCode("AGENT_EXECUTION_FAILED");
-        runRepository.save(run);
-
-        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+                .andExpect(status().isNotFound());
+        Assertions.assertEquals(RunStatus.FAILED, runRepository.findById(run.getId()).orElseThrow().getStatus());
+        persistAuditEvent(run.getId(), Instant.now(), "publish_force_requested");
+        mockMvc.perform(get("/api/runs/{runId}/audit", run.getId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.run_id").value(run.getId().toString()));
-
-        // synthetic-воркспейс без репозиториев: асинхронный паближ падает,
-        // но сброс FAILED→WAITING_PUBLISH и аудит уже произошли детерминированно
-        boolean hasForceAudit = auditEventRepository.findByRunIdOrderBySequenceNoAsc(run.getId()).stream()
-                .anyMatch(event -> "publish_force_requested".equals(event.getEventType()));
-        Assertions.assertTrue(hasForceAudit, "Expected publish_force_requested audit event");
+                .andExpect(jsonPath("$.data[0].event_type").value("publish_force_requested"));
     }
 
     @Test
-    void productOwnerCannotForcePublishOwnTeamRun() throws Exception {
-        var team = createTeam("po-force-publish-run");
+    void failureSnapshotOperateIsForbiddenForProductOwnerWhileReadIsAllowed() throws Exception {
+        var team = createTeam("snapshot-po-team");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
         Project ownProject = createProject(projectRepoUrl(project), team.getId());
-        RunEntity run = persistRun(ownProject, "po-force-publish-run@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        RunEntity run = persistRun(ownProject, "snapshot-po@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
         run.setPublishMode(RunPublishMode.PR);
-        run.setErrorCode("AGENT_EXECUTION_FAILED");
         runRepository.save(run);
-
-        mockMvc.perform(post("/api/runs/{runId}/publish/force", run.getId())
+        String key = UUID.randomUUID().toString();
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/latest", run.getId())
+                        .header("Authorization", "Bearer " + productOwnerToken))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + productOwnerToken).header("Idempotency-Key", key))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots/{operationId}/retry-push", run.getId(), UUID.randomUUID())
                         .header("Authorization", "Bearer " + productOwnerToken))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    void runResponseExposesForcePublishAvailableFlag() throws Exception {
-        RunEntity eligible = persistRun(project, "ctrl-force-flag-eligible@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+    void failureSnapshotAvailabilityUsesRunFolderAndIgnoresErrorAndPublishStatus() throws Exception {
+        RunEntity eligible = persistRun(project, "snapshot-eligible@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
         eligible.setPublishMode(RunPublishMode.PR);
-        eligible.setErrorCode("AGENT_EXECUTION_FAILED");
+        eligible.setPublishStatus(RunPublishStatus.SUCCEEDED);
+        eligible.setErrorCode("UNKNOWN_ERROR");
         runRepository.save(eligible);
+        bindSnapshotRepository(eligible, "main", projectRepoUrl(project));
+        Files.createDirectories(Path.of(eligible.getWorkspaceRoot()));
 
-        RunEntity cleared = persistRun(project, "ctrl-force-flag-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        RunEntity missingFolder = persistRun(project, "snapshot-missing-folder@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        missingFolder.setPublishMode(RunPublishMode.PR);
+        runRepository.save(missingFolder);
+        bindSnapshotRepository(missingFolder, "main", projectRepoUrl(project));
+
+        RunEntity local = persistRun(project, "snapshot-local@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        bindSnapshotRepository(local, "main", projectRepoUrl(project));
+        Files.createDirectories(Path.of(local.getWorkspaceRoot()));
+
+        RunEntity cleared = persistRun(project, "snapshot-cleared@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
         cleared.setPublishMode(RunPublishMode.PR);
-        cleared.setErrorCode("AGENT_EXECUTION_FAILED");
         cleared.setClearedAt(Instant.now());
         runRepository.save(cleared);
+        bindSnapshotRepository(cleared, "main", projectRepoUrl(project));
+        Files.createDirectories(Path.of(cleared.getWorkspaceRoot()));
 
-        RunEntity humanError = persistRun(project, "ctrl-force-flag-human@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        RunEntity completed = persistRun(project, "snapshot-completed@1.0", Instant.now().minusSeconds(600), RunStatus.COMPLETED, false);
+        completed.setPublishMode(RunPublishMode.PR);
+        runRepository.save(completed);
+        bindSnapshotRepository(completed, "main", projectRepoUrl(project));
+        Files.createDirectories(Path.of(completed.getWorkspaceRoot()));
+
+        RunEntity noRemote = persistRun(project, "snapshot-no-remote@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        noRemote.setPublishMode(RunPublishMode.PR);
+        runRepository.save(noRemote);
+        bindSnapshotRepository(noRemote, "main", "");
+        Files.createDirectories(Path.of(noRemote.getWorkspaceRoot()));
+
+        RunEntity humanError = persistRun(project, "snapshot-human-error@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
         humanError.setPublishMode(RunPublishMode.PR);
         humanError.setErrorCode("CHECKOUT_FAILED");
         runRepository.save(humanError);
+        bindSnapshotRepository(humanError, "main", projectRepoUrl(project));
+        Files.createDirectories(Path.of(humanError.getWorkspaceRoot()));
 
-        RunEntity completed = persistRun(project, "ctrl-force-flag-completed@1.0", Instant.now().minusSeconds(600), RunStatus.COMPLETED, false);
-        completed.setPublishMode(RunPublishMode.PR);
-        runRepository.save(completed);
+        for (RunEntity run : List.of(eligible, missingFolder, local, cleared, completed, noRemote, humanError)) {
+            mockMvc.perform(get("/api/runs/{runId}", run.getId())
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.failure_snapshot_available").value(run == eligible || run == humanError))
+                    .andExpect(jsonPath("$.data.force_publish_available").doesNotExist());
+        }
+        mockMvc.perform(get("/api/runs").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.run_id=='" + eligible.getId() + "')].failure_snapshot_available").value(true));
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", eligible.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(status().isConflict());
+    }
 
-        RunEntity localFailed = persistRun(project, "ctrl-force-flag-local@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+    @Test
+    void failureSnapshotRoutesPersistResultAndReuseRequestKey() throws Exception {
+        RunEntity run = persistRun(project, "snapshot-full@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.DIRECT_PUSH);
+        run.setPublishStatus(RunPublishStatus.SUCCEEDED);
+        run.setErrorCode("UNKNOWN_ERROR");
+        runRepository.save(run);
+        bindSnapshotRepository(run, "main", projectRepoUrl(project));
+        Path repository = Path.of(run.getWorkspaceRoot()).resolve("main");
+        Files.createDirectories(repository.getParent());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), repository.toString());
+        Files.writeString(repository.resolve("failed-change.txt"), "failed attempt\n");
+        String requestKey = UUID.randomUUID().toString();
 
-        mockMvc.perform(get("/api/runs/{runId}", eligible.getId())
-                        .header("Authorization", "Bearer " + token))
+        MvcResult created = mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.force_publish_available").value(true));
-        mockMvc.perform(get("/api/runs/{runId}", cleared.getId())
+                .andExpect(jsonPath("$.data.status").value("succeeded"))
+                .andExpect(jsonPath("$.data.branch").value("failure/" + run.getId()))
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data.repositories[0].push_status").value("pushed"))
+                .andReturn();
+        String operationId = objectMapper.readTree(created.getResponse().getContentAsString()).path("data").path("operation_id").asText();
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId));
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/latest", run.getId())
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.force_publish_available").value(false));
-        mockMvc.perform(get("/api/runs/{runId}", humanError.getId())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId));
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/by-request/{requestKey}", run.getId(), requestKey)
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.force_publish_available").value(false));
-        mockMvc.perform(get("/api/runs/{runId}", completed.getId())
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId));
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots/{operationId}/retry-push", run.getId(), operationId)
                         .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("succeeded"));
+        RunEntity unchanged = runRepository.findById(run.getId()).orElseThrow();
+        Assertions.assertEquals(RunStatus.FAILED, unchanged.getStatus());
+        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, unchanged.getPublishStatus());
+    }
+
+    @Test
+    void failureSnapshotPartialResultReportsMissingRepository() throws Exception {
+        RunEntity run = persistRun(project, "snapshot-partial@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.BRANCH);
+        runRepository.save(run);
+        bindSnapshotRepository(run, "main", projectRepoUrl(project));
+        bindSnapshotRepository(run, "missing", projectRepoUrl(project));
+        Path repository = Path.of(run.getWorkspaceRoot()).resolve("main");
+        Files.createDirectories(repository.getParent());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), repository.toString());
+        String key = UUID.randomUUID().toString();
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", key))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.force_publish_available").value(false));
-        mockMvc.perform(get("/api/runs/{runId}", localFailed.getId())
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.force_publish_available").value(false));
+                .andExpect(jsonPath("$.data.status").value("partial"))
+                .andExpect(jsonPath("$.data.repositories[0].push_status").value("pushed"))
+                .andExpect(jsonPath("$.data.repositories[1].push_status").value("failed"));
     }
 
     @Test
@@ -3190,6 +3249,13 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     private RunEntity persistRun(String flowName, Instant createdAt) {
         return persistRun(project, flowName + "@1.0", createdAt, RunStatus.COMPLETED, false);
+    }
+
+    private void bindSnapshotRepository(RunEntity run, String alias, String repoUrl) {
+        runRepositoryRepository.saveAll(List.of(RunRepositoryEntity.builder()
+                .id(UUID.randomUUID()).runId(run.getId()).alias(alias).repoUrl(repoUrl)
+                .targetBranch("main").workBranch("main")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build()));
     }
 
     private RunEntity persistRun(

@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
+import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
@@ -59,6 +60,7 @@ public class RuntimeCommandService implements
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
     private RunModelPreflightUseCase runModelPreflightUseCase;
+    private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
     private ru.hgd.sdlc.application.execution.support.GateReviewPolicyService reviewPolicy;
     private ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates;
@@ -90,6 +92,11 @@ public class RuntimeCommandService implements
     @org.springframework.beans.factory.annotation.Autowired
     void setRunModelPreflightUseCase(RunModelPreflightUseCase runModelPreflightUseCase) {
         this.runModelPreflightUseCase = runModelPreflightUseCase;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setFailureSnapshotService(FailureSnapshotService failureSnapshotService) {
+        this.failureSnapshotService = failureSnapshotService;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -232,8 +239,13 @@ public class RuntimeCommandService implements
     }
 
     @Override
-    public RunEntity forcePublish(UUID runId, User user) {
-        return runPublishService.forcePublish(runId, user == null ? "system" : user.getUsername());
+    public FailureSnapshotResult captureFailureSnapshot(UUID runId, String requestKey, User user) {
+        return failureSnapshotService.capture(runId, requestKey, user == null ? "system" : user.getUsername());
+    }
+
+    @Override
+    public FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user) {
+        return failureSnapshotService.retryPush(runId, operationId, user == null ? "system" : user.getUsername());
     }
 
     public void dispatchStartRun(UUID runId) {

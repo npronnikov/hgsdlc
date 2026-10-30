@@ -7,11 +7,13 @@ import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
@@ -24,7 +26,11 @@ public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionLi
 
     List<String> retryableNodeErrorCodes();
 
-    boolean isForcePublishAvailable(RunEntity run);
+    boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories);
+
+    Optional<FailureSnapshotResult> findLatestFailureSnapshot(UUID runId);
+
+    Optional<FailureSnapshotResult> findFailureSnapshotByRequest(UUID runId, String requestKey);
 
     AcpRuntimeStatusSnapshot getAcpProcessesStatus();
 

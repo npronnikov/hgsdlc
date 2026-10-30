@@ -395,34 +395,6 @@ public class PublishPipelineTxService {
         return run;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity resetPublishForForce(UUID runId, String actorId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() != RunStatus.FAILED) {
-            return run;
-        }
-        String failedErrorCode = run.getErrorCode();
-        run.setStatus(RunStatus.WAITING_PUBLISH);
-        run.setPublishStatus(RunPublishStatus.PENDING);
-        run.setPublishErrorStep(null);
-        run.setErrorCode(null);
-        run.setErrorMessage(null);
-        run.setFinishedAt(null);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "publish_force_requested",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf("previous_error_code", failedErrorCode)
-        );
-        hookDispatcher.dispatch(runId, WebhookEvent.WAITING_PUBLISH);
-        return run;
-    }
-
     private AuditEventEntity appendAuditInternal(
             UUID runId,
             UUID nodeExecutionId,

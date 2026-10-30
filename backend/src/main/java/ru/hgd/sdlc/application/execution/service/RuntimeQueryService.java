@@ -64,7 +64,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final DiskSpacePort diskSpacePort;
     private final RunLaunchParamsService runLaunchParamsService;
     private final GateChatStore gateChatStore;
-    private final RunPublishService runPublishService;
+    private final FailureSnapshotService failureSnapshotService;
     private final RunPrStateService runPrStateService;
     private final GateReviewCycleRepository gateReviewCycleRepository;
     private final GateReviewSlotRepository gateReviewSlotRepository;
@@ -102,8 +102,18 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
-    public boolean isForcePublishAvailable(RunEntity run) {
-        return runPublishService.isForcePublishAvailable(run);
+    public boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories) {
+        return failureSnapshotService.isAvailable(run, repositories);
+    }
+
+    @Override
+    public Optional<FailureSnapshotResult> findLatestFailureSnapshot(UUID runId) {
+        return failureSnapshotService.findLatest(runId);
+    }
+
+    @Override
+    public Optional<FailureSnapshotResult> findFailureSnapshotByRequest(UUID runId, String requestKey) {
+        return failureSnapshotService.findByRequest(runId, requestKey);
     }
 
     @Transactional(readOnly = true)

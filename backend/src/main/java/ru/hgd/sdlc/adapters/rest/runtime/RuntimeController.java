@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -124,15 +125,16 @@ public class RuntimeController {
         RunEntity run = executionQueryUseCase.findRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
         return mapper.toRunResponseWithFlowSnapshot(
                 run,
                 currentGate,
                 team.teamId(),
                 team.teamName(),
-                executionQueryUseCase.findRunRepositories(runId),
+                repositories,
                 executionQueryUseCase.retryableNodeErrorCodes(),
                 authorizationService.isPlatformOperator(user),
-                executionQueryUseCase.isForcePublishAvailable(run)
+                executionQueryUseCase.isFailureSnapshotAvailable(run, repositories)
         );
     }
 
@@ -284,7 +286,8 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.resumeRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
+        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
     }
 
     @PostMapping("/runs/{runId}/cancel")
@@ -293,7 +296,8 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
+        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
     }
 
     @PostMapping("/runs/{runId}/retry")
@@ -303,7 +307,8 @@ public class RuntimeController {
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
+        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
     }
 
     @PostMapping("/runs/{runId}/recover")
@@ -312,7 +317,8 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
+        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
     }
 
     @PostMapping("/runs/{runId}/publish/retry")
@@ -321,16 +327,67 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
+        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
     }
 
-    @PostMapping("/runs/{runId}/publish/force")
-    public RunResponse forcePublish(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+    @PostMapping("/runs/{runId}/failure-snapshots")
+    public FailureSnapshotResponse createFailureSnapshot(@PathVariable UUID runId,
+            @RequestHeader("Idempotency-Key") String requestKey, @AuthenticationPrincipal User user) {
         authorizationService.requireRunOperate(runId, user);
-        RunEntity run = executionCommandUseCase.forcePublish(runId, user);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isForcePublishAvailable(run));
+        return FailureSnapshotResponse.from(executionCommandUseCase.captureFailureSnapshot(runId, requestKey, user));
+    }
+
+    @GetMapping("/runs/{runId}/failure-snapshots/latest")
+    public ResponseEntity<FailureSnapshotResponse> latestFailureSnapshot(@PathVariable UUID runId,
+            @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
+        return executionQueryUseCase.findLatestFailureSnapshot(runId)
+                .map(result -> ResponseEntity.ok(FailureSnapshotResponse.from(result)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/runs/{runId}/failure-snapshots/by-request/{requestKey}")
+    public ResponseEntity<FailureSnapshotResponse> failureSnapshotByRequest(@PathVariable UUID runId,
+            @PathVariable String requestKey, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
+        return executionQueryUseCase.findFailureSnapshotByRequest(runId, requestKey)
+                .map(result -> ResponseEntity.ok(FailureSnapshotResponse.from(result)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @PostMapping("/runs/{runId}/failure-snapshots/{operationId}/retry-push")
+    public FailureSnapshotResponse retryFailureSnapshotPush(@PathVariable UUID runId,
+            @PathVariable UUID operationId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
+        return FailureSnapshotResponse.from(executionCommandUseCase.retryFailureSnapshotPush(runId, operationId, user));
+    }
+
+    public record FailureSnapshotResponse(
+            @JsonProperty("operation_id") UUID operationId,
+            @JsonProperty("branch") String branch,
+            @JsonProperty("status") String status,
+            @JsonProperty("repositories") List<Repository> repositories
+    ) {
+        static FailureSnapshotResponse from(FailureSnapshotResult result) {
+            return new FailureSnapshotResponse(result.operationId(), result.branch(),
+                    result.status().name().toLowerCase(java.util.Locale.ROOT),
+                    result.repositories().stream().map(Repository::from).toList());
+        }
+
+        public record Repository(
+                @JsonProperty("alias") String alias,
+                @JsonProperty("snapshot_sha") String snapshotSha,
+                @JsonProperty("remote_sha") String remoteSha,
+                @JsonProperty("push_status") String pushStatus,
+                @JsonProperty("error_code") String errorCode
+        ) {
+            static Repository from(FailureSnapshotResult.RepositoryResult result) {
+                return new Repository(result.alias(), result.snapshotSha(), result.remoteSha(),
+                        result.pushStatus() == null ? null
+                                : result.pushStatus().toLowerCase(java.util.Locale.ROOT), result.errorCode());
+            }
+        }
     }
 
     /** Живое состояние PR-группы рана (merged/closed из SCM) для вкладки «Публикация». */
@@ -948,15 +1005,16 @@ public class RuntimeController {
         return runs.stream()
                 .map((run) -> {
                     var team = teamRefsByProjectId.getOrDefault(run.getProjectId(), AuthorizationService.ProjectTeamRef.empty());
+                    List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(run.getId());
                     return mapper.toRunResponse(
                             run,
                             currentGateByRunId.get(run.getId()),
                             team.teamId(),
                             team.teamName(),
-                            executionQueryUseCase.findRunRepositories(run.getId()),
+                            repositories,
                             executionQueryUseCase.retryableNodeErrorCodes(),
                             includeAcpProcessMetadata,
-                            executionQueryUseCase.isForcePublishAvailable(run)
+                            executionQueryUseCase.isFailureSnapshotAvailable(run, repositories)
                     );
                 })
                 .toList();
@@ -1168,7 +1226,7 @@ public class RuntimeController {
             @JsonProperty("repositories") List<RunRepositoryResponse> repositories,
             @JsonProperty("user_files") List<String> userFiles,
             @JsonProperty("cleared_at") Instant clearedAt,
-            @JsonProperty("force_publish_available") boolean forcePublishAvailable
+            @JsonProperty("failure_snapshot_available") boolean failureSnapshotAvailable
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
             return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false);
@@ -1202,7 +1260,7 @@ public class RuntimeController {
                 List<String> retryableNodeErrorCodes,
                 boolean includeAcpProcessMetadata,
                 List<String> userFiles,
-                boolean forcePublishAvailable
+                boolean failureSnapshotAvailable
         ) {
             return new RunResponse(
                     run.getId(),
@@ -1246,7 +1304,7 @@ public class RuntimeController {
                     repositories == null ? List.of() : repositories,
                     userFiles == null ? List.of() : userFiles,
                     run.getClearedAt(),
-                    forcePublishAvailable
+                    failureSnapshotAvailable
             );
         }
     }

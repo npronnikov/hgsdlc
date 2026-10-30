@@ -136,7 +136,7 @@ public class RuntimeRestMapper {
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
-            boolean forcePublishAvailable
+            boolean failureSnapshotAvailable
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -151,7 +151,7 @@ public class RuntimeRestMapper {
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
-                forcePublishAvailable
+                failureSnapshotAvailable
         );
     }
 
@@ -163,7 +163,7 @@ public class RuntimeRestMapper {
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
-            boolean forcePublishAvailable
+            boolean failureSnapshotAvailable
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -178,7 +178,7 @@ public class RuntimeRestMapper {
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
-                forcePublishAvailable
+                failureSnapshotAvailable
         );
     }
 

@@ -61,6 +61,7 @@
     "debug_mode" : false,
     "error_code" : null,
     "error_message" : null,
+    "failure_snapshot_available" : false,
     "feature_request" : "Snapshot baseline request",
     "finished_at" : null,
     "flow_canonical_name" : "baseline-flow@1.0",
@@ -195,7 +196,6 @@
       "title" : "Baseline Flow",
       "version" : "1.0"
     },
-    "force_publish_available" : false,
     "launch_source" : "run_console",
     "mcp_warnings" : [ ],
     "model_resolution" : null,

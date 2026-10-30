@@ -216,7 +216,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
                 repositoryStates, new WorkspaceFs(new DefaultWorkspaceAdapter()),
                 templates, context, new ObjectMapper(), new InstructionTemplateRenderer(),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class),
-                configs, new RunWorkflowLockService(), new AnalyticsErrorProperties());
+                configs, new RunWorkflowLockService());
         return new Fixture(root, run, service, pipeline, prService, repositoryStates, b, c);
     }
 

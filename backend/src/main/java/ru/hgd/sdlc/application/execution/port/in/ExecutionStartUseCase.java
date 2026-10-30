@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -23,7 +24,9 @@ public interface ExecutionStartUseCase {
 
     RunEntity retryPublish(UUID runId, User user);
 
-    RunEntity forcePublish(UUID runId, User user);
+    FailureSnapshotResult captureFailureSnapshot(UUID runId, String requestKey, User user);
+
+    FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user);
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff);
 

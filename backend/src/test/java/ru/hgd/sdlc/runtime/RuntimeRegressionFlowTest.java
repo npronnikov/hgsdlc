@@ -897,57 +897,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void forcePublishPublishesWorkOfFailedRun() throws Exception {
-        var flow = createPublishedFlow("terminal-pr-force-flow", terminalOnlyFlowYaml("terminal-pr-force-flow"), "complete");
-
-        UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Force publish failed run");
-        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.PUBLISH_FAILED);
-
-        // двигло уже простаивает: детерминированно превращаем ран в «упавший без паблиша»
-        jdbcTemplate.update(
-                """
-                UPDATE runs
-                SET status = ?, publish_status = ?, error_code = ?
-                WHERE id = ?
-                """,
-                RunStatus.FAILED.name(),
-                RunPublishStatus.SKIPPED.name(),
-                "AGENT_EXECUTION_FAILED",
-                runId
-        );
-
-        Files.writeString(Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot())
-                .resolve("main/force-publish-change.txt"), "publish this change\n");
-        stubCreatedPullRequest();
-
-        mockMvc.perform(post("/api/runs/{runId}/publish/force", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
-
-        // PR-группа «открыта»: ран уходит в awaiting_merge,
-        // завершит его шедулер RunPrStateService после реального мёрджа в SCM
-        RunEntity awaiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
-        Assertions.assertEquals(RunStatus.AWAITING_MERGE, awaiting.getStatus(),
-                awaiting.getErrorCode() + ": " + awaiting.getErrorMessage());
-        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, awaiting.getPublishStatus());
-        Assertions.assertNull(awaiting.getFinishedAt());
-
-        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andReturn();
-        JsonNode events = parseJson(readBody(auditResult)).path("data");
-        boolean hasForceAudit = false;
-        for (JsonNode event : events) {
-            if ("publish_force_requested".equals(event.path("event_type").asText())) {
-                hasForceAudit = true;
-                break;
-            }
-        }
-        Assertions.assertTrue(hasForceAudit, "Expected publish_force_requested audit event");
-    }
-
-    @Test
     void aiValidationFailureRetryCreatesNewAttempt() throws Exception {
         var flow = createPublishedFlow(
                 "ai-validation-retry-flow",

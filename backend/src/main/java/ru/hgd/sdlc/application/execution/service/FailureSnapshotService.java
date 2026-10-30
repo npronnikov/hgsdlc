@@ -74,6 +74,19 @@ public class FailureSnapshotService {
         });
     }
 
+    public Optional<FailureSnapshotResult> findLatest(UUID runId) {
+        getRun(runId);
+        return operations.findLatestByRunId(runId)
+                .map(operation -> result(operation, parse(operation.getRepositoryStatesJson())));
+    }
+
+    public Optional<FailureSnapshotResult> findByRequest(UUID runId, String requestKey) {
+        validateRequestKey(requestKey);
+        getRun(runId);
+        return operations.findByRunIdAndRequestKey(runId, requestKey)
+                .map(operation -> result(operation, parse(operation.getRepositoryStatesJson())));
+    }
+
     private FailureSnapshotResult captureLocked(UUID runId, String requestKey, String actorId) {
         RunEntity run = getRun(runId);
         List<RunRepositoryEntity> selected = bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);

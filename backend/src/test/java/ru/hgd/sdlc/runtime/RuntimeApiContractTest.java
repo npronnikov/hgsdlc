@@ -72,6 +72,8 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.status").isString())
                 .andExpect(jsonPath("$.data.current_node_id").isString())
                 .andExpect(jsonPath("$.data.feature_request").isString())
+                .andExpect(jsonPath("$.data.failure_snapshot_available").value(false))
+                .andExpect(jsonPath("$.data.force_publish_available").doesNotExist())
                 .andExpect(jsonPath("$.data.resource_version").isNumber())
                 .andExpect(jsonPath("$.data.current_gate.gate_id").isString())
                 .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_approval"))
@@ -87,6 +89,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].run_id").isString())
                 .andExpect(jsonPath("$.data[0].status").isString())
+                .andExpect(jsonPath("$.data[0].failure_snapshot_available").value(false))
                 .andExpect(jsonPath("$.data[0].current_gate.gate_id").isString());
 
         mockMvc.perform(get("/api/runs/{runId}/gates/current", runId)
