@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.command;
 
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
 import java.util.Map;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +33,14 @@ public record CreateRunScheduleCommand(
         repositoryAliasMapping = repositoryAliasMapping == null ? Map.of() : Map.copyOf(repositoryAliasMapping);
         flowRepositoryAlias = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(flowRepositoryAlias);
         repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
-        externalGateBindings = externalGateBindings == null ? Map.of() : Map.copyOf(externalGateBindings);
+        if (externalGateBindings != null) {
+            externalGateBindings.forEach((nodeId, adapterId) -> {
+                if (nodeId == null || nodeId.isBlank() || adapterId == null || adapterId.isBlank()) {
+                    throw new ValidationException("external_gate_bindings node IDs and adapter IDs are required");
+                }
+            });
+            externalGateBindings = Map.copyOf(externalGateBindings);
+        }
     }
 
     public CreateRunScheduleCommand(UUID projectId, String targetBranch, String flowCanonicalName,

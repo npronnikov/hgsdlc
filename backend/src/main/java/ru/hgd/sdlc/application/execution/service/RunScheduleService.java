@@ -109,7 +109,8 @@ public class RunScheduleService {
         RunScheduleOverlapStrategy overlapStrategy = resolveOverlapStrategy(command.overlapStrategy());
         String actorId = identityPort.resolveActorId(user);
         Map<String, String> bindings = externalGateBindings.resolve(
-                command.projectId(), command.flowCanonicalName(), command.externalGateBindings());
+                command.projectId(), command.flowCanonicalName(),
+                command.externalGateBindings() == null ? Map.of() : command.externalGateBindings());
 
         RunScheduleEntity entity = RunScheduleEntity.builder()
                 .id(UUID.randomUUID())
@@ -163,8 +164,10 @@ public class RunScheduleService {
         scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         Instant now = clockPort.now();
+        Map<String, String> requestedBindings = command.externalGateBindings() == null
+                ? parseStringMapJson(schedule.getExternalGateBindingsJson()) : command.externalGateBindings();
         Map<String, String> bindings = externalGateBindings.resolve(
-                command.projectId(), command.flowCanonicalName(), command.externalGateBindings());
+                command.projectId(), command.flowCanonicalName(), requestedBindings);
 
         schedule.setProjectId(command.projectId());
         schedule.setTargetBranch(createRunValidator.normalizeBranch(command.targetBranch()));

@@ -1822,6 +1822,7 @@
     "externalGatesSaved": "Адаптер сохранён",
     "externalGatesConnectionSucceeded": "Подключение успешно",
     "externalGatesNewScheduleChoice": "Для новых расписаний потребуется выбор адаптера. Существующие сохраняют прежний выбор; benchmark требует явный выбор.",
+    "externalGatesModeChangeWarning": "При смене режима завершения гейты в выполняющихся запусках могут ждать до истечения таймаута.",
     "externalGatesEditTitle": "Изменить {{name}}",
     "externalGatesDisplayName": "Отображаемое имя",
     "externalGatesCompletion": "Завершение",
@@ -2251,6 +2252,13 @@
     "userTaskSectionTitle": "Задача пользователя"
   },
   "schedule": {
+    "externalGatesTitle": "Внешние гейты",
+    "externalGatesLoading": "Загрузка внешних гейтов",
+    "externalGatesMissing": "{{nodeId}}: в этом проекте нет активного адаптера {{adapterType}}",
+    "externalGatesChoose": "Выберите адаптер",
+    "externalGatesChooseForNode": "{{nodeId}}: выберите адаптер",
+    "externalGatesSolePinned": "Единственный активный адаптер закреплён за этим расписанием.",
+    "externalGatesStalePinned": "Закреплённый адаптер {{adapterId}} больше не активен. Явно выберите замену.",
     "newSchedule": "Новое расписание",
     "searchPlaceholder": "Поиск: проект, сценарий, cron, статус",
     "filterByProject": "Фильтр по проекту",

@@ -1818,6 +1818,7 @@
     "externalGatesSaved": "Adapter saved",
     "externalGatesConnectionSucceeded": "Connection succeeded",
     "externalGatesNewScheduleChoice": "New schedules require an adapter choice. Existing schedules keep their selection; benchmark needs an explicit choice.",
+    "externalGatesModeChangeWarning": "Changing completion mode can leave in-progress gates waiting until their timeout.",
     "externalGatesEditTitle": "Edit {{name}}",
     "externalGatesDisplayName": "Display name",
     "externalGatesCompletion": "Completion",
@@ -2247,6 +2248,13 @@
     "userTaskSectionTitle": "User task"
   },
   "schedule": {
+    "externalGatesTitle": "External Gates",
+    "externalGatesLoading": "Loading external gates",
+    "externalGatesMissing": "{{nodeId}}: no active {{adapterType}} adapter in this project",
+    "externalGatesChoose": "Choose an adapter",
+    "externalGatesChooseForNode": "{{nodeId}}: choose an adapter",
+    "externalGatesSolePinned": "The only active adapter is pinned to this schedule.",
+    "externalGatesStalePinned": "Pinned adapter {{adapterId}} is no longer active. Choose a replacement explicitly.",
     "newSchedule": "New schedule",
     "searchPlaceholder": "Search project, flow, cron, status",
     "filterByProject": "Filter by project",

@@ -43,6 +43,28 @@ beforeEach(async () => {
 });
 
 describe('ExternalGatesSection', () => {
+  it('warns while editing only when the completion mode changes', async () => {
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByText(/Changing completion mode/)).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Completion' }));
+    fireEvent.click(await screen.findByText('Polling', { selector: '.ant-select-item-option-content' }));
+    expect(await screen.findByText(/Changing completion mode/)).toBeInTheDocument();
+  });
+
+  it('blocks a second rotation until the first completes', async () => {
+    let finish!: (value: typeof adapter & { callback_token: string }) => void;
+    rotate.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    page();
+    const button = screen.getByRole('button', { name: 'Rotate token' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(rotate).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    finish({ ...adapter, callback_token: 'hgdcb_latest' });
+    await waitFor(() => expect(button).not.toBeDisabled());
+  });
+
   it('shows a newly issued token once after rotating and clears it on project switch', async () => {
     const view = page();
     fireEvent.click(screen.getByRole('button', { name: 'Rotate token' }));

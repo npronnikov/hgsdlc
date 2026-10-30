@@ -17,6 +17,25 @@ function deferred<T>() {
 beforeEach(() => { vi.resetAllMocks(); });
 
 describe('useExternalGates', () => {
+  it('ignores a reload closure captured for another project', async () => {
+    vi.mocked(listExternalAdapters).mockImplementation(async projectId =>
+      [{ id: `${projectId}-adapter`, project_id: projectId }] as never);
+    vi.mocked(getCallbackInfo).mockImplementation(async projectId => ({
+      public_base_url: `https://${projectId}.example`,
+    }));
+    const { result, rerender } = renderHook(({ projectId }) => useExternalGates(projectId), {
+      initialProps: { projectId: 'project-a' },
+    });
+    await waitFor(() => expect(result.current.publicBaseUrl).toBe('https://project-a.example'));
+    const oldReload = result.current.reload;
+    rerender({ projectId: 'project-b' });
+    await waitFor(() => expect(result.current.publicBaseUrl).toBe('https://project-b.example'));
+    await act(async () => { await oldReload(); });
+    expect(result.current.publicBaseUrl).toBe('https://project-b.example');
+    expect(result.current.adapters).toEqual([{ id: 'project-b-adapter', project_id: 'project-b' }]);
+    expect(listExternalAdapters).toHaveBeenCalledTimes(2);
+  });
+
   it('clears old project data and ignores a late response after project switch', async () => {
     const oldList = deferred<never[]>();
     const oldInfo = deferred<{ public_base_url: string }>();

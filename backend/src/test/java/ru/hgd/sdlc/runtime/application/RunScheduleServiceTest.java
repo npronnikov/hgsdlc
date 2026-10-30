@@ -213,4 +213,46 @@ class RunScheduleServiceTest {
         Assertions.assertEquals("EXTERNAL_ADAPTER_CHOICE_INVALID", schedule.getLastLaunchErrorCode());
         Assertions.assertNotNull(schedule.getLastRunId());
     }
+
+    @Test
+    void updateWithoutBindingFieldKeepsPinnedAdapter() {
+        UUID projectId = UUID.randomUUID();
+        UUID scheduleId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(scheduleId).projectId(projectId).flowCanonicalName("flow@test")
+                .externalGateBindingsJson("{\"gate\":\"jenkins@pinned\"}").build();
+        Project project = new Project();
+        project.setId(projectId);
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(project));
+
+        service.update(scheduleId, updateCommand(projectId, null));
+
+        Mockito.verify(bindingService).resolve(projectId, "flow@test",
+                Map.of("gate", "jenkins@pinned"));
+    }
+
+    @Test
+    void updateWithExplicitEmptyBindingMapRequestsNewAutoSelection() {
+        UUID projectId = UUID.randomUUID();
+        UUID scheduleId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(scheduleId).projectId(projectId).flowCanonicalName("flow@test")
+                .externalGateBindingsJson("{\"gate\":\"jenkins@pinned\"}").build();
+        Project project = new Project();
+        project.setId(projectId);
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(project));
+
+        service.update(scheduleId, updateCommand(projectId, Map.of()));
+
+        Mockito.verify(bindingService).resolve(projectId, "flow@test", Map.of());
+    }
+
+    private static CreateRunScheduleCommand updateCommand(UUID projectId, Map<String, String> bindings) {
+        return new CreateRunScheduleCommand(projectId, "main", "flow@test", "Scheduled work",
+                "isolated_attempt_sessions", "local", "require_all_gates", null, Map.of(),
+                java.util.List.of(), false, "0 0 * * * *", "UTC", "skip", java.util.List.of(),
+                Map.of(), null, Map.of(), bindings);
+    }
 }

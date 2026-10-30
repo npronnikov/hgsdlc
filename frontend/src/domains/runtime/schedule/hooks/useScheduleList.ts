@@ -232,18 +232,24 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       }
       const gateNodes = await fetchScheduleGatePreflight(values.project_id, flowCanonicalName);
       const bindings: Record<string, string> = {};
+      const preserved = editingSchedule?.project_id === values.project_id
+        && editingSchedule.flow_canonical_name === flowCanonicalName
+        ? editingSchedule.external_gate_bindings || {} : {};
       for (const node of gateNodes) {
         const chosen = values.external_gate_bindings?.[node.node_id];
         if (node.status === 'missing') {
-          message.error(`${node.node_id}: no ACTIVE ${node.adapter_type} adapter in this project`);
+          message.error(t('schedule.externalGatesMissing', { nodeId: node.node_id, adapterType: node.adapter_type }));
           return;
         }
         if (chosen && node.active_adapters.some(adapter => adapter.id === chosen)) {
           bindings[node.node_id] = chosen;
-        } else if (node.active_adapters.length === 1) {
+        } else if (!preserved[node.node_id] && node.active_adapters.length === 1) {
           bindings[node.node_id] = node.active_adapters[0]!.id;
         } else {
-          message.error(`${node.node_id}: choose an adapter`);
+          message.error(preserved[node.node_id]
+            && !node.active_adapters.some(adapter => adapter.id === preserved[node.node_id])
+            ? t('schedule.externalGatesStalePinned', { adapterId: preserved[node.node_id] })
+            : t('schedule.externalGatesChooseForNode', { nodeId: node.node_id }));
           return;
         }
       }

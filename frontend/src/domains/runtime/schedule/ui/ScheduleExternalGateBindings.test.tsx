@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Form } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import i18n from 'i18next';
 import { fetchScheduleGatePreflight } from '../api';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 
@@ -19,7 +20,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function Harness({ onForm }: { onForm: (form: ReturnType<typeof Form.useForm>[0]) => void }) {
+function Harness({ onForm, editingSchedule = null }: { onForm: (form: ReturnType<typeof Form.useForm>[0]) => void;
+  editingSchedule?: Parameters<typeof ScheduleExternalGateBindings>[0]['editingSchedule'] }) {
   const [form] = Form.useForm();
   onForm(form);
   return <Form form={form} initialValues={{ project_id: 'project-a', flow_id: 'flow-a' }}>
@@ -28,13 +30,60 @@ function Harness({ onForm }: { onForm: (form: ReturnType<typeof Form.useForm>[0]
     <ScheduleExternalGateBindings form={form} open flows={[
       { value: 'flow-a', canonicalName: 'flow-a@1' },
       { value: 'flow-b', canonicalName: 'flow-b@1' },
-    ] as never} editingSchedule={null} />
+    ] as never} editingSchedule={editingSchedule} />
   </Form>;
 }
 
-beforeEach(() => { vi.resetAllMocks(); });
+beforeEach(async () => { vi.resetAllMocks(); await i18n.changeLanguage('en'); });
 
 describe('ScheduleExternalGateBindings', () => {
+  it('requires explicit replacement when an edited schedule pins a disabled adapter', async () => {
+    vi.mocked(fetchScheduleGatePreflight).mockResolvedValue(single as never);
+    let form!: ReturnType<typeof Form.useForm>[0];
+    render(<Harness onForm={next => { form = next; }} editingSchedule={{
+      project_id: 'project-a', flow_canonical_name: 'flow-a@1',
+      external_gate_bindings: { 'gate-a': 'jenkins@disabled' },
+    } as never} />);
+    expect(await screen.findByText(/jenkins@disabled/)).toBeInTheDocument();
+    expect(form.getFieldValue(['external_gate_bindings', 'gate-a'])).toBeUndefined();
+    const selector = screen.getByRole('combobox', { name: /gate-a/ });
+    expect(selector).not.toBeDisabled();
+    fireEvent.mouseDown(selector.closest('.ant-select')?.querySelector('.ant-select-selector') ?? selector);
+    fireEvent.click(await screen.findByText('One'));
+    await waitFor(() => expect(form.getFieldValue(['external_gate_bindings', 'gate-a']))
+      .toBe('jenkins@one'));
+  });
+
+  it('localizes schedule gate fields', async () => {
+    await i18n.changeLanguage('ru');
+    vi.mocked(fetchScheduleGatePreflight).mockResolvedValue(single as never);
+    render(<Harness onForm={() => undefined} />);
+    expect(await screen.findByText('Внешние гейты')).toBeInTheDocument();
+    expect(screen.getByText(/Единственный активный адаптер/)).toBeInTheDocument();
+  });
+
+  it('localizes missing adapter and stale pinned adapter warnings', async () => {
+    await i18n.changeLanguage('ru');
+    vi.mocked(fetchScheduleGatePreflight).mockResolvedValueOnce([{
+      node_id: 'gate-a', adapter_type: 'jenkins', status: 'missing', active_adapters: [],
+    }] as never).mockResolvedValueOnce(single as never);
+    const first = render(<Harness onForm={() => undefined} />);
+    expect(await screen.findByText(/в этом проекте нет активного адаптера jenkins/)).toBeInTheDocument();
+    first.unmount();
+    let form!: ReturnType<typeof Form.useForm>[0];
+    render(<Harness onForm={next => { form = next; }} editingSchedule={{
+      project_id: 'project-a', flow_canonical_name: 'flow-a@1',
+      external_gate_bindings: { 'gate-a': 'jenkins@disabled' },
+    } as never} />);
+    expect(await screen.findByText(/Закреплённый адаптер jenkins@disabled больше не активен/)).toBeInTheDocument();
+    expect(screen.getByText('Выберите адаптер')).toBeInTheDocument();
+    await act(async () => {
+      await expect(form.validateFields()).rejects.toMatchObject({
+        errorFields: expect.arrayContaining([expect.objectContaining({ errors: ['Выберите адаптер'] })]),
+      });
+    });
+  });
+
   it('pins a sole adapter and requires a choice when multiple are ACTIVE', async () => {
     vi.mocked(fetchScheduleGatePreflight).mockResolvedValueOnce(single as never)
       .mockResolvedValueOnce(multiple as never);

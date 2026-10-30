@@ -55,6 +55,8 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const mode = Form.useWatch('completionMode', form);
   const providerType = Form.useWatch('providerType', form) || 'jenkins';
   const [saving, setSaving] = useState(false);
+  const rotating = useRef(new Set<string>());
+  const [rotatingIds, setRotatingIds] = useState<string[]>([]);
 
   useEffect(() => {
     setToken(null);
@@ -99,6 +101,9 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     } finally { setSaving(false); }
   };
   const rotate = async (adapter: ExternalAdapterConfig) => {
+    if (rotating.current.has(adapter.id)) return;
+    rotating.current.add(adapter.id);
+    setRotatingIds(Array.from(rotating.current));
     const submittedProjectId = projectId;
     try {
       const response = await gates.rotate(adapter.id);
@@ -106,6 +111,10 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
       if (response.callback_token) setToken(response.callback_token);
       await gates.reload();
     } catch (error) { message.error(error instanceof Error ? error.message : String(error)); }
+    finally {
+      rotating.current.delete(adapter.id);
+      setRotatingIds(Array.from(rotating.current));
+    }
   };
   const toggle = async (adapter: ExternalAdapterConfig) => {
     try {
@@ -141,7 +150,8 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
         { title: t('projectSettings.externalGatesActions'), render: (_: unknown, adapter: ExternalAdapterConfig) => <Space wrap>
           <Button onClick={() => edit(adapter)}>{t('projectSettings.externalGatesEdit')}</Button>
           <Button onClick={() => void test(adapter)}>{t('projectSettings.externalGatesTest')}</Button>
-          {adapter.completion_mode === 'callback' && <Button onClick={() => void rotate(adapter)}>{t('projectSettings.externalGatesRotate')}</Button>}
+          {adapter.completion_mode === 'callback' && <Button loading={rotatingIds.includes(adapter.id)}
+            disabled={rotatingIds.includes(adapter.id)} onClick={() => void rotate(adapter)}>{t('projectSettings.externalGatesRotate')}</Button>}
           <Button onClick={() => void toggle(adapter)}>{adapter.status === 'active' ? t('projectSettings.externalGatesDisable') : t('projectSettings.externalGatesEnable')}</Button>
           <Button danger onClick={() => remove(adapter)}>{t('projectSettings.externalGatesDelete')}</Button>
         </Space> },
@@ -165,6 +175,9 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
             <Select style={{ minWidth: 140 }} options={[{ value: 'POLLING', label: 'Polling' }, { value: 'CALLBACK', label: 'Callback' }]} />
           </Form.Item>
         </Space>
+        {editing && mode && mode !== editing.completion_mode.toUpperCase() &&
+          <Alert type="warning" showIcon style={{ marginBottom: 16 }}
+            message={t('projectSettings.externalGatesModeChangeWarning')} />}
         <Tabs destroyInactiveTabPane={false} items={[
           { key: 'outbound', label: t('projectSettings.externalGatesOutbound'), forceRender: true, children: <>
             <Form.Item name="configYaml" label={t('projectSettings.externalGatesYaml')} rules={[{ required: true }]}>
