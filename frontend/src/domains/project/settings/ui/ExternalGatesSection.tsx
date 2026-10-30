@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
-import { configureMonacoThemes, getMonacoThemeName, useThemeMode } from '@shared/index';
+import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, useThemeMode } from '@shared/index';
 import { useTranslation } from 'react-i18next';
 import type { ExternalAdapterConfig, AdapterPayload } from '../api/externalGatesApi';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
@@ -116,19 +116,17 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
       setRotatingIds(Array.from(rotating.current));
     }
   };
-  const toggle = async (adapter: ExternalAdapterConfig) => {
-    try {
-      await gates.update(adapter.id, { status: adapter.status === 'active' ? 'DISABLED' : 'ACTIVE' });
-      await gates.reload();
-      if (adapter.status !== 'active' && gates.adapters.filter(a => a.provider_type === adapter.provider_type && a.status === 'active').length > 0) {
-        message.info(t('projectSettings.externalGatesNewScheduleChoice'));
-      }
-    } catch (error) { message.error(error instanceof Error ? error.message : String(error)); }
-  };
   const remove = (adapter: ExternalAdapterConfig) => {
     modal.confirm({ title: t('projectSettings.externalGatesDeleteTitle', { name: adapter.display_name }), onOk: async () => {
-      await gates.remove(adapter.id);
-      await gates.reload();
+      const submittedProjectId = projectId;
+      try {
+        await gates.remove(adapter.id);
+        if (currentProjectId.current === submittedProjectId) await gates.reload();
+      } catch (error) {
+        message.error(error instanceof ApiRequestError && error.status === 409
+          ? t('projectSettings.externalGatesDeleteActiveRun')
+          : error instanceof Error ? error.message : String(error));
+      }
     } });
   };
   const test = async (adapter: ExternalAdapterConfig) => {
@@ -152,7 +150,6 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
           <Button onClick={() => void test(adapter)}>{t('projectSettings.externalGatesTest')}</Button>
           {adapter.completion_mode === 'callback' && <Button loading={rotatingIds.includes(adapter.id)}
             disabled={rotatingIds.includes(adapter.id)} onClick={() => void rotate(adapter)}>{t('projectSettings.externalGatesRotate')}</Button>}
-          <Button onClick={() => void toggle(adapter)}>{adapter.status === 'active' ? t('projectSettings.externalGatesDisable') : t('projectSettings.externalGatesEnable')}</Button>
           <Button danger onClick={() => remove(adapter)}>{t('projectSettings.externalGatesDelete')}</Button>
         </Space> },
       ]} />

@@ -2,6 +2,11 @@ package ru.hgd.sdlc.application.externalgate.service;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
@@ -13,6 +18,8 @@ import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -29,6 +36,7 @@ import java.util.regex.Pattern;
  */
 @Service
 public class ExternalAdapterConfigService {
+    private static final Logger log = LoggerFactory.getLogger(ExternalAdapterConfigService.class);
 
     private final ExternalAdapterConfigRepository configRepository;
     private final RunExternalGateBindingRepository bindingRepository;
@@ -90,6 +98,7 @@ public class ExternalAdapterConfigService {
 
     public ExternalAdapterConfigEntity get(String id) {
         return configRepository.findById(id)
+                .filter(adapter -> adapter.getDeletedAt() == null)
                 .orElseThrow(() -> new NotFoundException("Adapter not found: " + id));
     }
 
@@ -131,6 +140,7 @@ public class ExternalAdapterConfigService {
                 .projectId(command.projectId())
                 .providerType(providerType)
                 .displayName(command.displayName().trim())
+                .activeDisplayName(command.displayName().trim())
                 .configYaml(command.configYaml())
                 .configSha256(sha256(command.configYaml()))
                 .secretRef(secretRef)
@@ -163,6 +173,9 @@ public class ExternalAdapterConfigService {
 
     public MutationResult updateWithToken(String id, UpdateCommand command) {
         ExternalAdapterConfigEntity entity = get(id);
+        if (command.status() != null && command.status() != ExternalAdapterStatus.ACTIVE) {
+            throw new ValidationException("Use DELETE to remove an adapter");
+        }
         ExternalGateProviderPort.ProviderConfig config = providerRegistry.require(entity.getProviderType())
                 .parseAndValidate(command.configYaml() == null ? entity.getConfigYaml() : command.configYaml());
         if (command.configYaml() != null) {
@@ -171,6 +184,7 @@ public class ExternalAdapterConfigService {
         }
         if (command.displayName() != null && !command.displayName().isBlank()) {
             entity.setDisplayName(command.displayName().trim());
+            entity.setActiveDisplayName(command.displayName().trim());
         }
         ExternalGateCompletionMode effectiveMode = command.completionMode() != null
                 ? command.completionMode() : entity.getCompletionMode();
@@ -234,14 +248,52 @@ public class ExternalAdapterConfigService {
         return new MutationResult(configRepository.save(entity), token.plaintext());
     }
 
-    public void delete(String id) {
-        get(id);
-        if (bindingRepository.existsByAdapterId(id)) {
-            throw new ValidationException("Adapter has run bindings and cannot be deleted; disable it instead");
+    @Transactional
+    public void delete(UUID projectId, String id) {
+        ExternalAdapterConfigEntity entity = configRepository.lockById(id)
+                .orElseThrow(() -> new NotFoundException("Adapter not found: " + id));
+        if (!entity.getProjectId().equals(projectId)) {
+            throw new NotFoundException("Adapter not found: " + id);
         }
-        ExternalAdapterConfigEntity entity = get(id);
-        secretStore.delete(entity.getSecretRef());
-        configRepository.deleteById(id);
+        if (entity.getDeletedAt() == null) {
+            if (bindingRepository.existsByAdapterIdAndRunStatusIn(id, RunStatus.activeStatuses())) {
+                throw new ConflictException("Adapter is bound to an active Run: " + id);
+            }
+            entity.setDeletedAt(Instant.now());
+            entity.setActiveDisplayName(null);
+            entity.setStatus(ExternalAdapterStatus.DISABLED);
+            entity.setCallbackTokenHash(null);
+            entity.setCallbackTokenIssuedAt(null);
+            entity.setUpdatedAt(Instant.now());
+            configRepository.save(entity);
+        }
+        if (entity.getSecretDeletedAt() != null) return;
+        Runnable eraseSecret = () -> eraseSecret(entity);
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() { eraseSecret.run(); }
+            });
+        } else {
+            eraseSecret.run();
+        }
+    }
+
+    /** Retried by the scheduler after crashes or temporary SecretStore failures. */
+    public void retryPendingSecretCleanup() {
+        for (ExternalAdapterConfigEntity adapter : configRepository.findPendingSecretCleanup()) {
+            eraseSecret(adapter);
+        }
+    }
+
+    private void eraseSecret(ExternalAdapterConfigEntity adapter) {
+        try {
+            secretStore.delete(adapter.getSecretRef());
+            configRepository.markSecretDeletedAndFinalize(adapter.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Adapter secret deletion can be retried adapter_id={}", adapter.getId(), ex);
+        }
     }
 
     /** Cleanup best-effort: сбой удаления не должен маскировать исходную ошибку. */

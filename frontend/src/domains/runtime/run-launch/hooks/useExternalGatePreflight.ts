@@ -11,6 +11,7 @@ export interface UseExternalGatePreflightResult {
   nodes: ExternalGatePreflightNode[];
   loading: boolean;
   error: unknown;
+  resolvedFor: string | null;
   /** false, пока есть узлы в статусе missing (ран стартовать нельзя) */
   launchable: boolean;
   retry: () => void;
@@ -23,6 +24,7 @@ export function useExternalGatePreflight(
   const [nodes, setNodes] = useState<ExternalGatePreflightNode[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [resolvedFor, setResolvedFor] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const requestSequence = useRef(0);
 
@@ -35,19 +37,23 @@ export function useExternalGatePreflight(
       setNodes([]);
       setError(null);
       setLoading(false);
+      setResolvedFor(null);
       return () => abortController.abort();
     }
     setLoading(true);
     setError(null);
+    setResolvedFor(null);
     void fetchExternalGatePreflight(projectId, flowCanonicalName, abortController.signal)
       .then((response) => {
         if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         setNodes(Array.isArray(response) ? response : []);
+        setResolvedFor(`${projectId}\u0000${flowCanonicalName}`);
       })
       .catch((reason: unknown) => {
         if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         setNodes([]);
         setError(reason);
+        setResolvedFor(null);
       })
       .finally(() => {
         if (!abortController.signal.aborted && sequence === requestSequence.current) {
@@ -61,6 +67,7 @@ export function useExternalGatePreflight(
     nodes,
     loading,
     error,
+    resolvedFor,
     launchable: nodes.every((node) => node.status !== 'missing'),
     retry,
   };

@@ -908,6 +908,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -947,7 +949,9 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
-                Mockito.isNull()
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any()
         );
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
         NodeModel savedNode = savedSnapshot.getNodes().getFirst();
@@ -1023,7 +1027,9 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
-                Mockito.isNull()
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
@@ -1176,7 +1182,9 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
-                Mockito.isNull()
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any()
         );
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
         Assertions.assertEquals(
@@ -1369,7 +1377,9 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
-                Mockito.isNull()
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
@@ -1422,7 +1432,9 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any()
+                Mockito.any(), Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
         )).thenThrow(insertFailure);
         Path runRoot = Path.of("/tmp/workspace/runs/run-1");
         Path userCtxDir = runRoot.resolve(".hgsdlc/user_ctx");
@@ -1681,6 +1693,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -1720,7 +1734,9 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
-                Mockito.isNull()
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any()
         );
     }
 
@@ -1748,7 +1764,9 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
-                Mockito.argThat(repositoriesMatcher), Mockito.any()
+                Mockito.argThat(repositoriesMatcher), Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
         );
     }
 
@@ -1760,7 +1778,9 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any()
+                Mockito.any(), Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
         )).thenAnswer(invocation -> {
             captured.set(invocation.getArguments());
             return RunEntity.builder()
@@ -1898,6 +1918,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
+                Mockito.any(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),

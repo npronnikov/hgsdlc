@@ -92,6 +92,18 @@ class ExternalGateScheduleBindingServiceTest {
     }
 
     @Test
+    void deletedPinnedAdapterStopsScheduledLaunchValidation() {
+        var deleted = adapter("jenkins@old", projectId, ExternalAdapterStatus.DISABLED);
+        deleted.setDeletedAt(java.time.Instant.now());
+        when(adapters.findById(deleted.getId())).thenReturn(Optional.of(deleted));
+        assertThatThrownBy(() -> service.validateStored(projectId, "flow@1",
+                Map.of("a", deleted.getId(), "b", deleted.getId())))
+                .isInstanceOf(ExternalGateScheduleBindingService.BindingException.class)
+                .satisfies(ex -> assertThat(((ExternalGateScheduleBindingService.BindingException) ex).getErrorCode())
+                        .isEqualTo("EXTERNAL_ADAPTER_CHOICE_INVALID"));
+    }
+
+    @Test
     void multipleActiveAdaptersRequireChoiceAtSaveTime() {
         when(adapters.findActiveByProjectIdAndProviderType(projectId, "jenkins"))
                 .thenReturn(List.of(adapter("jenkins@a", projectId, ExternalAdapterStatus.ACTIVE),

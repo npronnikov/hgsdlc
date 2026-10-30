@@ -14,9 +14,15 @@ public interface ExternalAdapterConfigRepository {
 
     Optional<ExternalAdapterConfigEntity> findById(String id);
 
+    Optional<ExternalAdapterConfigEntity> lockById(String id);
+
     ExternalAdapterConfigEntity save(ExternalAdapterConfigEntity entity);
 
     void deleteById(String id);
 
     Optional<ExternalAdapterStatus> findStatusById(String id);
+
+    void markSecretDeletedAndFinalize(String id);
+
+    List<ExternalAdapterConfigEntity> findPendingSecretCleanup();
 }

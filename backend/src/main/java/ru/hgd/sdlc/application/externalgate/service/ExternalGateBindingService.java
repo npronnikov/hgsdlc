@@ -11,6 +11,7 @@ import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.time.Instant;
 import java.util.List;
@@ -60,13 +61,19 @@ public class ExternalGateBindingService {
                 continue;
             }
             AdapterSelection selection = resolveAdapter(node, projectId, explicitChoices);
+            ExternalAdapterConfigEntity locked = configRepository.lockById(selection.adapter().getId())
+                    .orElseThrow(() -> new ConflictException("External Gate adapter is unavailable: "
+                            + selection.adapter().getId()));
+            if (locked.getDeletedAt() != null || locked.getStatus() != ExternalAdapterStatus.ACTIVE) {
+                throw new ConflictException("External Gate adapter is unavailable: " + locked.getId());
+            }
             bindingRepository.save(RunExternalGateBindingEntity.builder()
                     .id(UUID.randomUUID())
                     .runId(runId)
                     .nodeId(node.getId())
-                    .adapterId(selection.adapter().getId())
-                    .configYaml(selection.adapter().getConfigYaml())
-                    .configSha256(selection.adapter().getConfigSha256())
+                    .adapterId(locked.getId())
+                    .configYaml(locked.getConfigYaml())
+                    .configSha256(locked.getConfigSha256())
                     .bindingSource(selection.source())
                     .boundAt(Instant.now())
                     .build());
@@ -89,6 +96,16 @@ public class ExternalGateBindingService {
                 continue;
             }
             resolveAdapter(node, projectId, explicitChoices);
+        }
+    }
+
+    public void validateRunAdaptersAvailable(UUID runId) {
+        for (RunExternalGateBindingEntity binding : bindingRepository.findByRunId(runId)) {
+            ExternalAdapterConfigEntity adapter = configRepository.findById(binding.getAdapterId()).orElse(null);
+            if (adapter == null || adapter.getDeletedAt() != null
+                    || adapter.getStatus() != ExternalAdapterStatus.ACTIVE) {
+                throw new ConflictException("External Gate adapter is unavailable: " + binding.getAdapterId());
+            }
         }
     }
 
@@ -120,7 +137,7 @@ public class ExternalGateBindingService {
                         + adapter.getId() + "' has provider type '" + adapter.getProviderType()
                         + "', node '" + node.getId() + "' requires '" + providerType + "'");
             }
-            if (adapter.getStatus() != ExternalAdapterStatus.ACTIVE) {
+            if (adapter.getDeletedAt() != null || adapter.getStatus() != ExternalAdapterStatus.ACTIVE) {
                 throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: adapter '"
                         + adapter.getId() + "' is not ACTIVE");
             }
@@ -136,7 +153,7 @@ public class ExternalGateBindingService {
         if (active.size() > 1) {
             throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_REQUIRED: "
                     + active.size() + " ACTIVE adapter configurations for provider type '" + providerType
-                    + "'. Pass external_gate_bindings or disable the extras.");
+                    + "'. Pass external_gate_bindings to choose one.");
         }
         return new AdapterSelection(active.get(0), "AUTO_SINGLE");
     }

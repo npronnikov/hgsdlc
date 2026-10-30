@@ -3,7 +3,7 @@
 import { Form, type FormInstance, type UploadFile } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { ExternalGateSection, externalGateLaunchReady } from './ExternalGateSection';
+import { ExternalGateSection, availableExternalGateBindings, externalGateLaunchReady } from './ExternalGateSection';
 import userEvent from '@testing-library/user-event';
 import i18next from 'i18next';
 import type { UseRunLaunchResult } from '../hooks';
@@ -83,7 +83,8 @@ describe('ExternalGateSection', () => {
 });
 
 describe('externalGateLaunchReady', () => {
-  const ok = { node_id: 'g1', adapter_type: 'jenkins', status: 'ok', active_adapters: [] } as never;
+  const ok = { node_id: 'g1', adapter_type: 'jenkins', status: 'ok',
+    active_adapters: [{ id: 'jenkins@current', display_name: 'Current' }] } as never;
   const choice = {
     node_id: 'g2', adapter_type: 'jenkins', status: 'choice_required',
     active_adapters: [{ id: 'jenkins@a', display_name: 'A' }, { id: 'jenkins@b', display_name: 'B' }],
@@ -96,11 +97,20 @@ describe('externalGateLaunchReady', () => {
 
   it('ok nodes are ready without any selection', () => {
     expect(externalGateLaunchReady([ok], undefined)).toBe(true);
+    expect(externalGateLaunchReady([ok], { g1: 'jenkins@deleted' })).toBe(false);
+    expect(externalGateLaunchReady([ok], { g1: 'jenkins@current' })).toBe(true);
   });
 
   it('choice node blocks launch until its value is chosen', () => {
     expect(externalGateLaunchReady([choice], undefined)).toBe(false);
+    expect(externalGateLaunchReady([choice], { g2: 'jenkins@deleted' })).toBe(false);
     expect(externalGateLaunchReady([choice], { g2: 'jenkins@a' })).toBe(true);
+  });
+
+  it('retains available historical choices and removes deleted ones', () => {
+    expect(availableExternalGateBindings([ok, choice], {
+      g1: 'jenkins@deleted', g2: 'jenkins@a', obsolete: 'jenkins@old',
+    })).toEqual({ g2: 'jenkins@a' });
   });
 
   it('missing adapter always blocks launch', () => {

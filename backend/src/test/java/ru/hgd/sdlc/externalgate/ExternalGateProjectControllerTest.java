@@ -8,14 +8,19 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import java.time.Instant;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import org.springframework.http.MediaType;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -58,5 +63,129 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/teams/" + project.getTeamId() + "/external-gates/adapters")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void activeRunBlocksDeleteButFinishedRunRetainsHistoricalBinding() throws Exception {
+        String id = "jenkins@" + UUID.randomUUID().toString().replace("-", "");
+        Instant now = Instant.now();
+        jdbcTemplate.update("INSERT INTO external_adapter_config "
+                + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
+                + "secret_ref, status, created_at, updated_at, resource_version) "
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'missing-secret', 'ACTIVE', ?, ?, 0)",
+                id, project.getId(), now, now);
+        UUID runId = UUID.randomUUID();
+        runRepository.save(RunEntity.builder().id(runId).projectId(project.getId())
+                .targetBranch("main").flowCanonicalName("flow@test").flowSnapshotJson("{}")
+                .status(RunStatus.RUNNING).currentNodeId("gate").featureRequest("test")
+                .createdBy("tester").createdAt(now).build());
+        jdbcTemplate.update("INSERT INTO run_external_gate_binding "
+                + "(id, run_id, node_id, adapter_id, config_yaml, config_sha256, binding_source, bound_at) "
+                + "VALUES (?, ?, 'gate', ?, 'connection: {}', 'sha', 'USER_SELECTED', ?)",
+                UUID.randomUUID(), runId, id, now);
+        String url = "/api/projects/" + project.getId() + "/external-gates/adapters/" + id;
+        mockMvc.perform(delete(url).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM external_adapter_config WHERE id = ? AND deleted_at IS NOT NULL", Integer.class, id));
+
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        run.setStatus(RunStatus.FAILED);
+        run.setExternalGateRetryReservedAt(now);
+        run = runRepository.save(run);
+        mockMvc.perform(delete(url).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isConflict());
+        run.setExternalGateRetryReservedAt(null);
+        run.setStatus(RunStatus.COMPLETED);
+        runRepository.save(run);
+        mockMvc.perform(delete(url).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(url).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM run_external_gate_binding WHERE adapter_id = ?", Integer.class, id));
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM external_adapter_config WHERE id = ? AND active_display_name IS NULL", Integer.class, id));
+        String replacementId = "jenkins@" + UUID.randomUUID().toString().replace("-", "");
+        jdbcTemplate.update("INSERT INTO external_adapter_config "
+                + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
+                + "secret_ref, status, created_at, updated_at, resource_version) "
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'replacement-secret', 'ACTIVE', ?, ?, 0)",
+                replacementId, project.getId(), now, now);
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM external_adapter_config WHERE id = ?", Integer.class, replacementId));
+        String purge = "{\"delete_before\":\"" + now.plusSeconds(120) + "\",\"dry_run\":false}";
+        mockMvc.perform(post("/api/runs/purge").header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(purge)).andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM external_adapter_config WHERE id = ?", Integer.class, id));
+    }
+
+    @Test
+    void purgeDeletesExternalGateChainButDryRunAndOtherRunRemain() throws Exception {
+        String id = "jenkins@" + UUID.randomUUID().toString().replace("-", "");
+        Instant old = Instant.parse("2026-04-01T00:00:00Z");
+        jdbcTemplate.update("INSERT INTO external_adapter_config "
+                + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
+                + "secret_ref, status, created_at, updated_at, resource_version) "
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'missing-secret', 'ACTIVE', ?, ?, 0)",
+                id, project.getId(), old, old);
+        UUID oldRun = persistCompletedRun(old);
+        UUID otherRun = persistCompletedRun(Instant.parse("2026-10-01T00:00:00Z"));
+        insertGateChain(oldRun, id, old);
+        insertGateChain(otherRun, id, old);
+        String preview = "{\"delete_before\":\"2026-05-01T00:00:00Z\",\"dry_run\":true}";
+        String execute = "{\"delete_before\":\"2026-05-01T00:00:00Z\",\"dry_run\":false}";
+        mockMvc.perform(post("/api/runs/purge").header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(preview)).andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(1, count("run_external_gate_binding", oldRun));
+        mockMvc.perform(post("/api/runs/purge").header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(execute)).andExpect(status().isOk());
+        for (String table : java.util.List.of("external_gate_callback", "external_gate_execution",
+                "run_external_gate_binding")) {
+            org.junit.jupiter.api.Assertions.assertEquals(0, count(table, oldRun), table);
+            org.junit.jupiter.api.Assertions.assertEquals(1, count(table, otherRun), table);
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM external_gate_exchange e JOIN external_gate_execution x "
+                        + "ON x.id = e.execution_id WHERE x.run_id = ?", Integer.class, oldRun));
+        org.junit.jupiter.api.Assertions.assertTrue(runRepository.findById(oldRun).isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(runRepository.findById(otherRun).isPresent());
+    }
+
+    private UUID persistCompletedRun(Instant createdAt) {
+        UUID id = UUID.randomUUID();
+        runRepository.save(RunEntity.builder().id(id).projectId(project.getId())
+                .targetBranch("main").flowCanonicalName("flow@test").flowSnapshotJson("{}")
+                .status(RunStatus.COMPLETED).currentNodeId("done").featureRequest("test")
+                .createdBy("tester").createdAt(createdAt).finishedAt(createdAt.plusSeconds(60))
+                .build());
+        return id;
+    }
+
+    private void insertGateChain(UUID runId, String adapterId, Instant now) {
+        UUID bindingId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO run_external_gate_binding "
+                + "(id, run_id, node_id, adapter_id, config_yaml, config_sha256, binding_source, bound_at) "
+                + "VALUES (?, ?, 'gate', ?, 'connection: {}', 'sha', 'USER_SELECTED', ?)",
+                bindingId, runId, adapterId, now);
+        jdbcTemplate.update("INSERT INTO external_gate_execution "
+                + "(id, run_id, node_execution_id, node_id, binding_id, adapter_id, provider_type, "
+                + "completion_mode, status, deadline_at, started_at, updated_at, resource_version) "
+                + "VALUES (?, ?, ?, 'gate', ?, ?, 'jenkins', 'POLLING', 'RESOLVED', ?, ?, ?, 0)",
+                executionId, runId, UUID.randomUUID(), bindingId, adapterId, now.plusSeconds(60), now, now);
+        jdbcTemplate.update("INSERT INTO external_gate_exchange "
+                + "(id, execution_id, sequence_no, direction, exchange_type, request_method, request_url, created_at) "
+                + "VALUES (?, ?, 1, 'OUTBOUND', 'poll', 'GET', 'https://example.test', ?)",
+                UUID.randomUUID(), executionId, now);
+        jdbcTemplate.update("INSERT INTO external_gate_callback "
+                + "(id, run_id, execution_id, status, created_at) VALUES (?, ?, ?, 'success', ?)",
+                UUID.randomUUID(), runId, executionId, now);
+    }
+
+    private int count(String table, UUID runId) {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM " + table + " WHERE run_id = ?",
+                Integer.class, runId);
     }
 }

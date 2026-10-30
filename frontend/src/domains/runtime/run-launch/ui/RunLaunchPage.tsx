@@ -42,7 +42,7 @@ import { FlowSection } from './FlowSection';
 import { ParamsSection } from './ParamsSection';
 import { ReviewSection } from './ReviewSection';
 import { RunModelSection } from './RunModelSection';
-import { ExternalGateSection, externalGateLaunchReady } from './ExternalGateSection';
+import { ExternalGateSection, availableExternalGateBindings, externalGateLaunchReady } from './ExternalGateSection';
 import { applyLaunchProfileToForm } from '../model/launchProfileForm';
 import type { ProjectLaunchProfile } from '../model/launchProfileTypes';
 
@@ -58,8 +58,24 @@ export function RunLaunchPage(): JSX.Element {
   const externalGateBindings = Form.useWatch('external_gate_bindings', form) as
     | Record<string, string>
     | undefined;
-  const externalGateReady = externalGateLaunchReady(externalGatePreflight.nodes, externalGateBindings);
+  const preflightCurrent = Boolean(vm.selectedProjectId && vm.selectedFlowCanonical
+    && !externalGatePreflight.loading && !externalGatePreflight.error
+    && externalGatePreflight.resolvedFor === `${vm.selectedProjectId}\u0000${vm.selectedFlowCanonical}`);
+  const externalGateReady = preflightCurrent
+    && externalGateLaunchReady(externalGatePreflight.nodes, externalGateBindings);
   const [messageApi, messageContext] = message.useMessage();
+
+  useEffect(() => {
+    if (!vm.selectedProjectId || !vm.selectedFlowCanonical || externalGatePreflight.loading
+      || externalGatePreflight.error || externalGatePreflight.resolvedFor
+        !== `${vm.selectedProjectId}\u0000${vm.selectedFlowCanonical}` || !externalGateBindings) return;
+    const available = availableExternalGateBindings(externalGatePreflight.nodes, externalGateBindings);
+    if (Object.keys(available).length === Object.keys(externalGateBindings).length) return;
+    form.setFieldValue('external_gate_bindings', available);
+    messageApi.warning(t('runLaunch.prefillExternalGateChoose'));
+  }, [externalGatePreflight.nodes, externalGatePreflight.loading, externalGatePreflight.error,
+    externalGatePreflight.resolvedFor, externalGateBindings, form, messageApi, t,
+    vm.selectedProjectId, vm.selectedFlowCanonical]);
 
   // ───────── поиск конфигураций запуска (кросс-проектный) ─────────
   // дебаунс/sequence/отмена — внутри хука; страница только потребляет результаты
@@ -214,7 +230,7 @@ export function RunLaunchPage(): JSX.Element {
         <Col xs={24} lg={12} className="run-launch-left">
           <div className="run-launch-left-column">
             <Card className="run-launch-form-card">
-              <Form layout="vertical" form={form} onKeyDown={handleLaunchShortcut}>
+              <Form layout="vertical" form={form} onKeyDown={externalGateReady ? handleLaunchShortcut : undefined}>
                 <div className="run-launch-section run-launch-section-task">
                   <div className="run-launch-section-title">{t('runLaunch.userTaskSectionTitle')}</div>
                   <TaskSection vm={vm} />

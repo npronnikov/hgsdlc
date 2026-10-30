@@ -50,7 +50,7 @@ class ExternalAdapterConfigCompletionTest {
     }
 
     @Test
-    void callbackTokenIsOnlyReturnedAtIssuanceAndHashIsStored() {
+    void callbackTokenIsOnlyReturnedAtIssuanceAndDisableRequiresDelete() {
         properties.setPublicBaseUrl("https://example.test");
         var created = service.createWithToken(command(ExternalGateCompletionMode.CALLBACK));
         var row = created.adapter();
@@ -60,8 +60,12 @@ class ExternalAdapterConfigCompletionTest {
         String issuedHash = row.getCallbackTokenHash();
         assertThat(row.getCallbackTokenIssuedAt()).isNotNull();
 
+        assertThatThrownBy(() -> service.updateWithToken(row.getId(),
+                new ExternalAdapterConfigService.UpdateCommand(
+                        null, null, null, ExternalAdapterStatus.DISABLED, null, null, null)))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("DELETE");
         var edited = service.updateWithToken(row.getId(), new ExternalAdapterConfigService.UpdateCommand(
-                "Renamed", null, null, ExternalAdapterStatus.DISABLED, null, null, null));
+                "Renamed", null, null, null, null, null, null));
         assertThat(edited.callbackTokenOnce()).isNull();
         assertThat(edited.adapter().getCallbackTokenHash()).isEqualTo(issuedHash);
         assertThat(edited.adapter().getId()).isEqualTo(row.getId());
@@ -108,6 +112,7 @@ class ExternalAdapterConfigCompletionTest {
             return List.of();
         }
         public Optional<ExternalAdapterConfigEntity> findById(String id) { return Optional.ofNullable(rows.get(id)); }
+        public Optional<ExternalAdapterConfigEntity> lockById(String id) { return findById(id); }
         public ExternalAdapterConfigEntity save(ExternalAdapterConfigEntity row) {
             rows.put(row.getId(), row);
             return row;
@@ -116,5 +121,7 @@ class ExternalAdapterConfigCompletionTest {
         public Optional<ExternalAdapterStatus> findStatusById(String id) {
             return findById(id).map(ExternalAdapterConfigEntity::getStatus);
         }
+        public void markSecretDeletedAndFinalize(String id) { }
+        public List<ExternalAdapterConfigEntity> findPendingSecretCleanup() { return List.of(); }
     }
 }

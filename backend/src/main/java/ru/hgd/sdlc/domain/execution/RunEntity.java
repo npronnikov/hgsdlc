@@ -89,6 +89,9 @@ public class RunEntity {
     @Column(nullable = false, length = 32)
     private RunStatus status;
 
+    @Column(name = "external_gate_retry_reserved_at")
+    private Instant externalGateRetryReservedAt;
+
     @Column(name = "queued_reason", length = 64)
     private String queuedReason;
 

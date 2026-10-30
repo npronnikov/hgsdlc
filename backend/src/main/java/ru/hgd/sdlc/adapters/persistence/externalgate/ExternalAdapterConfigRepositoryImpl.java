@@ -14,24 +14,34 @@ import java.util.UUID;
 @Transactional
 public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfigRepository {
     private final ExternalAdapterConfigJpaRepository repository;
+    private final RunExternalGateBindingJpaRepository bindings;
 
-    public ExternalAdapterConfigRepositoryImpl(ExternalAdapterConfigJpaRepository repository) {
+    public ExternalAdapterConfigRepositoryImpl(ExternalAdapterConfigJpaRepository repository,
+            RunExternalGateBindingJpaRepository bindings) {
         this.repository = repository;
+        this.bindings = bindings;
     }
 
     @Override
     public List<ExternalAdapterConfigEntity> findByProjectId(UUID projectId) {
-        return repository.findByProjectIdOrderByDisplayNameAsc(projectId);
+        return repository.findByProjectIdOrderByDisplayNameAsc(projectId).stream()
+                .filter(a -> a.getDeletedAt() == null).toList();
     }
 
     @Override
     public List<ExternalAdapterConfigEntity> findActiveByProjectIdAndProviderType(UUID projectId, String providerType) {
-        return repository.findByProjectIdAndStatusAndProviderType(projectId, ExternalAdapterStatus.ACTIVE, providerType);
+        return repository.findByProjectIdAndStatusAndProviderType(projectId, ExternalAdapterStatus.ACTIVE, providerType)
+                .stream().filter(a -> a.getDeletedAt() == null).toList();
     }
 
     @Override
     public Optional<ExternalAdapterConfigEntity> findById(String id) {
         return repository.findById(id);
+    }
+
+    @Override
+    public Optional<ExternalAdapterConfigEntity> lockById(String id) {
+        return repository.lockById(id);
     }
 
     @Override
@@ -46,6 +56,23 @@ public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfi
 
     @Override
     public Optional<ExternalAdapterStatus> findStatusById(String id) {
-        return repository.findById(id).map(ExternalAdapterConfigEntity::getStatus);
+        return repository.findById(id).filter(a -> a.getDeletedAt() == null)
+                .map(ExternalAdapterConfigEntity::getStatus);
+    }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void markSecretDeletedAndFinalize(String id) {
+        repository.lockById(id).ifPresent(adapter -> {
+            if (adapter.getDeletedAt() == null) return;
+            adapter.setSecretDeletedAt(java.time.Instant.now());
+            repository.saveAndFlush(adapter);
+            if (!bindings.existsByAdapterId(id)) repository.delete(adapter);
+        });
+    }
+
+    @Override
+    public List<ExternalAdapterConfigEntity> findPendingSecretCleanup() {
+        return repository.findByDeletedAtIsNotNullAndSecretDeletedAtIsNull();
     }
 }

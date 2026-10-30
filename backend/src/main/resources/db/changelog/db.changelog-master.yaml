@@ -223,3 +223,7 @@ databaseChangeLog:
       file: db/changelog/115-external-adapter-project-scope.sql
   - include:
       file: db/changelog/116-external-gate-callback-token.sql
+  - include:
+      file: db/changelog/117-external-adapter-retirement.sql
+  - include:
+      file: db/changelog/118-external-gate-retry-reservation.sql

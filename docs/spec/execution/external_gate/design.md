@@ -9,7 +9,7 @@ last_updated: 2026-10-30
 Концепт: HGSDLC External Gate v6.x (kernel + provider SPI,
 late binding, два режима завершения). Vault исключён: секреты — AES-GCM в БД / in-memory.
 
-## Модель данных (Liquibase `103`, `113`, `115`, `116`)
+## Модель данных (Liquibase `103`, `113`, `115`, `116`, `117`, `118`)
 
 | Таблица | Назначение |
 |---------|-----------|
@@ -22,8 +22,14 @@ late binding, два режима завершения). Vault исключён:
 
 `115` очищает предрелизные конфигурации, исполнения и биндинги перед сменой
 владения с команды на проект. `116` удаляет старое поле API-ключа и добавляет
-`callback_token_hash`/`callback_token_issued_at`. Уникальность имени действует
-в пределах `(project_id, provider_type, display_name)`; ID не меняется при переименовании.
+`callback_token_hash`/`callback_token_issued_at`. `117` добавляет логическое
+удаление и FK от binding/execution к Run. Перед добавлением FK он удаляет только
+осиротевшие после старой полной очистки Run записи External Gate. Уникальность доступного имени действует
+по `(project_id, provider_type, active_display_name)`; у удалённого адаптера
+`active_display_name = NULL`. `secret_deleted_at` отмечает успешную очистку
+секрета после коммита. ID не меняется при переименовании. `118` добавляет
+временную отметку резервации Retry в `runs`, чтобы удаление адаптера не могло
+пройти во время отката workspace.
 
 Статусы execution: `DISPATCH_PENDING → WAITING → RESOLVING → RESOLVED` (+ `DELIVERY_UNKNOWN`,
 `TIMED_OUT`, `FAILED`, `CANCELLED`). Попытка = одна node_execution: повторный заход цикла

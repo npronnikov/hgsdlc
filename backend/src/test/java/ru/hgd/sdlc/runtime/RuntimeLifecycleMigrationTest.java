@@ -671,7 +671,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 null,
                 null,
                 null,
-                null
+                null,
+                null,
+                java.util.Map.of()
         );
 
         RunEntity run = runtimeCommandService.createRun(

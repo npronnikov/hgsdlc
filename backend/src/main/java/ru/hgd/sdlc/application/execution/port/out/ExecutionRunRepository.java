@@ -16,6 +16,8 @@ import java.util.UUID;
 public interface ExecutionRunRepository {
     Optional<RunEntity> findById(UUID id);
 
+    Optional<RunEntity> findByIdForUpdate(UUID id);
+
     List<RunEntity> findAllById(Collection<UUID> ids);
 
     Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
@@ -74,6 +76,8 @@ public interface ExecutionRunRepository {
     List<UUID> findOldestQueuedRunIds(int limit);
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
+
+    List<RunEntity> findByExternalGateRetryReservedAtIsNotNull();
 
     List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);
 

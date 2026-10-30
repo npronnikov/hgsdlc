@@ -204,8 +204,8 @@ public class RunLifecycleService {
         }
 
         // REQ-02: адаптеры external_gate валидируются ДО createRun — EXTERNAL_ADAPTER_MISSING
-        // роняет запрос запуска, а не создаёт ран, который тут же уйдёт в FAILED;
-        // post-create bindForRun ниже остаётся защитой от удаления адаптера в окне гонки
+        // роняет запрос запуска до подготовки workspace. В createRun выбор повторяется
+        // под блокировкой адаптера в той же транзакции, что и запись Run.
         externalGateBindingService.validateBindingPossible(
                 project.getId(), flowModel, command.externalGateBindings());
 
@@ -333,22 +333,11 @@ public class RunLifecycleService {
                     command.scheduleId(),
                     command.scheduledFor(),
                     runRepositories,
-                    mcpSnapshotJson
+                    mcpSnapshotJson,
+                    flowModel,
+                    command.externalGateBindings()
             );
         } catch (RuntimeException e) {
-            bestEffortDeleteRunWorkspace(runWorkspaceRoot);
-            throw e;
-        }
-        // Late binding внешних гейтов: для каждого external_gate-узла фиксируем
-        // immutable-снапшот адаптера. Провал биндинга = ран не стартовал.
-        try {
-            externalGateBindingService.bindForRun(runId, flowModel, command.externalGateBindings());
-        } catch (RuntimeException e) {
-            try {
-                runStateTxService.failRun(runId, "EXTERNAL_GATE_BINDING_FAILED", e.getMessage());
-            } catch (RuntimeException failEx) {
-                log.warn("binding-failure run cleanup failed for run_id={}", runId, failEx);
-            }
             bestEffortDeleteRunWorkspace(runWorkspaceRoot);
             throw e;
         }
@@ -569,38 +558,38 @@ public class RunLifecycleService {
         if (!retryableNodeErrorCodes().contains(TextUtil.normalize(TextUtil.trimToNull(run.getErrorCode())))) {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
         }
+        externalGateBindingService.validateRunAdaptersAvailable(runId);
         String actorId = identityPort.resolveActorId(user);
         NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run.getId(), run.getErrorCode())
                 .orElseThrow(() -> new ConflictException("No failed node execution found for retry"));
-        RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.rollbackFailedExecution(
-                run,
-                failedExecution.getId()
-        );
-        if (workspaceResult.preAttemptSha() != null) {
-            auditTxService.appendAudit(
-                    run.getId(),
-                    failedExecution.getId(),
-                    null,
-                    "workspace_rollback_applied",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    jsonPayloads.mapOf(
-                            "target_node_id", failedExecution.getNodeId(),
-                            "target_node_kind", failedExecution.getNodeKind(),
-                            "pre_attempt_sha", workspaceResult.preAttemptSha(),
-                            "checkpoint_ref", workspaceResult.checkpointRef(),
-                            "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
-                            "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
-                    )
-            );
+        runStateTxService.reserveRunForManualAiRetry(runId);
+        try {
+            RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.rollbackFailedExecution(
+                    run, failedExecution.getId());
+            if (workspaceResult.preAttemptSha() != null) {
+                auditTxService.appendAudit(
+                        run.getId(), failedExecution.getId(), null, "workspace_rollback_applied",
+                        ActorType.SYSTEM, "runtime",
+                        jsonPayloads.mapOf(
+                                "target_node_id", failedExecution.getNodeId(),
+                                "target_node_kind", failedExecution.getNodeKind(),
+                                "pre_attempt_sha", workspaceResult.preAttemptSha(),
+                                "checkpoint_ref", workspaceResult.checkpointRef(),
+                                "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
+                                "invalidated_node_ids", workspaceResult.invalidatedNodeIds())
+                );
+            }
+            runStateTxService.resetRunForManualAiRetry(
+                    run.getId(), failedExecution.getNodeId(), actorId,
+                    failedExecution.getAttemptNo(), failedExecution.getErrorCode());
+        } catch (RuntimeException ex) {
+            try {
+                runStateTxService.releaseRunRetryReservation(runId);
+            } catch (RuntimeException releaseEx) {
+                log.warn("retry reservation cleanup failed for run_id={}", runId, releaseEx);
+            }
+            throw ex;
         }
-        runStateTxService.resetRunForManualAiRetry(
-                run.getId(),
-                failedExecution.getNodeId(),
-                actorId,
-                failedExecution.getAttemptNo(),
-                failedExecution.getErrorCode()
-        );
         return getRunEntity(runId);
     }
 
@@ -610,6 +599,7 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void recoverActiveRuns() {
+        runStateTxService.clearStaleRetryReservations();
         List<RunEntity> activeRuns = runRepository.findByStatusInOrderByCreatedAtAsc(
                 RunStatus.restartRecoveryStatuses()
         );
@@ -666,6 +656,7 @@ public class RunLifecycleService {
         if (run.getClearedAt() != null) {
             throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
         }
+        externalGateBindingService.validateRunAdaptersAvailable(runId);
         String actorId = identityPort.resolveActorId(user);
         runStateTxService.resetCrashedRunForRecovery(runId, actorId);
         return getRunEntity(runId);

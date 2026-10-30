@@ -154,11 +154,7 @@ public class ExternalGateAdapterController {
     public ResponseEntity<Void> delete(@PathVariable UUID projectId, @PathVariable String id,
             @AuthenticationPrincipal User user) {
         authorizationService.requireProjectExternalGateManage(projectId, user);
-        ExternalAdapterConfigEntity existing = configService.get(id);
-        if (!existing.getProjectId().equals(projectId)) {
-            throw new ru.hgd.sdlc.domain.shared.NotFoundException("Adapter not found: " + id);
-        }
-        configService.delete(id);
+        configService.delete(projectId, id);
         return ResponseEntity.noContent().build();
     }
 

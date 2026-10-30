@@ -1,12 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from 'i18next';
 import { ExternalGatesSection } from './ExternalGatesSection';
+import { ApiRequestError } from '@shared/index';
 
 const create = vi.fn();
 const update = vi.fn();
 const rotate = vi.fn();
+const remove = vi.fn();
 const reload = vi.fn();
 const adapter = { id: 'jenkins@abcdef', project_id: 'project-a', provider_type: 'jenkins',
   display_name: 'CI', config_yaml: 'connection: {}', status: 'active', completion_mode: 'callback',
@@ -15,7 +17,7 @@ const adapter = { id: 'jenkins@abcdef', project_id: 'project-a', provider_type: 
 
 vi.mock('../hooks/useExternalGates', () => ({ useExternalGates: () => ({
   adapters: [adapter], publicBaseUrl: 'https://gate.example', loading: false,
-  create, update, rotate, reload, remove: vi.fn(), testConnection: vi.fn(),
+  create, update, rotate, reload, remove, testConnection: vi.fn(),
 }) }));
 vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useThemeMode: () => ({ isDark: false }), getMonacoThemeName: () => 'vs', configureMonacoThemes: vi.fn(),
@@ -40,6 +42,7 @@ beforeEach(async () => {
   create.mockResolvedValue({ ...adapter, callback_token: 'hgdcb_created' });
   update.mockResolvedValue(adapter);
   rotate.mockResolvedValue({ ...adapter, callback_token: 'hgdcb_rotated' });
+  remove.mockResolvedValue(undefined);
 });
 
 describe('ExternalGatesSection', () => {
@@ -74,10 +77,19 @@ describe('ExternalGatesSection', () => {
     await waitFor(() => expect(screen.queryByDisplayValue('hgdcb_rotated')).not.toBeInTheDocument());
   });
 
-  it('does not reveal a token after status change', async () => {
+  it('offers deletion instead of a disable switch', async () => {
     page();
-    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(update).toHaveBeenCalledWith(adapter.id, { status: 'DISABLED' }));
-    expect(screen.queryByText('Callback token')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
+
+  it('explains why an adapter bound to an active run cannot be deleted', async () => {
+    remove.mockRejectedValueOnce(new ApiRequestError('conflict', 'conflict', [], 409));
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    expect(await screen.findByText(/used by an active run/)).toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

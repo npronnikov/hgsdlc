@@ -5,6 +5,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
@@ -41,6 +43,15 @@ public class ExternalAdapterConfigEntity {
 
     @Column(name = "display_name", nullable = false, length = 160)
     private String displayName;
+
+    @Column(name = "active_display_name", length = 160)
+    private String activeDisplayName;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    @Column(name = "secret_deleted_at")
+    private Instant secretDeletedAt;
 
     @Column(name = "config_yaml", nullable = false, columnDefinition = "text")
     private String configYaml;
@@ -85,4 +96,10 @@ public class ExternalAdapterConfigEntity {
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;
+
+    @PrePersist
+    @PreUpdate
+    void synchronizeActiveDisplayName() {
+        activeDisplayName = deletedAt == null ? displayName : null;
+    }
 }

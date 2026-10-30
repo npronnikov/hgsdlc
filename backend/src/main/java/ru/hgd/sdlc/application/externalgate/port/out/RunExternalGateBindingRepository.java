@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.externalgate.port.out;
 
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.util.List;
 import java.util.Optional;
@@ -16,4 +17,10 @@ public interface RunExternalGateBindingRepository {
     RunExternalGateBindingEntity save(RunExternalGateBindingEntity entity);
 
     boolean existsByAdapterId(String adapterId);
+
+    boolean existsByAdapterIdAndRunStatusIn(String adapterId, List<RunStatus> statuses);
+
+    boolean existsByRunIdAndDeletedAdapter(UUID runId);
+
+    void assertRunAdaptersAvailable(UUID runId);
 }

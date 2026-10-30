@@ -30,9 +30,21 @@ export function externalGateLaunchReady(
 ): boolean {
   return nodes.every(
     (node) =>
-      node.status === 'ok' ||
-      (node.status === 'choice_required' && Boolean(bindings?.[node.node_id])),
+      (node.status === 'ok' && (!bindings?.[node.node_id] || node.active_adapters.some(
+        (adapter) => adapter.id === bindings[node.node_id],
+      ))) ||
+      (node.status === 'choice_required' && node.active_adapters.some(
+        (adapter) => adapter.id === bindings?.[node.node_id],
+      )),
   );
+}
+
+export function availableExternalGateBindings(
+  nodes: ExternalGatePreflightNode[], bindings: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(Object.entries(bindings).filter(([nodeId, adapterId]) =>
+    nodes.some((node) => node.node_id === nodeId
+      && node.active_adapters.some((adapter) => adapter.id === adapterId))));
 }
 
 export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps): JSX.Element | null {

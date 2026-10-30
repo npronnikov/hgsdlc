@@ -52,12 +52,20 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.save(run);
     }
     @Override
+    public Optional<RunEntity> findByIdForUpdate(UUID id) {
+        return repository.findByIdForUpdate(id);
+    }
+    @Override
     public List<RunEntity> saveAll(List<RunEntity> runs) {
         return repository.saveAll(runs);
     }
     @Override
     public void flush() {
         repository.flush();
+    }
+    @Override
+    public List<RunEntity> findByExternalGateRetryReservedAtIsNotNull() {
+        return repository.findByExternalGateRetryReservedAtIsNotNull();
     }
     @Override
     public List<RunCleanupCandidate> findAllCleanupCandidates() {

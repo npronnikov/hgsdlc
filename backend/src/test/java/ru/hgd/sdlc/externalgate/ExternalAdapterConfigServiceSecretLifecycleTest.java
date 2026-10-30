@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -41,18 +42,20 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     private FakeConfigRepository configRepository;
     private FakeSecretStore secretStore;
     private ExternalAdapterConfigService service;
+    private RunExternalGateBindingRepository bindingRepository;
 
     @BeforeEach
     void setUp() {
         configRepository = new FakeConfigRepository();
         secretStore = new FakeSecretStore();
+        bindingRepository = mock(RunExternalGateBindingRepository.class);
         ExternalGateProviderPort provider = mock(ExternalGateProviderPort.class);
         when(provider.type()).thenReturn("jenkins");
         when(provider.parseAndValidate(anyString())).thenReturn(new TestConfig(
                 ExternalGateCompletionMode.POLLING, Duration.ofMinutes(30), Duration.ofSeconds(10)));
         service = new ExternalAdapterConfigService(
                 configRepository,
-                mock(RunExternalGateBindingRepository.class),
+                bindingRepository,
                 new ExternalGateProviderRegistry(List.of(provider)),
                 mock(ExternalHttpTransportPort.class),
                 secretStore,
@@ -131,6 +134,39 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         assertThat(secretStore.secrets).isEmpty();
     }
 
+    @Test
+    void activeRunPreventsDeletionAndKeepsSecret() {
+        var adapter = service.create(command("active", "secret-one"));
+        when(bindingRepository.existsByAdapterIdAndRunStatusIn(
+                org.mockito.ArgumentMatchers.eq(adapter.getId()), org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(true);
+        assertThatThrownBy(() -> service.delete(adapter.getProjectId(), adapter.getId()))
+                .isInstanceOf(ConflictException.class);
+        assertThat(configRepository.rows.get(adapter.getId()).getDeletedAt()).isNull();
+        assertThat(secretStore.secrets).containsKey(adapter.getSecretRef());
+    }
+
+    @Test
+    void deleteHidesAdapterAndErasesSecret() {
+        var adapter = service.create(command("finished", "secret-one"));
+        service.delete(adapter.getProjectId(), adapter.getId());
+        assertThatThrownBy(() -> service.get(adapter.getId()))
+                .isInstanceOf(ru.hgd.sdlc.domain.shared.NotFoundException.class);
+        assertThat(secretStore.secrets).doesNotContainKey(adapter.getSecretRef());
+    }
+
+    @Test
+    void failedSecretEraseCanBeRetriedThroughDelete() {
+        var adapter = service.create(command("retry", "secret-one"));
+        secretStore.failNextDelete = true;
+        service.delete(adapter.getProjectId(), adapter.getId());
+        assertThat(secretStore.secrets).containsKey(adapter.getSecretRef());
+        assertThat(configRepository.rows.get(adapter.getId()).getSecretDeletedAt()).isNull();
+        service.retryPendingSecretCleanup();
+        assertThat(secretStore.secrets).doesNotContainKey(adapter.getSecretRef());
+        assertThat(configRepository.rows.get(adapter.getId()).getSecretDeletedAt()).isNotNull();
+    }
+
     private record TestConfig(
             ExternalGateCompletionMode completionMode,
             Duration timeout,
@@ -141,6 +177,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     private static final class FakeSecretStore implements SecretStorePort {
         private final Map<String, byte[]> secrets = new HashMap<>();
         private int seq;
+        private boolean failNextDelete;
 
         @Override
         public String store(byte[] value) {
@@ -160,6 +197,10 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
 
         @Override
         public void delete(String reference) {
+            if (failNextDelete) {
+                failNextDelete = false;
+                throw new IllegalStateException("temporary unavailable");
+            }
             secrets.remove(reference);
         }
     }
@@ -185,6 +226,11 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         }
 
         @Override
+        public Optional<ExternalAdapterConfigEntity> lockById(String id) {
+            return findById(id);
+        }
+
+        @Override
         public ExternalAdapterConfigEntity save(ExternalAdapterConfigEntity entity) {
             if (failNextSave || failNextSaveWithRuntime) {
                 boolean integrity = failNextSave;
@@ -206,6 +252,17 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         @Override
         public Optional<ExternalAdapterStatus> findStatusById(String id) {
             return findById(id).map(ExternalAdapterConfigEntity::getStatus);
+        }
+
+        @Override
+        public void markSecretDeletedAndFinalize(String id) {
+            rows.get(id).setSecretDeletedAt(Instant.now());
+        }
+
+        @Override
+        public List<ExternalAdapterConfigEntity> findPendingSecretCleanup() {
+            return rows.values().stream().filter(row -> row.getDeletedAt() != null
+                    && row.getSecretDeletedAt() == null).toList();
         }
     }
 }

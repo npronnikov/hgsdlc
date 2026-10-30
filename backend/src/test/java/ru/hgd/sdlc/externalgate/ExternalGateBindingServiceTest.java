@@ -104,6 +104,7 @@ class ExternalGateBindingServiceTest {
     void singleActiveAdapterBindsImmutableSnapshot() throws Exception {
         ExternalAdapterConfigEntity adapter = adapter("jenkins@team", ExternalAdapterStatus.ACTIVE);
         when(configRepository.findActiveByProjectIdAndProviderType(projectId, "jenkins")).thenReturn(List.of(adapter));
+        when(configRepository.lockById(adapter.getId())).thenReturn(Optional.of(adapter));
 
         service.bindForRun(runId, flow());
 
@@ -131,6 +132,7 @@ class ExternalGateBindingServiceTest {
     void explicitChoiceBindsUserSelected() throws Exception {
         ExternalAdapterConfigEntity chosen = adapter("jenkins@two", ExternalAdapterStatus.ACTIVE);
         when(configRepository.findById("jenkins@two")).thenReturn(Optional.of(chosen));
+        when(configRepository.lockById("jenkins@two")).thenReturn(Optional.of(chosen));
 
         service.bindForRun(runId, flow(), Map.of("N2NGate", "jenkins@two"));
 
@@ -139,6 +141,17 @@ class ExternalGateBindingServiceTest {
         verify(bindingRepository).save(captor.capture());
         assertThat(captor.getValue().getAdapterId()).isEqualTo("jenkins@two");
         assertThat(captor.getValue().getBindingSource()).isEqualTo("USER_SELECTED");
+    }
+
+    @Test
+    void deletedAdapterCannotBeSelectedForNewRun() throws Exception {
+        ExternalAdapterConfigEntity deleted = adapter("jenkins@old", ExternalAdapterStatus.ACTIVE);
+        deleted.setDeletedAt(Instant.now());
+        when(configRepository.findById(deleted.getId())).thenReturn(Optional.of(deleted));
+        assertThatThrownBy(() -> service.bindForRun(runId, flow(), Map.of("N2NGate", deleted.getId())))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("EXTERNAL_ADAPTER_CHOICE_INVALID");
+        verify(bindingRepository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
