@@ -198,7 +198,7 @@ describe('selected gate persisted comments and10.3 integration', () => {
     expect(vi.mocked(apiRequest).mock.calls.filter(([,o]) => o?.method === 'POST')).toHaveLength(1);
     readFailure = null; postFailure = null;
     review.permissions.reviewer_slot_version = '6';
-    fireEvent.click(modal.getByRole('button', { name: 'Refresh review' }));
+    fireEvent.click(await modal.findByRole('button', { name: 'Refresh review' }));
     await waitFor(() => expect(modal.getByRole('button', { name: 'Save comment' })).toBeEnabled());
     expect(vi.mocked(apiRequest).mock.calls.filter(([,o]) => o?.method === 'POST')).toHaveLength(1);
     fireEvent.click(modal.getByRole('button', { name: 'Save comment' })); await screen.findByText('saved inline body');

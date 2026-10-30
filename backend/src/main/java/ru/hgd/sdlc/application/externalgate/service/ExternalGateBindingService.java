@@ -6,7 +6,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
@@ -30,18 +29,15 @@ public class ExternalGateBindingService {
     private final ExternalAdapterConfigRepository configRepository;
     private final RunExternalGateBindingRepository bindingRepository;
     private final ExecutionRunRepository runRepository;
-    private final ProjectRepository projectRepository;
 
     public ExternalGateBindingService(
             ExternalAdapterConfigRepository configRepository,
             RunExternalGateBindingRepository bindingRepository,
-            ExecutionRunRepository runRepository,
-            ProjectRepository projectRepository
+            ExecutionRunRepository runRepository
     ) {
         this.configRepository = configRepository;
         this.bindingRepository = bindingRepository;
         this.runRepository = runRepository;
-        this.projectRepository = projectRepository;
     }
 
     public void bindForRun(UUID runId, FlowModel flowModel) {
@@ -52,11 +48,10 @@ public class ExternalGateBindingService {
         if (flowModel == null || flowModel.getNodes() == null) {
             return;
         }
-        // Адаптеры ищутся в команде рана: team settings — источник конфигураций
-        UUID teamId = resolveTeamByProject(runRepository.findById(runId)
+        UUID projectId = runRepository.findById(runId)
                 .map(ru.hgd.sdlc.domain.execution.RunEntity::getProjectId)
                 .orElseThrow(() -> new ValidationException(
-                        "Cannot resolve team for run " + runId + " — external gate binding impossible")));
+                        "Cannot resolve project for run " + runId + " — external gate binding impossible"));
         for (NodeModel node : flowModel.getNodes()) {
             if (node == null || !isExternalGateNode(node)) {
                 continue;
@@ -64,7 +59,7 @@ public class ExternalGateBindingService {
             if (bindingRepository.findByRunIdAndNodeId(runId, node.getId()).isPresent()) {
                 continue;
             }
-            AdapterSelection selection = resolveAdapter(node, teamId, explicitChoices);
+            AdapterSelection selection = resolveAdapter(node, projectId, explicitChoices);
             bindingRepository.save(RunExternalGateBindingEntity.builder()
                     .id(UUID.randomUUID())
                     .runId(runId)
@@ -85,7 +80,7 @@ public class ExternalGateBindingService {
      * уйдёт в FAILED (bindForRun после createRun остаётся защитой от удаления
      * адаптера в окне гонки). Для flow без external_gate-узлов — no-op.
      */
-    public void validateBindingPossible(UUID teamId, FlowModel flowModel, Map<String, String> explicitChoices) {
+    public void validateBindingPossible(UUID projectId, FlowModel flowModel, Map<String, String> explicitChoices) {
         if (flowModel == null || flowModel.getNodes() == null) {
             return;
         }
@@ -93,15 +88,8 @@ public class ExternalGateBindingService {
             if (node == null || !isExternalGateNode(node)) {
                 continue;
             }
-            resolveAdapter(node, teamId, explicitChoices);
+            resolveAdapter(node, projectId, explicitChoices);
         }
-    }
-
-    private UUID resolveTeamByProject(UUID projectId) {
-        return projectRepository.findById(projectId)
-                .map(project -> project.getTeamId())
-                .orElseThrow(() -> new ValidationException(
-                        "Cannot resolve team for project " + projectId + " — external gate binding impossible"));
     }
 
     private static boolean isExternalGateNode(NodeModel node) {
@@ -110,7 +98,7 @@ public class ExternalGateBindingService {
     }
 
     /** Выбор адаптера для узла: явный (external_gate_bindings) или единственный ACTIVE. */
-    private AdapterSelection resolveAdapter(NodeModel node, UUID teamId, Map<String, String> explicitChoices) {
+    public AdapterSelection resolveAdapter(NodeModel node, UUID projectId, Map<String, String> explicitChoices) {
         String providerType = node.getAdapterType();
         if (providerType == null || providerType.isBlank()) {
             throw new ValidationException("external_gate node '" + node.getId()
@@ -123,9 +111,9 @@ public class ExternalGateBindingService {
             ExternalAdapterConfigEntity adapter = configRepository.findById(chosenAdapterId.trim().toLowerCase())
                     .orElseThrow(() -> new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: '"
                             + chosenAdapterId + "' does not exist (node '" + node.getId() + "')"));
-            if (!adapter.getTeamId().equals(teamId)) {
+            if (!adapter.getProjectId().equals(projectId)) {
                 throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: adapter '"
-                        + adapter.getId() + "' belongs to another team (node '" + node.getId() + "')");
+                        + adapter.getId() + "' belongs to another project (node '" + node.getId() + "')");
             }
             if (!adapter.getProviderType().equals(providerType)) {
                 throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: adapter '"
@@ -139,11 +127,11 @@ public class ExternalGateBindingService {
             return new AdapterSelection(adapter, "USER_SELECTED");
         }
         List<ExternalAdapterConfigEntity> active =
-                configRepository.findActiveByTeamAndProviderType(teamId, providerType);
+                configRepository.findActiveByProjectIdAndProviderType(projectId, providerType);
         if (active.isEmpty()) {
             throw new ValidationException("EXTERNAL_ADAPTER_MISSING: no ACTIVE adapter configuration for provider type '"
-                    + providerType + "' in the run's team (node '" + node.getId()
-                    + "'). Configure it in Team Settings → External Gates.");
+                    + providerType + "' in the run's project (node '" + node.getId()
+                    + "'). Configure it in Project Settings → External Gates.");
         }
         if (active.size() > 1) {
             throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_REQUIRED: "
@@ -153,6 +141,6 @@ public class ExternalGateBindingService {
         return new AdapterSelection(active.get(0), "AUTO_SINGLE");
     }
 
-    private record AdapterSelection(ExternalAdapterConfigEntity adapter, String source) {
+    public record AdapterSelection(ExternalAdapterConfigEntity adapter, String source) {
     }
 }

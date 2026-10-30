@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-10-23
+last_updated: 2026-10-30
 ---
 
 # Спецификация: External Gate (Внешний гейт)
@@ -21,7 +21,7 @@ polling или входящий callback и продолжает Flow по од�
 
 | Участник | Роль |
 |---------|------|
-| Оператор платформы | Настраивает конфигурации адаптеров в Settings → External Gates |
+| ADMIN / FLOW_CONFIGURATOR | Настраивает адаптеры в настройках проекта |
 | Flow-автор | Объявляет узел `external_gate` с `adapter.type` и тремя handler-ами |
 | Внешняя система | Выполняет проверку (Jenkins job) и/или отправляет callback |
 | Ядро внешнего гейта | Dispatch, поллинг/deadline-сканер, журнал exchange, резолюция |
@@ -32,7 +32,7 @@ polling или входящий callback и продолжает Flow по од�
 
 | Термин | Определение |
 |--------|-----------|
-| Adapter configuration | Командная запись `type@unique_name`: YAML конфигурации + opaque secret_ref |
+| Adapter configuration | Проектная запись с серверным `provider@<32 hex>` ID, `display_name`, YAML и opaque secret_ref |
 | Late binding | Фиксация immutable-снапшота адаптера в `run_external_gate_binding` при старте Run |
 | Gate execution | Одна попытка узла: durable-состояние ожидания + ровно один механизм завершения |
 | Completion mode | `polling` (ядро опрашивает) или `callback` (внешняя система POST-ит результат) |
@@ -59,7 +59,13 @@ polling или входящий callback и продолжает Flow по од�
 - При запуске: 0 адаптеров → `EXTERNAL_ADAPTER_MISSING` (ран не создаётся); 1 →
   привязка `AUTO_SINGLE`; >1 → требуется `external_gate_bindings: {node_id: adapter_id}`
   в теле запуска, иначе `EXTERNAL_ADAPTER_CHOICE_REQUIRED`; выбранный адаптер
-  проверяется на существование, тип и ACTIVE.
+  проверяется на существование, тип, проект и ACTIVE. Preflight и автоматический выбор
+  ограничены проектом запуска.
+- Расписание сохраняет полную карту `external_gate_bindings` для всех external_gate node ID.
+  Единственный ACTIVE адаптер закрепляется при сохранении; при нескольких требуется выбор.
+  Каждый cron/ручной запуск повторно проверяет текущий опубликованный Flow, точный набор
+  gate-узлов и доступность выбранных адаптеров. При изменении Flow или отключении
+  адаптера расписание показывает `last_launch_error_code` и не создаёт Run.
 - Снапшот (YAML + sha256) в binding неизменяем; секрет берётся актуальный из
   adapter-строки на каждый dispatch (замена токена действует сразу).
 
@@ -68,7 +74,8 @@ polling или входящий callback и продолжает Flow по од�
 - Ран/node execution паркуются в `WAITING_EXTERNAL_GATE`; агент ACP усыпляется sweeper-ом;
   ожидание переживает рестарт (restart-recovery трогает только RUNNING).
 - Ровно один механизм: POLLING (dispatch worker → queue poll → build poll) или CALLBACK
-  (одноразовый bearer-токен, hash в БД, expiry = deadline + grace). Polling в
+  (отдельный токен адаптера в заголовке `Authorization: Callback hgdcb_…`, только SHA-256
+  хэш в БД). Polling в
   callback-режиме не запускается.
 - Deadline-сканер — единственная точка `on_timeout` для обоих режимов.
 - `SUCCESS` → `on_success`; FAILURE/UNSTABLE и отменённая очередь — бизнес-отказ →
@@ -83,7 +90,8 @@ polling или входящий callback и продолжает Flow по од�
 - Секрет адаптера вводится write-only, хранится AES-256-GCM (master key из
   `HGSDLC_SECRET_MASTER_KEY`, вне БД) либо in-memory без ключа; никогда не возвращается API.
 - Заголовки авторизации, callback-токены и crumb редактируются до записи в журнал.
-- Callback-endpoint публичен (permitAll), авторизация — одноразовый токен:
+- Callback-endpoint публичен (permitAll), авторизация — токен своего ACTIVE-адаптера
+  и того же проекта только в режиме CALLBACK:
   401 неверный, 404 неизвестный гейт, 410 терминальный/просроченный, 202 дубликат.
 - Retention журнала: первый exchange (TRIGGER) + последние девять.
 
@@ -127,7 +135,7 @@ token). Триггер `POST /projects/:id/pipelines` c переменными (
 Статусы: `success` — успех; `failed` — бизнес-отказ; `canceled/skipped` и
 неизвестные — техническая ошибка. Callback-контракт общий с jenkins
 (`{gate_id, building, result}`), контекст передаётся переменными пайплайна
-(`HGSDLC_GATE_ID/HGSDLC_CALLBACK_URL/HGSDLC_CALLBACK_TOKEN`) — GitLab не
+(`HGSDLC_GATE_ID/HGSDLC_CALLBACK_URL`) — GitLab не
 пробрасывает заголовки триггера в job.
 
 Конфигурация:
@@ -135,5 +143,5 @@ token). Триггер `POST /projects/:id/pipelines` c переменными (
 ```yaml
 connection: { baseUrl }
 project: { id, ref, variables: {...} }   # id — число или namespace/project
-completion: { mode: polling|callback, timeout, polling: { interval } }
+# completion_mode и интервалы задаются полями адаптера, а не YAML
 ```

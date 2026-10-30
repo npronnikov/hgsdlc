@@ -144,7 +144,7 @@ public class ExternalGateDispatchWorker {
         ExternalGateCompletionMode completionMode = adapter.getCompletionMode();
         // Двойной контракт: generic /callback/{runId}/{gateId} (шарится в UI
         // адаптера) и провайдеро-специфичный /callback/{providerType}.
-        // Авторизация колбека — API-ключ адаптера, одноразовый токен не генерируем
+        // Callback-токен хранится во внешней job; outbound trigger передаёт только URL и gate ID.
         String callbackUrl = completionMode == ExternalGateCompletionMode.CALLBACK
                 ? buildGenericCallbackUrl(execution)
                 : null;

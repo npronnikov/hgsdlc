@@ -25,6 +25,19 @@ import type { ScheduleRecord, SchedulePayload, RepositoryAliasMapping } from '..
 
 export { fetchProjects, fetchFlows, fetchFlowDetails, fetchRuntimeSettings } from '@domains/runtime/run-launch';
 
+export interface ScheduleGatePreflightNode {
+  node_id: string;
+  adapter_type: string;
+  status: 'ok' | 'choice_required' | 'missing';
+  active_adapters: { id: string; display_name: string }[];
+}
+
+export function fetchScheduleGatePreflight(projectId: string, flowName: string, signal?: AbortSignal) {
+  return apiRequest<ScheduleGatePreflightNode[]>(
+    `/runs/external-gate-preflight?project_id=${encodeURIComponent(projectId)}`
+      + `&flow_canonical_name=${encodeURIComponent(flowName)}`, { signal });
+}
+
 // ───────── GET /run-schedules ─────────
 
 export function listSchedules(projectId?: string | null): Promise<ScheduleRecord[]> {
@@ -90,6 +103,7 @@ function buildScheduleBody(args: CreateScheduleArgs): SchedulePayload {
     cron_expr: values.cron_expr,
     timezone: values.timezone,
     overlap_strategy: values.overlap_strategy,
+    external_gate_bindings: values.external_gate_bindings || {},
     ...repositoryPayload,
     ...buildRepositoryBranchOverrides(
       values.repository_branch_overrides,

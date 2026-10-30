@@ -95,6 +95,12 @@ public class RunScheduleEntity {
     @Column(name = "last_run_status", length = 32)
     private String lastRunStatus;
 
+    @Column(name = "external_gate_bindings_json", columnDefinition = "TEXT")
+    private String externalGateBindingsJson;
+
+    @Column(name = "last_launch_error_code", length = 64)
+    private String lastLaunchErrorCode;
+
     @Column(name = "created_by", nullable = false, length = 128)
     private String createdBy;
 

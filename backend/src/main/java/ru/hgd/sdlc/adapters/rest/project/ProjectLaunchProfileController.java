@@ -106,6 +106,7 @@ public class ProjectLaunchProfileController {
                 .map(binding -> Map.of(
                         "node_id", binding.nodeId(),
                         "adapter_id", binding.adapterId(),
+                        "display_name", binding.displayName(),
                         "status", binding.status()))
                 .toList());
         response.put("created_by", view.createdByUsername());

@@ -82,7 +82,7 @@ public class ExternalGateTxService {
         UUID executionId = UUID.randomUUID();
         String callbackUrl = null;
         if (adapter.getCompletionMode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
-            // Авторизация колбека — API-ключ адаптера; одноразовый токен не генерируем
+            // Внешней job передаётся URL; отдельный Callback-токен пользователь хранит в её секретах.
             callbackUrl = genericCallbackUrl(properties.getPublicBaseUrl(), run.getId(), executionId);
         }
         ExternalGateExecutionEntity execution = executionRepository.save(ExternalGateExecutionEntity.builder()

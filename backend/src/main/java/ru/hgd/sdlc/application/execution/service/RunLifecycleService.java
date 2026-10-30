@@ -207,7 +207,7 @@ public class RunLifecycleService {
         // роняет запрос запуска, а не создаёт ран, который тут же уйдёт в FAILED;
         // post-create bindForRun ниже остаётся защитой от удаления адаптера в окне гонки
         externalGateBindingService.validateBindingPossible(
-                project.getTeamId(), flowModel, command.externalGateBindings());
+                project.getId(), flowModel, command.externalGateBindings());
 
         UUID runId = UUID.randomUUID();
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());

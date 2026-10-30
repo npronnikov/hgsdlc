@@ -66,7 +66,7 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
           style={{ marginBottom: 8 }}
           message={t('runLaunch.externalGateBound', {
             nodeId: node.node_id,
-            adapter: node.active_adapters[0]?.id ?? node.adapter_type,
+            adapter: node.active_adapters[0]?.display_name ?? node.adapter_type,
           })}
         />
       ))}
@@ -82,7 +82,7 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
             placeholder={t('runLaunch.externalGatePlaceholder')}
             options={node.active_adapters.map((adapter) => ({
               value: adapter.id,
-              label: `${adapter.display_name} (${adapter.id})`,
+              label: adapter.display_name,
             }))}
             data-testid={TESTIDS.runLaunch.externalGateSelect(node.node_id)}
           />

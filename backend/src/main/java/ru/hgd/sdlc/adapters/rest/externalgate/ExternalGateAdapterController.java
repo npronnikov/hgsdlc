@@ -16,19 +16,25 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Управление конфигурациями внешних адаптеров (Settings → External Gates).
+ * Управление конфигурациями внешних адаптеров в настройках проекта.
  * Секрет — write-only: в ответах только булев факт его наличия, никогда значение.
  */
 @RestController
-@RequestMapping("/api/teams/{teamId}/external-gates/adapters")
+@RequestMapping("/api/projects/{projectId}/external-gates/adapters")
 @RequiredArgsConstructor
 public class ExternalGateAdapterController {
 
     private final ExternalAdapterConfigService configService;
     private final AuthorizationService authorizationService;
+    private final ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties properties;
+
+    @GetMapping("/callback-info")
+    public Map<String, Object> callbackInfo(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
+        authorizationService.requireProjectExternalGateManage(projectId, user);
+        return Map.of("public_base_url", properties.getPublicBaseUrl() == null ? "" : properties.getPublicBaseUrl());
+    }
 
     public record CreateAdapterRequest(
-            String id,
             String providerType,
             String displayName,
             String configYaml,
@@ -36,8 +42,7 @@ public class ExternalGateAdapterController {
             Boolean activate,
             @com.fasterxml.jackson.annotation.JsonProperty("completion_mode") String completionMode,
             @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds,
-            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds,
-            @com.fasterxml.jackson.annotation.JsonProperty("callback_api_key_id") String callbackApiKeyId
+            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds
     ) {
     }
 
@@ -48,39 +53,37 @@ public class ExternalGateAdapterController {
             String status,
             @com.fasterxml.jackson.annotation.JsonProperty("completion_mode") String completionMode,
             @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds,
-            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds,
-            @com.fasterxml.jackson.annotation.JsonProperty("callback_api_key_id") String callbackApiKeyId
+            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds
     ) {
     }
 
     @GetMapping
     public List<Map<String, Object>> list(
-            @org.springframework.web.bind.annotation.PathVariable UUID teamId,
+            @org.springframework.web.bind.annotation.PathVariable UUID projectId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireTeamSettingsView(teamId, user);
-        return configService.listByTeam(teamId).stream().map(ExternalGateAdapterController::toView).toList();
+        authorizationService.requireProjectExternalGateManage(projectId, user);
+        return configService.listByProject(projectId).stream().map(ExternalGateAdapterController::toView).toList();
     }
 
     @GetMapping("/{id}")
-    public Map<String, Object> get(@PathVariable UUID teamId, @PathVariable String id,
+    public Map<String, Object> get(@PathVariable UUID projectId, @PathVariable String id,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireTeamSettingsView(teamId, user);
+        authorizationService.requireProjectExternalGateManage(projectId, user);
         ExternalAdapterConfigEntity entity = configService.get(id);
-        if (!entity.getTeamId().equals(teamId)) {
+        if (!entity.getProjectId().equals(projectId)) {
             throw new ru.hgd.sdlc.domain.shared.NotFoundException("Adapter not found: " + id);
         }
         return toView(entity);
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, Object>> create(@PathVariable UUID teamId,
+    public ResponseEntity<Map<String, Object>> create(@PathVariable UUID projectId,
             @RequestBody CreateAdapterRequest request,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireTeamSettingsEdit(teamId, user);
-        ExternalAdapterConfigEntity entity = configService.create(new ExternalAdapterConfigService.CreateCommand(
-                teamId,
-                request.id(),
+        authorizationService.requireProjectExternalGateManage(projectId, user);
+        var result = configService.createWithToken(new ExternalAdapterConfigService.CreateCommand(
+                projectId,
                 request.providerType(),
                 request.displayName(),
                 request.configYaml(),
@@ -88,49 +91,71 @@ public class ExternalGateAdapterController {
                 Boolean.TRUE.equals(request.activate()),
                 parseCompletionMode(request.completionMode()),
                 request.completionTimeoutSeconds(),
-                request.pollIntervalSeconds(),
-                parseUuidOrNull(request.callbackApiKeyId())));
-        return ResponseEntity.status(HttpStatus201()).body(toView(entity));
+                request.pollIntervalSeconds()));
+        return mutationResponse(result, HttpStatus201());
     }
 
     @PutMapping("/{id}")
-    public Map<String, Object> update(@PathVariable UUID teamId, @PathVariable String id,
+    public ResponseEntity<Map<String, Object>> update(@PathVariable UUID projectId, @PathVariable String id,
             @RequestBody UpdateAdapterRequest request,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireTeamSettingsEdit(teamId, user);
+        authorizationService.requireProjectExternalGateManage(projectId, user);
         ExternalAdapterConfigEntity existing = configService.get(id);
-        if (!existing.getTeamId().equals(teamId)) {
+        if (!existing.getProjectId().equals(projectId)) {
             throw new ru.hgd.sdlc.domain.shared.NotFoundException("Adapter not found: " + id);
         }
-        return toView(configService.update(id, new ExternalAdapterConfigService.UpdateCommand(
+        return mutationResponse(configService.updateWithToken(id, new ExternalAdapterConfigService.UpdateCommand(
                 request.displayName(),
                 request.configYaml(),
                 request.secretInput(),
                 parseStatus(request.status()),
                 parseCompletionMode(request.completionMode()),
                 request.completionTimeoutSeconds(),
-                request.pollIntervalSeconds(),
-                parseUuidOrNull(request.callbackApiKeyId()))));
+                request.pollIntervalSeconds())), org.springframework.http.HttpStatus.OK);
+    }
+
+    @PostMapping("/{id}/callback-token/rotate")
+    public ResponseEntity<Map<String, Object>> rotate(@PathVariable UUID projectId, @PathVariable String id,
+            @AuthenticationPrincipal User user) {
+        requireOwned(projectId, id, user);
+        return mutationResponse(configService.rotateCallbackToken(id), org.springframework.http.HttpStatus.OK);
+    }
+
+    private void requireOwned(UUID projectId, String id, User user) {
+        authorizationService.requireProjectExternalGateManage(projectId, user);
+        if (!configService.get(id).getProjectId().equals(projectId)) {
+            throw new ru.hgd.sdlc.domain.shared.NotFoundException("Adapter not found: " + id);
+        }
+    }
+
+    private static ResponseEntity<Map<String, Object>> mutationResponse(
+            ExternalAdapterConfigService.MutationResult result, org.springframework.http.HttpStatus status) {
+        Map<String, Object> view = toView(result.adapter());
+        if (result.callbackTokenOnce() != null) {
+            view.put("callback_token", result.callbackTokenOnce());
+            return ResponseEntity.status(status).cacheControl(org.springframework.http.CacheControl.noStore()).body(view);
+        }
+        return ResponseEntity.status(status).body(view);
     }
 
     @PostMapping("/{id}/test-connection")
-    public ExternalAdapterConfigService.TestConnectionResult testConnection(@PathVariable UUID teamId,
+    public ExternalAdapterConfigService.TestConnectionResult testConnection(@PathVariable UUID projectId,
             @PathVariable String id,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireTeamSettingsView(teamId, user);
+        authorizationService.requireProjectExternalGateManage(projectId, user);
         ExternalAdapterConfigEntity existing = configService.get(id);
-        if (!existing.getTeamId().equals(teamId)) {
+        if (!existing.getProjectId().equals(projectId)) {
             throw new ru.hgd.sdlc.domain.shared.NotFoundException("Adapter not found: " + id);
         }
         return configService.testConnection(id);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable UUID teamId, @PathVariable String id,
+    public ResponseEntity<Void> delete(@PathVariable UUID projectId, @PathVariable String id,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireTeamSettingsEdit(teamId, user);
+        authorizationService.requireProjectExternalGateManage(projectId, user);
         ExternalAdapterConfigEntity existing = configService.get(id);
-        if (!existing.getTeamId().equals(teamId)) {
+        if (!existing.getProjectId().equals(projectId)) {
             throw new ru.hgd.sdlc.domain.shared.NotFoundException("Adapter not found: " + id);
         }
         configService.delete(id);
@@ -152,18 +177,6 @@ public class ExternalGateAdapterController {
         }
     }
 
-    /** Секрет в API никогда не возвращается — только факт наличия. */
-    private static UUID parseUuidOrNull(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return UUID.fromString(value.trim());
-        } catch (IllegalArgumentException ex) {
-            throw new ru.hgd.sdlc.domain.shared.ValidationException("callback_api_key_id must be a UUID");
-        }
-    }
-
     private static ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode parseCompletionMode(String mode) {
         if (mode == null || mode.isBlank()) {
             return null;
@@ -179,7 +192,7 @@ public class ExternalGateAdapterController {
     private static Map<String, Object> toView(ExternalAdapterConfigEntity entity) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", entity.getId());
-        view.put("team_id", entity.getTeamId().toString());
+        view.put("project_id", entity.getProjectId().toString());
         view.put("provider_type", entity.getProviderType());
         view.put("display_name", entity.getDisplayName());
         view.put("config_yaml", entity.getConfigYaml());
@@ -189,8 +202,9 @@ public class ExternalGateAdapterController {
         view.put("completion_mode", entity.getCompletionMode().name().toLowerCase());
         view.put("completion_timeout_seconds", entity.getCompletionTimeoutSeconds());
         view.put("poll_interval_seconds", entity.getPollIntervalSeconds());
-        view.put("callback_api_key_id", entity.getCallbackApiKeyId() == null
-                ? null : entity.getCallbackApiKeyId().toString());
+        view.put("callback_token_configured", entity.getCallbackTokenHash() != null);
+        view.put("callback_token_issued_at", entity.getCallbackTokenIssuedAt() == null
+                ? null : entity.getCallbackTokenIssuedAt().toString());
         view.put("created_at", entity.getCreatedAt().toString());
         view.put("updated_at", entity.getUpdatedAt().toString());
         return view;

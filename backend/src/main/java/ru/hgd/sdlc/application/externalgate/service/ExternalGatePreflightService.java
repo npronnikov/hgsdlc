@@ -71,7 +71,6 @@ public class ExternalGatePreflightService {
             throw new ru.hgd.sdlc.domain.shared.ValidationException(
                     "Project is archived and cannot be launched: " + projectId);
         }
-        java.util.UUID teamId = project.getTeamId();
         var flowVersion = flowVersionRepository.findFirstByCanonicalName(flowCanonicalName)
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.ValidationException(
                         "Flow not found: " + flowCanonicalName));
@@ -98,9 +97,9 @@ public class ExternalGatePreflightService {
                 continue;
             }
             String providerType = node.getAdapterType() == null ? "" : node.getAdapterType().trim().toLowerCase();
-            List<ExternalAdapterConfigEntity> active = providerType.isEmpty() || teamId == null
+            List<ExternalAdapterConfigEntity> active = providerType.isEmpty()
                     ? List.of()
-                    : adapterConfigRepository.findActiveByTeamAndProviderType(teamId, providerType);
+                    : adapterConfigRepository.findActiveByProjectIdAndProviderType(projectId, providerType);
             String status = active.isEmpty() ? "missing" : active.size() > 1 ? "choice_required" : "ok";
             List<AdapterOption> options = active.stream()
                     .map(adapter -> new AdapterOption(adapter.getId(), adapter.getDisplayName()))

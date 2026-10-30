@@ -95,7 +95,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
   });
 
   it('assembles the launch body contract', async () => {
-    await createSchedule(args());
+    await createSchedule(args({ external_gate_bindings: { gate: 'jenkins@pinned' } }));
 
     expect(requestMock).toHaveBeenCalledWith('/run-schedules', {
       method: 'POST',
@@ -111,6 +111,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
     expect(body.repository_aliases).toEqual(['backend']);
     expect(body.flow_repository_alias).toBeUndefined();
     expect(body.repository_branch_overrides).toEqual({ backend: 'feat/b' });
+    expect(body.external_gate_bindings).toEqual({ gate: 'jenkins@pinned' });
   });
 
   it('drops empty work_branch when publish_mode is not pr', async () => {

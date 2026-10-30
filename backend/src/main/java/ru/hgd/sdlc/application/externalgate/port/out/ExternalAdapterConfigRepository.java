@@ -8,9 +8,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface ExternalAdapterConfigRepository {
-    List<ExternalAdapterConfigEntity> findByTeamId(UUID teamId);
+    List<ExternalAdapterConfigEntity> findByProjectId(UUID projectId);
 
-    List<ExternalAdapterConfigEntity> findActiveByTeamAndProviderType(UUID teamId, String providerType);
+    List<ExternalAdapterConfigEntity> findActiveByProjectIdAndProviderType(UUID projectId, String providerType);
 
     Optional<ExternalAdapterConfigEntity> findById(String id);
 

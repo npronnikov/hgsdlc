@@ -63,17 +63,6 @@ export function canEditMcpSettings(user: PermissionHaver): boolean {
   return hasPermission(user, 'mcp_settings_edit');
 }
 
-/**
- * Вкладка External Gates в настройках: глобальным операторам (ADMIN,
- * FLOW_CONFIGURATOR) и PRODUCT_OWNER (своя команда, без фильтра). Командные
- * настройки гейтов не выражаются permission-ключами — роль читается напрямую.
- */
-export function canOpenTeamSettings(user: PermissionHaver): boolean {
-  return (user?.roles ?? []).some(
-    (role) => role === 'ADMIN' || role === 'FLOW_CONFIGURATOR' || role === 'PRODUCT_OWNER',
-  );
-}
-
 export function isAdmin(user: PermissionHaver): boolean {
   return (user?.roles ?? []).includes('ADMIN');
 }

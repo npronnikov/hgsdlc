@@ -1,9 +1,18 @@
 ---
 version: "1.0"
-last_updated: 2026-05-31
+last_updated: 2026-10-30
 ---
 
 # Дизайн: Run Schedule (Расписание запусков)
+
+С 2026-10-30 расписание хранит `external_gate_bindings_json` и
+`last_launch_error_code` (Liquibase `115`). При create/update сервис разрешает
+каждый external_gate node ID опубликованного Flow в конкретном проекте и
+сохраняет полный выбор. Перед cron и `triggerNow` он проверяет текущий набор
+узлов и каждую сохранённую привязку через `ExternalGateScheduleBindingService`,
+затем передаёт карту в `CreateRunCommand`. Ошибка проверки фиксируется как
+`failed_to_create` с кодом в строке расписания; прежний `last_run_id` остаётся
+историческим и UI не показывает его как результат неудачной попытки.
 
 ## Обзор
 

@@ -33,8 +33,8 @@ public class ExternalAdapterConfigEntity {
     @Column(nullable = false, updatable = false, length = 194)
     private String id;
 
-    @Column(name = "team_id", nullable = false, updatable = false)
-    private UUID teamId;
+    @Column(name = "project_id", nullable = false, updatable = false)
+    private UUID projectId;
 
     @Column(name = "provider_type", nullable = false, length = 64)
     private String providerType;
@@ -70,10 +70,11 @@ public class ExternalAdapterConfigEntity {
     @Builder.Default
     private int pollIntervalSeconds = 10;
 
-    /** Ключ, которым внешняя система обязана авторизовать generic-колбек
-     *  (CALLBACK-режим). NULL — одноразовый токен или любой ключ проекта рана. */
-    @Column(name = "callback_api_key_id")
-    private UUID callbackApiKeyId;
+    @Column(name = "callback_token_hash", length = 64)
+    private String callbackTokenHash;
+
+    @Column(name = "callback_token_issued_at")
+    private Instant callbackTokenIssuedAt;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

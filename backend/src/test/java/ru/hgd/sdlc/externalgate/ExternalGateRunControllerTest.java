@@ -80,6 +80,7 @@ class ExternalGateRunControllerTest {
                 mock(ExternalGateExchangeRepository.class),
                 mock(ExternalGateTxService.class),
                 mock(ExternalGatePreflightService.class),
+                mock(ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository.class),
                 mock(AuthorizationService.class),
                 new ObjectMapper())).build();
     }

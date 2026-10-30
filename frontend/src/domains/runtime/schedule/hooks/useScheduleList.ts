@@ -29,6 +29,7 @@ import {
   fetchProjects,
   fetchFlows,
   fetchRuntimeSettings,
+  fetchScheduleGatePreflight,
   listSchedules,
   createSchedule,
   updateSchedule,
@@ -225,6 +226,27 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         message.error(t('schedule.errorFlowNoCanonicalName'));
         return;
       }
+      if (!values.project_id) {
+        message.error(t('schedule.validationSelectProject'));
+        return;
+      }
+      const gateNodes = await fetchScheduleGatePreflight(values.project_id, flowCanonicalName);
+      const bindings: Record<string, string> = {};
+      for (const node of gateNodes) {
+        const chosen = values.external_gate_bindings?.[node.node_id];
+        if (node.status === 'missing') {
+          message.error(`${node.node_id}: no ACTIVE ${node.adapter_type} adapter in this project`);
+          return;
+        }
+        if (chosen && node.active_adapters.some(adapter => adapter.id === chosen)) {
+          bindings[node.node_id] = chosen;
+        } else if (node.active_adapters.length === 1) {
+          bindings[node.node_id] = node.active_adapters[0]!.id;
+        } else {
+          message.error(`${node.node_id}: choose an adapter`);
+          return;
+        }
+      }
       if (selectedFlowIsMultirepository) {
         const mappingState = buildRepositoryMappingState({
           flowAliases: extractFlowRepositoryAliases(flowDetails),
@@ -241,6 +263,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       const payload: SchedulePayload = {
         ...values,
         flow_canonical_name: flowCanonicalName,
+        external_gate_bindings: bindings,
         repository_alias_mapping: repositoryAliasMapping,
       };
       if (editingSchedule?.id) {

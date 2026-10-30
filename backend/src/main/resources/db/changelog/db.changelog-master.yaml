@@ -219,3 +219,7 @@ databaseChangeLog:
       file: db/changelog/113-adapter-callback-api-key.sql
   - include:
       file: db/changelog/114-failure-snapshots.sql
+  - include:
+      file: db/changelog/115-external-adapter-project-scope.sql
+  - include:
+      file: db/changelog/116-external-gate-callback-token.sql

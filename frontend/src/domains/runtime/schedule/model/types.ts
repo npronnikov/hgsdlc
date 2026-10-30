@@ -43,6 +43,7 @@ export interface SchedulePayload {
   repository_alias_mapping?: RepositoryAliasMapping;
   flow_repository_alias?: string;
   repository_branch_overrides?: RepositoryBranchOverrides;
+  external_gate_bindings?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -58,6 +59,8 @@ export interface ScheduleRecord {
   status?: string;
   last_run_id?: string | null;
   last_run_status?: string | null;
+  last_launch_error_code?: string | null;
+  external_gate_bindings?: Record<string, string>;
   next_fire_at?: string | null;
   repository_aliases?: string[];
   repository_alias_mapping?: RepositoryAliasMapping;

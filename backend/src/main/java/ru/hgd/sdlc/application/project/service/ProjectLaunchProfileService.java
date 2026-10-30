@@ -91,7 +91,7 @@ public class ProjectLaunchProfileService {
     }
 
     /** Health одной привязки: адаптер существует, ACTIVE и принадлежит команде проекта. */
-    public record BindingHealth(String nodeId, String adapterId, String status) {
+    public record BindingHealth(String nodeId, String adapterId, String displayName, String status) {
     }
 
     public record ProfileView(
@@ -319,7 +319,7 @@ public class ProjectLaunchProfileService {
             ExternalAdapterConfigEntity adapter = adapterConfigs.findById(adapterId.trim().toLowerCase(java.util.Locale.ROOT))
                     .orElseThrow(() -> new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: '"
                             + adapterId + "' does not exist (node '" + nodeId + "')"));
-            if (!project.getTeamId().equals(adapter.getTeamId())) {
+            if (!project.getId().equals(adapter.getProjectId())) {
                 throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: adapter '"
                         + adapter.getId() + "' belongs to another team (node '" + nodeId + "')");
             }
@@ -350,7 +350,8 @@ public class ProjectLaunchProfileService {
         Map<String, String> bindings = fromBindingsJson(profile.getExternalGateBindingsJson());
         List<BindingHealth> health = new ArrayList<>();
         bindings.forEach((nodeId, adapterId) -> health.add(new BindingHealth(nodeId, adapterId,
-                adapterHealth(project, adapterId))));
+                adapterConfigs.findById(adapterId).map(ExternalAdapterConfigEntity::getDisplayName)
+                        .orElse(adapterId), adapterHealth(project, adapterId))));
         String repositoryAliasStatus = profile.getFlowRepositoryAlias() == null ? "unset"
                 : projectRepositoryRefs.findByProjectIdOrderByAliasAsc(profile.getProjectId()).stream()
                         .anyMatch(ref -> profile.getFlowRepositoryAlias().equals(ref.getAlias())) ? "ok" : "missing";
@@ -392,7 +393,7 @@ public class ProjectLaunchProfileService {
 
     private String adapterHealth(Project project, String adapterId) {
         ExternalAdapterConfigEntity adapter = adapterConfigs.findById(adapterId).orElse(null);
-        if (adapter == null || !project.getTeamId().equals(adapter.getTeamId())) {
+        if (adapter == null || !project.getId().equals(adapter.getProjectId())) {
             return "missing";
         }
         return adapter.getStatus() == ExternalAdapterStatus.ACTIVE ? "ok" : "disabled";

@@ -14,8 +14,10 @@ import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
+  canEditSettings,
   configureMonacoThemes,
   getMonacoThemeName,
+  useAuth,
   useThemeMode,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
@@ -26,10 +28,12 @@ import {
   COMMIT_TEMPLATES_SECTION,
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
+  EXTERNAL_GATES_SECTION,
 } from '../hooks';
 import type { ScmProviderConfig } from '../hooks';
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { LaunchProfilesSection } from './LaunchProfilesSection';
+import { ExternalGatesSection } from './ExternalGatesSection';
 
 const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
@@ -298,6 +302,8 @@ function TemplateEditor({
 export function ProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
+  const { user } = useAuth();
+  const canManageExternalGates = canEditSettings(user);
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');
@@ -327,7 +333,10 @@ export function ProjectSettingsPage(): JSX.Element {
 
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
   const isRepositoriesSection = activeSection === REPOSITORIES_SECTION;
-  const sectionMeta = PROJECT_SETTINGS_SECTIONS.find((section) => section.key === activeSection);
+  const visibleSections = PROJECT_SETTINGS_SECTIONS.filter(
+    (section) => section.key !== EXTERNAL_GATES_SECTION || canManageExternalGates,
+  );
+  const sectionMeta = visibleSections.find((section) => section.key === activeSection);
 
   return (
     <div className="settings-page">
@@ -378,7 +387,7 @@ export function ProjectSettingsPage(): JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-subnav">
-          {PROJECT_SETTINGS_SECTIONS.map((section) => (
+          {visibleSections.map((section) => (
             <div
               key={section.key}
               className={`settings-subnav-item${activeSection === section.key ? ' active' : ''}`}
@@ -571,6 +580,9 @@ export function ProjectSettingsPage(): JSX.Element {
 
           {activeSection === LAUNCH_PROFILES_SECTION && projectId ? (
             <LaunchProfilesSection projectId={projectId} />
+          ) : null}
+          {activeSection === EXTERNAL_GATES_SECTION && canManageExternalGates && projectId ? (
+            <ExternalGatesSection projectId={projectId} />
           ) : null}
         </div>
       </div>

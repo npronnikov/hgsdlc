@@ -6,6 +6,7 @@ export {
   COMMIT_TEMPLATES_SECTION,
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
+  EXTERNAL_GATES_SECTION,
   type ProjectSettingsHook,
   type TemplateDefaultFlags,
 } from './useProjectSettings';

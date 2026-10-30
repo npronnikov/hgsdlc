@@ -15,9 +15,9 @@ public interface ExternalAdapterConfigJpaRepository extends JpaRepository<Extern
 
     List<ExternalAdapterConfigEntity> findByStatusAndProviderType(ExternalAdapterStatus status, String providerType);
 
-    List<ExternalAdapterConfigEntity> findByTeamIdOrderByDisplayNameAsc(UUID teamId);
+    List<ExternalAdapterConfigEntity> findByProjectIdOrderByDisplayNameAsc(UUID projectId);
 
-    List<ExternalAdapterConfigEntity> findByTeamIdAndStatusAndProviderType(UUID teamId, ExternalAdapterStatus status, String providerType);
+    List<ExternalAdapterConfigEntity> findByProjectIdAndStatusAndProviderType(UUID projectId, ExternalAdapterStatus status, String providerType);
 
     Optional<ExternalAdapterConfigEntity> findByProviderTypeAndDisplayName(String providerType, String displayName);
 }

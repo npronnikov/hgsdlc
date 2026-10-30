@@ -48,6 +48,7 @@ interface ExternalGateExecutionView {
   id: string;
   node_id: string;
   adapter_id: string;
+  adapter_display_name?: string;
   provider_type: string;
   completion_mode: string;
   status: string;
@@ -190,7 +191,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
         bordered
         items={[
           { key: 'status', label: t('runDetail.externalGateStatus'), children: <Tag>{execution.status}</Tag> },
-          { key: 'adapter', label: t('runDetail.externalGateAdapter'), children: <code>{execution.adapter_id}</code> },
+          { key: 'adapter', label: t('runDetail.externalGateAdapter'), children: execution.adapter_display_name || execution.adapter_id },
           { key: 'mode', label: t('runDetail.externalGateMode'), children: execution.completion_mode },
           {
             key: 'deadline',

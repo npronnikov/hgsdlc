@@ -130,7 +130,7 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
                 {health.length === 0 && <Tag>{t('projectSettings.launchProfilesNoBindings')}</Tag>}
                 {health.map((binding) => (
                   <Tag key={binding.node_id} color={HEALTH_COLORS[binding.status] ?? 'default'}>
-                    {binding.node_id} → {binding.adapter_id}
+                    {binding.node_id} → {binding.display_name || binding.adapter_id}
                     {binding.status !== 'ok'
                       ? ` · ${t(`projectSettings.launchProfilesHealth.${binding.status}`)}`
                       : ''}

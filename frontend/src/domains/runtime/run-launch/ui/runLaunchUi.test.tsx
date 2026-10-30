@@ -48,7 +48,7 @@ describe('ExternalGateSection', () => {
     expect(form).not.toBeNull();
 
     fireEvent.mouseDown(screen.getByTestId('run-launch-external-gate-e2e-gate').querySelector('.ant-select-selector')!);
-    const option = await screen.findByText('Two (jenkins@two)', undefined, { timeout: 3000 });
+    const option = await screen.findByText('Two', undefined, { timeout: 3000 });
     fireEvent.click(option);
 
     await waitFor(() => {
@@ -76,7 +76,7 @@ describe('ExternalGateSection', () => {
     );
     expect(screen.getByTestId('run-launch-external-gates')).toBeInTheDocument();
     expect(screen.getByText(/no ACTIVE jenkins adapter/i)).toBeInTheDocument();
-    expect(screen.getByText(/jenkins@only/)).toBeInTheDocument();
+    expect(screen.getByText(/Only/)).toBeInTheDocument();
     // Нет узлов выбора — селектов нет
     expect(screen.queryByTestId('run-launch-external-gate-g1')).not.toBeInTheDocument();
   });

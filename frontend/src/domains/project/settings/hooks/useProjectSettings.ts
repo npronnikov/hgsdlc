@@ -48,12 +48,18 @@ export const PROJECT_SETTINGS_SECTIONS = [
     titleKey: 'projectSettings.sectionLaunchProfiles',
     descKey: 'projectSettings.descLaunchProfiles',
   },
+  {
+    key: 'External Gates',
+    titleKey: 'projectSettings.sectionExternalGates',
+    descKey: 'projectSettings.descExternalGates',
+  },
 ] as const;
 
 export const REPOSITORIES_SECTION = 'Repositories';
 export const COMMIT_TEMPLATES_SECTION = 'Commit message templates';
 export const PROJECT_RULES_SECTION = 'Project rules';
 export const LAUNCH_PROFILES_SECTION = 'Launch profiles';
+export const EXTERNAL_GATES_SECTION = 'External Gates';
 
 export interface TemplateDefaultFlags {
   publish_commit_message_template: boolean;

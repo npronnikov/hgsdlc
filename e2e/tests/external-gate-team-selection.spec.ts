@@ -5,15 +5,15 @@ import { FakeJenkins } from '../fixtures/fake-jenkins';
 import { World } from '../fixtures/api-world';
 
 /**
- * Выбор адаптера внешнего гейта зависит от КОМАНДЫ рана, а не от флоу:
- * один и тот же flow запускается в двух командах — в команде A один
- * ACTIVE-адаптер (AUTO_SINGLE), в команде B три (нужен явный выбор).
+ * Выбор адаптера внешнего гейта зависит от ПРОЕКТА рана, а не от флоу:
+ * один и тот же flow запускается в двух проектах одной команды — в проекте A один
+ * ACTIVE-адаптер (AUTO_SINGLE), в проекте B три (нужен явный выбор).
  * Отдельные fake-Jenkins на каждый адаптер доказывают, какой именно
  * конфиг получил триггер.
  */
 
-test.describe('external gate adapter selection by team', () => {
-  test('команда с 1 конфигом биндится автоматически, команда с 3 требует выбор', async ({ request }) => {
+test.describe('external gate adapter selection by project', () => {
+  test('проект с 1 адаптером биндится автоматически, проект с 3 требует выбор', async ({ request }) => {
     test.setTimeout(300_000);
 
     // Четыре изолированных Jenkins: по одному на каждый адаптер
@@ -23,16 +23,14 @@ test.describe('external gate adapter selection by team', () => {
     const fakeB3 = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
     const world = new World(request);
     let teamAId = '';
-    let teamBId = '';
     let projectAId = '';
     let projectBId = '';
-    // Adapter id глобально уникален (не неймспейсится командой) и не удаляется —
+    // Adapter id глобально уникален и не удаляется —
     // на долгоживущем стенде суффиксуем раном, чтобы прогон был независим от прошлых.
-    const stamp = randomUUID().slice(0, 6);
-    const adapterA = `jenkins@team-a-${stamp}`;
-    const adapterB1 = `jenkins@team-b-1-${stamp}`;
-    const adapterB2 = `jenkins@team-b-2-${stamp}`;
-    const adapterB3 = `jenkins@team-b-3-${stamp}`;
+    let adapterA = '';
+    let adapterB1 = '';
+    let adapterB2 = '';
+    let adapterB3 = '';
     const adapterYaml = (baseUrl: string, jobPath: string): string => [
       'connection:',
       `  baseUrl: ${baseUrl}`,
@@ -41,8 +39,8 @@ test.describe('external gate adapter selection by team', () => {
       `  path: ${jobPath}`,
     ].join('\n');
 
-    await test.step('Дано: две свежие команды — A (1 адаптер) и B (3 адаптера), общий flow', async () => {
-      // Обе команды создаём с нуля: сценарий независим от состояния стенда
+    await test.step('Дано: два проекта одной команды — A (1 адаптер) и B (3 адаптера), общий flow', async () => {
+      // Команду создаём с нуля: сценарий независим от состояния стенда
       // (прошлые прогоны могли оставить ACTIVE-адаптеры в Default Team)
       const createTeam = async (name: string): Promise<string> => {
         const res = await request.post('/api/admin/teams', {
@@ -53,7 +51,6 @@ test.describe('external gate adapter selection by team', () => {
         return ((await res.json()) as { data: { id: string } }).data.id;
       };
       teamAId = await createTeam(`Selection Team A ${randomUUID().slice(0, 6)}`);
-      teamBId = await createTeam(`Selection Team B ${randomUUID().slice(0, 6)}`);
 
       // Черновой проект world нужен только как источник фикстурного репозитория.
       // Флоу публикуем: external-gate-preflight (как и model-preflight) работает
@@ -81,15 +78,14 @@ test.describe('external gate adapter selection by team', () => {
         return ((await res.json()) as { data: { id: string } }).data.id;
       };
       projectAId = await createProject(teamAId, 'Team A');
-      projectBId = await createProject(teamBId, 'Team B');
+      projectBId = await createProject(teamAId, 'Team B');
 
-      const createAdapter = async (teamId: string, id: string, fake: FakeJenkins, jobPath: string): Promise<void> => {
-        const res = await request.post(`/api/teams/${teamId}/external-gates/adapters`, {
+      const createAdapter = async (projectId: string, displayName: string, fake: FakeJenkins, jobPath: string): Promise<string> => {
+        const res = await request.post(`/api/projects/${projectId}/external-gates/adapters`, {
           headers: world.authHeaders(),
           data: {
-            id,
             providerType: 'jenkins',
-            displayName: id,
+            displayName,
             configYaml: adapterYaml(fake.url, jobPath),
             secretInput: 'token',
             activate: true,
@@ -99,15 +95,16 @@ test.describe('external gate adapter selection by team', () => {
             poll_interval_seconds: 5,
           },
         });
-        expect(res.ok(), `${id}: ${await res.text()}`).toBeTruthy();
+        expect(res.ok(), `${displayName}: ${await res.text()}`).toBeTruthy();
+        return ((await res.json()) as { data: { id: string } }).data.id;
       };
-      await createAdapter(teamAId, adapterA, fakeA, 'team-a/gate-job');
-      await createAdapter(teamBId, adapterB1, fakeB1, 'team-b-one/gate-job');
-      await createAdapter(teamBId, adapterB2, fakeB2, 'team-b-two/gate-job');
-      await createAdapter(teamBId, adapterB3, fakeB3, 'team-b-three/gate-job');
+      adapterA = await createAdapter(projectAId, 'Shared CI', fakeA, 'team-a/gate-job');
+      adapterB1 = await createAdapter(projectBId, 'Shared CI', fakeB1, 'team-b-one/gate-job');
+      adapterB2 = await createAdapter(projectBId, 'B2 CI', fakeB2, 'team-b-two/gate-job');
+      adapterB3 = await createAdapter(projectBId, 'B3 CI', fakeB3, 'team-b-three/gate-job');
     });
 
-    await test.step('Команда A: префлайт ok, запуск БЕЗ выбора — автоматический биндинг', async () => {
+    await test.step('Проект A: префлайт ok, запуск БЕЗ выбора — автоматический биндинг', async () => {
       const preflight = ((await (
         await request.get(
           `/api/runs/external-gate-preflight?flow_canonical_name=${encodeURIComponent(world.flowCanonicalName!)}&project_id=${projectAId}`,
@@ -128,14 +125,14 @@ test.describe('external gate adapter selection by team', () => {
       expect(gates[0]!.adapter_id).toBe(adapterA);
       expect(gates[0]!.route).toBe('on_success');
 
-      // Триггер ушёл только в fake адаптера команды A
+      // Триггер ушёл только в fake адаптера проекта A
       expect(fakeA.recordedRequests().some((r) => r.url.includes('/team-a/job/gate-job/buildWithParameters'))).toBe(true);
       expect(fakeB1.recordedRequests()).toHaveLength(0);
       expect(fakeB2.recordedRequests()).toHaveLength(0);
       expect(fakeB3.recordedRequests()).toHaveLength(0);
     });
 
-    await test.step('Команда B: префлайт choice_required, без выбора — отказ', async () => {
+    await test.step('Проект B: префлайт choice_required, без выбора — отказ', async () => {
       const preflight = ((await (
         await request.get(
           `/api/runs/external-gate-preflight?flow_canonical_name=${encodeURIComponent(world.flowCanonicalName!)}&project_id=${projectBId}`,
@@ -145,7 +142,7 @@ test.describe('external gate adapter selection by team', () => {
       expect(preflight[0]!.status).toBe('choice_required');
       expect(preflight[0]!.active_adapters.map((a) => a.id).sort()).toEqual([
         adapterB1, adapterB2, adapterB3,
-      ]);
+      ].sort());
 
       const res = await request.post(`/api/projects/${projectBId}/runs`, {
         headers: world.authHeaders(world.adminToken, world.idempotent()),
@@ -161,8 +158,8 @@ test.describe('external gate adapter selection by team', () => {
       expect(await res.text()).toContain('EXTERNAL_ADAPTER_CHOICE_REQUIRED');
     });
 
-    await test.step('Команда B: чужой адаптер отклонён, явный выбор jenkins@team-b-2 работает', async () => {
-      // Адаптер команды A нельзя выбрать для рана команды B
+    await test.step('Проект B: чужой адаптер отклонён, явный выбор B2 работает', async () => {
+      // Адаптер проекта A нельзя выбрать для рана проекта B
       const foreign = await request.post(`/api/projects/${projectBId}/runs`, {
         headers: world.authHeaders(world.adminToken, world.idempotent()),
         data: {
@@ -175,7 +172,7 @@ test.describe('external gate adapter selection by team', () => {
         },
       });
       expect(foreign.status()).toBe(400);
-      expect(await foreign.text()).toContain('belongs to another team');
+      expect(await foreign.text()).toContain('belongs to another project');
 
       world.projectId = projectBId;
       await world.launchRun({

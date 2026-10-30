@@ -104,7 +104,8 @@ public class RunScheduleController {
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings
     ) {
     }
 
@@ -136,7 +137,9 @@ public class RunScheduleController {
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings,
+            @JsonProperty("last_launch_error_code") String lastLaunchErrorCode
     ) {
     }
 }

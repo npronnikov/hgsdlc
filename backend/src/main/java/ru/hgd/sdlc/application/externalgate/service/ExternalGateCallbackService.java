@@ -12,16 +12,14 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Приём входящего callback. gate_id — корреляция, авторизация — одноразовый
- * bearer-токен (сравнение hash constant-time). Дедупликация по event id (или
+ * Приём входящего callback. gate_id — корреляция, авторизация — токен адаптера
+ * (сравнение hash constant-time). Дедупликация по event id (или
  * хешу тела), 202 — идемпотентный ответ для повторов доставки.
  */
 @Service
@@ -56,7 +54,9 @@ public class ExternalGateCallbackService {
     private final ExternalGateProperties properties;
     private final ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository;
+    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository;
+    private final ExternalGateCallbackTokenService callbackTokenService = new ExternalGateCallbackTokenService();
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     public ExternalGateCallbackService(
@@ -68,6 +68,7 @@ public class ExternalGateCallbackService {
             ExternalGateProperties properties,
             ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository,
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository,
+            ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper,
             ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository
     ) {
@@ -79,6 +80,7 @@ public class ExternalGateCallbackService {
         this.resolutionService = resolutionService;
         this.properties = properties;
         this.callbackRepository = callbackRepository;
+        this.exchangeRepository = exchangeRepository;
         this.objectMapper = objectMapper;
         this.adapterConfigRepository = adapterConfigRepository;
     }
@@ -86,23 +88,26 @@ public class ExternalGateCallbackService {
     public record Accepted(AcceptResult result, UUID gateId, String route) {
     }
 
-    /** Данные ApiKey-схемы из фильтра: id ключа + проекты, к которым он привязан. */
-    public record ApiKeyAuth(UUID keyId, java.util.Set<String> allowedProjectIds) {
-    }
-
     public Accepted accept(
             String providerType,
             String authorizationHeader,
             String eventId,
-            String body,
-            ApiKeyAuth apiKeyAuth
+            String body
     ) {
         UUID gateId = parseGateId(body);
         ExternalGateExecutionEntity execution = executionRepository.findById(gateId)
                 .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
 
-        admission(authorizationHeader, execution, apiKeyAuth,
-                dedupeKeyOf(eventId, body), "/api/external-gates/callback/" + providerType);
+        admission(authorizationHeader, execution);
+        if (!execution.getProviderType().equalsIgnoreCase(providerType)) {
+            throw new CallbackRejectedException(404, "provider does not match gate");
+        }
+        if (checkTerminalOrDeadline(execution, dedupeKeyOf(eventId, body),
+                "/api/external-gates/callback/" + providerType,
+                exchangeRepository.findDuplicate(execution.getId(), ExternalGateExchangeDirection.INBOUND,
+                        dedupeKeyOf(eventId, body)).isPresent())) {
+            return new Accepted(AcceptResult.DUPLICATE, execution.getId(), execution.getRoute());
+        }
 
         ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
         String configYaml = bindingRepository.findById(execution.getBindingId())
@@ -189,21 +194,24 @@ public class ExternalGateCallbackService {
             String eventId,
             String status,
             Object details,
-            ApiKeyAuth apiKeyAuth,
             String rawBody
     ) {
+        ExternalGateExecutionEntity execution = executionRepository.findById(gateId)
+                .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
+        String route = "/api/external-gates/callback/" + runId + "/" + gateId;
+        String dedupeKey = dedupeKeyOf(eventId, rawBody);
+        admission(authorizationHeader, execution);
+        if (!execution.getRunId().equals(runId)) {
+            throw new CallbackRejectedException(404, "gate does not belong to run");
+        }
+        if (checkTerminalOrDeadline(execution, dedupeKey, route,
+                callbackRepository.findByExecutionIdAndDedupeKey(gateId, dedupeKey).isPresent())) {
+            return new Accepted(AcceptResult.DUPLICATE, gateId, execution.getRoute());
+        }
         if (status == null || status.isBlank()) {
             throw new CallbackRejectedException(400, "status is required");
         }
         String normalized = status.trim().toLowerCase(java.util.Locale.ROOT);
-        ExternalGateExecutionEntity execution = executionRepository.findById(gateId)
-                .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
-        if (!execution.getRunId().equals(runId)) {
-            throw new CallbackRejectedException(404, "gate does not belong to run");
-        }
-        String route = "/api/external-gates/callback/" + runId + "/" + gateId;
-        String dedupeKey = dedupeKeyOf(eventId, rawBody);
-        admission(authorizationHeader, execution, apiKeyAuth, dedupeKey, route);
 
         ExternalGateProviderPort.GateOutcome outcome = switch (normalized) {
             case "success", "succeeded", "ok" -> ExternalGateProviderPort.GateOutcome.SUCCESS;
@@ -246,34 +254,32 @@ public class ExternalGateCallbackService {
         return new Accepted(AcceptResult.ACCEPTED, gateId, "terminal");
     }
 
-    /** Авторизация (ApiKey по проекту рана ИЛИ одноразовый bearer) + терминальность/deadline. */
-    private void admission(
-            String authorizationHeader,
-            ExternalGateExecutionEntity execution,
-            ApiKeyAuth apiKeyAuth,
-            String dedupeKey,
-            String route
-    ) {
-        // Колбек авторизуется только API-ключом (одноразовых токенов больше нет):
-        // живость ключа проверена фильтром, здесь — точное совпадение с ключом
-        // адаптера (если объявлен) и принадлежность проекту рана
-        if (apiKeyAuth == null) {
-            throw new CallbackRejectedException(401, "callback requires an api key (Authorization: ApiKey hgd_…)");
+    /** Авторизация токеном адаптера перед проверкой режима и состояния. */
+    private void admission(String authorizationHeader, ExternalGateExecutionEntity execution) {
+        var adapter = adapterConfigRepository.findById(execution.getAdapterId()).orElse(null);
+        if (adapter == null || !callbackTokenService.matches(
+                authorizationHeader, adapter.getCallbackTokenHash())) {
+            throw new CallbackRejectedException(401, "invalid callback token");
         }
-        UUID requiredApiKeyId = adapterConfigRepository.findById(execution.getAdapterId())
-                .map(ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity::getCallbackApiKeyId)
-                .orElse(null);
-        if (requiredApiKeyId != null && !requiredApiKeyId.equals(apiKeyAuth.keyId())) {
-            throw new CallbackRejectedException(403, "api key does not match the adapter's callback key");
+        if (execution.getCompletionMode() != ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
+            throw new CallbackRejectedException(409, "gate is not in CALLBACK mode");
         }
-        String runProjectId = runProjectIdOf(execution);
-        if (!apiKeyAuth.allowedProjectIds().contains(runProjectId)) {
-            throw new CallbackRejectedException(403, "api key is not authorized for the run project");
+        if (adapter.getStatus() != ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus.ACTIVE) {
+            throw new CallbackRejectedException(403, "adapter is not active");
         }
+        if (!adapter.getProjectId().toString().equals(runProjectIdOf(execution))) {
+            throw new CallbackRejectedException(403, "adapter belongs to another project");
+        }
+    }
+
+    /** After authentication and path checks, repeat delivery stays idempotent. */
+    private boolean checkTerminalOrDeadline(ExternalGateExecutionEntity execution, String dedupeKey,
+            String route, boolean knownDuplicate) {
         if (execution.getStatus() == ExternalGateExecutionStatus.RESOLVED
                 || execution.getStatus() == ExternalGateExecutionStatus.TIMED_OUT
                 || execution.getStatus() == ExternalGateExecutionStatus.FAILED
                 || execution.getStatus() == ExternalGateExecutionStatus.CANCELLED) {
+            if (knownDuplicate) return true;
             journalLateCallback(execution, dedupeKey, "gate already terminal", route);
             throw new CallbackRejectedException(410, "gate already terminal");
         }
@@ -283,6 +289,7 @@ public class ExternalGateCallbackService {
             journalLateCallback(execution, dedupeKey, "deadline passed", route);
             throw new CallbackRejectedException(410, "gate deadline passed");
         }
+        return false;
     }
 
     /** Строка в external_gate_callback; true — доставка с таким dedupe-ключом уже была. */
@@ -316,7 +323,7 @@ public class ExternalGateCallbackService {
         return false;
     }
 
-    /** Проект рана гейта: ключ должен быть привязан именно к нему. */
+    /** Проект рана гейта должен совпадать с проектом адаптера. */
     private String runProjectIdOf(ExternalGateExecutionEntity execution) {
         return runRepository.findById(execution.getRunId())
                 .map(run -> run.getProjectId().toString())
@@ -336,11 +343,6 @@ public class ExternalGateCallbackService {
      * на существующей строке; усечение журнала может вытеснить поздние записи,
      * но первая (терминальная) остаётся по правилу retention.
      */
-    private void journalLateCallback(ExternalGateExecutionEntity execution, String dedupeKey, String reason) {
-        journalLateCallback(execution, dedupeKey, reason,
-                "/api/external-gates/callback/" + execution.getProviderType());
-    }
-
     private void journalLateCallback(
             ExternalGateExecutionEntity execution, String dedupeKey, String reason, String route) {
         try {
@@ -393,15 +395,4 @@ public class ExternalGateCallbackService {
         }
     }
 
-    /** Constant-time сравнение SHA-256 хешей токена. */
-
-    private static byte[] hexToBytes(String hex) {
-        int len = hex.length();
-        byte[] data = new byte[len / 2];
-        for (int i = 0; i < len; i += 2) {
-            data[i / 2] = (byte) ((Character.digit(hex.charAt(i), 16) << 4)
-                    + Character.digit(hex.charAt(i + 1), 16));
-        }
-        return data;
-    }
 }

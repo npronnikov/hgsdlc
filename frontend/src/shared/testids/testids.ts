@@ -132,13 +132,9 @@ export const TESTIDS = {
     ramBadge: 'server-state-ram-badge', // легенда RAM: имя + used/total
   },
 
-  /** Внешние гейты (Settings → External Gates + панель в run detail). */
+  /** Внешние гейты проекта и панель в run detail. */
   settings: {
     externalGatesTable: 'external-gates-table', // Table адаптеров в Settings
-    externalGateCreate: 'external-gate-create', // «+» — создание адаптера
-    externalGateEdit: (id: string) => `external-gate-edit-${id}`, // Edit у строки адаптера
-    externalGateTestConnection: (id: string) => `external-gate-test-${id}`, // Test connection у строки
-    externalGateTeamSelect: 'external-gate-team-select', // фильтр по командам (ADMIN, >1 команды)
   },
   runDetail: {
     externalGatePanel: 'external-gate-panel', // панель статуса внешнего гейта в NodeDetailPanel

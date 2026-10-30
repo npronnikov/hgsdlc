@@ -13,7 +13,6 @@ export {
 
 export { type MaybeUser, type PermissionHaver, hasPermission,
   canManageCatalog, canViewPublicationQueue, canEditSettings, canManageUsers, canUseProductLaunch, canUseRunList, canUseRunConsole, canUseBenchmark, canCreateProject, canEditProjectSettings, canEditCatalog, canViewCatalog, canEditMcpSettings, canAssignProjectTeam, canViewCrossTeam, canDebugFlow,
-  canOpenTeamSettings,
   isAdmin
 } from '@shared/rbac/roleModel';
 export type { RoleCatalog, RoleDescriptor, PermissionKey } from '@shared/auth/types';

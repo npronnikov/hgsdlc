@@ -19,7 +19,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
     const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
     const world = new World(request);
     const stamp = randomUUID().slice(0, 8);
-    const adapterId = `jenkins@e2e_${stamp}`;
+    let adapterId = '';
 
     await test.step('Дано: fake Jenkins, адаптер и опубликованный flow с external_gate', async () => {
       await world.withProject();
@@ -32,10 +32,9 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         '  parameters:',
         '    ENVIRONMENT: e2e',
       ].join('\n');
-      const res = await request.post(`/api/teams/${world.teamId}/external-gates/adapters`, {
+      const res = await request.post(`/api/projects/${world.projectId}/external-gates/adapters`, {
         headers: world.authHeaders(),
         data: {
-          id: adapterId,
           providerType: 'jenkins',
           displayName: `E2E Fake Jenkins ${stamp}`,
           configYaml,
@@ -48,6 +47,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
+      adapterId = ((await res.json()) as { data: { id: string } }).data.id;
       await world.importFlow('external-gate');
     });
 
@@ -112,7 +112,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
     const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
     const world = new World(request);
     const stamp = randomUUID().slice(0, 8);
-    const adapterId = `jenkins@e2e_${stamp}`;
+    let adapterId = '';
 
     await test.step('Дано: fake Jenkins и flow кодинг → human_approval → external_gate', async () => {
       await world.withProject();
@@ -123,10 +123,9 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         'job:',
         '  path: e2e/gate-job',
       ].join('\n');
-      const res = await request.post(`/api/teams/${world.teamId}/external-gates/adapters`, {
+      const res = await request.post(`/api/projects/${world.projectId}/external-gates/adapters`, {
         headers: world.authHeaders(),
         data: {
-          id: adapterId,
           providerType: 'jenkins',
           displayName: `E2E Approval Then CI ${stamp}`,
           configYaml,
@@ -139,6 +138,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
+      adapterId = ((await res.json()) as { data: { id: string } }).data.id;
       await world.importFlow('gate-then-external');
     });
 
@@ -196,7 +196,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
     });
     const world = new World(request);
     const stamp = randomUUID().slice(0, 8);
-    const adapterId = `jenkins@e2e_${stamp}`;
+    let adapterId = '';
 
     await test.step('Дано: fake Jenkins с FAILURE→SUCCESS и адаптер', async () => {
       await world.withProject();
@@ -207,10 +207,9 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         'job:',
         '  path: e2e/gate-job',
       ].join('\n');
-      const res = await request.post(`/api/teams/${world.teamId}/external-gates/adapters`, {
+      const res = await request.post(`/api/projects/${world.projectId}/external-gates/adapters`, {
         headers: world.authHeaders(),
         data: {
-          id: adapterId,
           providerType: 'jenkins',
           displayName: `E2E Fake Jenkins Red ${stamp}`,
           configYaml,
@@ -223,6 +222,7 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
+      adapterId = ((await res.json()) as { data: { id: string } }).data.id;
       await world.importFlow('external-gate');
     });
 

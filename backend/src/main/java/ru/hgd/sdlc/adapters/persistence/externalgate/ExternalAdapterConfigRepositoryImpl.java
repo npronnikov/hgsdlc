@@ -20,13 +20,13 @@ public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfi
     }
 
     @Override
-    public List<ExternalAdapterConfigEntity> findByTeamId(UUID teamId) {
-        return repository.findByTeamIdOrderByDisplayNameAsc(teamId);
+    public List<ExternalAdapterConfigEntity> findByProjectId(UUID projectId) {
+        return repository.findByProjectIdOrderByDisplayNameAsc(projectId);
     }
 
     @Override
-    public List<ExternalAdapterConfigEntity> findActiveByTeamAndProviderType(UUID teamId, String providerType) {
-        return repository.findByTeamIdAndStatusAndProviderType(teamId, ExternalAdapterStatus.ACTIVE, providerType);
+    public List<ExternalAdapterConfigEntity> findActiveByProjectIdAndProviderType(UUID projectId, String providerType) {
+        return repository.findByProjectIdAndStatusAndProviderType(projectId, ExternalAdapterStatus.ACTIVE, providerType);
     }
 
     @Override
