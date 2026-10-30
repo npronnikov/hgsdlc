@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Descriptions, Space, Table, Tag, Typography } from 'antd';
+import { App, Button, Descriptions, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { apiRequest } from '@shared/index';
@@ -89,7 +89,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
   const [execution, setExecution] = useState<ExternalGateExecutionView | null>(null);
   const [exchanges, setExchanges] = useState<ExternalGateExchangeView[]>([]);
   const [retrying, setRetrying] = useState(false);
-
+  const [selectedBody, setSelectedBody] = useState<{ kind: 'request' | 'response'; body: string } | null>(null);
 
   const reload = useCallback(async (): Promise<void> => {
     if (!runId || !nodeExecutionId) {
@@ -169,6 +169,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
   }
 
   const { Text } = Typography;
+  const tests = execution.step_summary?.reason?.tests;
   return (
     <div data-testid={TESTIDS.runDetail.externalGatePanel}>
       {execution.status === 'delivery_unknown' && (
@@ -208,6 +209,19 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
               }]
             : []),
           { key: 'polls', label: t('runDetail.externalGatePollCount'), children: execution.poll_count },
+          ...(tests
+            ? [{
+                key: 'tests',
+                label: t('runDetail.externalGateSummaryTests'),
+                children: (
+                  <Space size={4}>
+                    <Tag color="success">{t('runDetail.externalGateSummaryPassed', { count: tests.passed ?? 0 })}</Tag>
+                    <Tag color="error">{t('runDetail.externalGateSummaryFailed', { count: tests.failed ?? 0 })}</Tag>
+                    <Tag>{t('runDetail.externalGateSummarySkipped', { count: tests.skipped ?? 0 })}</Tag>
+                  </Space>
+                ),
+              }]
+            : []),
           ...(execution.route
             ? [{ key: 'route', label: t('runDetail.externalGateRoute'), children: <Tag color="blue">{execution.route}</Tag> }]
             : []),
@@ -222,39 +236,6 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
         rowKey="id"
         pagination={false}
         dataSource={exchanges}
-        expandable={{
-          rowExpandable: (exchange) => Boolean(exchange.request_body || exchange.response_body),
-          expandedRowRender: (exchange) => (
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
-              {exchange.request_body && (
-                <div>
-                  <Space size={6}>
-                    <Text strong>{t('runDetail.externalGateRequestBody')}</Text>
-                    <Button size="small" type="text"
-                      aria-label={t('runDetail.externalGateCopyRequestBody')}
-                      onClick={() => void copyBody(exchange.request_body ?? '')}>
-                      {t('common.copy')}
-                    </Button>
-                  </Space>
-                  <pre className="code-block" style={{ maxHeight: 320 }}>{exchange.request_body}</pre>
-                </div>
-              )}
-              {exchange.response_body && (
-                <div>
-                  <Space size={6}>
-                    <Text strong>{t('runDetail.externalGateResponseBody')}</Text>
-                    <Button size="small" type="text"
-                      aria-label={t('runDetail.externalGateCopyResponseBody')}
-                      onClick={() => void copyBody(exchange.response_body ?? '')}>
-                      {t('common.copy')}
-                    </Button>
-                  </Space>
-                  <pre className="code-block" style={{ maxHeight: 320 }}>{exchange.response_body}</pre>
-                </div>
-              )}
-            </Space>
-          ),
-        }}
         columns={[
           { title: '#', dataIndex: 'sequence_no', width: 44 },
           { title: t('runDetail.externalGateColDir'), dataIndex: 'direction', width: 90 },
@@ -276,8 +257,46 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
             ellipsis: true,
             render: (url: string) => <Text className="mono" style={{ fontSize: 11 }}>{url}</Text>,
           },
+          {
+            title: t('runDetail.externalGateColBodies'),
+            key: 'bodies',
+            render: (_, exchange: ExternalGateExchangeView) => exchange.request_body || exchange.response_body
+              ? <Space size={4}>
+                  {exchange.request_body && (
+                    <Button type="link" size="small" onClick={() => setSelectedBody({ kind: 'request', body: exchange.request_body ?? '' })}>
+                      {t('runDetail.externalGateShowRequest')}
+                    </Button>
+                  )}
+                  {exchange.response_body && (
+                    <Button type="link" size="small" onClick={() => setSelectedBody({ kind: 'response', body: exchange.response_body ?? '' })}>
+                      {t('runDetail.externalGateShowResponse')}
+                    </Button>
+                  )}
+                </Space>
+              : '—',
+          },
         ]}
       />
+      <Modal
+        open={selectedBody !== null}
+        title={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateRequestBody' : 'runDetail.externalGateResponseBody')}
+        onCancel={() => setSelectedBody(null)}
+        footer={(
+          <Space>
+            <Button
+              aria-label={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateCopyRequestBody' : 'runDetail.externalGateCopyResponseBody')}
+              onClick={() => void copyBody(selectedBody?.body ?? '')}
+            >
+              {t('common.copy')}
+            </Button>
+            <Button onClick={() => setSelectedBody(null)}>{t('common.close')}</Button>
+          </Space>
+        )}
+      >
+        <pre className="code-block" style={{ maxHeight: 480, overflow: 'auto' }}>
+          {selectedBody?.body}
+        </pre>
+      </Modal>
     </div>
   );
 }

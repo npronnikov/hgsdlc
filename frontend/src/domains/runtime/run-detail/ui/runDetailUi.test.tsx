@@ -1763,35 +1763,53 @@ describe('NodeDetailPanel external gate summary', () => {
     expect(screen.queryByTestId('monaco-editor')).not.toBeInTheDocument();
   });
 
-  it('shows the adapter card in Info for the selected execution', () => {
-    const nodeModel = { id: 'external-gate', nodeKind: 'external_gate' };
-    const firstExecution = {
-      node_execution_id: 'attempt-1',
-      node_id: 'external-gate',
-      attempt_no: 1,
-      status: 'succeeded',
-      step_summary_json: JSON.stringify({ reason: { code: 'FIRST_ATTEMPT' } }),
-    };
-    const selectedExecution = {
-      ...firstExecution,
-      node_execution_id: 'attempt-2',
-      attempt_no: 2,
-      step_summary_json: JSON.stringify({ reason: { code: 'SELECTED_ATTEMPT' } }),
-    };
-    const { rerender } = render(
-      <NodeDetailPanel nodeModel={nodeModel} nodeExecution={firstExecution}
-        runId="run-1" activeTabKey="info" />,
+  it('does not duplicate the adapter response as a standalone Info card', () => {
+    render(
+      <NodeDetailPanel
+        nodeModel={{ id: 'external-gate', nodeKind: 'external_gate' }}
+        nodeExecution={{
+          node_execution_id: 'attempt-1',
+          node_id: 'external-gate',
+          attempt_no: 1,
+          status: 'succeeded',
+          step_summary_json: JSON.stringify({ reason: { code: 'ADAPTER_RESULT' } }),
+        }}
+        runId="run-1"
+        activeTabKey="info"
+      />,
     );
 
-    expect(screen.getByTestId('external-gate-summary')).toHaveTextContent('FIRST_ATTEMPT');
+    expect(screen.queryByTestId('external-gate-summary')).not.toBeInTheDocument();
+  });
 
-    rerender(
-      <NodeDetailPanel nodeModel={nodeModel} nodeExecution={selectedExecution}
-        runId="run-1" activeTabKey="info" />,
+  it('keeps parsed test counts in the external gate Info rows', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/external-gates?nodeExecutionId=attempt-1') {
+        return [{
+          id: 'gate-execution-1', node_id: 'external-gate', adapter_id: 'jenkins@test',
+          provider_type: 'jenkins', completion_mode: 'polling', status: 'resolved',
+          deadline_at: '2026-10-30T12:00:00Z', external_phase: null, external_locator: null,
+          poll_count: 1, route: 'on_rework', error_code: null,
+          step_summary: { reason: { tests: { passed: 125, failed: 3, skipped: 2 } } },
+        }];
+      }
+      if (path === '/external-gates/executions/gate-execution-1/exchanges') return [];
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+
+    render(
+      <NodeDetailPanel
+        nodeModel={{ id: 'external-gate', nodeKind: 'external_gate' }}
+        nodeExecution={{ node_execution_id: 'attempt-1', node_id: 'external-gate', attempt_no: 1 }}
+        runId="run-1"
+        activeTabKey="info"
+      />,
     );
 
-    expect(screen.getByTestId('external-gate-summary')).toHaveTextContent('SELECTED_ATTEMPT');
-    expect(screen.getByTestId('external-gate-summary')).not.toHaveTextContent('FIRST_ATTEMPT');
+    expect(await screen.findByText('passed: 125')).toBeInTheDocument();
+    expect(screen.getByText('failed: 3')).toBeInTheDocument();
+    expect(screen.getByText('skipped: 2')).toBeInTheDocument();
+    expect(screen.queryByTestId('external-gate-summary')).not.toBeInTheDocument();
   });
 
   it('requests external gate data for the selected node execution', async () => {
@@ -1849,8 +1867,8 @@ describe('NodeDetailPanel external gate summary', () => {
   });
 });
 
-describe('ExternalGatePanel exchange bodies', () => {
-  it('shows stored request and response bodies in an expanded exchange row', async () => {
+describe('ExternalGatePanel exchange responses', () => {
+  it('opens the stored response from its exchange row in a modal', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/runs/run-1/external-gates?nodeExecutionId=attempt-2') {
         return [{
@@ -1861,28 +1879,37 @@ describe('ExternalGatePanel exchange bodies', () => {
         }];
       }
       if (path === '/external-gates/executions/gate-execution-2/exchanges') {
-        return [{
-          id: 'exchange-1', sequence_no: 1, direction: 'OUTBOUND',
-          exchange_type: 'EVIDENCE_CONSOLE', duplicate_count: 0,
-          request_method: 'GET', request_url: 'https://jenkins.example/job/1/console',
-          request_body: 'stored request body', response_code: 200,
-          response_body: 'stored response body', observation: 'TERMINAL',
-          error_code: null, duration_ms: 10, created_at: '2026-10-30T11:00:00Z',
-        }];
+        return [
+          {
+            id: 'exchange-1', sequence_no: 1, direction: 'OUTBOUND',
+            exchange_type: 'EVIDENCE_CONSOLE', duplicate_count: 0,
+            request_method: 'GET', request_url: 'https://jenkins.example/job/1/console',
+            request_body: 'stored request body', response_code: 200,
+            response_body: 'stored response body', observation: 'TERMINAL',
+            error_code: null, duration_ms: 10, created_at: '2026-10-30T11:00:00Z',
+          },
+          {
+            id: 'exchange-2', sequence_no: 2, direction: 'INBOUND',
+            exchange_type: 'CALLBACK', duplicate_count: 0,
+            request_method: 'POST', request_url: 'https://hgsdlc.example/callback',
+            request_body: 'callback request', response_code: null,
+            response_body: null, observation: 'ACCEPTED',
+            error_code: null, duration_ms: null, created_at: '2026-10-30T11:01:00Z',
+          },
+        ];
       }
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
 
     render(<App><ExternalGatePanel runId="run-1" nodeExecutionId="attempt-2" active={false} /></App>);
 
-    const exchangeType = await screen.findByText('EVIDENCE_CONSOLE');
-    const expandButton = exchangeType.closest('tr')?.querySelector('button');
-    expect(expandButton).not.toBeNull();
-    fireEvent.click(expandButton!);
-    expect(screen.getByText('Stored request body')).toBeInTheDocument();
-    expect(screen.getByText('stored request body')).toBeInTheDocument();
-    expect(screen.getByText('Stored response body')).toBeInTheDocument();
-    expect(screen.getByText('stored response body')).toBeInTheDocument();
+    await screen.findByText('EVIDENCE_CONSOLE');
+    expect(screen.getAllByRole('button', { name: 'Show response' })).toHaveLength(1);
+    expect(screen.queryByText('stored response body')).not.toBeInTheDocument();
+    expect(screen.queryByText('stored request body')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show response' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('stored response body')).toBeInTheDocument();
 
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1891,7 +1918,7 @@ describe('ExternalGatePanel exchange bodies', () => {
       value: { writeText },
     });
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Copy stored response body' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Copy stored response body' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('stored response body'));
     } finally {
       if (clipboardDescriptor) {
@@ -1900,6 +1927,13 @@ describe('ExternalGatePanel exchange bodies', () => {
         Reflect.deleteProperty(navigator, 'clipboard');
       }
     }
+    fireEvent.click(within(dialog).getByText('Close'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(within(screen.getByRole('row', { name: /EVIDENCE_CONSOLE/ })).getByRole('button', { name: 'Show request' }));
+    const requestDialog = screen.getByRole('dialog');
+    expect(within(requestDialog).getByText('stored request body')).toBeInTheDocument();
+    expect(within(requestDialog).queryByText('stored response body')).not.toBeInTheDocument();
   });
 });
 

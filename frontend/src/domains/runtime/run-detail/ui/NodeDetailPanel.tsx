@@ -33,8 +33,7 @@ import {
 } from '@shared/index';
 import { useNodeDetail } from '../hooks/useNodeDetail';
 import { usePrStates } from '../hooks/usePrStates';
-import { ExternalGatePanel, type StepSummary } from './ExternalGatePanel';
-import { AdapterSummary } from './AdapterSummary';
+import { ExternalGatePanel } from './ExternalGatePanel';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
   READONLY_MONACO_VIEWER_OPTIONS,
@@ -53,24 +52,6 @@ import { RunInfoTab, RunTakeoverTab } from './RunInfoTab';
 const { Text } = Typography;
 
 type TabItem = { key: string; label: string; children: ReactNode };
-
-function parseExternalGateSummary(value: unknown): StepSummary | null {
-  let parsed = value;
-  if (typeof value === 'string') {
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null;
-  }
-  const summary = parsed as StepSummary;
-  return summary.reason && typeof summary.reason === 'object' && !Array.isArray(summary.reason)
-    ? summary
-    : null;
-}
 
 function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undefined, t: TFunction): ReactNode {
   if (!tokenUsage) {
@@ -188,9 +169,6 @@ function NodeDetailPanelImpl({
     : {};
 
   const isExternalGateNode = normalizedNodeKind === 'external_gate';
-  const externalGateSummary = isExternalGateNode && nodeExecution
-    ? parseExternalGateSummary(nodeExecution.step_summary_json)
-    : null;
 
 const copyFullUserRequest = useCallback(async (): Promise<void> => {
     if (!hasUserRequest) {
@@ -442,16 +420,6 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
           <Descriptions.Item label={t('runDetail.fieldError')}>{nodeExecution.error_message}</Descriptions.Item>
         )}
       </Descriptions>
-
-      {externalGateSummary?.reason && (
-        <div style={{ marginTop: 12 }}>
-          <AdapterSummary
-            reason={externalGateSummary.reason}
-            tests={externalGateSummary.reason.tests ?? null}
-            summary={externalGateSummary}
-          />
-        </div>
-      )}
 
       {isAiNode && (
         <NodeSkillsList
