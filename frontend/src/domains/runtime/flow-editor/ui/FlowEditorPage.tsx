@@ -166,7 +166,7 @@ function FlowNodeLibrary({ disabled, onAddNode }: FlowNodeLibraryProps): JSX.Ele
             key={entry.kind}
             type="button"
             className={`flow-node-library-item ${entry.variant}`}
-            disabled={disabled || entry.kind === 'external_gate'}
+            disabled={disabled}
             aria-label={t('flowEditor.ariaAddNodeKind', { label: entry.label })}
             onClick={() => onAddNode(entry.kind)}
           >
@@ -1339,7 +1339,7 @@ export function FlowEditorPage(): JSX.Element {
                         key={option.key}
                         type="default"
                         className="flow-context-add-btn"
-                        disabled={isReadOnly || option.key === 'external_gate'}
+                        disabled={isReadOnly}
                         onClick={() => {
                           if (flowInstance && flowWrapperRef.current) {
                             const bounds = flowWrapperRef.current.getBoundingClientRect();
