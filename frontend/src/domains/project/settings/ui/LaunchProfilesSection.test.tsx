@@ -64,14 +64,13 @@ describe('LaunchProfilesSection', () => {
     apiRequestMock.mockReset();
   });
 
-  it('renders saved profiles with name, health and delete for launch-capable user', async () => {
+  it('renders saved profiles with flow, modes and delete for launch-capable user', async () => {
     render(<LaunchProfilesSection projectId="proj-1" />);
 
     expect(await screen.findByText('Ночная сборка')).toBeInTheDocument();
     expect(screen.getByText('payments@1.0')).toBeInTheDocument();
-    expect(screen.getByText(/gate-a → jenkins@ci/)).toBeInTheDocument();
-    // health-тег адаптера
-    expect(screen.getAllByText(/^(ok|ок)$/i).length).toBeGreaterThan(0);
+    expect(screen.getByText('pr')).toBeInTheDocument();
+    expect(screen.getByText('require_all_gates')).toBeInTheDocument();
     expect(screen.getByTestId('launch-profile-delete-p1')).toBeInTheDocument();
   });
 
@@ -98,14 +97,18 @@ describe('LaunchProfilesSection', () => {
     expect(screen.getByText(/flow removed|флоу удалён/i)).toBeInTheDocument();
   });
 
-  it('shows stale adapter health from the backend', async () => {
+  it('omits artifact repository and external gate columns', async () => {
     fetchMock.mockResolvedValue([{
       ...profile,
       bindings_health: [{ node_id: 'gate-a', adapter_id: 'jenkins@gone', status: 'missing' }],
     } as never]);
     render(<LaunchProfilesSection projectId="proj-1" />);
 
-    expect(await screen.findByText(/gate-a → jenkins@gone/)).toBeInTheDocument();
-    expect(screen.getByText(/jenkins@gone . (missing|не найден)/)).toBeInTheDocument();
+    await screen.findByText('Ночная сборка');
+    expect(screen.getAllByRole('columnheader')).toHaveLength(5);
+    expect(screen.queryByText(/Artifacts repo|Репозиторий артефактов/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/External gate bindings|Привязки внешних гейтов/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('artifacts')).not.toBeInTheDocument();
+    expect(screen.queryByText(/gate-a → jenkins@gone/)).not.toBeInTheDocument();
   });
 });

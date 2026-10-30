@@ -1,13 +1,13 @@
 /**
  * LaunchProfilesSection — вкладка «Конфигурации запуска» в настройках проекта:
- * именованные конфигурации запуска (имя, флоу, артефакт-репозиторий, режимы
- * публикации/гейта, привязки внешних гейтов) с honest-health протухания.
+ * именованные конфигурации запуска (имя, флоу, режимы публикации/гейта)
+ * со статусом доступности флоу.
  * Задача (описание + файлы) в конфигурации не хранится. Удалять может только
  * тот, у кого есть права запуска (run_console); бэкенд дублирует гард.
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Popconfirm, Space, Spin, Table, Tag, Typography, message } from 'antd';
+import { Button, Popconfirm, Spin, Table, Tag, Typography, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { hasPermission, useAuth } from '@shared/index';
@@ -63,13 +63,16 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
   }
 
   return (
-    <div data-testid="project-launch-profiles">
+    <div className="project-launch-profiles" data-testid="project-launch-profiles">
       {messageContext}
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
         {t('projectSettings.launchProfilesIntro')}
       </Typography.Paragraph>
       <Table<ProjectLaunchProfile>
+        className="launch-profiles-table"
         size="small"
+        tableLayout="fixed"
+        scroll={{ x: 860 }}
         rowKey="id"
         dataSource={profiles}
         locale={{ emptyText: t('projectSettings.launchProfilesEmpty') }}
@@ -79,69 +82,41 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
             title: t('projectSettings.launchProfilesName'),
             dataIndex: 'name',
             width: 200,
-            render: (name: string) => <Typography.Text strong>{name}</Typography.Text>,
+            ellipsis: true,
+            render: (name: string) => <Typography.Text strong title={name}>{name}</Typography.Text>,
           },
           {
             title: t('projectSettings.launchProfilesFlow'),
             dataIndex: 'flow_canonical_name',
             render: (flow: string, profile) => (
-              <Space size={4}>
-                <Typography.Text code>{flow}</Typography.Text>
+              <div className="launch-profile-flow">
+                <Typography.Text className="launch-profile-flow-name" title={flow}>
+                  {flow}
+                </Typography.Text>
                 {profile.flow_status !== 'ok' && (
                   <Tag color={HEALTH_COLORS[profile.flow_status] ?? 'default'}>
                     {t(`projectSettings.launchProfilesFlowStatus.${profile.flow_status}`)}
                   </Tag>
                 )}
-              </Space>
+              </div>
             ),
           },
           {
             title: t('projectSettings.launchProfilesPublish'),
             dataIndex: 'publish_mode',
-            width: 110,
+            width: 130,
             render: (mode: string) => <Tag>{mode}</Tag>,
           },
           {
             title: t('projectSettings.launchProfilesGate'),
             dataIndex: 'gate_mode',
-            width: 160,
+            width: 190,
             render: (mode: string) => <Tag>{mode}</Tag>,
           },
           {
-            title: t('projectSettings.launchProfilesRepo'),
-            dataIndex: 'flow_repository_alias',
-            width: 150,
-            render: (alias: string | null, profile) => (
-              <Space size={4}>
-                {alias ? <Typography.Text code>{alias}</Typography.Text> : <Tag>{t('projectSettings.launchProfilesRepoUnset')}</Tag>}
-                {alias && (
-                  <Tag color={HEALTH_COLORS[profile.repository_alias_status] ?? 'default'}>
-                    {t(`projectSettings.launchProfilesHealth.${profile.repository_alias_status}`)}
-                  </Tag>
-                )}
-              </Space>
-            ),
-          },
-          {
-            title: t('projectSettings.launchProfilesBindings'),
-            dataIndex: 'bindings_health',
-            render: (health: ProjectLaunchProfile['bindings_health']) => (
-              <Space size={4} wrap>
-                {health.length === 0 && <Tag>{t('projectSettings.launchProfilesNoBindings')}</Tag>}
-                {health.map((binding) => (
-                  <Tag key={binding.node_id} color={HEALTH_COLORS[binding.status] ?? 'default'}>
-                    {binding.node_id} → {binding.adapter_id}
-                    {binding.status !== 'ok'
-                      ? ` · ${t(`projectSettings.launchProfilesHealth.${binding.status}`)}`
-                      : ''}
-                  </Tag>
-                ))}
-              </Space>
-            ),
-          },
-          {
             title: t('common.actions'),
-            width: 90,
+            width: 100,
+            align: 'right',
             render: (_, profile) =>
               canDelete ? (
                 <Popconfirm
