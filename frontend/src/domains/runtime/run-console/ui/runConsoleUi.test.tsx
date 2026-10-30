@@ -649,6 +649,7 @@ describe('RunDetailView repeat run', () => {
       if (path === '/runs/run-1/nodes') return [];
       if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
       if (path === '/runs/run-1/audit/count') return { count: 0 };
+      if (path === '/runs/run-1/failure-snapshots/latest') return null;
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
   }
@@ -866,6 +867,7 @@ describe('RunDetailView cleared run', () => {
           current_node_id: 'ai-node',
           error_code: 'AGENT_EXECUTION_FAILED',
           retryable_node_error_codes: ['AGENT_EXECUTION_FAILED'],
+          failure_snapshot_available: true,
         };
       }
       if (path === '/runs/run-1/nodes') {
@@ -889,6 +891,7 @@ describe('RunDetailView cleared run', () => {
 
     await openRunActions();
     expect(await screen.findByRole('menuitem', { name: /retry node/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /save to failure\/run-1/i })).toBeInTheDocument();
     expect(screen.queryByTestId('run-cleared-tag')).not.toBeInTheDocument();
   });
 });
@@ -946,52 +949,56 @@ describe('RunDetailView cleared run actions', () => {
     expect(postedPathsContaining('/publish/retry')).toHaveLength(0);
   });
 
-  it('shows force publish for an eligible failed run and asks for confirmation', async () => {
+  it('shows the failure snapshot for an eligible unknown-error run and lists each repository', async () => {
     mockClearedRunApi({
       ...buildRunResponse(),
       status: 'failed',
-      error_code: 'AGENT_EXECUTION_FAILED',
-      force_publish_available: true,
+      error_code: 'UNKNOWN_FAILURE',
+      failure_snapshot_available: true,
+      repositories: [{ alias: 'main', repo_url: 'https://example.com/main.git' },
+        { alias: 'api', repo_url: 'https://example.com/api.git' }],
     });
     renderView();
 
     await openRunActions();
-    const forcePublish = await screen.findByRole('menuitem', { name: /publish changes/i });
-    // перед пунктом — иконка стрелки вверх
-    expect(forcePublish.querySelector('.ant-dropdown-menu-item-icon svg')).not.toBeNull();
-    fireEvent.click(forcePublish);
+    const snapshot = await screen.findByRole('menuitem', { name: /save to failure\/run-1/i });
+    fireEvent.click(snapshot);
 
-    // antd дублирует текст заголовка в .ant-modal-title и .ant-modal-header — берём все совпадения
-    const modalTitles = await screen.findAllByText('Publish work of the failed run?');
-    expect(modalTitles.length).toBeGreaterThan(0);
-    expect(postedPathsContaining('/publish/force')).toHaveLength(0);
+    expect((await screen.findAllByText('Save failed run files to the remote?')).length).toBeGreaterThan(0);
+    expect(screen.getByText('main → failure/run-1')).toBeInTheDocument();
+    expect(screen.getByText('api → failure/run-1')).toBeInTheDocument();
+    expect(postedPathsContaining('/failure-snapshots').filter((path) => !path.endsWith('/latest'))).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(postedPathsContaining('/failure-snapshots').filter((path) => !path.endsWith('/latest'))).toHaveLength(0);
   });
 
-  it('hides force publish for a failed cleared run and posts nothing', async () => {
+  it('hides the failure snapshot for a cleared run and does not use legacy flag', async () => {
     mockClearedRunApi({
       ...buildRunResponse(),
       status: 'failed',
       error_code: 'AGENT_EXECUTION_FAILED',
       cleared_at: '2026-09-01T00:00:00Z',
+      force_publish_available: true,
     });
     renderView();
 
     await openRunActions();
-    expect(screen.queryByRole('menuitem', { name: /publish changes/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /save to failure/i })).not.toBeInTheDocument();
 
     expect(postedPathsContaining('/publish/force')).toHaveLength(0);
   });
 
-  it('hides force publish for a failed run without the server flag', async () => {
+  it('hides the failure snapshot for local mode despite a legacy flag', async () => {
     mockClearedRunApi({
       ...buildRunResponse(),
       status: 'failed',
-      error_code: 'CHECKOUT_FAILED',
+      publish_mode: 'local',
+      force_publish_available: true,
     });
     renderView();
 
     await openRunActions();
-    expect(screen.queryByRole('menuitem', { name: /publish changes/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /save to failure/i })).not.toBeInTheDocument();
   });
 
   it('shows the cleared-run alert instead of the human gate panel on the Gate tab', async () => {

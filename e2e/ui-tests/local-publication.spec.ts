@@ -19,7 +19,7 @@ const repository = {
 const completedRun = {
   run_id: 'local-run', project_id: project.id, flow_canonical_name: flow.canonical_name,
   feature_request: 'Analyze sources locally', status: 'completed', publish_mode: 'local', publish_status: 'succeeded',
-  work_branch: repository.work_branch, target_branch: 'main', force_publish_available: false,
+  work_branch: repository.work_branch, target_branch: 'main',
   created_at: '2026-09-01T10:00:00Z', finished_at: '2026-09-01T10:01:00Z',
   repositories: [repository],
   flow_snapshot: { start_node_id: 'analyze', nodes: [{ id: 'analyze', kind: 'command', command: 'echo analysis' }], edges: [] },

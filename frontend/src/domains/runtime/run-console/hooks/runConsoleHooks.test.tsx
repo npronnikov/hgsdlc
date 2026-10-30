@@ -3,14 +3,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Modal } from 'antd';
-import { apiRequest } from '@shared/api/request';
+import { ApiRequestError, apiRequest } from '@shared/api/request';
 import { fetchRuntimeSettingsLookup, i18n, message } from '@shared/index';
 import { useRunPolling } from '@shared/lib/useRunPolling';
 import { isSamePollPayload } from '@domains/runtime/lib';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   cancelRun, fetchProjects, fetchRun, fetchRunAuditCount, fetchRunCreators, fetchRunListCounts,
-  fetchRunNodes, fetchRuns, fetchRuntimeSettings, forcePublish, recoverRun, retryPublish, retryRun,
+  fetchRunNodes, fetchRuns, fetchRuntimeSettings, createFailureSnapshot,
+  fetchFailureSnapshotByRequest, fetchLatestFailureSnapshot, retryFailureSnapshotPush,
+  recoverRun, retryPublish, retryRun,
 } from '../api';
 import { useRunDetail } from './useRunDetail';
 import { useRunDetailActions } from './useRunDetailActions';
@@ -33,7 +35,10 @@ const apiActual = vi.hoisted(() => ({
   fetchRunAuditCount: null as null | typeof import('../api')['fetchRunAuditCount'],
   cancelRun: null as null | typeof import('../api')['cancelRun'],
   retryPublish: null as null | typeof import('../api')['retryPublish'],
-  forcePublish: null as null | typeof import('../api')['forcePublish'],
+  createFailureSnapshot: null as null | typeof import('../api')['createFailureSnapshot'],
+  fetchFailureSnapshotByRequest: null as null | typeof import('../api')['fetchFailureSnapshotByRequest'],
+  fetchLatestFailureSnapshot: null as null | typeof import('../api')['fetchLatestFailureSnapshot'],
+  retryFailureSnapshotPush: null as null | typeof import('../api')['retryFailureSnapshotPush'],
   recoverRun: null as null | typeof import('../api')['recoverRun'],
   retryRun: null as null | typeof import('../api')['retryRun'],
 }));
@@ -49,7 +54,10 @@ vi.mock('../api', async () => {
   apiActual.fetchRunAuditCount = actual.fetchRunAuditCount;
   apiActual.cancelRun = actual.cancelRun;
   apiActual.retryPublish = actual.retryPublish;
-  apiActual.forcePublish = actual.forcePublish;
+  apiActual.createFailureSnapshot = actual.createFailureSnapshot;
+  apiActual.fetchFailureSnapshotByRequest = actual.fetchFailureSnapshotByRequest;
+  apiActual.fetchLatestFailureSnapshot = actual.fetchLatestFailureSnapshot;
+  apiActual.retryFailureSnapshotPush = actual.retryFailureSnapshotPush;
   apiActual.recoverRun = actual.recoverRun;
   apiActual.retryRun = actual.retryRun;
   return {
@@ -64,7 +72,10 @@ vi.mock('../api', async () => {
     fetchRunAuditCount: vi.fn(),
     cancelRun: vi.fn(),
     retryPublish: vi.fn(),
-    forcePublish: vi.fn(),
+    createFailureSnapshot: vi.fn(),
+    fetchFailureSnapshotByRequest: vi.fn(),
+    fetchLatestFailureSnapshot: vi.fn(),
+    retryFailureSnapshotPush: vi.fn(),
     recoverRun: vi.fn(),
     retryRun: vi.fn(),
   };
@@ -132,7 +143,10 @@ const fetchRunCreatorsMock = vi.mocked(fetchRunCreators);
 const fetchProjectsMock = vi.mocked(fetchProjects);
 const cancelRunMock = vi.mocked(cancelRun);
 const retryPublishMock = vi.mocked(retryPublish);
-const forcePublishMock = vi.mocked(forcePublish);
+const createFailureSnapshotMock = vi.mocked(createFailureSnapshot);
+const fetchFailureSnapshotByRequestMock = vi.mocked(fetchFailureSnapshotByRequest);
+const fetchLatestFailureSnapshotMock = vi.mocked(fetchLatestFailureSnapshot);
+const retryFailureSnapshotPushMock = vi.mocked(retryFailureSnapshotPush);
 const recoverRunMock = vi.mocked(recoverRun);
 const retryRunMock = vi.mocked(retryRun);
 
@@ -152,7 +166,10 @@ beforeEach(async () => {
   fetchRunAuditCountMock.mockImplementation((...args) => apiActual.fetchRunAuditCount!(...args));
   cancelRunMock.mockImplementation((...args) => apiActual.cancelRun!(...args));
   retryPublishMock.mockImplementation((...args) => apiActual.retryPublish!(...args));
-  forcePublishMock.mockImplementation((...args) => apiActual.forcePublish!(...args));
+  createFailureSnapshotMock.mockImplementation((...args) => apiActual.createFailureSnapshot!(...args));
+  fetchFailureSnapshotByRequestMock.mockImplementation((...args) => apiActual.fetchFailureSnapshotByRequest!(...args));
+  fetchLatestFailureSnapshotMock.mockResolvedValue(null);
+  retryFailureSnapshotPushMock.mockImplementation((...args) => apiActual.retryFailureSnapshotPush!(...args));
   recoverRunMock.mockImplementation((...args) => apiActual.recoverRun!(...args));
   retryRunMock.mockImplementation((...args) => apiActual.retryRun!(...args));
   isSamePollPayloadMock.mockImplementation((...args) => runtimeLibActual.isSamePollPayload!(...args));
@@ -753,44 +770,112 @@ describe('useRunDetailActions.test', () => {
     expect(messageSuccessMock).toHaveBeenCalledTimes(1);
   });
 
-  it('force publish asks for confirmation and reports success after mutation', async () => {
+  it('saves only after confirmation, keeps one key and waits for verified result', async () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
       return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
     });
-    forcePublishMock.mockResolvedValue({});
+    const snapshot = {
+      operation_id: 'operation-a', branch: 'failure/run-a', status: 'succeeded' as const,
+      repositories: [{ alias: 'main', snapshot_sha: 'abc', remote_sha: 'abc', push_status: 'pushed' as const, error_code: null }],
+    };
+    const pending = deferred<typeof snapshot>();
+    createFailureSnapshotMock.mockReturnValue(pending.promise);
     const onAfterMutation = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
-    act(() => result.current.forcePublishAction());
-
-    expect(forcePublishMock).not.toHaveBeenCalled();
-    expect(modalConfirmMock).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      await options?.onOk?.();
+    act(() => {
+      result.current.saveFailureSnapshotAction([{ alias: 'main' }]);
+      result.current.saveFailureSnapshotAction([{ alias: 'main' }]);
     });
 
-    expect(forcePublishMock).toHaveBeenCalledWith('run-a');
+    expect(createFailureSnapshotMock).not.toHaveBeenCalled();
+    expect(modalConfirmMock).toHaveBeenCalledTimes(1);
+    let confirmation!: Promise<void>;
+    act(() => { confirmation = options!.onOk!(); });
+    act(() => { void options!.onOk!(); });
+    expect(createFailureSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(createFailureSnapshotMock.mock.calls[0]![0]).toBe('run-a');
+    expect(createFailureSnapshotMock.mock.calls[0]![1]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(result.current.failureSnapshotBusy).toBe(true);
+    await act(async () => {
+      pending.resolve(snapshot);
+      await confirmation;
+    });
+
+    expect(result.current.failureSnapshotResult).toEqual(snapshot);
     expect(onAfterMutation).toHaveBeenCalledTimes(1);
-    expect(messageSuccessMock).toHaveBeenCalledWith(i18n.t('runConsole.forcePublishRequested'));
+    expect(messageSuccessMock).toHaveBeenCalledWith(i18n.t('runConsole.failureSnapshotSaved'));
   });
 
-  it('force publish surfaces error and refetches run on failure', async () => {
+  it('recovers a lost response by the same key, polls pending state and retries pinned push', async () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
       return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
     });
-    forcePublishMock.mockRejectedValue(new Error('workspace cleaned'));
+    createFailureSnapshotMock.mockRejectedValue(new Error('connection lost'));
+    const partial = {
+      operation_id: 'operation-a', branch: 'failure/run-a', status: 'partial' as const,
+      repositories: [{ alias: 'main', snapshot_sha: 'abc', remote_sha: null, push_status: 'unverified' as const, error_code: 'REMOTE_UNVERIFIED' }],
+    };
+    fetchFailureSnapshotByRequestMock
+      .mockResolvedValueOnce({ ...partial, status: 'pending' })
+      .mockResolvedValueOnce(partial);
+    retryFailureSnapshotPushMock.mockResolvedValue({ ...partial, status: 'succeeded', repositories: [
+      { alias: 'main', snapshot_sha: 'abc', push_status: 'pushed', remote_sha: 'abc', error_code: null },
+    ] });
     const onAfterMutation = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
-    act(() => result.current.forcePublishAction());
+    act(() => result.current.saveFailureSnapshotAction([{ alias: 'main' }]));
     await act(async () => {
       await options?.onOk?.();
     });
 
-    expect(messageErrorFromMock).toHaveBeenCalledWith(expect.anything(), i18n.t('runConsole.forcePublishFailed'));
+    expect(fetchFailureSnapshotByRequestMock).toHaveBeenCalledWith(
+      'run-a', createFailureSnapshotMock.mock.calls[0]![1],
+    );
+    expect(result.current.failureSnapshotResult).toEqual(partial);
+    expect(result.current.failureSnapshotCanRetryPush).toBe(true);
+    await act(async () => { await result.current.retryFailureSnapshotPushAction(); });
+    expect(retryFailureSnapshotPushMock).toHaveBeenCalledWith('run-a', 'operation-a');
+    expect(result.current.failureSnapshotResult?.status).toBe('succeeded');
+    expect(onAfterMutation).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers resend with the original key when a response cannot be recovered', async () => {
+    let options: { onOk?: () => Promise<void> } | undefined;
+    modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+    });
+    createFailureSnapshotMock.mockRejectedValueOnce(new Error('connection lost')).mockResolvedValueOnce({
+      operation_id: 'operation-a', branch: 'failure/run-a', status: 'failed', repositories: [],
+    });
+    fetchFailureSnapshotByRequestMock.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation: vi.fn() }));
+    act(() => result.current.saveFailureSnapshotAction([{ alias: 'main' }]));
+    await act(async () => { await options?.onOk?.(); });
+    expect(result.current.failureSnapshotCanResend).toBe(true);
+    await act(async () => { await result.current.resendFailureSnapshotAction(); });
+    expect(createFailureSnapshotMock).toHaveBeenCalledTimes(2);
+    expect(createFailureSnapshotMock.mock.calls[0]![1]).toBe(createFailureSnapshotMock.mock.calls[1]![1]);
+    expect(result.current.failureSnapshotResult?.status).toBe('failed');
+  });
+
+  it('refreshes run on a 409 cleanup race', async () => {
+    let options: { onOk?: () => Promise<void> } | undefined;
+    modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+    });
+    createFailureSnapshotMock.mockRejectedValue(new ApiRequestError('cleaned', 'CONFLICT', [], 409));
+    const onAfterMutation = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation }));
+    act(() => result.current.saveFailureSnapshotAction([{ alias: 'main' }]));
+    await act(async () => { await options?.onOk?.(); });
     expect(onAfterMutation).toHaveBeenCalledTimes(1);
+    expect(messageErrorFromMock).toHaveBeenCalledWith(expect.anything(), i18n.t('runConsole.failureSnapshotFailed'));
   });
 
   it('does not start mutations or confirmations from callbacks captured by an old route', async () => {
@@ -801,7 +886,7 @@ describe('useRunDetailActions.test', () => {
     );
     const staleCancel = result.current.cancelRunAction;
     const stalePublish = result.current.retryPublishAction;
-    const staleForcePublish = result.current.forcePublishAction;
+    const staleSnapshot = result.current.saveFailureSnapshotAction;
     const staleRecover = result.current.recoverRunAction;
     const staleRetryNode = result.current.retryNodeAction;
     rerender({ runId: 'run-b' });
@@ -809,18 +894,36 @@ describe('useRunDetailActions.test', () => {
     await act(async () => {
       await staleCancel();
       await stalePublish();
-      staleForcePublish();
+      staleSnapshot([{ alias: 'main' }]);
       await staleRecover();
       staleRetryNode();
     });
 
     expect(cancelRunMock).not.toHaveBeenCalled();
     expect(retryPublishMock).not.toHaveBeenCalled();
-    expect(forcePublishMock).not.toHaveBeenCalled();
+    expect(createFailureSnapshotMock).not.toHaveBeenCalled();
     expect(recoverRunMock).not.toHaveBeenCalled();
     expect(retryRunMock).not.toHaveBeenCalled();
     expect(modalConfirmMock).not.toHaveBeenCalled();
     expect(onAfterMutation).not.toHaveBeenCalled();
+  });
+
+  it('does not send a confirmed snapshot after the route changes', async () => {
+    const destroy = vi.fn();
+    let options: { onOk?: () => Promise<void> } | undefined;
+    modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
+      options = next;
+      return { destroy } as unknown as ReturnType<typeof Modal.confirm>;
+    });
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunDetailActions({ runId, onAfterMutation: vi.fn() }),
+      { initialProps: { runId: 'run-a' } },
+    );
+    act(() => result.current.saveFailureSnapshotAction([{ alias: 'main' }]));
+    rerender({ runId: 'run-b' });
+    await act(async () => { await options?.onOk?.(); });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(createFailureSnapshotMock).not.toHaveBeenCalled();
   });
 });
 

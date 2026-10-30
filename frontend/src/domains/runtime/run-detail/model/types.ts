@@ -82,8 +82,8 @@ export interface RunLike {
   publish_status?: string | null;
   publish_mode?: string | null;
   publish_error_step?: string | null;
-  /** Серверный признак доступности force-publish (failed, воркспейс жив, ошибка непользовательская, не local). */
-  force_publish_available?: boolean;
+  /** Серверный признак возможности сохранить текущее Git-дерево упавшего запуска. */
+  failure_snapshot_available?: boolean;
   error_code?: string | null;
   error_message?: string | null;
   current_node_id?: string;

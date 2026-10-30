@@ -13,7 +13,10 @@ export {
   fetchRunAuditCount,
   cancelRun,
   retryPublish,
-  forcePublish,
+  createFailureSnapshot,
+  fetchLatestFailureSnapshot,
+  fetchFailureSnapshotByRequest,
+  retryFailureSnapshotPush,
   recoverRun,
   retryRun,
 } from './runConsoleApi';

@@ -1,6 +1,6 @@
 /**
  * Транспорты run-эндпоинтов, общие для фич домена runtime:
- *   - retryPublish/recoverRun — run-console/api + run-detail/api (дубль возник
+ *   - retryPublish/recoverRun/failure snapshots — run-console/api + run-detail/api (дубль возник
  *     из параллельного порта v1 RunDetailView.jsx + NodeDetailPanel.jsx);
  *   - postRun — единственный дом POST /runs (run-launch/api + flow-debug/api),
  *     Idempotency-Key обязателен;
@@ -22,9 +22,44 @@ export function retryPublish(runId: string): Promise<unknown> {
   return apiRequest<unknown>(`/runs/${runId}/publish/retry`, { method: 'POST' });
 }
 
-/** Принудительная публикация работы упавшего (failed) прогона. */
-export function forcePublish(runId: string): Promise<unknown> {
-  return apiRequest<unknown>(`/runs/${runId}/publish/force`, { method: 'POST' });
+export interface FailureSnapshotRepositoryResult {
+  alias: string;
+  snapshot_sha: string | null;
+  remote_sha: string | null;
+  push_status: 'pending' | 'pushed' | 'failed' | 'unverified' | null;
+  error_code: string | null;
+}
+
+export interface FailureSnapshotResult {
+  operation_id: string;
+  branch: string;
+  status: 'pending' | 'succeeded' | 'partial' | 'failed';
+  repositories: FailureSnapshotRepositoryResult[];
+}
+
+export function createFailureSnapshot(runId: string, requestKey: string): Promise<FailureSnapshotResult> {
+  return apiRequest<FailureSnapshotResult>(`/runs/${runId}/failure-snapshots`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': requestKey },
+  });
+}
+
+export function fetchLatestFailureSnapshot(runId: string): Promise<FailureSnapshotResult | null> {
+  return apiRequest<FailureSnapshotResult | null>(`/runs/${runId}/failure-snapshots/latest`);
+}
+
+export function fetchFailureSnapshotByRequest(
+  runId: string, requestKey: string,
+): Promise<FailureSnapshotResult | null> {
+  return apiRequest<FailureSnapshotResult | null>(
+    `/runs/${runId}/failure-snapshots/by-request/${encodeURIComponent(requestKey)}`,
+  );
+}
+
+export function retryFailureSnapshotPush(runId: string, operationId: string): Promise<FailureSnapshotResult> {
+  return apiRequest<FailureSnapshotResult>(
+    `/runs/${runId}/failure-snapshots/${operationId}/retry-push`, { method: 'POST' },
+  );
 }
 
 /** Восстановление после crashed. */

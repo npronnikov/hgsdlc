@@ -109,9 +109,15 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { projects } = useRunProjects();
   const {
     recovering,
+    failureSnapshotResult,
+    failureSnapshotBusy,
+    failureSnapshotCanResend,
+    failureSnapshotCanRetryPush,
     cancelRunAction,
     retryPublishAction,
-    forcePublishAction,
+    saveFailureSnapshotAction,
+    resendFailureSnapshotAction,
+    retryFailureSnapshotPushAction,
     recoverRunAction,
     retryNodeAction,
   } = useRunDetailActions({
@@ -499,11 +505,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       icon: <ArrowUpOutlined />,
       label: t('runConsole.retryPublish'),
     }] : []),
-    // Salvage-действие: публикация работы упавшего рана.
-    ...(run.status === 'failed' && run.force_publish_available ? [{
-      key: 'force-publish',
+    ...(run.failure_snapshot_available && run.publish_mode !== 'local' ? [{
+      key: 'failure-snapshot',
       icon: <ArrowUpOutlined />,
-      label: t('runConsole.forcePublish'),
+      label: t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
+      disabled: failureSnapshotBusy,
     }] : []),
     ...(run.status === 'crashed' && !isRunCleared ? [{
       key: 'recover-run',
@@ -531,8 +537,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const onRunAction: MenuProps['onClick'] = ({ key }) => {
     if (key === 'retry-publish') {
       void retryPublishAction();
-    } else if (key === 'force-publish') {
-      forcePublishAction();
+    } else if (key === 'failure-snapshot') {
+      saveFailureSnapshotAction(run.repositories ?? []);
     } else if (key === 'recover-run') {
       void recoverRunAction();
     } else if (key === 'retry-node') {
@@ -568,6 +574,41 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           </Space>
         </div>
       </HeaderActionsPortal>
+
+      {(failureSnapshotResult || failureSnapshotCanResend) && (
+        <Alert
+          style={{ margin: '8px 12px' }}
+          type={failureSnapshotResult?.status === 'succeeded' ? 'success' : 'warning'}
+          showIcon
+          message={failureSnapshotResult
+            ? t('runConsole.failureSnapshotResult', { branch: failureSnapshotResult.branch })
+            : t('runConsole.failureSnapshotUnverified')}
+          description={failureSnapshotResult && (
+            <ul style={{ marginBottom: 0 }}>
+              {failureSnapshotResult.repositories.map((repository) => (
+                <li key={repository.alias}>
+                  {repository.alias}: {repository.push_status ?? t('runConsole.failureSnapshotPending')}
+                  {repository.error_code ? ` (${repository.error_code})` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+          action={(
+            <Space>
+              {failureSnapshotCanResend && (
+                <Button size="small" loading={failureSnapshotBusy} onClick={() => void resendFailureSnapshotAction()}>
+                  {t('runConsole.failureSnapshotResend')}
+                </Button>
+              )}
+              {failureSnapshotCanRetryPush && (
+                <Button size="small" loading={failureSnapshotBusy} onClick={() => void retryFailureSnapshotPushAction()}>
+                  {t('runConsole.failureSnapshotRetryPush')}
+                </Button>
+              )}
+            </Space>
+          )}
+        />
+      )}
 
       <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
         {isRunPanelVisible && (
