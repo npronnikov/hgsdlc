@@ -332,11 +332,18 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs/{runId}/failure-snapshots")
-    public FailureSnapshotResponse createFailureSnapshot(@PathVariable UUID runId,
+    public CaptureFailureSnapshotResponse createFailureSnapshot(@PathVariable UUID runId,
             @RequestHeader("Idempotency-Key") String requestKey, @AuthenticationPrincipal User user) {
         authorizationService.requireRunOperate(runId, user);
-        return FailureSnapshotResponse.from(executionCommandUseCase.captureFailureSnapshot(runId, requestKey, user));
+        var result = executionCommandUseCase.captureFailureSnapshot(runId, requestKey, user);
+        return new CaptureFailureSnapshotResponse(result.kind().name().toLowerCase(java.util.Locale.ROOT),
+                result.snapshot() == null ? null : FailureSnapshotResponse.from(result.snapshot()));
     }
+
+    public record CaptureFailureSnapshotResponse(
+            @JsonProperty("outcome") String outcome,
+            @JsonProperty("snapshot") FailureSnapshotResponse snapshot
+    ) {}
 
     @GetMapping("/runs/{runId}/failure-snapshots/latest")
     public ResponseEntity<FailureSnapshotResponse> latestFailureSnapshot(@PathVariable UUID runId,

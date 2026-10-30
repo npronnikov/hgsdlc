@@ -46,6 +46,9 @@ public class FailureSnapshotGitService {
     public record CaptureResult(String sourceHeadSha, String snapshotSha) {
     }
 
+    public record CurrentTreeComparison(boolean sameAsHead, boolean sameAsSnapshot) {
+    }
+
     public enum PushStatus { PUSHED, FAILED, UNVERIFIED }
 
     public record PushOutcome(PushStatus status, String remoteSha, String errorCode) {
@@ -111,17 +114,7 @@ public class FailureSnapshotGitService {
                 }
             }
 
-            Path index = temporary.resolve("snapshot.index");
-            Map<String, String> indexEnvironment = Map.of("GIT_INDEX_FILE", index.toString());
-            List<String> readTree = sourceHead == null
-                    ? List.of("git", "read-tree", "--empty")
-                    : List.of("git", "read-tree", sourceHead);
-            ensureSuccess(runGit(run, repository, temporary, "read_tree", readTree, indexEnvironment, false),
-                    "FAILURE_SNAPSHOT_INDEX_FAILED");
-            ensureSuccess(runGit(run, repository, temporary, "add", List.of("git", "add", "-A", "--", "."),
-                    indexEnvironment, false), "FAILURE_SNAPSHOT_INDEX_FAILED");
-            String tree = requireObjectId(runGit(run, repository, temporary, "write_tree",
-                    List.of("git", "write-tree"), indexEnvironment, false), "FAILURE_SNAPSHOT_TREE_FAILED");
+            String tree = writeCurrentTree(run, repository, sourceHead, temporary);
 
             String parent = parentTip == null ? sourceHead : parentTip;
             List<String> commitCommand = new ArrayList<>(List.of("git", "commit-tree", tree));
@@ -147,6 +140,63 @@ public class FailureSnapshotGitService {
         } finally {
             deleteTemporaryDirectory(temporary);
         }
+    }
+
+    /** Compares the same tree that capture would commit without touching HEAD or the real index. */
+    public CurrentTreeComparison compareCurrentTree(RunEntity run, RunRepositoryWorkspace repository,
+                                                    String snapshotSha) {
+        if (run == null || run.getId() == null || repository == null
+                || !run.getId().equals(repository.runId())
+                || snapshotSha != null && !isObjectId(snapshotSha)) {
+            throw failure("FAILURE_SNAPSHOT_INVALID_INPUT");
+        }
+        Path temporary = temporaryDirectory();
+        try {
+            validateCheckoutRoot(run, repository, temporary);
+            String sourceHead = resolveRef(run, repository, "HEAD^{commit}", temporary);
+            String currentTree = writeCurrentTree(run, repository, sourceHead, temporary);
+            String snapshotTree = snapshotSha == null ? null
+                    : resolveRef(run, repository, snapshotSha + "^{tree}", temporary);
+            if (snapshotSha != null && snapshotTree == null) {
+                throw failure("FAILURE_SNAPSHOT_LOCAL_MISSING");
+            }
+            if (!Objects.equals(sourceHead, resolveRef(run, repository, "HEAD^{commit}", temporary))) {
+                throw failure("FAILURE_SNAPSHOT_HEAD_CHANGED");
+            }
+            String headTree = sourceHead == null
+                    ? emptyTree(run, repository, temporary)
+                    : resolveRef(run, repository, sourceHead + "^{tree}", temporary);
+            if (sourceHead != null && headTree == null) {
+                throw failure("FAILURE_SNAPSHOT_REF_INVALID");
+            }
+            return new CurrentTreeComparison(currentTree.equals(headTree), currentTree.equals(snapshotTree));
+        } finally {
+            deleteTemporaryDirectory(temporary);
+        }
+    }
+
+    private String writeCurrentTree(RunEntity run, RunRepositoryWorkspace repository, String sourceHead,
+                                    Path temporary) {
+        Path index = temporary.resolve("snapshot.index");
+        Map<String, String> indexEnvironment = Map.of("GIT_INDEX_FILE", index.toString());
+        List<String> readTree = sourceHead == null
+                ? List.of("git", "read-tree", "--empty")
+                : List.of("git", "read-tree", sourceHead);
+        ensureSuccess(runGit(run, repository, temporary, "read_tree", readTree, indexEnvironment, false),
+                "FAILURE_SNAPSHOT_INDEX_FAILED");
+        ensureSuccess(runGit(run, repository, temporary, "add", List.of("git", "add", "-A", "--", "."),
+                indexEnvironment, false), "FAILURE_SNAPSHOT_INDEX_FAILED");
+        return requireObjectId(runGit(run, repository, temporary, "write_tree",
+                List.of("git", "write-tree"), indexEnvironment, false), "FAILURE_SNAPSHOT_TREE_FAILED");
+    }
+
+    private String emptyTree(RunEntity run, RunRepositoryWorkspace repository, Path temporary) {
+        Map<String, String> indexEnvironment = Map.of("GIT_INDEX_FILE", temporary.resolve("empty.index").toString());
+        ensureSuccess(runGit(run, repository, temporary, "read_empty_tree",
+                List.of("git", "read-tree", "--empty"), indexEnvironment, false),
+                "FAILURE_SNAPSHOT_INDEX_FAILED");
+        return requireObjectId(runGit(run, repository, temporary, "write_empty_tree",
+                List.of("git", "write-tree"), indexEnvironment, false), "FAILURE_SNAPSHOT_TREE_FAILED");
     }
 
     /** Returns the durable operation pin and repairs a branch update interrupted after pinning. */

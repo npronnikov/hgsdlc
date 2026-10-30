@@ -109,15 +109,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { projects } = useRunProjects();
   const {
     recovering,
-    failureSnapshotResult,
     failureSnapshotBusy,
-    failureSnapshotCanResend,
-    failureSnapshotCanRetryPush,
     cancelRunAction,
     retryPublishAction,
     saveFailureSnapshotAction,
-    resendFailureSnapshotAction,
-    retryFailureSnapshotPushAction,
     recoverRunAction,
     retryNodeAction,
   } = useRunDetailActions({
@@ -505,7 +500,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       icon: <ArrowUpOutlined />,
       label: t('runConsole.retryPublish'),
     }] : []),
-    ...(run.failure_snapshot_available && run.publish_mode !== 'local' ? [{
+    ...(run.failure_snapshot_available ? [{
       key: 'failure-snapshot',
       icon: <ArrowUpOutlined />,
       label: t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
@@ -574,41 +569,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           </Space>
         </div>
       </HeaderActionsPortal>
-
-      {(failureSnapshotResult || failureSnapshotCanResend) && (
-        <Alert
-          style={{ margin: '8px 12px' }}
-          type={failureSnapshotResult?.status === 'succeeded' ? 'success' : 'warning'}
-          showIcon
-          message={failureSnapshotResult
-            ? t('runConsole.failureSnapshotResult', { branch: failureSnapshotResult.branch })
-            : t('runConsole.failureSnapshotUnverified')}
-          description={failureSnapshotResult && (
-            <ul style={{ marginBottom: 0 }}>
-              {failureSnapshotResult.repositories?.map((repository) => (
-                <li key={repository.alias}>
-                  {repository.alias}: {repository.push_status ?? t('runConsole.failureSnapshotPending')}
-                  {repository.error_code ? ` (${repository.error_code})` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-          action={(
-            <Space>
-              {failureSnapshotCanResend && (
-                <Button size="small" loading={failureSnapshotBusy} onClick={() => void resendFailureSnapshotAction()}>
-                  {t('runConsole.failureSnapshotResend')}
-                </Button>
-              )}
-              {failureSnapshotCanRetryPush && (
-                <Button size="small" loading={failureSnapshotBusy} onClick={() => void retryFailureSnapshotPushAction()}>
-                  {t('runConsole.failureSnapshotRetryPush')}
-                </Button>
-              )}
-            </Space>
-          )}
-        />
-      )}
 
       <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
         {isRunPanelVisible && (

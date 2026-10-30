@@ -37,29 +37,16 @@ export interface FailureSnapshotResult {
   repositories: FailureSnapshotRepositoryResult[];
 }
 
-export function createFailureSnapshot(runId: string, requestKey: string): Promise<FailureSnapshotResult> {
-  return apiRequest<FailureSnapshotResult>(`/runs/${runId}/failure-snapshots`, {
+export interface CaptureFailureSnapshotResponse {
+  outcome: 'processed' | 'already_pushed' | 'nothing_to_save';
+  snapshot: FailureSnapshotResult | null;
+}
+
+export function createFailureSnapshot(runId: string, requestKey: string): Promise<CaptureFailureSnapshotResponse> {
+  return apiRequest<CaptureFailureSnapshotResponse>(`/runs/${runId}/failure-snapshots`, {
     method: 'POST',
     headers: { 'Idempotency-Key': requestKey },
   });
-}
-
-export function fetchLatestFailureSnapshot(runId: string): Promise<FailureSnapshotResult | null> {
-  return apiRequest<FailureSnapshotResult | null>(`/runs/${runId}/failure-snapshots/latest`);
-}
-
-export function fetchFailureSnapshotByRequest(
-  runId: string, requestKey: string,
-): Promise<FailureSnapshotResult | null> {
-  return apiRequest<FailureSnapshotResult | null>(
-    `/runs/${runId}/failure-snapshots/by-request/${encodeURIComponent(requestKey)}`,
-  );
-}
-
-export function retryFailureSnapshotPush(runId: string, operationId: string): Promise<FailureSnapshotResult> {
-  return apiRequest<FailureSnapshotResult>(
-    `/runs/${runId}/failure-snapshots/${operationId}/retry-push`, { method: 'POST' },
-  );
 }
 
 /** Восстановление после crashed. */

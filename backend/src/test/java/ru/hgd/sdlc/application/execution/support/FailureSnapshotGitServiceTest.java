@@ -27,6 +27,95 @@ class FailureSnapshotGitServiceTest {
     @TempDir Path tempDir;
 
     @Test
+    void currentTreeComparisonIncludesWorktreeChangesWithoutChangingHeadIndexOrStatus() throws Exception {
+        Fixture fixture = fixture("comparison");
+        Path repo = fixture.repository.root();
+        Files.writeString(repo.resolve("edited.txt"), "base");
+        Files.writeString(repo.resolve("deleted.txt"), "remove");
+        Files.writeString(repo.resolve("staged.txt"), "base");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "base");
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(true, false),
+                fixture.service.compareCurrentTree(fixture.run, fixture.repository, null));
+
+        Files.writeString(repo.resolve("edited.txt"), "changed");
+        Files.delete(repo.resolve("deleted.txt"));
+        Files.writeString(repo.resolve("new.txt"), "new");
+        Files.writeString(repo.resolve("staged.txt"), "staged");
+        git(repo, "add", "staged.txt");
+        Files.writeString(repo.resolve("staged.txt"), "worktree");
+        String head = git(repo, "rev-parse", "HEAD");
+        String status = git(repo, "status", "--porcelain", "--untracked-files=all");
+        byte[] index = Files.readAllBytes(repo.resolve(".git/index"));
+
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, false),
+                fixture.service.compareCurrentTree(fixture.run, fixture.repository, null));
+        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, true),
+                fixture.service.compareCurrentTree(fixture.run, fixture.repository, captured.snapshotSha()));
+        assertEquals(head, git(repo, "rev-parse", "HEAD"));
+        assertEquals(status, git(repo, "status", "--porcelain", "--untracked-files=all"));
+        assertArrayEquals(index, Files.readAllBytes(repo.resolve(".git/index")));
+        Files.writeString(repo.resolve("new.txt"), "later");
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, false),
+                fixture.service.compareCurrentTree(fixture.run, fixture.repository, captured.snapshotSha()));
+    }
+
+    @Test
+    void currentTreeComparisonHandlesDetachedAndUnbornHead() throws Exception {
+        Fixture detached = fixture("comparison-detached");
+        Path detachedRepo = detached.repository.root();
+        Files.writeString(detachedRepo.resolve("file.txt"), "base");
+        git(detachedRepo, "add", "-A");
+        git(detachedRepo, "commit", "-m", "base");
+        git(detachedRepo, "checkout", "--detach", "HEAD");
+        assertTrue(detached.service.compareCurrentTree(detached.run, detached.repository, null).sameAsHead());
+        Files.writeString(detachedRepo.resolve("file.txt"), "change");
+        assertFalse(detached.service.compareCurrentTree(detached.run, detached.repository, null).sameAsHead());
+
+        Fixture unborn = fixture("comparison-unborn");
+        Files.writeString(unborn.repository.root().resolve("file.txt"), "first");
+        assertFalse(unborn.service.compareCurrentTree(unborn.run, unborn.repository, null).sameAsHead());
+        var captured = unborn.service.capture(unborn.run, unborn.repository, UUID.randomUUID());
+        assertTrue(unborn.service.compareCurrentTree(unborn.run, unborn.repository, captured.snapshotSha())
+                .sameAsSnapshot());
+
+        Fixture emptyUnborn = fixture("comparison-empty-unborn");
+        assertTrue(emptyUnborn.service.compareCurrentTree(emptyUnborn.run, emptyUnborn.repository, null)
+                .sameAsHead());
+    }
+
+    @Test
+    void currentTreeComparisonRejectsHeadMovingDuringTemporaryIndexBuild() throws Exception {
+        Fixture fixture = fixture("comparison-race");
+        Path repo = fixture.repository.root();
+        Files.writeString(repo.resolve("file.txt"), "first");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "first");
+        String firstHead = git(repo, "rev-parse", "HEAD");
+        Files.writeString(repo.resolve("file.txt"), "second");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "second");
+        String secondHead = git(repo, "rev-parse", "HEAD");
+        git(repo, "reset", "--hard", firstHead);
+        FailureSnapshotGitService racingService = service(request -> {
+            var result = fixture.process.execute(request);
+            if (request.command().contains("write-tree")) {
+                try {
+                    git(repo, "update-ref", "HEAD", secondHead);
+                } catch (Exception ex) {
+                    throw new IOException("Could not move HEAD in test", ex);
+                }
+            }
+            return result;
+        });
+
+        var failure = assertThrows(FailureSnapshotGitService.SnapshotException.class,
+                () -> racingService.compareCurrentTree(fixture.run, fixture.repository, null));
+        assertEquals("FAILURE_SNAPSHOT_HEAD_CHANGED", failure.errorCode());
+    }
+
+    @Test
     void captureIncludesTrackedDeletedUntrackedAndStagedFilesWhilePreservingHeadStatusAndIndex() throws Exception {
         Fixture fixture = fixture("main");
         Path repo = fixture.repository.root();
@@ -124,6 +213,10 @@ class FailureSnapshotGitServiceTest {
         assertNotEquals(first.snapshotSha(), second.snapshotSha());
         assertEquals(first.snapshotSha(), git(repo, "rev-parse", second.snapshotSha() + "^"));
         assertEquals(git(repo, "rev-parse", "HEAD^{tree}"), git(repo, "rev-parse", second.snapshotSha() + "^{tree}"));
+        assertTrue(fixture.service.compareCurrentTree(fixture.run, fixture.repository, first.snapshotSha())
+                .sameAsSnapshot());
+        assertTrue(fixture.service.compareCurrentTree(fixture.run, fixture.repository, second.snapshotSha())
+                .sameAsSnapshot());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
                 fixture.service.pushAndVerify(fixture.run, fixture.repository, second.snapshotSha()).status());
         assertEquals(second.snapshotSha(), git(fixture.remote, "rev-parse", failureRef));

@@ -2,10 +2,9 @@ import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { createElement, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiRequestError, idempotencyHeader, message } from '@shared/index';
-import type { FailureSnapshotResult } from '@domains/runtime/lib';
+import type { CaptureFailureSnapshotResponse } from '@domains/runtime/lib';
 import {
-  cancelRun, createFailureSnapshot, fetchFailureSnapshotByRequest, fetchLatestFailureSnapshot,
-  recoverRun, retryFailureSnapshotPush, retryPublish, retryRun,
+  cancelRun, createFailureSnapshot, recoverRun, retryPublish, retryRun,
 } from '../api';
 
 /**
@@ -23,15 +22,10 @@ export interface UseRunDetailActionsArgs {
 
 export interface UseRunDetailActionsResult {
   recovering: boolean;
-  failureSnapshotResult: FailureSnapshotResult | null;
   failureSnapshotBusy: boolean;
-  failureSnapshotCanResend: boolean;
-  failureSnapshotCanRetryPush: boolean;
   cancelRunAction: () => Promise<void>;
   retryPublishAction: () => Promise<void>;
   saveFailureSnapshotAction: (repositories: Array<{ alias?: string }>) => void;
-  resendFailureSnapshotAction: () => Promise<void>;
-  retryFailureSnapshotPushAction: () => Promise<void>;
   recoverRunAction: () => Promise<void>;
   retryNodeAction: () => void;
 }
@@ -43,12 +37,8 @@ export function useRunDetailActions({
   const modal = usePermissionModal();
   const { t } = useTranslation();
   const [recoveringOwner, setRecoveringOwner] = useState<string | null>(null);
-  const [failureSnapshotState, setFailureSnapshotState] = useState<{
-    owner: string; result: FailureSnapshotResult | null; canResend: boolean;
-  } | null>(null);
   const [snapshotBusyOwner, setSnapshotBusyOwner] = useState<string | null>(null);
   const snapshotBusyRef = useRef<string | null>(null);
-  const snapshotRequestKeyRef = useRef<{ owner: string; key: string } | null>(null);
   const snapshotConfirmationOpenRef = useRef(false);
   const actionOwnerRef = useRef(runId);
   const actionRequestRef = useRef(0);
@@ -75,22 +65,7 @@ export function useRunDetailActions({
     retryConfirmationRef.current = null;
     snapshotConfirmationOpenRef.current = false;
     snapshotBusyRef.current = null;
-    snapshotRequestKeyRef.current = null;
     setSnapshotBusyOwner(null);
-    setFailureSnapshotState(null);
-  }, [runId]);
-
-  useEffect(() => {
-    let current = true;
-    const requestAtLoad = actionRequestRef.current;
-    void fetchLatestFailureSnapshot(runId).then((result) => {
-      if (current && mountedRef.current && actionOwnerRef.current === runId
-          && actionRequestRef.current === requestAtLoad && result
-          && Array.isArray(result.repositories)) {
-        setFailureSnapshotState({ owner: runId, result, canResend: false });
-      }
-    }).catch(() => { /* A missing history should not block the run detail. */ });
-    return () => { current = false; };
   }, [runId]);
 
   const startAction = (): { owns: () => boolean; owner: string } | null => {
@@ -139,71 +114,44 @@ export function useRunDetailActions({
     }
   };
 
-  const showSnapshotResult = async (
-    action: { owns: () => boolean; owner: string }, result: FailureSnapshotResult,
-  ): Promise<void> => {
-    if (!action.owns()) return;
-    snapshotRequestKeyRef.current = null;
-    setFailureSnapshotState({ owner: action.owner, result, canResend: false });
-    await onAfterMutation();
-    if (action.owns() && result.status === 'succeeded') {
+  const showSnapshotResult = (result: CaptureFailureSnapshotResponse): void => {
+    if (result.outcome === 'already_pushed') {
+      message.success(t('runConsole.failureSnapshotAlreadyPushed'));
+    } else if (result.outcome === 'nothing_to_save') {
+      message.info(t('runConsole.failureSnapshotNothingToSave'));
+    } else if (result.outcome === 'processed'
+        && result.snapshot?.repositories.some((repository) => repository.push_status === 'unverified')) {
+      message.warning(t('runConsole.failureSnapshotUnverified'));
+    } else if (result.outcome === 'processed' && result.snapshot?.status === 'succeeded') {
       message.success(t('runConsole.failureSnapshotSaved'));
+    } else if (result.outcome === 'processed' && result.snapshot?.status === 'partial') {
+      message.warning(t('runConsole.failureSnapshotPartial'));
+    } else if (result.outcome === 'processed' && result.snapshot?.status === 'failed') {
+      message.error(t('runConsole.failureSnapshotFailed'));
+    } else {
+      message.warning(t('runConsole.failureSnapshotUnverified'));
     }
-  };
-
-  const pollSnapshotByRequest = async (
-    action: { owns: () => boolean; owner: string }, key: string,
-  ): Promise<FailureSnapshotResult | null> => {
-    for (let attempt = 0; attempt < 5 && action.owns(); attempt += 1) {
-      try {
-        const result = await fetchFailureSnapshotByRequest(action.owner, key);
-        if (result && result.status !== 'pending') return result;
-      } catch {
-        // Keep the original request key and offer a manual resend after the probe.
-        return null;
-      }
-      if (attempt < 4) await new Promise((resolve) => { setTimeout(resolve, 300); });
-    }
-    return null;
   };
 
   const sendSnapshot = async (
-    action: { owns: () => boolean; owner: string }, key: string,
+    action: { owns: () => boolean; owner: string },
   ): Promise<void> => {
     if (!action.owns() || snapshotBusyRef.current === action.owner) return;
     snapshotBusyRef.current = action.owner;
     setSnapshotBusyOwner(action.owner);
-    setFailureSnapshotState((previous) => previous?.owner === action.owner
-      ? { ...previous, canResend: false } : previous);
     try {
-      const result = await createFailureSnapshot(action.owner, key);
+      const result = await createFailureSnapshot(action.owner, idempotencyHeader());
       if (!action.owns()) return;
-      if (result.status === 'pending') {
-        const recovered = await pollSnapshotByRequest(action, key);
-        if (recovered) await showSnapshotResult(action, recovered);
-        else if (action.owns()) setFailureSnapshotState({ owner: action.owner, result, canResend: true });
-      } else {
-        await showSnapshotResult(action, result);
-      }
+      showSnapshotResult(result);
+      try { await onAfterMutation(); } catch { /* The command result is already shown. */ }
     } catch (err) {
       if (!action.owns()) return;
-      if (err instanceof ApiRequestError && err.status === 409) {
-        snapshotRequestKeyRef.current = null;
-        await onAfterMutation();
-        if (action.owns()) message.errorFrom(err, t('runConsole.failureSnapshotFailed'));
-        return;
+      if (err instanceof ApiRequestError && err.status >= 400 && err.status < 500) {
+        message.errorFrom(err, t('runConsole.failureSnapshotFailed'));
+      } else {
+        message.warning(t('runConsole.failureSnapshotUnverified'));
       }
-      const recovered = await pollSnapshotByRequest(action, key);
-      if (recovered) {
-        await showSnapshotResult(action, recovered);
-      } else if (action.owns()) {
-        setFailureSnapshotState((previous) => ({
-          owner: action.owner,
-          result: previous?.owner === action.owner ? previous.result : null,
-          canResend: true,
-        }));
-        message.errorFrom(err, t('runConsole.failureSnapshotUnverified'));
-      }
+      try { await onAfterMutation(); } catch { /* Reload is optional after the toast. */ }
     } finally {
       if (snapshotBusyRef.current === action.owner) snapshotBusyRef.current = null;
       if (action.owns()) setSnapshotBusyOwner(null);
@@ -217,6 +165,7 @@ export function useRunDetailActions({
     const branch = `failure/${action.owner}`;
     const repositoryRows = repositories.map((repository) => createElement('li',
       { key: repository.alias ?? '' }, `${repository.alias ?? '?'} → ${branch}`));
+    let submitted = false;
     snapshotConfirmationOpenRef.current = true;
     retryConfirmationRef.current?.destroy?.();
     retryConfirmationRef.current = modal.confirm({
@@ -228,39 +177,13 @@ export function useRunDetailActions({
       cancelText: t('common.cancel'),
       onCancel: () => { snapshotConfirmationOpenRef.current = false; },
       onOk: async (): Promise<void> => {
+        if (submitted) return;
+        submitted = true;
         snapshotConfirmationOpenRef.current = false;
         if (!action.owns()) return;
-        const previous = snapshotRequestKeyRef.current;
-        const key = previous?.owner === action.owner ? previous.key : idempotencyHeader();
-        snapshotRequestKeyRef.current = { owner: action.owner, key };
-        await sendSnapshot(action, key);
+        await sendSnapshot(action);
       },
     });
-  };
-
-  const resendFailureSnapshotAction = async (): Promise<void> => {
-    const previous = snapshotRequestKeyRef.current;
-    if (!previous || previous.owner !== runId) return;
-    const action = startAction();
-    if (action) await sendSnapshot(action, previous.key);
-  };
-
-  const retryFailureSnapshotPushAction = async (): Promise<void> => {
-    const current = failureSnapshotState;
-    if (!current || current.owner !== runId || !current.result || snapshotBusyRef.current === runId) return;
-    const action = startAction();
-    if (!action) return;
-    snapshotBusyRef.current = action.owner;
-    setSnapshotBusyOwner(action.owner);
-    try {
-      const result = await retryFailureSnapshotPush(action.owner, current.result.operation_id);
-      if (action.owns()) await showSnapshotResult(action, result);
-    } catch (err) {
-      if (action.owns()) message.errorFrom(err, t('runConsole.failureSnapshotPushFailed'));
-    } finally {
-      if (snapshotBusyRef.current === action.owner) snapshotBusyRef.current = null;
-      if (action.owns()) setSnapshotBusyOwner(null);
-    }
   };
 
   const recoverRunAction = async (): Promise<void> => {
@@ -316,19 +239,10 @@ export function useRunDetailActions({
 
   return {
     recovering: recoveringOwner === runId,
-    failureSnapshotResult: failureSnapshotState?.owner === runId ? failureSnapshotState.result : null,
     failureSnapshotBusy: snapshotBusyOwner === runId,
-    failureSnapshotCanResend: failureSnapshotState?.owner === runId && failureSnapshotState.canResend,
-    failureSnapshotCanRetryPush: failureSnapshotState?.owner === runId
-      && failureSnapshotState.result?.repositories?.some((repository) =>
-        repository.snapshot_sha && repository.push_status !== 'pushed'
-        && !['LOCAL_SNAPSHOT_MISSING', 'LOCAL_SNAPSHOT_EXPIRED', 'LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE']
-          .includes(repository.error_code ?? '')) === true,
     cancelRunAction,
     retryPublishAction,
     saveFailureSnapshotAction,
-    resendFailureSnapshotAction,
-    retryFailureSnapshotPushAction,
     recoverRunAction,
     retryNodeAction,
   };

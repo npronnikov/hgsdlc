@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -54,7 +55,7 @@ public class FailureSnapshotService {
                 && workspace.isDirectory(paths.resolveRunWorkspaceRoot(run));
     }
 
-    public FailureSnapshotResult capture(UUID runId, String requestKey, String actorId) {
+    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String actorId) {
         validateRequestKey(requestKey);
         return locks.withLock(runId, () -> captureLocked(runId, requestKey, actorId));
     }
@@ -83,16 +84,22 @@ public class FailureSnapshotService {
                 .map(operation -> result(operation, parse(operation.getRepositoryStatesJson())));
     }
 
-    private FailureSnapshotResult captureLocked(UUID runId, String requestKey, String actorId) {
+    private CaptureFailureSnapshotOutcome captureLocked(UUID runId, String requestKey, String actorId) {
         RunEntity run = getRun(runId);
         List<RunRepositoryEntity> selected = bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
         Map<String, RunRepositoryWorkspace> repositories = repositories(run, selected);
         Optional<FailureSnapshotOperationEntity> existing = operations.findByRunIdAndRequestKey(runId, requestKey);
         if (existing.isPresent()) {
-            return resumeConfirmedRequest(run, existing.get(), repositories, actorId);
+            return CaptureFailureSnapshotOutcome.processed(
+                    resumeConfirmedRequest(run, existing.get(), repositories, actorId));
         }
         if (!isAvailable(run, selected)) {
             throw new ConflictException("Failure snapshot is unavailable for this run");
+        }
+        Optional<FailureSnapshotOperationEntity> latest = operations.findLatestByRunId(runId);
+        CaptureFailureSnapshotOutcome unchanged = unchangedOutcome(run, repositories, latest);
+        if (unchanged != null) {
+            return unchanged;
         }
         reconcileOlderOperations(run, repositories, actorId, null);
         Map<String, RepositoryState> states = new LinkedHashMap<>();
@@ -106,7 +113,8 @@ public class FailureSnapshotService {
                 .hasUnresolvedLocalSnapshot(true).createdAt(Instant.now()).updatedAt(Instant.now()).build();
         FailureSnapshotOperationEntity operation = operations.createIfAbsent(proposed);
         if (!operation.getId().equals(proposed.getId())) {
-            return resumeConfirmedRequest(run, operation, repositories, actorId);
+            return CaptureFailureSnapshotOutcome.processed(
+                    resumeConfirmedRequest(run, operation, repositories, actorId));
         }
 
         // Capture every repository before the first remote push. A partial checkout remains visible in the result.
@@ -142,7 +150,61 @@ public class FailureSnapshotService {
             // A newer verified remote tip may contain an older SHA whose earlier push was ambiguous.
             reconcileOlderOperations(run, repositories, actorId, operation.getId());
         }
-        return result;
+        return CaptureFailureSnapshotOutcome.processed(result);
+    }
+
+    private CaptureFailureSnapshotOutcome unchangedOutcome(RunEntity run,
+            Map<String, RunRepositoryWorkspace> repositories,
+            Optional<FailureSnapshotOperationEntity> latest) {
+        if (repositories.isEmpty()) {
+            return null;
+        }
+        Map<String, RepositoryState> states = latest.map(operation -> parse(operation.getRepositoryStatesJson()))
+                .orElseGet(Map::of);
+        if (latest.isPresent() && !states.keySet().equals(repositories.keySet())) {
+            return null;
+        }
+        if (latest.isPresent() && (latest.orElseThrow().getStatus() != FailureSnapshotStatus.SUCCEEDED
+                || states.values().stream().anyMatch(state -> !"PUSHED".equals(state.status)
+                || !"PUSHED".equals(state.pushStatus) || state.snapshotSha == null))) {
+            // A new request key must reserve its own operation. Retry of this operation is keyed by its original key.
+            return null;
+        }
+        boolean allSameAsHead = true;
+        boolean allSameAsSnapshot = latest.isPresent();
+        for (var entry : repositories.entrySet()) {
+            RunRepositoryWorkspace repository = entry.getValue();
+            if (!hasText(repository.repoUrl()) || !workspace.isDirectory(repository.root())) {
+                return null;
+            }
+            RepositoryState state = states.get(entry.getKey());
+            String snapshotSha = state == null ? null : state.snapshotSha;
+            FailureSnapshotGitService.CurrentTreeComparison comparison;
+            try {
+                comparison = git.compareCurrentTree(run, repository, snapshotSha);
+            } catch (FailureSnapshotGitService.SnapshotException ex) {
+                if ("FAILURE_SNAPSHOT_CHECKOUT_INVALID".equals(ex.errorCode())) {
+                    return null;
+                }
+                if ("FAILURE_SNAPSHOT_LOCAL_MISSING".equals(ex.errorCode())) {
+                    throw new ConflictException("Local failure snapshot is missing");
+                }
+                throw ex;
+            }
+            if (comparison == null) {
+                return null;
+            }
+            allSameAsHead &= comparison.sameAsHead();
+            allSameAsSnapshot &= comparison.sameAsSnapshot();
+        }
+        if (latest.isEmpty()) {
+            return allSameAsHead ? CaptureFailureSnapshotOutcome.nothingToSave() : null;
+        }
+        if (!allSameAsSnapshot) {
+            return null;
+        }
+        FailureSnapshotOperationEntity operation = latest.orElseThrow();
+        return CaptureFailureSnapshotOutcome.alreadyPushed(result(operation, states));
     }
 
     private FailureSnapshotResult resumeConfirmedRequest(RunEntity run, FailureSnapshotOperationEntity operation,

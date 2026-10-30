@@ -14,9 +14,6 @@ export {
   cancelRun,
   retryPublish,
   createFailureSnapshot,
-  fetchLatestFailureSnapshot,
-  fetchFailureSnapshotByRequest,
-  retryFailureSnapshotPush,
   recoverRun,
   retryRun,
 } from './runConsoleApi';

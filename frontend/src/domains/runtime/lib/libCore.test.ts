@@ -27,7 +27,6 @@ import { buildRepositoryBranchOverrides } from './repositoryBranchOverrides';
 import { apiRequest, withIdempotencyKey } from '@shared/index';
 import {
   postRun, recoverRun, retryPublish, createFailureSnapshot,
-  fetchLatestFailureSnapshot, fetchFailureSnapshotByRequest, retryFailureSnapshotPush,
 } from './runTransports';
 import { useInfoPanelResize } from './useInfoPanelResize';
 import { act, renderHook } from '@testing-library/react';
@@ -3290,19 +3289,16 @@ describe('recoverRun', () => {
 });
 
 describe('failure snapshots', () => {
-  it('uses the supplied stable request key and typed read/retry paths', async () => {
-    requestMock.mockResolvedValue({ operation_id: 'op-1', status: 'partial', repositories: [] });
+  it('uses the supplied request key and returns the command outcome', async () => {
+    const response = { outcome: 'processed', snapshot: {
+      operation_id: 'op-1', branch: 'failure/run-9', status: 'partial', repositories: [],
+    } };
+    requestMock.mockResolvedValue(response);
 
-    await createFailureSnapshot('run-9', 'fixed-key');
-    await fetchLatestFailureSnapshot('run-9');
-    await fetchFailureSnapshotByRequest('run-9', 'fixed-key');
-    await retryFailureSnapshotPush('run-9', 'op-1');
+    expect(await createFailureSnapshot('run-9', 'fixed-key')).toEqual(response);
 
     expect(requestMock.mock.calls).toEqual([
       ['/runs/run-9/failure-snapshots', { method: 'POST', headers: { 'Idempotency-Key': 'fixed-key' } }],
-      ['/runs/run-9/failure-snapshots/latest'],
-      ['/runs/run-9/failure-snapshots/by-request/fixed-key'],
-      ['/runs/run-9/failure-snapshots/op-1/retry-push', { method: 'POST' }],
     ]);
     expect(idempotencyMock).not.toHaveBeenCalled();
   });

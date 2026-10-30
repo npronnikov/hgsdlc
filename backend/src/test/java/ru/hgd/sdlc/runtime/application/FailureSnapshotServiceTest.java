@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
@@ -103,6 +104,136 @@ class FailureSnapshotServiceTest {
     }
 
     @Test
+    void unchangedFirstTreeReturnsNothingToSaveWithoutOperationOrGitMutation() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        when(git.compareCurrentTree(eq(run), any(), isNull())).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(true, false));
+
+        var outcome = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.NOTHING_TO_SAVE, outcome.kind());
+        assertNull(outcome.snapshot());
+        assertEquals(0, operations.size());
+        verify(git, never()).capture(any(), any(), any());
+        verify(git, never()).pushAndVerify(any(), any(), anyString());
+        verifyNoInteractions(audits);
+    }
+
+    @Test
+    void matchingPreviouslyPushedTreeReturnsExistingSnapshotWithoutNewOperation() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        String sha = "a".repeat(40);
+        when(git.capture(eq(run), any(), any())).thenReturn(new FailureSnapshotGitService.CaptureResult(null, sha));
+        when(git.pushAndVerify(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
+        String originalKey = UUID.randomUUID().toString();
+        var first = service.capture(run.getId(), originalKey, "operator");
+        when(git.compareCurrentTree(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(false, true));
+
+        var repeated = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        var sameKey = service.capture(run.getId(), originalKey, "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, repeated.kind());
+        assertEquals(first.snapshot(), repeated.snapshot());
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, sameKey.kind());
+        assertEquals(1, operations.size());
+        verify(git, times(1)).capture(eq(run), any(), any());
+        verify(git, times(1)).pushAndVerify(eq(run), any(), eq(sha));
+    }
+
+    @Test
+    void changedTreeInOneSelectedRepositoryCreatesNewOperation() throws Exception {
+        RunRepositoryEntity other = binding(run.getId(), "other");
+        when(bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId())).thenReturn(List.of(main, other));
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("other"));
+        String mainSha = "e".repeat(40), otherSha = "f".repeat(40);
+        when(git.capture(eq(run), any(), any())).thenAnswer(invocation -> {
+            String alias = invocation.<ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace>getArgument(1).alias();
+            return new FailureSnapshotGitService.CaptureResult(null, alias.equals("main") ? mainSha : otherSha);
+        });
+        when(git.pushAndVerify(eq(run), any(), anyString())).thenAnswer(invocation ->
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED,
+                        invocation.getArgument(2), null));
+        var first = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        when(git.compareCurrentTree(eq(run), any(), anyString())).thenAnswer(invocation -> {
+            String alias = invocation.<ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace>getArgument(1).alias();
+            return new FailureSnapshotGitService.CurrentTreeComparison(false, alias.equals("main"));
+        });
+
+        var second = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, second.kind());
+        assertNotEquals(first.snapshot().operationId(), second.snapshot().operationId());
+        assertEquals(2, operations.size());
+    }
+
+    @Test
+    void newKeyAfterMatchingPartialTreeCreatesDistinctOperationAndReplaysOwnSnapshot() throws Exception {
+        RunRepositoryEntity other = binding(run.getId(), "other");
+        when(bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId())).thenReturn(List.of(main, other));
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("other"));
+        String mainSha = "b".repeat(40), otherSha = "c".repeat(40);
+        when(git.capture(eq(run), any(), any())).thenAnswer(invocation -> {
+            String alias = invocation.<ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace>getArgument(1).alias();
+            return new FailureSnapshotGitService.CaptureResult(null, alias.equals("main") ? mainSha : otherSha);
+        });
+        when(git.pushAndVerify(eq(run), any(), eq(mainSha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, mainSha, null));
+        when(git.pushAndVerify(eq(run), any(), eq(otherSha)))
+                .thenReturn(new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.UNVERIFIED,
+                        null, "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED"))
+                .thenReturn(new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED,
+                        otherSha, null));
+        var first = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        assertEquals(FailureSnapshotStatus.PARTIAL, first.snapshot().status());
+        when(git.compareCurrentTree(eq(run), any(), anyString())).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(false, true));
+        when(git.findPinnedSnapshot(eq(run), any(), eq(first.snapshot().operationId()))).thenAnswer(invocation -> {
+            String alias = invocation.<ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace>getArgument(1).alias();
+            return Optional.of(new FailureSnapshotGitService.CaptureResult(null,
+                    alias.equals("main") ? mainSha : otherSha));
+        });
+
+        String secondKey = UUID.randomUUID().toString();
+        var second = service.capture(run.getId(), secondKey, "operator");
+        when(git.compareCurrentTree(eq(run), any(), anyString())).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(false, false));
+        var replayed = service.capture(run.getId(), secondKey, "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, second.kind());
+        assertNotEquals(first.snapshot().operationId(), second.snapshot().operationId());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, second.snapshot().status());
+        assertEquals(second.snapshot(), replayed.snapshot());
+        assertEquals(2, operations.size());
+        verify(git, times(4)).capture(eq(run), any(), any());
+        verify(git, times(2)).pushAndVerify(eq(run), any(), eq(mainSha));
+        verify(git, times(3)).pushAndVerify(eq(run), any(), eq(otherSha));
+    }
+
+    @Test
+    void newKeyAfterMissingOldPinCreatesNewOperationWithoutClaimingAlreadyPushed() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        String sha = "d".repeat(40);
+        when(git.capture(eq(run), any(), any())).thenReturn(new FailureSnapshotGitService.CaptureResult(null, sha));
+        when(git.pushAndVerify(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.UNVERIFIED,
+                        null, "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED"));
+        var first = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        when(git.compareCurrentTree(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(false, true));
+
+        var second = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, second.kind());
+        assertNotEquals(first.snapshot().operationId(), second.snapshot().operationId());
+        assertEquals(2, operations.size());
+        verify(git, times(2)).capture(eq(run), any(), any());
+        verify(git, times(2)).pushAndVerify(eq(run), any(), eq(sha));
+    }
+
+    @Test
     void capturePersistsAllPinsBeforePushAndDoesNotChangeRunPublicationState() throws Exception {
         RunRepositoryEntity other = binding(run.getId(), "other");
         RunRepositoryEntity missing = binding(run.getId(), "missing");
@@ -128,7 +259,7 @@ class FailureSnapshotServiceTest {
                     ? new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, firstSha, null)
                     : new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.FAILED, null, "FAILURE_SNAPSHOT_PUSH_FAILED");
         });
-        var result = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        var result = service.capture(run.getId(), UUID.randomUUID().toString(), "operator").snapshot();
         assertEquals(FailureSnapshotStatus.PARTIAL, result.status());
         assertEquals(3, result.repositories().size());
         assertEquals("FAILURE_SNAPSHOT_CHECKOUT_MISSING", result.repositories().get(2).errorCode());
@@ -155,7 +286,7 @@ class FailureSnapshotServiceTest {
                         null, "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED"))
                 .thenReturn(new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
         String key = UUID.randomUUID().toString();
-        var first = service.capture(run.getId(), key, "operator");
+        var first = service.capture(run.getId(), key, "operator").snapshot();
         assertEquals(FailureSnapshotStatus.FAILED, first.status());
         run.setStatus(RunStatus.RUNNING);
         var second = service.retryPush(run.getId(), first.operationId(), "operator");
@@ -206,13 +337,13 @@ class FailureSnapshotServiceTest {
             }
             return new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null);
         });
-        var first = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        var first = service.capture(run.getId(), UUID.randomUUID().toString(), "operator").snapshot();
         assertEquals(FailureSnapshotStatus.FAILED, first.status());
         when(git.findPinnedSnapshot(eq(run), any(), eq(first.operationId())))
                 .thenReturn(Optional.of(new FailureSnapshotGitService.CaptureResult(null, firstSha)));
         run.setStatus(RunStatus.RUNNING);
         run.setStatus(RunStatus.FAILED);
-        var second = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+        var second = service.capture(run.getId(), UUID.randomUUID().toString(), "operator").snapshot();
         assertEquals(FailureSnapshotStatus.SUCCEEDED, operations.first().getStatus(),
                 "later verified descendant must close the older operation");
         assertNotEquals(first.operationId(), second.operationId());
@@ -237,9 +368,9 @@ class FailureSnapshotServiceTest {
                         null, "FAILURE_SNAPSHOT_REMOTE_UNVERIFIED"))
                 .thenReturn(new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
         String key = UUID.randomUUID().toString();
-        var first = service.capture(run.getId(), key, "operator");
+        var first = service.capture(run.getId(), key, "operator").snapshot();
         assertEquals(FailureSnapshotStatus.FAILED, first.status());
-        var recovered = service.capture(run.getId(), key, "operator");
+        var recovered = service.capture(run.getId(), key, "operator").snapshot();
         assertEquals(first.operationId(), recovered.operationId());
         assertEquals(FailureSnapshotStatus.SUCCEEDED, recovered.status());
         verify(git, times(1)).capture(eq(run), any(), any());
@@ -255,7 +386,7 @@ class FailureSnapshotServiceTest {
         String key = UUID.randomUUID().toString();
         FailureSnapshotOperationEntity existing = operation(key, "PENDING", null);
         operations.createIfAbsent(existing);
-        var result = service.capture(run.getId(), key, "operator");
+        var result = service.capture(run.getId(), key, "operator").snapshot();
         assertEquals(existing.getId(), result.operationId());
         assertEquals(FailureSnapshotStatus.FAILED, result.status());
         assertEquals("CAPTURE_INTERRUPTED", result.repositories().getFirst().errorCode());
@@ -279,6 +410,33 @@ class FailureSnapshotServiceTest {
         verify(audits, times(1)).save(argThat(event -> "failure_snapshot_captured".equals(event.getEventType())));
         verify(audits, times(1)).save(argThat(event -> "failure_snapshot_push_result".equals(event.getEventType())
                 && event.getPayloadJson().contains("PUSHED")));
+    }
+
+    @Test
+    void newRequestReconcilesMatchingInterruptedPinBeforeOwningCapture() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        String sha = "4".repeat(40), newSha = "5".repeat(40);
+        FailureSnapshotOperationEntity existing = operation(UUID.randomUUID().toString(), "CAPTURING", null);
+        operations.createIfAbsent(existing);
+        when(git.findPinnedSnapshot(eq(run), any(), eq(existing.getId())))
+                .thenReturn(Optional.of(new FailureSnapshotGitService.CaptureResult(null, sha)));
+        when(git.compareCurrentTree(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(false, true));
+        when(git.pushAndVerify(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
+        when(git.capture(eq(run), any(), any())).thenReturn(
+                new FailureSnapshotGitService.CaptureResult(null, newSha));
+        when(git.pushAndVerify(eq(run), any(), eq(newSha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, newSha, null));
+
+        var outcome = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, outcome.kind());
+        assertNotEquals(existing.getId(), outcome.snapshot().operationId());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, outcome.snapshot().status());
+        assertEquals(2, operations.size());
+        verify(git, times(1)).capture(eq(run), any(), any());
+        verify(git, never()).compareCurrentTree(eq(run), any(), eq(sha));
     }
 
     @Test
@@ -322,6 +480,7 @@ class FailureSnapshotServiceTest {
         private final Map<UUID, FailureSnapshotOperationEntity> byId = new LinkedHashMap<>();
 
         private FailureSnapshotOperationEntity first() { return byId.values().iterator().next(); }
+        private int size() { return byId.size(); }
         @Override public Optional<FailureSnapshotOperationEntity> findByRunIdAndRequestKey(UUID runId, String key) {
             return byId.values().stream().filter(value -> value.getRunId().equals(runId)
                     && value.getRequestKey().equals(key)).findFirst();

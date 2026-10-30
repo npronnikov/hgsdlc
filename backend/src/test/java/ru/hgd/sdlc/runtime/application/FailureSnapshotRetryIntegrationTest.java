@@ -75,7 +75,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Files.writeString(checkout.resolve("README.md"), "edited after failure\n");
         Files.writeString(checkout.resolve("new-file.txt"), "new after failure\n");
 
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
         String sha = captured.repositories().getFirst().snapshotSha();
         assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
         assertEquals("edited after failure", git(checkout, "show", sha + ":README.md"));
@@ -98,7 +98,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
         Files.writeString(checkout.resolve("unknown-error.txt"), "capturable\n");
 
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
 
         assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
         assertEquals("capturable", git(checkout, "show", captured.repositories().getFirst().snapshotSha() + ":unknown-error.txt"));
@@ -127,7 +127,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         failed = runRepository.save(failed);
         Files.writeString(checkout.resolve("after-approval.txt"), "failure edits\n");
 
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
         String snapshotSha = captured.repositories().getFirst().snapshotSha();
 
         assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
@@ -138,7 +138,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void partialMultiRepositoryPushRetriesSamePinnedSha() throws Exception {
+    void partialMultiRepositoryPushIsReconciledBeforeNewKeyCapturesOwnSnapshot() throws Exception {
         RunEntity failed = failedAiRun("snapshot-multi-repo");
         Path otherRemote = initGitRemoteRepo(tempDir.resolve("other-remote"));
         Path otherCheckout = Path.of(failed.getWorkspaceRoot(), "other");
@@ -152,31 +152,48 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Files.writeString(hook, "#!/bin/sh\nexit 1\n");
         hook.toFile().setExecutable(true);
 
-        var partial = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var partial = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
         String mainSha = partial.repositories().stream().filter(repository -> repository.alias().equals("main"))
                 .findFirst().orElseThrow().snapshotSha();
         String otherSha = partial.repositories().stream().filter(repository -> repository.alias().equals("other"))
                 .findFirst().orElseThrow().snapshotSha();
         assertEquals(FailureSnapshotStatus.PARTIAL, partial.status());
         assertEquals(mainSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
-        Files.writeString(otherCheckout.resolve("other-edit.txt"), "later edit\n");
         Files.delete(hook);
 
-        var retried = snapshots.retryPush(failed.getId(), partial.operationId(), "tester");
+        String secondKey = UUID.randomUUID().toString();
+        var retryOutcome = snapshots.capture(failed.getId(), secondKey, "tester");
+        var second = retryOutcome.snapshot();
 
-        assertEquals(FailureSnapshotStatus.SUCCEEDED, retried.status());
-        assertEquals(otherSha, retried.repositories().stream().filter(repository -> repository.alias().equals("other"))
-                .findFirst().orElseThrow().snapshotSha());
-        assertEquals(otherSha, git(otherRemote, "rev-parse", "refs/heads/failure/" + failed.getId()));
-        assertEquals("first edit", git(otherCheckout, "show", otherSha + ":other-edit.txt"));
-        assertEquals(mainSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.PROCESSED,
+                retryOutcome.kind());
+        assertNotEquals(partial.operationId(), second.operationId());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, second.status());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED,
+                operations.findByIdAndRunId(partial.operationId(), failed.getId()).orElseThrow().getStatus());
+        String secondMainSha = second.repositories().stream().filter(repository -> repository.alias().equals("main"))
+                .findFirst().orElseThrow().snapshotSha();
+        String secondOtherSha = second.repositories().stream().filter(repository -> repository.alias().equals("other"))
+                .findFirst().orElseThrow().snapshotSha();
+        assertNotEquals(mainSha, secondMainSha);
+        assertNotEquals(otherSha, secondOtherSha);
+        assertEquals(secondOtherSha, git(otherRemote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        assertEquals("first edit", git(otherCheckout, "show", secondOtherSha + ":other-edit.txt"));
+        assertEquals(secondMainSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        Files.writeString(otherCheckout.resolve("other-edit.txt"), "later edit\n");
+        var replayed = snapshots.capture(failed.getId(), secondKey, "tester");
+        assertEquals(second.operationId(), replayed.snapshot().operationId());
+        assertEquals(secondOtherSha, replayed.snapshot().repositories().stream()
+                .filter(repository -> repository.alias().equals("other")).findFirst().orElseThrow().snapshotSha());
+        assertEquals(secondOtherSha, git(otherRemote, "rev-parse", "refs/heads/failure/" + failed.getId()));
     }
 
     @Test
     void explicitRunPurgeCascadesSnapshotRowsAndKeepsRemoteFailureBranch() throws Exception {
         RunEntity failed = failedAiRun("snapshot-purge");
         Path runRoot = Path.of(failed.getWorkspaceRoot());
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        Files.writeString(runRoot.resolve("main/purge-edit.txt"), "saved before purge\n");
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
         String sha = captured.repositories().getFirst().snapshotSha();
 
         var purged = cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(

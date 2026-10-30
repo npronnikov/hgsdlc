@@ -39,8 +39,8 @@ export {
 
 export {
   postRun, retryPublish, recoverRun, fetchPrStates,
-  createFailureSnapshot, fetchLatestFailureSnapshot, fetchFailureSnapshotByRequest, retryFailureSnapshotPush,
-  type FailureSnapshotResult, type FailureSnapshotRepositoryResult,
+  createFailureSnapshot,
+  type CaptureFailureSnapshotResponse, type FailureSnapshotResult, type FailureSnapshotRepositoryResult,
 } from './runTransports';
 
 export { encodeBase64 } from './base64';

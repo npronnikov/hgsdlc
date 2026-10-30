@@ -34,10 +34,6 @@ async function prepare(page: Page, language: string) {
   }, language);
   await page.route(/^http:\/\/127\.0\.0\.1:15173\/api\//, async route => {
     const endpoint = new URL(route.request().url()).pathname.replace('/api', '');
-    if (endpoint === '/runs/local-run/failure-snapshots/latest') {
-      await route.fulfill({ status: 204 });
-      return;
-    }
     let data: unknown = [];
     // AppShell блокирует раздел, если /auth/me не вернёт полный набор permissions.
     if (endpoint === '/auth/me') data = {
@@ -79,6 +75,10 @@ for (const locale of [
   { language: 'en', mode: 'No publication', headline: 'Completed without publication', publish: 'Publish', launch: 'Launch', fullscreen: 'Fullscreen Information panel' },
 ]) {
   test(`selects and displays local publication in ${locale.language}`, async ({ page }) => {
+    const snapshotRequests: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.includes('/failure-snapshots')) snapshotRequests.push(request.url());
+    });
     const submitted = await prepare(page, locale.language);
     await page.goto('/#/run-launch');
     const modeItem = page.locator('.run-launch-publish-mode-item');
@@ -105,6 +105,7 @@ for (const locale of [
     await page.locator('.publish-tab-layout .ant-collapse-header').click();
     await expect(page.locator('.publish-tab-layout .ant-descriptions')).toContainText([locale.mode, repository.publish_commit_sha]);
     await page.screenshot({ path: test.info().outputPath(`completed-${locale.language}.png`), fullPage: true });
+    expect(snapshotRequests).toEqual([]);
     await test.info().attach('launch-payload', { body: JSON.stringify(submitted(), null, 2), contentType: 'application/json' });
   });
 }

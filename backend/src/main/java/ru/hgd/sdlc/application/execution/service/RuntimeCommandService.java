@@ -27,6 +27,7 @@ import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
+import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
@@ -239,7 +240,7 @@ public class RuntimeCommandService implements
     }
 
     @Override
-    public FailureSnapshotResult captureFailureSnapshot(UUID runId, String requestKey, User user) {
+    public CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user) {
         return failureSnapshotService.capture(runId, requestKey, user == null ? "system" : user.getUsername());
     }
 

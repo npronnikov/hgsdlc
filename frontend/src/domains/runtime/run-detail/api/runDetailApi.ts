@@ -114,8 +114,7 @@ export async function loadSkillContent(parsed: ParsedSkillRef): Promise<LoadedSk
 // ───────── POST: publish retry / run recover ─────────
 // Делегировано в lib/runTransports (общие POST-мутации с run-console/api).
 export {
-  retryPublish, recoverRun, createFailureSnapshot, fetchLatestFailureSnapshot,
-  fetchFailureSnapshotByRequest, retryFailureSnapshotPush,
+  retryPublish, recoverRun, createFailureSnapshot,
 } from '@domains/runtime/lib';
 
 // ───────── GET: PR-group live state ─────────

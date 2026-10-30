@@ -649,7 +649,6 @@ describe('RunDetailView repeat run', () => {
       if (path === '/runs/run-1/nodes') return [];
       if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
       if (path === '/runs/run-1/audit/count') return { count: 0 };
-      if (path === '/runs/run-1/failure-snapshots/latest') return null;
       throw new Error(`Unexpected API path: ${String(path)}`);
     });
   }
@@ -967,9 +966,9 @@ describe('RunDetailView cleared run actions', () => {
     expect((await screen.findAllByText('Save failed run files to the remote?')).length).toBeGreaterThan(0);
     expect(screen.getByText('main → failure/run-1')).toBeInTheDocument();
     expect(screen.getByText('api → failure/run-1')).toBeInTheDocument();
-    expect(postedPathsContaining('/failure-snapshots').filter((path) => !path.endsWith('/latest'))).toHaveLength(0);
+    expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(postedPathsContaining('/failure-snapshots').filter((path) => !path.endsWith('/latest'))).toHaveLength(0);
+    expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
   });
 
   it('hides the failure snapshot for a cleared run and does not use legacy flag', async () => {
@@ -988,7 +987,7 @@ describe('RunDetailView cleared run actions', () => {
     expect(postedPathsContaining('/publish/force')).toHaveLength(0);
   });
 
-  it('hides the failure snapshot for local mode despite a legacy flag', async () => {
+  it('hides the failure snapshot when the server flag is absent in local mode', async () => {
     mockClearedRunApi({
       ...buildRunResponse(),
       status: 'failed',
@@ -999,6 +998,21 @@ describe('RunDetailView cleared run actions', () => {
 
     await openRunActions();
     expect(screen.queryByRole('menuitem', { name: /save to failure/i })).not.toBeInTheDocument();
+    expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
+  });
+
+  it('uses the server availability flag as the sole snapshot menu condition', async () => {
+    mockClearedRunApi({
+      ...buildRunResponse(),
+      status: 'failed',
+      publish_mode: 'local',
+      failure_snapshot_available: true,
+    });
+    renderView();
+
+    await openRunActions();
+    expect(screen.getByRole('menuitem', { name: /save to failure\/run-1/i })).toBeInTheDocument();
+    expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
   });
 
   it('shows the cleared-run alert instead of the human gate panel on the Gate tab', async () => {

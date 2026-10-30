@@ -1615,15 +1615,25 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         MvcResult created = mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
                         .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("succeeded"))
-                .andExpect(jsonPath("$.data.branch").value("failure/" + run.getId()))
-                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
-                .andExpect(jsonPath("$.data.repositories[0].push_status").value("pushed"))
+                .andExpect(jsonPath("$.data.outcome").value("processed"))
+                .andExpect(jsonPath("$.data.snapshot.status").value("succeeded"))
+                .andExpect(jsonPath("$.data.snapshot.branch").value("failure/" + run.getId()))
+                .andExpect(jsonPath("$.data.snapshot.repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data.snapshot.repositories[0].push_status").value("pushed"))
                 .andReturn();
-        String operationId = objectMapper.readTree(created.getResponse().getContentAsString()).path("data").path("operation_id").asText();
+        String operationId = objectMapper.readTree(created.getResponse().getContentAsString())
+                .path("data").path("snapshot").path("operation_id").asText();
         mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
                         .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("processed"))
+                .andExpect(jsonPath("$.data.snapshot.operation_id").value(operationId));
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("already_pushed"))
+                .andExpect(jsonPath("$.data.snapshot.operation_id").value(operationId));
         mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/latest", run.getId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId));
@@ -1636,6 +1646,27 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         RunEntity unchanged = runRepository.findById(run.getId()).orElseThrow();
         Assertions.assertEquals(RunStatus.FAILED, unchanged.getStatus());
         Assertions.assertEquals(RunPublishStatus.SUCCEEDED, unchanged.getPublishStatus());
+    }
+
+    @Test
+    void failureSnapshotPostReportsNothingToSaveForCleanFirstTree() throws Exception {
+        RunEntity run = persistRun(project, "snapshot-clean@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.DIRECT_PUSH);
+        runRepository.save(run);
+        bindSnapshotRepository(run, "main", projectRepoUrl(project));
+        Path repository = Path.of(run.getWorkspaceRoot()).resolve("main");
+        Files.createDirectories(repository.getParent());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), repository.toString());
+
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("nothing_to_save"))
+                .andExpect(jsonPath("$.data.snapshot").value(org.hamcrest.Matchers.nullValue()));
+        mockMvc.perform(get("/api/runs/{runId}/failure-snapshots/latest", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
     }
 
     @Test
@@ -1652,9 +1683,10 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
                         .header("Authorization", "Bearer " + token).header("Idempotency-Key", key))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("partial"))
-                .andExpect(jsonPath("$.data.repositories[0].push_status").value("pushed"))
-                .andExpect(jsonPath("$.data.repositories[1].push_status").value("failed"));
+                .andExpect(jsonPath("$.data.outcome").value("processed"))
+                .andExpect(jsonPath("$.data.snapshot.status").value("partial"))
+                .andExpect(jsonPath("$.data.snapshot.repositories[0].push_status").value("pushed"))
+                .andExpect(jsonPath("$.data.snapshot.repositories[1].push_status").value("failed"));
     }
 
     @Test
