@@ -25,9 +25,12 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -123,9 +126,15 @@ public class ProjectLaunchProfileService {
     public List<ProfileView> listByProject(UUID projectId, User actor) {
         authorizationService.requireProjectView(projectId, actor);
         Project project = requireProject(projectId);
+        ViewLookupCache cache = new ViewLookupCache();
         return profiles.findByProjectIdOrderByNameAsc(projectId).stream()
-                .map(profile -> toView(project, profile))
+                .map(profile -> toView(project, profile, cache))
                 .toList();
+    }
+
+    /** Все доступные конфигурации для списка, открываемого без фильтра. */
+    public List<ProfileView> listAccessible(User actor) {
+        return findAccessibleProfiles("", actor, Long.MAX_VALUE);
     }
 
     /**
@@ -138,6 +147,10 @@ public class ProjectLaunchProfileService {
         if (q.isEmpty() || q.length() > 100) {
             return List.of();
         }
+        return findAccessibleProfiles(q, actor, MAX_SEARCH_RESULTS);
+    }
+
+    private List<ProfileView> findAccessibleProfiles(String query, User actor, long limit) {
         List<Project> accessible = authorizationService.listAccessibleProjects(actor);
         if (accessible.isEmpty()) {
             return List.of();
@@ -146,13 +159,14 @@ public class ProjectLaunchProfileService {
         for (Project project : accessible) {
             byId.put(project.getId(), project);
         }
+        ViewLookupCache cache = new ViewLookupCache();
         return profiles.findByProjectIdIn(new ArrayList<>(byId.keySet())).stream()
                 // страховка от чужих строк: только проекты, доступные актёру
                 .filter(profile -> byId.containsKey(profile.getProjectId()))
-                .filter(profile -> matches(profile, byId.get(profile.getProjectId()), q))
+                .filter(profile -> query.isEmpty() || matches(profile, byId.get(profile.getProjectId()), query))
                 .sorted(java.util.Comparator.comparing(ProjectLaunchProfileEntity::getUpdatedAt).reversed())
-                .limit(MAX_SEARCH_RESULTS)
-                .map(profile -> toView(byId.get(profile.getProjectId()), profile))
+                .limit(limit)
+                .map(profile -> toView(byId.get(profile.getProjectId()), profile, cache))
                 .toList();
     }
 
@@ -347,13 +361,26 @@ public class ProjectLaunchProfileService {
     }
 
     private ProfileView toView(Project project, ProjectLaunchProfileEntity profile) {
+        return toView(project, profile, new ViewLookupCache());
+    }
+
+    /** Кеш принадлежит одному ответу, а не singleton-сервису или пользователю. */
+    private static final class ViewLookupCache {
+        private final Map<String, String> flowStatuses = new HashMap<>();
+        private final Map<UUID, Set<String>> repositoryAliases = new HashMap<>();
+        private final Map<String, Optional<ExternalAdapterConfigEntity>> adapters = new HashMap<>();
+    }
+
+    private ProfileView toView(Project project, ProjectLaunchProfileEntity profile, ViewLookupCache cache) {
         Map<String, String> bindings = fromBindingsJson(profile.getExternalGateBindingsJson());
         List<BindingHealth> health = new ArrayList<>();
         bindings.forEach((nodeId, adapterId) -> health.add(new BindingHealth(nodeId, adapterId,
-                adapterHealth(project, adapterId))));
+                adapterHealth(project, adapterId, cache))));
         String repositoryAliasStatus = profile.getFlowRepositoryAlias() == null ? "unset"
-                : projectRepositoryRefs.findByProjectIdOrderByAliasAsc(profile.getProjectId()).stream()
-                        .anyMatch(ref -> profile.getFlowRepositoryAlias().equals(ref.getAlias())) ? "ok" : "missing";
+                : cache.repositoryAliases.computeIfAbsent(profile.getProjectId(), id ->
+                        projectRepositoryRefs.findByProjectIdOrderByAliasAsc(id).stream()
+                                .map(ref -> ref.getAlias()).collect(java.util.stream.Collectors.toSet()))
+                        .contains(profile.getFlowRepositoryAlias()) ? "ok" : "missing";
         return new ProfileView(
                 profile.getId(),
                 profile.getProjectId(),
@@ -364,7 +391,7 @@ public class ProjectLaunchProfileService {
                 profile.getPublishMode(),
                 profile.getGateMode(),
                 bindings,
-                flowStatus(profile.getFlowCanonicalName()),
+                cache.flowStatuses.computeIfAbsent(profile.getFlowCanonicalName(), this::flowStatus),
                 repositoryAliasStatus,
                 List.copyOf(health),
                 profile.getCreatedByUsername(),
@@ -390,8 +417,9 @@ public class ProjectLaunchProfileService {
         return "ok";
     }
 
-    private String adapterHealth(Project project, String adapterId) {
-        ExternalAdapterConfigEntity adapter = adapterConfigs.findById(adapterId).orElse(null);
+    private String adapterHealth(Project project, String adapterId, ViewLookupCache cache) {
+        ExternalAdapterConfigEntity adapter = cache.adapters.computeIfAbsent(adapterId, adapterConfigs::findById)
+                .orElse(null);
         if (adapter == null || !project.getTeamId().equals(adapter.getTeamId())) {
             return "missing";
         }

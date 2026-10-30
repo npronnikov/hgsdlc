@@ -4348,6 +4348,15 @@ textarea.ant-input.instruction-textarea {
   width: 100%;
 }
 
+/* Загрузка конфигураций внутри выпадающего списка. */
+.run-launch-profile-search-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+}
+
 /* строка результата поиска конфигураций: имя — флоу — проект */
 .run-launch-profile-search-option {
   display: flex;

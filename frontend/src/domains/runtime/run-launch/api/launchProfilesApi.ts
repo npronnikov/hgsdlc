@@ -47,6 +47,11 @@ export function fetchProjectLaunchProfiles(projectId: string): Promise<ProjectLa
   return apiRequest<ProjectLaunchProfile[]>(`/projects/${projectId}/launch-profiles`);
 }
 
+/** Конфигурации всех доступных проектов для открытия выпадающего списка. */
+export function fetchAccessibleLaunchProfiles(): Promise<ProjectLaunchProfile[]> {
+  return apiRequest<ProjectLaunchProfile[]>('/launch-profiles');
+}
+
 /** Кросс-проектный поиск по имени конфигурации, проекту или флоу: результат
  *  несёт всё для применения в форму — ленивых догрузок нет. */
 export function searchLaunchProfiles(query: string): Promise<ProjectLaunchProfile[]> {

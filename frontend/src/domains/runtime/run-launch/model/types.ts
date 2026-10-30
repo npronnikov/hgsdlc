@@ -74,6 +74,9 @@ export interface ParsedFlowYaml {
 /** Состояние launch-конфига после выбора flow. error=true — fetchFlowDetails упал
  *  (flow=null), префилл применяет flow-независимые поля по этому флагу. */
 export interface LaunchConfig {
+  /** Контекст завершённой загрузки: старый конфиг не означает готовность новой формы. */
+  projectId?: string | null;
+  flowId?: string;
   loading: boolean;
   flow: PipelineFlowLite | null;
   multirepository?: boolean;

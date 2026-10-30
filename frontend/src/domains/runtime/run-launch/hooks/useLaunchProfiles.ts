@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  fetchAccessibleLaunchProfiles as fetchAccessible,
   fetchProjectLaunchProfiles as fetchProfiles,
   saveProjectLaunchProfile as saveProfile,
   searchLaunchProfiles as search,
@@ -30,60 +31,85 @@ export function saveProjectLaunchProfile(
   return saveProfile(projectId, payload);
 }
 
+/**
+ * `error` отделён от `success` с пустым списком: сбой запроса и отсутствие
+ * совпадений — разные сообщения в консоли запуска, их нельзя различить по
+ * длине результатов.
+ */
+export type LaunchProfileSearchStatus = 'idle' | 'loading' | 'success' | 'error';
+
 export interface LaunchProfileSearch {
+  open: boolean;
+  setOpen: (value: boolean) => void;
   searchText: string;
   setSearchText: (value: string) => void;
   results: ProjectLaunchProfile[];
+  status: LaunchProfileSearchStatus;
   searching: boolean;
 }
 
-/** Ввод → дебаунс → кросс-проектный поиск (имя/проект/флоу). Пустой ввод
- *  очищает результаты мгновенно, без запроса. */
+/** Открытие загружает список; ввод фильтрует его с задержкой 250 мс. */
 export function useLaunchProfileSearch(): LaunchProfileSearch {
+  const [open, setOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [results, setResults] = useState<ProjectLaunchProfile[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [status, setStatus] = useState<LaunchProfileSearchStatus>('idle');
+  // Поколение ввода: ответ старого ввода обязан быть отброшен, в том числе
+  // когда он приходит в окне дебаунса нового ввода (до отправки нового запроса).
   const sequenceRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
-    const trimmed = searchText.trim();
-    if (!trimmed) {
-      sequenceRef.current += 1;
-      setResults([]);
-      setSearching(false);
+    // поколение привязывается к вводу, а не к отправке запроса
+    const sequence = ++sequenceRef.current;
+    setResults([]);
+    if (!open) {
+      setStatus('idle');
       return;
     }
-    setSearching(true);
-    timerRef.current = setTimeout(() => {
-      const sequence = ++sequenceRef.current;
-      void search(trimmed)
+    const trimmed = searchText.trim();
+    setStatus('loading');
+    const load = (): void => {
+      void (trimmed ? search(trimmed) : fetchAccessible())
         .then((items) => {
-          if (sequence === sequenceRef.current) {
-            setResults(items);
+          if (sequence !== sequenceRef.current) {
+            return;
           }
+          setResults(items);
+          setStatus('success');
         })
         .catch(() => {
-          if (sequence === sequenceRef.current) {
-            setResults([]);
+          if (sequence !== sequenceRef.current) {
+            return;
           }
-        })
-        .finally(() => {
-          if (sequence === sequenceRef.current) {
-            setSearching(false);
-          }
+          setResults([]);
+          setStatus('error');
         });
-    }, SEARCH_DEBOUNCE_MS);
-  }, [searchText]);
-
-  useEffect(() => () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
+    };
+    if (trimmed) {
+      timerRef.current = setTimeout(load, SEARCH_DEBOUNCE_MS);
+    } else {
+      load();
     }
-  }, []);
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      sequenceRef.current += 1;
+    };
+  }, [open, searchText]);
 
-  return { searchText, setSearchText, results, searching };
+  return {
+    open,
+    setOpen,
+    searchText,
+    setSearchText,
+    results,
+    status,
+    searching: status === 'loading',
+  };
 }

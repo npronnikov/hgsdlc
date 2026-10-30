@@ -193,10 +193,13 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     if (flow?.canonical_name) {
       setSelectedFlowCanonical(flow.canonical_name);
     }
+    let active = true;
+    const context = { projectId: projectIdValue ?? null, flowId: selectedFlowId };
     const loadLaunchConfig = async () => {
       try {
-        setLaunchConfig((prev) => ({ ...prev, loading: true, error: false }));
+        setLaunchConfig((prev) => ({ ...prev, ...context, loading: true, error: false }));
         const flowDetails = await fetchFlowDetails(selectedFlowId);
+        if (!active) return;
         const { snapshot, rawNodes } = parseFlowSnapshot(flowDetails.flow_yaml);
         const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         const skills = Array.from(
@@ -218,6 +221,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         setRequiredEnvVars(keys);
         form.setFieldValue('env', {});
         setLaunchConfig({
+          ...context,
           loading: false,
           flow: flowDetails,
           multirepository,
@@ -226,13 +230,15 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
           flowSnapshot: snapshot,
         });
       } catch (err) {
+        if (!active) return;
         message.errorFrom(err, t('runLaunch.errorLoadConfig'));
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
-        setLaunchConfig({ ...EMPTY_LAUNCH_CONFIG, error: true });
+        setLaunchConfig({ ...EMPTY_LAUNCH_CONFIG, ...context, error: true });
       }
     };
     void loadLaunchConfig();
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, selectedFlowId, flows, projects, projectIdValue, t]);
 

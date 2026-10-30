@@ -46,6 +46,7 @@ import static org.mockito.Mockito.when;
 class ProjectLaunchProfileServiceTest {
 
     private static final String PROFILE_NAME = "Ночная сборка";
+    private static final Instant BASE_TIME = Instant.parse("2026-10-01T00:00:00Z");
 
     private ProjectLaunchProfileRepository profiles;
     private ProjectRepository projectRepository;
@@ -401,6 +402,110 @@ class ProjectLaunchProfileServiceTest {
 
         assertThat(results).hasSize(1);
         assertThat(results.get(0).projectId()).isEqualTo(projectId);
+    }
+
+    @Test
+    void dropdownEnrichesRepeatedReferencesOncePerResponse() {
+        var many = new java.util.ArrayList<ProjectLaunchProfileEntity>();
+        for (int index = 0; index < 1000; index++) {
+            many.add(existingProfileWithBindings("{\"one\":\"jenkins@ci\",\"two\":\"jenkins@ci\"}", "artifacts"));
+        }
+        when(profiles.findByProjectIdIn(any())).thenReturn(many);
+        when(adapterConfigs.findById("jenkins@ci")).thenReturn(Optional.of(adapter(ExternalAdapterStatus.ACTIVE)));
+
+        var results = service.listAccessible(actor);
+
+        assertThat(results).hasSize(1000);
+        assertThat(results).allSatisfy(view -> {
+            assertThat(view.flowStatus()).isEqualTo("ok");
+            assertThat(view.repositoryAliasStatus()).isEqualTo("ok");
+            assertThat(view.bindingsHealth()).allSatisfy(binding -> assertThat(binding.status()).isEqualTo("ok"));
+        });
+        verify(workflowRepository, Mockito.times(1)).findFirstByCanonicalName("flow@1.0");
+        verify(projectRefs, Mockito.times(1)).findByProjectIdOrderByAliasAsc(projectId);
+        verify(adapterConfigs, Mockito.times(1)).findById("jenkins@ci");
+    }
+
+    @Test
+    void healthCacheIsScopedToTheResponseAndChecksTheProjectTeam() {
+        Project other = new Project();
+        other.setId(UUID.randomUUID());
+        other.setTeamId(UUID.randomUUID());
+        when(authorization.listAccessibleProjects(actor)).thenReturn(java.util.List.of(project, other));
+        var own = existingProfileWithBindings("{\"gate\":\"jenkins@ci\"}", null);
+        var foreign = foreignProfile(other.getId(), "flow@1.0");
+        foreign.setExternalGateBindingsJson("{\"gate\":\"jenkins@ci\"}");
+        when(profiles.findByProjectIdIn(any())).thenReturn(java.util.List.of(own, foreign));
+        when(adapterConfigs.findById("jenkins@ci")).thenReturn(Optional.of(adapter(ExternalAdapterStatus.ACTIVE)));
+
+        var first = service.listAccessible(actor);
+        assertThat(first.stream().filter(view -> view.projectId().equals(projectId)).findFirst().orElseThrow()
+                .bindingsHealth().get(0).status()).isEqualTo("ok");
+        assertThat(first.stream().filter(view -> view.projectId().equals(other.getId())).findFirst().orElseThrow()
+                .bindingsHealth().get(0).status()).isEqualTo("missing");
+        verify(adapterConfigs, Mockito.times(1)).findById("jenkins@ci");
+
+        when(adapterConfigs.findById("jenkins@ci")).thenReturn(Optional.empty());
+        assertThat(service.listAccessible(actor)).allSatisfy(view ->
+                assertThat(view.bindingsHealth().get(0).status()).isEqualTo("missing"));
+        verify(adapterConfigs, Mockito.times(2)).findById("jenkins@ci");
+        verify(workflowRepository, Mockito.times(2)).findFirstByCanonicalName("flow@1.0");
+    }
+
+    @Test
+    void dropdownListsAllAccessibleProfilesWithoutTheSearchLimit() {
+        java.util.List<ProjectLaunchProfileEntity> many = new java.util.ArrayList<>();
+        for (int index = 0; index < 25; index++) {
+            many.add(titledProfile("Конфигурация " + index, BASE_TIME.plusSeconds(index)));
+        }
+        many.add(foreignProfile(UUID.randomUUID(), "hidden@1.0"));
+        when(profiles.findByProjectIdIn(any())).thenReturn(many);
+
+        var results = service.listAccessible(actor);
+
+        assertThat(results).hasSize(25);
+        assertThat(results).allMatch(profile -> profile.projectId().equals(projectId));
+        assertThat(results.get(0).name()).isEqualTo("Конфигурация 24");
+        assertThat(results.get(24).name()).isEqualTo("Конфигурация 0");
+    }
+
+    @Test
+    void searchCapsResultsAtTwentyNewestProfiles() {
+        java.util.List<ProjectLaunchProfileEntity> many = new java.util.ArrayList<>();
+        // входной порядок от старых к новым: лимит обязан отсекать старые строки,
+        // а не первые N в порядке выдачи репозитория
+        for (int index = 0; index < 25; index++) {
+            many.add(titledProfile("Ночная сборка " + index, BASE_TIME.plusSeconds(index)));
+        }
+        when(profiles.findByProjectIdIn(any())).thenReturn(many);
+
+        var results = service.search("ночн", actor);
+
+        assertThat(results).hasSize(20);
+        assertThat(results.get(0).name()).isEqualTo("Ночная сборка 24");
+        assertThat(results.get(19).name()).isEqualTo("Ночная сборка 5");
+    }
+
+    @Test
+    void searchOrdersResultsByUpdatedAtDescending() {
+        when(profiles.findByProjectIdIn(any())).thenReturn(java.util.List.of(
+                titledProfile("Ночная сборка старая", BASE_TIME),
+                titledProfile("Ночная сборка новая", BASE_TIME.plusSeconds(600)),
+                titledProfile("Ночная сборка средняя", BASE_TIME.plusSeconds(60))));
+
+        var results = service.search("сборка", actor);
+
+        assertThat(results).extracting(ProjectLaunchProfileService.ProfileView::name)
+                .containsExactly("Ночная сборка новая", "Ночная сборка средняя", "Ночная сборка старая");
+        assertThat(results).extracting(ProjectLaunchProfileService.ProfileView::updatedAt)
+                .isSortedAccordingTo(java.util.Comparator.reverseOrder());
+    }
+
+    private ProjectLaunchProfileEntity titledProfile(String name, Instant updatedAt) {
+        ProjectLaunchProfileEntity entity = existingProfileWithBindings(null, null);
+        entity.setName(name);
+        entity.setUpdatedAt(updatedAt);
+        return entity;
     }
 
     private ProjectLaunchProfileEntity foreignProfile(UUID projectId, String flow) {

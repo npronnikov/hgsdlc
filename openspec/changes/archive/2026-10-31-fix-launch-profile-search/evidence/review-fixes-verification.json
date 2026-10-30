@@ -1,0 +1,25 @@
+[
+  {
+    "scenario": "pending A then B, same project and flow",
+    "selected": "Review B — local",
+    "beforeDetails": "Branch",
+    "afterDetails": "Без публикации",
+    "beforeDiffersFromAfter": true
+  },
+  {
+    "scenario": "cross-project profile, same flow",
+    "selected": "Review cross-project",
+    "expectedAlias": "main",
+    "defaultAlias": "artifacts",
+    "actualAlias": "main",
+    "mismatch": false
+  },
+  {
+    "scenario": "unavailable flow",
+    "selected": null,
+    "modeBefore": "Branch",
+    "modeAfter": "Branch",
+    "flowSelection": "",
+    "selectionAdvertisedDespiteFailure": false
+  }
+]

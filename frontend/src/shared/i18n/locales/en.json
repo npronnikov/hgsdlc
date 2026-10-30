@@ -2196,6 +2196,7 @@
     "launchProfileSaved": "Launch configuration saved",
     "launchProfileSearchPlaceholder": "Search configuration by name, project or flow",
     "launchProfileNoneFound": "No saved configurations",
+    "launchProfileSearchError": "Failed to load launch configurations",
     "launchProfileApplied": "Launch configuration applied: {{name}}",
     "launchProfileFlowMissing": "Flow {{flow}} from this configuration is not available",
     "launchProfileNameTitle": "Save launch configuration",

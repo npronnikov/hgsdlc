@@ -2200,6 +2200,7 @@
     "launchProfileSaved": "Конфигурация запуска сохранена",
     "launchProfileSearchPlaceholder": "Поиск конфигурации по имени, проекту или сценарию",
     "launchProfileNoneFound": "Нет сохранённых конфигураций",
+    "launchProfileSearchError": "Не удалось загрузить конфигурации запуска",
     "launchProfileApplied": "Конфигурация запуска применена: {{name}}",
     "launchProfileFlowMissing": "Флоу {{flow}} из этой конфигурации недоступен",
     "launchProfileNameTitle": "Сохранить конфигурацию запуска",
