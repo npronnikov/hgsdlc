@@ -4,7 +4,7 @@ title: Managing the Run lifecycle
 group: Execution
 order: 18
 status: implemented
-last_updated: 2026-09-28
+last_updated: 2026-10-30
 id: RUN-002
 domain: execution
 ---
@@ -40,7 +40,7 @@ The availability of a specific action also depends on the Run's state.
 | Retry | The error allows a retry | The step eligible for another attempt is retried. |
 | Recover | The Run is `CRASHED` and its working directory has not been cleaned up | Your action starts Run recovery. |
 | Publish retry | The Run is `PUBLISH_FAILED` | Only publication is retried. |
-| Force publish | The Run is `FAILED`, publication has not yet succeeded, the working directory has not been cleaned up, the error code permits the action, and the mode is not `local` | Your action publishes the work already completed; review it before pushing. |
+| Save to `failure/<runId>` | The Run is `FAILED`, the mode is not `local`, the Run directory exists and has not been cleaned up, and at least one selected repository has a `repoUrl` | On confirmation, a separate snapshot is captured and pushed to a remote branch; the outcome is shown per repository. |
 
 ## Things to consider
 
@@ -49,6 +49,7 @@ The availability of a specific action also depends on the Run's state.
 - Interrupted publication moves from `WAITING_PUBLISH` to `PUBLISH_FAILED`; use publication retry for it. These operations do not resume automatically.
 - An invalid transition, an exceeded loop limit, or a node contract violation results in a controlled failure.
 - Repeating a control action depends on the current Run state. After a network failure, refresh the Run card first.
+- Failure-snapshot availability does not depend on the error code, publication state, a failed node, or a checkpoint. It does not change Run status, publication, PR state, or node retry eligibility. If only some repositories are pushed, retry pushing the captured snapshots.
 
 ## Parameters and result
 

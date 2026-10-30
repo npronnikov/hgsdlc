@@ -161,6 +161,20 @@ public class FailureSnapshotGitService {
         }
     }
 
+    /** Checks that the selected directory is the root of its own usable Git worktree. */
+    public void validateCheckout(RunEntity run, RunRepositoryWorkspace repository) {
+        if (run == null || run.getId() == null || repository == null
+                || !run.getId().equals(repository.runId())) {
+            throw failure("FAILURE_SNAPSHOT_INVALID_INPUT");
+        }
+        Path temporary = temporaryDirectory();
+        try {
+            validateCheckoutRoot(run, repository, temporary);
+        } finally {
+            deleteTemporaryDirectory(temporary);
+        }
+    }
+
     /** Reads the operation pin without remote I/O or branch repair, for push retry during outages. */
     public Optional<CaptureResult> findPinnedSnapshotLocally(RunEntity run, RunRepositoryWorkspace repository,
                                                               UUID operationId) {

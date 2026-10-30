@@ -8,12 +8,10 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
-import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -45,7 +43,6 @@ class FailureSnapshotServiceTest {
     private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     private final RunRepositoryRepository bindings = mock(RunRepositoryRepository.class);
     private final FailureSnapshotGitService git = mock(FailureSnapshotGitService.class);
-    private final RunGitCommandRunner gitRunner = mock(RunGitCommandRunner.class);
     private final RunWorkspacePaths paths = mock(RunWorkspacePaths.class);
     private final WorkspacePort workspace = mock(WorkspacePort.class);
     private final ExecutionAuditEventRepository audits = mock(ExecutionAuditEventRepository.class);
@@ -67,19 +64,11 @@ class FailureSnapshotServiceTest {
         when(runs.findById(runId)).thenAnswer(invocation -> Optional.of(run));
         when(bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)).thenAnswer(invocation -> List.of(main));
         when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
-        when(workspace.isDirectory(runRoot)).thenReturn(true);
+        when(workspace.isDirectory(any())).thenAnswer(invocation -> Files.isDirectory(invocation.getArgument(0)));
         when(audits.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        when(gitRunner.runGitCommand(eq(runId), anyList(), any(), anyMap(), anyInt(), any(), any()))
-                .thenAnswer(invocation -> {
-                    List<?> command = invocation.getArgument(1);
-                    if (command.contains("--show-toplevel")) {
-                        return new CommandResult(0, invocation.<Path>getArgument(2).toString() + "\n", "", "", "");
-                    }
-                    return new CommandResult(0, "true\n", "", "", "");
-                });
         service = new FailureSnapshotService(runs, bindings, operations, git,
                 new FailureSnapshotTxService(operations, audits, json), new RunWorkflowLockService(),
-                paths, workspace, gitRunner, json);
+                paths, workspace, json);
     }
 
     @Test
@@ -108,7 +97,7 @@ class FailureSnapshotServiceTest {
         assertFalse(service.isAvailable(run, List.of(main)));
         verifyNoInteractions(workspace);
         main.setRepoUrl("https://example.test/repo.git");
-        when(workspace.isDirectory(any())).thenReturn(false);
+        doReturn(false).when(workspace).isDirectory(any());
         assertFalse(service.isAvailable(run, List.of(main)));
         verify(workspace).isDirectory(any());
     }
@@ -187,13 +176,8 @@ class FailureSnapshotServiceTest {
         assertThrows(ConflictException.class, () -> service.capture(run.getId(), key, "operator"));
         Path alias = temporary.resolve(run.getId().toString()).resolve("main");
         assertDoesNotThrow(() -> Files.createDirectory(alias));
-        try {
-            when(gitRunner.runGitCommand(eq(run.getId()), argThat(command -> command.contains("--show-toplevel")),
-                    eq(alias), anyMap(), anyInt(), any(), any()))
-                    .thenReturn(new CommandResult(0, alias.getParent() + "\n", "", "", ""));
-        } catch (java.io.IOException ex) {
-            fail(ex);
-        }
+        doThrow(new FailureSnapshotGitService.SnapshotException("FAILURE_SNAPSHOT_CHECKOUT_INVALID", "invalid root"))
+                .when(git).validateCheckout(eq(run), any());
         assertThrows(ConflictException.class, () -> service.capture(run.getId(), UUID.randomUUID().toString(), "operator"));
         verify(git, never()).capture(any(), any(), any());
         verify(git, never()).pushAndVerify(any(), any(), anyString());

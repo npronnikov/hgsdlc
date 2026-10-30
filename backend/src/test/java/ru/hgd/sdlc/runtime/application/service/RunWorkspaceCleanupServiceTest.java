@@ -14,10 +14,16 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
+import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -28,14 +34,18 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.nio.charset.StandardCharsets;
@@ -60,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -74,6 +85,24 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private RunWorkspaceCleanupLogRepository cleanupLogRepository;
+
+    @Autowired
+    private FailureSnapshotRepository snapshotRepository;
+
+    @Autowired
+    private FailureSnapshotService snapshotService;
+
+    @Autowired
+    private RunRepositoryRepository repositoryBindings;
+
+    @Autowired
+    private FailureSnapshotTxService snapshotTransactions;
+
+    @Autowired
+    private FailureSnapshotGitService snapshotGit;
+
+    @Autowired
+    private JsonPayloads json;
 
     @Autowired
     private SystemSettingStore systemSettingStore;
@@ -194,7 +223,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 workspacePort,
                 clockPort,
                 FAKE_DISK_SPACE,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings,
+                snapshotTransactions, snapshotGit, json
         );
 
         CleanupWorkspaceResult result = staleService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -233,7 +263,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 workspacePort,
                 clockPort,
                 FAKE_DISK_SPACE,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings,
+                snapshotTransactions, snapshotGit, json
         );
 
         CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -261,7 +292,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 flakyPort,
                 clockPort,
                 FAKE_DISK_SPACE,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings,
+                snapshotTransactions, snapshotGit, json
         );
 
         CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -277,7 +309,10 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void deletionFailureStillMarksRunCleared() throws Exception {
-        RunEntity failingRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        RunEntity failingRun = persistRun(RunStatus.FAILED, Instant.now().minus(4, ChronoUnit.DAYS));
+        FailureSnapshotOperationEntity operation = snapshotOperation(failingRun, """
+                {"main":{"status":"FAILED","source_head_sha":null,"snapshot_sha":"%s","remote_sha":null,"push_status":"FAILED","error_code":"FAILURE_SNAPSHOT_PUSH_FAILED"}}
+                """.formatted("e".repeat(40)));
         Path failingRoot = materializeWorkspace(failingRun, "failing");
         WorkspacePort flakyPort = Mockito.spy(workspacePort);
         Mockito.doThrow(new java.io.IOException("simulated disk failure"))
@@ -291,7 +326,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 flakyPort,
                 clockPort,
                 FAKE_DISK_SPACE,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings,
+                snapshotTransactions, snapshotGit, json
         );
 
         CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -299,6 +335,9 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         assertEquals(0, result.deletedRunCount());
         assertTrue(Files.exists(failingRoot.resolve("main").resolve("README.md")));
         assertNotNull(runRepository.findById(failingRun.getId()).orElseThrow().getClearedAt());
+        FailureSnapshotOperationEntity discarded = snapshotRepository.findByIdAndRunId(operation.getId(), failingRun.getId()).orElseThrow();
+        assertFalse(discarded.isHasUnresolvedLocalSnapshot());
+        assertEquals("LOCAL_SNAPSHOT_EXPIRED", ((java.util.Map<?, ?>) json.parseMap(discarded.getRepositoryStatesJson()).get("main")).get("error_code"));
         assertTrue(cleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc().isEmpty());
     }
 
@@ -358,7 +397,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 workspacePort,
                 clockPort,
                 FAKE_DISK_SPACE,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings,
+                snapshotTransactions, snapshotGit, json
         );
 
         CleanupWorkspaceResult result = staleService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
@@ -397,6 +437,86 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         assertEquals(1, result.deletedRunCount());
         assertNotNull(runRepository.findById(oldRun.getId()).orElseThrow().getClearedAt());
         assertNull(runRepository.findById(freshRun.getId()).orElseThrow().getClearedAt());
+    }
+
+    @Test
+    void ageDiscardsUnpushedFailureSnapshotAndRetainsPushedResult() throws Exception {
+        RunEntity old = persistRun(RunStatus.FAILED, Instant.now().minus(4, ChronoUnit.DAYS));
+        Path root = materializeWorkspace(old, "unpublished failure");
+        String localSha = "a".repeat(40);
+        String pushedSha = "b".repeat(40);
+        FailureSnapshotOperationEntity operation = snapshotOperation(old, """
+                {"main":{"status":"FAILED","source_head_sha":null,"snapshot_sha":"%s","remote_sha":null,"push_status":"FAILED","error_code":"FAILURE_SNAPSHOT_PUSH_FAILED"},
+                 "other":{"status":"PUSHED","source_head_sha":null,"snapshot_sha":"%s","remote_sha":"%s","push_status":"PUSHED","error_code":null}}
+                """.formatted(localSha, pushedSha, pushedSha));
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertFalse(Files.exists(root.resolve("main")));
+        FailureSnapshotOperationEntity updated = snapshotRepository.findByIdAndRunId(operation.getId(), old.getId()).orElseThrow();
+        assertFalse(updated.isHasUnresolvedLocalSnapshot());
+        assertEquals(FailureSnapshotStatus.PARTIAL, updated.getStatus());
+        var states = json.parseMap(updated.getRepositoryStatesJson());
+        assertEquals("LOCAL_SNAPSHOT_EXPIRED", ((java.util.Map<?, ?>) states.get("main")).get("error_code"));
+        assertEquals(localSha, ((java.util.Map<?, ?>) states.get("main")).get("snapshot_sha"));
+        assertEquals("PUSHED", ((java.util.Map<?, ?>) states.get("other")).get("status"));
+        assertEquals(1, auditEventRepository.findMaxEventTimeGroupedByRunId().stream()
+                .filter(row -> row.runId().equals(old.getId())).count());
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'failure_snapshot_local_discarded'", Integer.class, old.getId()));
+        assertThrows(ConflictException.class, () -> snapshotService.retryPush(old.getId(), operation.getId(), "tester"));
+    }
+
+    @Test
+    void lowSpaceDiscardsPinnedIncompleteSnapshotWhileRunningWorkspaceStays() throws Exception {
+        setSetting("runtime.disk_min_free_gb", "1");
+        RunEntity failed = persistRun(RunStatus.FAILED, Instant.now().minus(2, ChronoUnit.HOURS));
+        RunEntity running = persistRun(RunStatus.RUNNING, Instant.now().minus(3, ChronoUnit.HOURS));
+        Path failedRoot = materializeWorkspace(failed, "failed");
+        Path runningRoot = materializeWorkspace(running, "running");
+        repositoryBindings.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID())
+                .runId(failed.getId()).alias("main").repoUrl("file:///unused/repo.git")
+                .targetBranch("main").workBranch("main").createdAt(Instant.now()).updatedAt(Instant.now()).build()));
+        FailureSnapshotOperationEntity operation = snapshotOperation(failed, """
+                {"main":{"status":"CAPTURING","source_head_sha":null,"snapshot_sha":null,"remote_sha":null,"push_status":null,"error_code":null}}
+                """);
+        String pinnedSha = "c".repeat(40);
+        FailureSnapshotGitService pinnedGit = Mockito.mock(FailureSnapshotGitService.class);
+        Mockito.when(pinnedGit.findPinnedSnapshotLocally(Mockito.any(), Mockito.any(), Mockito.eq(operation.getId())))
+                .thenReturn(Optional.of(new FailureSnapshotGitService.CaptureResult("d".repeat(40), pinnedSha)));
+        RunWorkspaceCleanupService service = cleanupServiceWith(pinnedGit);
+        FAKE_DISK_SPACE.enqueueUsable(0L, 0L, 0L);
+
+        CleanupWorkspaceResult result = service.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertFalse(Files.exists(failedRoot.resolve("main")));
+        assertTrue(Files.exists(runningRoot.resolve("main").resolve("README.md")));
+        FailureSnapshotOperationEntity updated = snapshotRepository.findByIdAndRunId(operation.getId(), failed.getId()).orElseThrow();
+        assertFalse(updated.isHasUnresolvedLocalSnapshot());
+        var state = (java.util.Map<?, ?>) json.parseMap(updated.getRepositoryStatesJson()).get("main");
+        assertEquals(pinnedSha, state.get("snapshot_sha"));
+        assertEquals("LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE", state.get("error_code"));
+        String payload = jdbcTemplate.queryForObject("SELECT payload_json FROM audit_events WHERE run_id = ? AND event_type = 'failure_snapshot_local_discarded'", String.class, failed.getId());
+        assertTrue(payload.contains(pinnedSha));
+        assertTrue(payload.contains("LOW_SPACE"));
+        assertTrue(payload.contains(operation.getId().toString()));
+        assertTrue(payload.contains("main"));
+    }
+
+    private FailureSnapshotOperationEntity snapshotOperation(RunEntity run, String states) {
+        Instant created = run.getCreatedAt();
+        return snapshotRepository.createIfAbsent(FailureSnapshotOperationEntity.builder()
+                .id(UUID.randomUUID()).runId(run.getId()).requestKey(UUID.randomUUID().toString())
+                .branchName("failure/" + run.getId()).requestedBy("tester")
+                .status(FailureSnapshotStatus.FAILED).repositoryStatesJson(states)
+                .hasUnresolvedLocalSnapshot(true).createdAt(created).updatedAt(created).build());
+    }
+
+    private RunWorkspaceCleanupService cleanupServiceWith(FailureSnapshotGitService git) {
+        return new RunWorkspaceCleanupService(runRepository, auditEventRepository, cleanupLogRepository,
+                systemSettingStore, runWorkspacePaths, workspacePort, clockPort, FAKE_DISK_SPACE,
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings, snapshotTransactions, git, json);
     }
 
     @Test
@@ -439,7 +559,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 Mockito.mock(WorkspacePort.class),
                 clockPort,
                 FAKE_DISK_SPACE,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(), snapshotRepository, repositoryBindings,
+                snapshotTransactions, snapshotGit, json
         );
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {

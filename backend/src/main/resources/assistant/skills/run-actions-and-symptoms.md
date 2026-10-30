@@ -29,7 +29,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 | `WAITING_PUBLISH` / `PUBLISH_FAILED` | публикация | Retry publish | Retry run/Recover → 409 |
 | `AWAITING_MERGE` | PR-группа открыта (wire `awaiting_merge`), publish уже SUCCEEDED, ждёт ручного мёрджа в SCM-хосте | Cancel (мёрдж — в SCM-хосте; когда смёрджены все PR, шедулер завершит ран `completed` сам) | Retry publish/Retry/Recover → 409 |
 | `CRASHED` | процесс умер | Recover | Retry/Takeover → 409 |
-| `FAILED` | нода упала | Retry (только если errorCode retryable + AI + checkpoint) | Recover/Retry publish → 409 |
+| `FAILED` | запуск упал | Retry (если errorCode retryable + AI/command + checkpoint); Сохранить в `failure/<runId>` (если режим не LOCAL, Run-каталог существует и не очищен, есть `repoUrl`) | Recover/Retry publish → 409 |
 | `COMPLETED` / `CANCELLED` | терминал | (тело недоступно) | — |
 
 ### По AUDIT.eventType
@@ -41,6 +41,8 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 - `token_usage_unavailable` / `token_usage_capture_failed` → 0 токенов у finished AI-ноды; не баг выполнения.
 - `step_summary_missing` → агент не записал STEP_SUMMARY; нефатально, если не нужен dynamic-роутинг.
 - `ai_static_route_ignored` → static-маршрутизация: route агента отброшен, взят on_success. Косметика.
+- `failure_snapshot_captured` / `failure_snapshot_push_result` → по alias видны закреплённый SHA и подтверждённый результат удалённой отправки; это отдельное действие для `FAILED`, не событие обычной публикации.
+- `failure_snapshot_local_discarded` → обычная очистка рабочего каталога по возрасту/нехватке места удалила неотправленный локальный SHA; повтор push этого снимка недоступен. Уже отправленная удалённая ветка сохраняется.
 
 ## 2. Каталог кодов и действий
 
@@ -60,6 +62,10 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 | Действие-ошибка | Симптом (сообщение) | Почему | Что делать |
 |---|---|---|---|
 | Действие у очищенного рана | 409 «Run workspace was cleaned: node retry is unavailable, restart the whole flow instead» (retry) / «...run continuation is unavailable...» (resume, recover, retry publish, takeover, approve/submit/rework) | Воркспейс рана удалён retention/low-space-зачисткой (`runs.cleared_at` проставлен, RunWorkspaceCleanupService). Ретраить узлы и продолжать ран нельзя. | Для терминальных ранов (failed/crashed и т.п.) — repeat-run на странице рана; для гейт-веток (waiting_gate/human_takeover) — сначала Cancel, затем запуск Flow заново через run-launch. |
+| Снимок ошибки недоступен | 409 «Failure snapshot is unavailable for this run» | Для `POST /api/runs/{runId}/failure-snapshots` требуются `FAILED`, режим не `LOCAL`, `cleared_at=null`, существующий Run-каталог и `repoUrl` хотя бы одного выбранного репозитория (FailureSnapshotService). Ни `errorCode`, ни `publishStatus`, ни checkpoint не участвуют. | Обновить Run; если каталог очищен — старые файлы не вернуть действием снимка. Сохранённую ранее удалённую ветку `failure/<runId>` проверять в Git. |
+| Снимок не захвачен | 409 «No selected repository could be captured» либо результат с ошибкой alias | Checkout/remote репозитория отсутствует или непригоден; endpoint проверяет их отдельно от флага доступности. | Проверить состояние каждого alias и SCM, исправить checkout/подключение и запустить новое подтверждение при необходимости. |
+| Отправка снимка частичная или не подтверждена | `status=partial/failed`, `push_status` и `error_code` по alias | Некоторые SHA захвачены, но их наличие в удалённой `failure/<runId>` не подтверждено. | Не объявлять успех до подтверждённого SHA по каждому alias. Устранить причину и нажать «Повторить push» для того же `operationId`: используется закреплённый SHA, рабочее дерево повторно не читается. После HTTP timeout проверить `GET /api/runs/{runId}/failure-snapshots/by-request/{requestKey}` с исходным `Idempotency-Key`; `PENDING` опрашивать до результата. |
+| Локальный снимок утрачен | `LOCAL_SNAPSHOT_EXPIRED` / `LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE` | Обычная очистка по возрасту/нехватке места удалила локальный SHA до подтверждённого push. | Повтор push для этого alias уже недоступен. Проверить ранее отправленные SHA в удалённой ветке; для новых файлов нужен новый Run. |
 | Recover вне CRASHED | 409 «Recovery is allowed only for crashed runs» | `recoverCrashedRun` требует status==CRASHED (RunLifecycleService). | FAILED→Retry; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry вне FAILED | 409 «Retry is allowed only for failed runs» | `retryRun` требует status==FAILED. | CRASHED→Recover; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry publish на `awaiting_merge` | 409 «Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs» | publish уже SUCCEEDED — PR-группа открыта, ретраить пайплайн нечего (RunPublishService.retryPublishLocked). | Ждать мёрджа (шедулер завершит ран `completed`, audit `publish_pr_group_merged`) либо Cancel; PR, закрытый без мёрджа, при новом publish-проходе пересоздаётся (audit `publish_stale_pr_recreated`). |
@@ -157,8 +163,8 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 **«Гейт-Ask молчит / 422»** → нет upstream SUCCEEDED AI-сессии; Ask недоступен, используй Rework / Takeover (§2.1).
 
 ## Подводные камни
-- Не путай три recovery-пути: `FAILED`→**Retry** (нода), `CRASHED`→**Recover** (процесс), `PUBLISH_FAILED`/`WAITING_PUBLISH`→**Retry publish**. Recover на FAILED даёт 409; Retry на CRASHED даёт 409. `AWAITING_MERGE` — не recovery-путь: publish уже SUCCEEDED, ждём мёрджа в SCM-хосте, из действий доступен только Cancel.
-- Retry требует errorCode ∈ `runtime-retryable-node-error-codes`, AI-ноду и `preAttemptSha`; `PRE_ATTEMPT_SHA_NOT_FOUND` — не поле рана, а встроен в сообщение ValidationException.
+- Не путай три recovery-пути: `FAILED`→**Retry** (нода), `CRASHED`→**Recover** (процесс), `PUBLISH_FAILED`/`WAITING_PUBLISH`→**Retry publish**. «Сохранить в `failure/<runId>`» — отдельный ручной снимок для `FAILED`, который не меняет Run, publish/PR и доступность Retry. Recover на FAILED даёт 409; Retry на CRASHED даёт 409. `AWAITING_MERGE` — не recovery-путь: publish уже SUCCEEDED, ждём мёрджа в SCM-хосте, из действий доступен только Cancel.
+- Retry требует errorCode ∈ `runtime-retryable-node-error-codes`, AI/command-ноду и `preAttemptSha`; `PRE_ATTEMPT_SHA_NOT_FOUND` — не поле рана, а встроен в сообщение ValidationException.
 - Takeover-конфликты (sha/branch/commits) ставят аудит `human_takeover_validation_failed` и НЕ меняют статус. Approval aggregate предвалидирует переход и атомарно пишет gate/node/run/schedule/transition/audits; конфликт или поздняя ошибка откатывает его целиком. После refresh повтори Complete с актуальной версией. Старое неконсистентное состояние — диагностический случай для эскалации, а не штатный recovery-путь.
 - «Зелёный ран» с `node_validation_ignored` — это дыра: required-артефакт реально отсутствует, нода SUCCEEDED только из-за `fail_on_missing_*=false`. Не называй это «всё ок».
 - Иные ACP-коды (`ACP_TIMEOUT` и т.п.) пробрасываются как есть и видны в NDJSON напрямую; `ACP_ASSISTANT_FAILED` — только для non-AcpRuntimeException или сбоя создания сессии. Не приписывай `ACP_ASSISTANT_FAILED` любому ACP-сбою.

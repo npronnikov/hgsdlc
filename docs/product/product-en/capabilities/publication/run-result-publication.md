@@ -4,7 +4,7 @@ title: Publishing Run results
 group: Publication
 order: 24
 status: implemented
-last_updated: 2026-10-06
+last_updated: 2026-10-30
 id: PUB-002
 domain: publication
 ---
@@ -16,13 +16,13 @@ After the Flow graph completes successfully, HG SDLC creates a final commit and 
 ## Who can use it
 
 - Users with access to the Run can view its publication status.
-- `ADMIN` and `FLOW_CONFIGURATOR` can retry publication and use Force publish when the state allows it for Runs across all teams.
+- `ADMIN` and `FLOW_CONFIGURATOR` can retry publication and save failure snapshots for Runs across all teams.
 - `TEAM_MEMBER` performs these actions for Runs within their team.
 - `PRODUCT_OWNER` views the result but does not manage Run publication.
 
 ## Before you begin
 
-- For regular publication, the Run has completed the necessary steps and approvals required by its Run mode. The separate Force publish action described below is an exception.
+- For regular publication, the Run has completed the necessary steps and approvals required by its Run mode. A failure snapshot is a separate manual action for `FAILED` Runs.
 - An appropriate publication mode is selected.
 - The project has a configured SCM connection and available credentials.
 
@@ -46,7 +46,10 @@ Pushing changes to Git does not mean merging them or releasing the product. Furt
 - If a push is rejected as non-fast-forward, use the error message to check the divergence from the remote branch.
 - Publication across multiple repositories can have different statuses per repository; partial results are explicitly displayed.
 - `publish retry` retries publication for `PUBLISH_FAILED` without restarting Flow steps.
-- Force publish lets you push work already completed in a `FAILED` Run if publication has not yet succeeded, the working directory has not been cleaned up, the error code permits the action, and the mode is not `local`. The button is available based on a server-side check. Review the changes before clicking it: the Run itself ended with an error.
+- Save to `failure/<runId>` is available when the Run is `FAILED`, its mode is not `local`, the Run directory exists and has not been cleaned up, and at least one selected repository has a `repoUrl`. The error code, publication state, failed node, and checkpoint do not affect availability. Before confirming, review the changes and the displayed aliases and branch: the Run itself ended with an error.
+- The snapshot includes Git-tracked files and new non-ignored files from each selected repository. It is pushed to a separate remote branch without changing the work branch or its index. The next snapshot appends to that branch's history, keeping earlier SHAs reachable. It does not create a PR.
+- The confirmed push result is displayed per repository. After partial success, fix the cause and select Retry push: it uses the saved SHA without rereading the working directory. Run status, regular publication state, PR state, and node Retry eligibility do not change.
+- Normal age or low-space cleanup may delete an unpushed local snapshot and disable Retry push. A snapshot already pushed to the remote `failure/<runId>` branch remains in Git.
 - Once the Workspace has been cleaned up, these files cannot be published; rerun the process.
 
 ## Parameters and result
@@ -56,7 +59,7 @@ Pushing changes to Git does not mean merging them or releasing the product. Furt
 
 ## Where to find it
 
-- In the application: publication status, Retry publish, and Force publish when the state allows it in Run Console.
+- In the application: regular publication status and Retry publish, plus the separate failure-snapshot action in Run Console.
 
 ## Further reading
 

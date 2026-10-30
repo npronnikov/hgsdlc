@@ -4,7 +4,7 @@ title: "Journey: publishing a result"
 group: User journeys
 order: 6
 status: active
-last_updated: 2026-10-06
+last_updated: 2026-10-30
 ---
 
 # Journey: publishing a result
@@ -40,7 +40,9 @@ Pushing a branch or creating a Pull Request does not mean merging changes or rel
 
 ## If the Run itself failed
 
-Force publish is a separate action for sending work already completed in `FAILED`. It is available only when server-side conditions are met. Review the changes before pushing: a failed Flow does not confirm that the result is ready. [Force publish conditions](../capabilities/publication/run-result-publication.md) are described separately.
+Use Save to `failure/<runId>` to manually preserve work from a `FAILED` Run in a separate remote branch. It is available when the mode is not `local`, the Run directory exists and has not been cleaned up, and at least one selected repository has a `repoUrl`. Availability does not depend on the error code, publication state, or a checkpoint. Before confirming, review the changes, each alias, and the branch name: a failed Flow does not confirm that the result is ready.
+
+The snapshot includes Git-tracked files and new non-ignored files. Wait for a confirmed result for every repository; after a partial push, fix the cause and select Retry push for the saved SHA. The snapshot creates no PR, changes no Run or regular publication state, and does not replace node Retry. Later snapshots append to the `failure/<runId>` history; a branch already pushed remains after local cleanup. [Snapshot conditions and outcomes](../capabilities/publication/run-result-publication.md) are described separately.
 
 ## Further reading
 

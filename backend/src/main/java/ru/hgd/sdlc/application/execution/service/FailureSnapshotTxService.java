@@ -11,8 +11,10 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -53,6 +55,28 @@ public class FailureSnapshotTxService {
         append(saved, PUSH_RESULT_EVENT, actorId, alias, snapshotSha, remoteSha, outcome, errorCode, Map.of());
         return saved;
     }
+
+    /** Marks lost local pins and records every SHA in the same transaction as the state change. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public FailureSnapshotOperationEntity discardLocal(FailureSnapshotOperationEntity previous, String statesJson,
+                                                       FailureSnapshotStatus status, WorkspaceCleanupReason reason,
+                                                       List<DiscardedPin> pins) {
+        FailureSnapshotOperationEntity saved = update(previous, statesJson, status, false);
+        for (DiscardedPin pin : pins) {
+            audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(saved.getRunId())
+                    .eventType("failure_snapshot_local_discarded").eventTime(Instant.now())
+                    .actorType(ActorType.SYSTEM).actorId("workspace-cleanup")
+                    .payloadJson(json.toJson(Map.of(
+                            "operation_id", saved.getId().toString(),
+                            "alias", pin.alias(),
+                            "snapshot_sha", pin.sha(),
+                            "cleanup_reason", reason.name()
+                    ))).build());
+        }
+        return saved;
+    }
+
+    public record DiscardedPin(String alias, String sha) { }
 
     private void append(FailureSnapshotOperationEntity operation, String type, String actorId, String alias,
                         String snapshotSha, String remoteSha, String outcome, String errorCode,

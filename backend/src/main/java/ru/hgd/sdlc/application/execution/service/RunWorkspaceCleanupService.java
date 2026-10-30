@@ -6,16 +6,25 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 
@@ -29,6 +38,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -50,6 +60,11 @@ public class RunWorkspaceCleanupService {
     private final ClockPort clockPort;
     private final DiskSpacePort diskSpacePort;
     private final RunWorkflowLockService runWorkflowLockService;
+    private final FailureSnapshotRepository failureSnapshots;
+    private final RunRepositoryRepository runRepositories;
+    private final FailureSnapshotTxService failureSnapshotTx;
+    private final FailureSnapshotGitService failureSnapshotGit;
+    private final JsonPayloads json;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public RunWorkspaceCleanupService(
@@ -61,7 +76,12 @@ public class RunWorkspaceCleanupService {
             WorkspacePort workspacePort,
             ClockPort clockPort,
             DiskSpacePort diskSpacePort,
-            RunWorkflowLockService runWorkflowLockService
+            RunWorkflowLockService runWorkflowLockService,
+            FailureSnapshotRepository failureSnapshots,
+            RunRepositoryRepository runRepositories,
+            FailureSnapshotTxService failureSnapshotTx,
+            FailureSnapshotGitService failureSnapshotGit,
+            JsonPayloads json
     ) {
         this.runRepository = runRepository;
         this.auditEventRepository = auditEventRepository;
@@ -72,6 +92,11 @@ public class RunWorkspaceCleanupService {
         this.clockPort = clockPort;
         this.diskSpacePort = diskSpacePort;
         this.runWorkflowLockService = runWorkflowLockService;
+        this.failureSnapshots = failureSnapshots;
+        this.runRepositories = runRepositories;
+        this.failureSnapshotTx = failureSnapshotTx;
+        this.failureSnapshotGit = failureSnapshotGit;
+        this.json = json;
     }
 
     public CleanupWorkspaceResult cleanupWorkspaces(CleanupWorkspacesCommand command) {
@@ -288,6 +313,7 @@ public class RunWorkspaceCleanupService {
             if (deletable.isEmpty()) {
                 return;
             }
+            discardLocalSnapshots(run, runRoot, reason);
             // пометка ДО удаления: крах посреди удаления не должен оставлять ран
             // очищенным на диске, но без cleared_at (ретрай останется разрешён)
             runRepository.markCleared(run.id(), now);
@@ -309,6 +335,73 @@ public class RunWorkspaceCleanupService {
         } catch (IOException | UncheckedIOException ex) {
             log.warn("workspace_cleanup_run_failed run_id={}", run.id(), ex);
         }
+    }
+
+    private void discardLocalSnapshots(RunCleanupCandidate candidate, Path runRoot, WorkspaceCleanupReason reason) {
+        List<FailureSnapshotOperationEntity> unresolved = failureSnapshots.findUnresolvedByRunId(candidate.id());
+        if (unresolved.isEmpty()) {
+            return;
+        }
+        RunEntity run = runRepository.findById(candidate.id()).orElse(null);
+        Map<String, RunRepositoryEntity> bindings = new HashMap<>();
+        for (RunRepositoryEntity binding : runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(candidate.id())) {
+            bindings.put(binding.getAlias(), binding);
+        }
+        for (FailureSnapshotOperationEntity operation : unresolved) {
+            Map<String, Object> states = new LinkedHashMap<>(json.parseMap(operation.getRepositoryStatesJson()));
+            List<FailureSnapshotTxService.DiscardedPin> pins = new ArrayList<>();
+            int pushed = 0;
+            for (var entry : states.entrySet()) {
+                if (!(entry.getValue() instanceof Map<?, ?> original)) {
+                    throw new IllegalStateException("Invalid failure snapshot repository state");
+                }
+                Map<String, Object> state = new LinkedHashMap<>();
+                original.forEach((key, value) -> state.put(key.toString(), value));
+                String status = string(state.get("status"));
+                String sha = string(state.get("snapshot_sha"));
+                if (sha == null && ("PENDING".equals(status) || "CAPTURING".equals(status))) {
+                    RunRepositoryEntity binding = bindings.get(entry.getKey());
+                    if (run != null && binding != null) {
+                        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(candidate.id(), entry.getKey(),
+                                runRoot.resolve(entry.getKey()), binding.getRepoUrl(), binding.getTargetBranch(),
+                                binding.getWorkBranch(), binding.getBaseHeadSha());
+                        try {
+                            var pin = failureSnapshotGit.findPinnedSnapshotLocally(run, repository, operation.getId());
+                            if (pin.isPresent()) {
+                                sha = pin.get().snapshotSha();
+                                state.put("source_head_sha", pin.get().sourceHeadSha());
+                                state.put("snapshot_sha", sha);
+                            }
+                        } catch (RuntimeException ex) {
+                            log.warn("workspace_cleanup_pin_reconcile_failed run_id={} operation_id={} alias={}",
+                                    candidate.id(), operation.getId(), entry.getKey(), ex);
+                        }
+                    }
+                }
+                if ("PUSHED".equals(status)) {
+                    pushed++;
+                } else if (sha != null) {
+                    state.put("status", "FAILED");
+                    state.put("push_status", "FAILED");
+                    state.put("error_code", reason == WorkspaceCleanupReason.AGE
+                            ? "LOCAL_SNAPSHOT_EXPIRED" : "LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE");
+                    pins.add(new FailureSnapshotTxService.DiscardedPin(entry.getKey(), sha));
+                } else if ("PENDING".equals(status) || "CAPTURING".equals(status)) {
+                    state.put("status", "FAILED");
+                    state.put("push_status", "FAILED");
+                    state.put("error_code", "CAPTURE_INTERRUPTED");
+                }
+                entry.setValue(state);
+            }
+            FailureSnapshotStatus status = pushed == states.size() && pushed > 0
+                    ? FailureSnapshotStatus.SUCCEEDED
+                    : pushed > 0 ? FailureSnapshotStatus.PARTIAL : FailureSnapshotStatus.FAILED;
+            failureSnapshotTx.discardLocal(operation, json.toJson(states), status, reason, pins);
+        }
+    }
+
+    private static String string(Object value) {
+        return value == null ? null : value.toString();
     }
 
     private long measureSize(Path path) throws IOException {

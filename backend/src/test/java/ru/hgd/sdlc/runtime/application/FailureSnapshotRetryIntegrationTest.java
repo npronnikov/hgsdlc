@@ -1,0 +1,254 @@
+package ru.hgd.sdlc.runtime.application;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
+import ru.hgd.sdlc.application.execution.service.RunCleanupService;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(RuntimeIntegrationTestConfig.class)
+class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
+    @Autowired private FailureSnapshotService snapshots;
+    @Autowired private RunRepositoryRepository bindings;
+    @Autowired private GateApproveCommitService approvalCommits;
+    @Autowired private GateCommitIdentityResolver identities;
+    @Autowired private RunCleanupService cleanup;
+    @Autowired private FailureSnapshotRepository operations;
+
+    private Path remote;
+    private Project project;
+    private String token;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        resetRuntimeData();
+        remote = initGitRemoteRepoOnce();
+        String remoteUrl = remote.toUri().toString();
+        configureRuntime(tempDir.resolve("workspace"), remoteUrl);
+        project = createProject(remoteUrl);
+        token = loginAsTestUser();
+    }
+
+    @Test
+    void failedAiSnapshotSurvivesExistingRetryRestoringWorkBranchAndIndex() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-retry-ai");
+        Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
+        String workHead = git(checkout, "rev-parse", "HEAD");
+        String indexBefore = git(checkout, "ls-files", "--stage");
+        Files.writeString(checkout.resolve("README.md"), "edited after failure\n");
+        Files.writeString(checkout.resolve("new-file.txt"), "new after failure\n");
+
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        String sha = captured.repositories().getFirst().snapshotSha();
+        assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        assertEquals("edited after failure", git(checkout, "show", sha + ":README.md"));
+        assertEquals("new after failure", git(checkout, "show", sha + ":new-file.txt"));
+
+        mockMvc.perform(post("/api/runs/{runId}/retry", failed.getId())
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        waitForRunStatus(failed.getId(), Duration.ofSeconds(10), RunStatus.FAILED);
+        assertEquals(workHead, git(checkout, "rev-parse", "HEAD"));
+        assertEquals(indexBefore, git(checkout, "ls-files", "--stage"));
+        assertFalse(Files.exists(checkout.resolve("new-file.txt")));
+        assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    @Test
+    void unknownErrorCanBeCapturedWhileExistingRetryRemainsUnavailable() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-unknown-error");
+        failed.setErrorCode("UNKNOWN_INTEGRATION_ERROR");
+        failed = runRepository.save(failed);
+        Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
+        Files.writeString(checkout.resolve("unknown-error.txt"), "capturable\n");
+
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
+        assertEquals("capturable", git(checkout, "show", captured.repositories().getFirst().snapshotSha() + ":unknown-error.txt"));
+        assertEquals(captured.repositories().getFirst().snapshotSha(),
+                git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        mockMvc.perform(post("/api/runs/{runId}/retry", failed.getId())
+                .header("Authorization", "Bearer " + token)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void capturesAfterGateApprovalCommitBeforeNextCheckpoint() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-after-gate-commit");
+        Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
+        String checkpoint = git(checkout, "rev-parse", "refs/hgdlc/checkpoints/" + failed.getId() + "/ai-start/main/base");
+        failed.setStatus(RunStatus.RUNNING);
+        failed.setErrorCode(null);
+        failed = runRepository.save(failed);
+        Files.writeString(checkout.resolve("approved.txt"), "approved work\n");
+        GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(failed.getId())
+                .nodeId("approval").status(GateStatus.APPROVED).build();
+        String approvalSha = approvalCommits.commitApprove(failed, gate, "approved", "tester",
+                identities.resolveTechnical());
+        assertNotEquals(checkpoint, approvalSha);
+        failed.setStatus(RunStatus.FAILED);
+        failed.setErrorCode("FAILURE_BEFORE_NEXT_CHECKPOINT");
+        failed = runRepository.save(failed);
+        Files.writeString(checkout.resolve("after-approval.txt"), "failure edits\n");
+
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        String snapshotSha = captured.repositories().getFirst().snapshotSha();
+
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
+        assertEquals(approvalSha, git(checkout, "rev-parse", snapshotSha + "^"));
+        assertEquals("approved work", git(checkout, "show", snapshotSha + ":approved.txt"));
+        assertEquals("failure edits", git(checkout, "show", snapshotSha + ":after-approval.txt"));
+        assertEquals(snapshotSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    @Test
+    void partialMultiRepositoryPushRetriesSamePinnedSha() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-multi-repo");
+        Path otherRemote = initGitRemoteRepo(tempDir.resolve("other-remote"));
+        Path otherCheckout = Path.of(failed.getWorkspaceRoot(), "other");
+        git(tempDir, "clone", otherRemote.toUri().toString(), otherCheckout.toString());
+        bindings.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(failed.getId())
+                .alias("other").repoUrl(otherRemote.toUri().toString()).targetBranch("main")
+                .workBranch("main").selectionOrder(1).createdAt(java.time.Instant.now())
+                .updatedAt(java.time.Instant.now()).build()));
+        Files.writeString(otherCheckout.resolve("other-edit.txt"), "first edit\n");
+        Path hook = otherRemote.resolve("hooks/pre-receive");
+        Files.writeString(hook, "#!/bin/sh\nexit 1\n");
+        hook.toFile().setExecutable(true);
+
+        var partial = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        String mainSha = partial.repositories().stream().filter(repository -> repository.alias().equals("main"))
+                .findFirst().orElseThrow().snapshotSha();
+        String otherSha = partial.repositories().stream().filter(repository -> repository.alias().equals("other"))
+                .findFirst().orElseThrow().snapshotSha();
+        assertEquals(FailureSnapshotStatus.PARTIAL, partial.status());
+        assertEquals(mainSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        Files.writeString(otherCheckout.resolve("other-edit.txt"), "later edit\n");
+        Files.delete(hook);
+
+        var retried = snapshots.retryPush(failed.getId(), partial.operationId(), "tester");
+
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, retried.status());
+        assertEquals(otherSha, retried.repositories().stream().filter(repository -> repository.alias().equals("other"))
+                .findFirst().orElseThrow().snapshotSha());
+        assertEquals(otherSha, git(otherRemote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        assertEquals("first edit", git(otherCheckout, "show", otherSha + ":other-edit.txt"));
+        assertEquals(mainSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    @Test
+    void explicitRunPurgeCascadesSnapshotRowsAndKeepsRemoteFailureBranch() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-purge");
+        Path runRoot = Path.of(failed.getWorkspaceRoot());
+        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        String sha = captured.repositories().getFirst().snapshotSha();
+
+        var purged = cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(
+                java.time.Instant.now().plusSeconds(60), false, "tester"));
+
+        assertEquals(1, purged.candidateRunCount());
+        assertTrue(runRepository.findById(failed.getId()).isEmpty());
+        assertTrue(operations.findByIdAndRunId(captured.operationId(), failed.getId()).isEmpty());
+        assertFalse(Files.exists(runRoot));
+        assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    private RunEntity failedAiRun(String flowId) throws Exception {
+        var flow = createPublishedFlow(flowId, """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Failed AI snapshot
+                description: AI failure checkpoint and retry proof
+                status: published
+                start_node_id: ai-start
+                failure_node_id: terminal-fail
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      Produce no repository mutation
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    on_success:
+                      transition: terminal-success
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal-success
+                    title: Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId), "ai-start");
+        UUID id = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Capture failed run");
+        RunEntity failed = waitForRunStatus(id, Duration.ofSeconds(10), RunStatus.FAILED);
+        failed.setPublishMode(RunPublishMode.BRANCH);
+        return runRepository.save(failed);
+    }
+
+    private String git(Path directory, String... arguments) throws Exception {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(arguments));
+        Process process = new ProcessBuilder(command).directory(directory.toFile())
+                .redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor(), () -> String.join(" ", command) + "\n" + output);
+        return output.strip();
+    }
+}

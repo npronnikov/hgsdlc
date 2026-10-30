@@ -5,11 +5,9 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
-import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -24,8 +22,6 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -48,7 +44,6 @@ public class FailureSnapshotService {
     private final RunWorkflowLockService locks;
     private final RunWorkspacePaths paths;
     private final WorkspacePort workspace;
-    private final RunGitCommandRunner gitRunner;
     private final JsonPayloads json;
 
     public boolean isAvailable(RunEntity run, List<RunRepositoryEntity> repositories) {
@@ -69,6 +64,7 @@ public class FailureSnapshotService {
             RunEntity run = getRun(runId);
             FailureSnapshotOperationEntity operation = operations.findByIdAndRunId(operationId, runId)
                     .orElseThrow(() -> new NotFoundException("Failure snapshot operation not found"));
+            ensureLocalSnapshotRetained(operation);
             return resumePushes(run, operation, repositories(run, bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)),
                     actorId, true);
         });
@@ -152,6 +148,7 @@ public class FailureSnapshotService {
     private FailureSnapshotResult resumeConfirmedRequest(RunEntity run, FailureSnapshotOperationEntity operation,
                                                          Map<String, RunRepositoryWorkspace> repositories,
                                                          String actorId) {
+        ensureLocalSnapshotRetained(operation);
         FailureSnapshotResult resumed = resumePushes(run, operation, repositories, actorId, true);
         if (resumed.repositories().stream().noneMatch(repository -> repository.snapshotSha() != null)
                 && resumed.repositories().stream().noneMatch(repository ->
@@ -159,6 +156,15 @@ public class FailureSnapshotService {
             throw new ConflictException("No selected repository could be captured");
         }
         return resumed;
+    }
+
+    private void ensureLocalSnapshotRetained(FailureSnapshotOperationEntity operation) {
+        if (!operation.isHasUnresolvedLocalSnapshot() && operation.getStatus() != FailureSnapshotStatus.SUCCEEDED
+                && parse(operation.getRepositoryStatesJson()).values().stream().anyMatch(state ->
+                "LOCAL_SNAPSHOT_EXPIRED".equals(state.errorCode)
+                        || "LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE".equals(state.errorCode))) {
+            throw new ConflictException("Local failure snapshot was discarded by workspace cleanup");
+        }
     }
 
     private FailureSnapshotResult resumePushes(RunEntity run, FailureSnapshotOperationEntity operation,
@@ -247,7 +253,7 @@ public class FailureSnapshotService {
     private Optional<FailureSnapshotGitService.CaptureResult> findPin(RunEntity run,
                                                                         RunRepositoryWorkspace repository,
                                                                         UUID operationId) {
-        if (!Files.isDirectory(repository.root())) {
+        if (!workspace.isDirectory(repository.root())) {
             return Optional.empty();
         }
         try {
@@ -262,36 +268,11 @@ public class FailureSnapshotService {
     }
 
     private void validateCheckout(RunEntity run, RunRepositoryWorkspace repository) {
-        if (!hasText(repository.repoUrl()) || !Files.isDirectory(repository.root())) {
+        if (!hasText(repository.repoUrl()) || !workspace.isDirectory(repository.root())) {
             throw new FailureSnapshotGitService.SnapshotException("FAILURE_SNAPSHOT_CHECKOUT_MISSING",
                     "Repository checkout or remote is missing");
         }
-        Path out = null;
-        Path err = null;
-        try {
-            out = Files.createTempFile("failure-snapshot-checkout-", ".out");
-            err = Files.createTempFile("failure-snapshot-checkout-", ".err");
-            CommandResult checked = gitRunner.runGitCommand(run.getId(),
-                    List.of("git", "rev-parse", "--is-inside-work-tree"), repository.root(), Map.of(), 30, out, err);
-            if (checked.exitCode() != 0 || checked.stdout() == null
-                    || !"true".equals(checked.stdout().strip())) {
-                throw new FailureSnapshotGitService.SnapshotException("FAILURE_SNAPSHOT_CHECKOUT_INVALID",
-                        "Repository checkout is invalid");
-            }
-            CommandResult topLevel = gitRunner.runGitCommand(run.getId(),
-                    List.of("git", "rev-parse", "--show-toplevel"), repository.root(), Map.of(), 30, out, err);
-            if (topLevel.exitCode() != 0 || topLevel.stdout() == null
-                    || !repository.root().toRealPath().equals(Path.of(topLevel.stdout().strip()).toRealPath())) {
-                throw new FailureSnapshotGitService.SnapshotException("FAILURE_SNAPSHOT_CHECKOUT_INVALID",
-                        "Repository checkout root is invalid");
-            }
-        } catch (IOException ex) {
-            throw new FailureSnapshotGitService.SnapshotException("FAILURE_SNAPSHOT_CHECKOUT_INVALID",
-                    "Repository checkout is invalid");
-        } finally {
-            try { if (out != null) Files.deleteIfExists(out); } catch (IOException ignored) { }
-            try { if (err != null) Files.deleteIfExists(err); } catch (IOException ignored) { }
-        }
+        git.validateCheckout(run, repository);
     }
 
     private RunEntity getRun(UUID runId) {

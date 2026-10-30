@@ -979,7 +979,6 @@ stateDiagram-v2
     RUNNING --> CRASHED : backend restart reconciliation
     CRASHED --> RUNNING : POST /api/runs/{runId}/recover
     FAILED --> RUNNING : POST /api/runs/{runId}/retry\nconfigurable retryable error + rollback
-    FAILED --> WAITING_PUBLISH : POST /api/runs/{runId}/publish/force\nsalvage: workspace жив, ошибка непользовательская, publishMode != local
     RUNNING --> CANCELLED : user cancel
     QUEUED --> CANCELLED : user cancel
     WAITING_GATE --> CANCELLED : user cancel
@@ -990,7 +989,9 @@ stateDiagram-v2
 
 > **Manual retry** (`POST /api/runs/{runId}/retry`): доступен для `FAILED`, если `run.error_code` входит в `runtime.retryable-node-error-codes`. Стандартный список включает validation/agent/session/ACP/summary/loop/command failures. Runtime находит последнюю failed execution, откатывает каждый repository к её `pre_attempt_sha` и создаёт новую попытку без изменения `run_id`. Flow-level автоматический retry настраивается отдельно через `retry_policy` AI-ноды.
 
-> **Force publish** (`POST /api/runs/{runId}/publish/force`, `RunPublishService.forcePublish`): принудительная публикация работы `FAILED`-рана штатным пайплайном (без `git push --force`). Условия: `status == FAILED`, workspace не очищен (`cleared_at == null`), `error_code` не входит в `runtime.human_error_codes` (неизвестные коды считаются непользовательскими), `publish_mode != local`. Переход выполняет `PublishPipelineTxService.resetPublishForForce` (аудит `publish_force_requested`), дальше — обычный паблиш: успех → `COMPLETED/SUCCEEDED`, ошибка → `PUBLISH_FAILED` с обычным retry. Доступность для UI отдаёт `RunResponse.force_publish_available`.
+> **Снимок ошибки** (`POST /api/runs/{runId}/failure-snapshots`, `FailureSnapshotService.capture`): ручное сохранение Git-отслеживаемых и новых неигнорируемых файлов в отдельной удалённой ветке `failure/<runId>`. Условия доступности: `status == FAILED`, `publish_mode != LOCAL`, `cleared_at == null`, каталог Run существует, хотя бы у одного выбранного репозитория есть `repoUrl`. `error_code`, статус публикации, failed-нода и checkpoint не участвуют в проверке; перед захватом каждого репозитория дополнительно проверяются его checkout и remote. Для UI доступность отдаёт `RunResponse.failure_snapshot_available`. Снимок использует отдельный Git index, не переключает рабочую ветку, не меняет её index и не делает force push. Ответ содержит статус и SHA по alias; при частичном результате `POST /api/runs/{runId}/failure-snapshots/{operationId}/retry-push` повторяет отправку закреплённого SHA без нового чтения рабочего дерева. `Idempotency-Key` позволяет восстановить результат исходного подтверждения через `GET /api/runs/{runId}/failure-snapshots/by-request/{requestKey}`. Повторный снимок дописывает удалённую ветку с сохранением достижимости прежних коммитов. Статус Run, состояние обычной публикации/PR и правила Retry не меняются.
+
+> **Хранение снимка**: `RunWorkspaceCleanupService` применяет обычные сроки и политику нехватки места к `FAILED`-workspace даже при неотправленном локальном SHA. Перед удалением он фиксирует причину и SHA в `failure_snapshot_local_discarded`, а повтор push становится недоступным. Удалённая ветка остаётся в Git и после обычной очистки, и после явного purge Run. `RUNNING`-workspace сохраняет прежнюю защиту. Блокировка `RunWorkflowLockService` сериализует снимок с Retry и очисткой только внутри одной JVM; для нескольких backend-инстансов с общим workspace необходима общая lease или маршрутизация к единственному владельцу.
 
 **Ключевые поля RunEntity:**
 
