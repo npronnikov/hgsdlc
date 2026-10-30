@@ -585,7 +585,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             : t('runConsole.failureSnapshotUnverified')}
           description={failureSnapshotResult && (
             <ul style={{ marginBottom: 0 }}>
-              {failureSnapshotResult.repositories.map((repository) => (
+              {failureSnapshotResult.repositories?.map((repository) => (
                 <li key={repository.alias}>
                   {repository.alias}: {repository.push_status ?? t('runConsole.failureSnapshotPending')}
                   {repository.error_code ? ` (${repository.error_code})` : ''}

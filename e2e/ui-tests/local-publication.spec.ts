@@ -34,6 +34,10 @@ async function prepare(page: Page, language: string) {
   }, language);
   await page.route(/^http:\/\/127\.0\.0\.1:15173\/api\//, async route => {
     const endpoint = new URL(route.request().url()).pathname.replace('/api', '');
+    if (endpoint === '/runs/local-run/failure-snapshots/latest') {
+      await route.fulfill({ status: 204 });
+      return;
+    }
     let data: unknown = [];
     // AppShell блокирует раздел, если /auth/me не вернёт полный набор permissions.
     if (endpoint === '/auth/me') data = {

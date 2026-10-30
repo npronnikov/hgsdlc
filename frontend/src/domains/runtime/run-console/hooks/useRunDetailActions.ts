@@ -85,7 +85,8 @@ export function useRunDetailActions({
     const requestAtLoad = actionRequestRef.current;
     void fetchLatestFailureSnapshot(runId).then((result) => {
       if (current && mountedRef.current && actionOwnerRef.current === runId
-          && actionRequestRef.current === requestAtLoad && result) {
+          && actionRequestRef.current === requestAtLoad && result
+          && Array.isArray(result.repositories)) {
         setFailureSnapshotState({ owner: runId, result, canResend: false });
       }
     }).catch(() => { /* A missing history should not block the run detail. */ });
@@ -319,7 +320,7 @@ export function useRunDetailActions({
     failureSnapshotBusy: snapshotBusyOwner === runId,
     failureSnapshotCanResend: failureSnapshotState?.owner === runId && failureSnapshotState.canResend,
     failureSnapshotCanRetryPush: failureSnapshotState?.owner === runId
-      && failureSnapshotState.result?.repositories.some((repository) =>
+      && failureSnapshotState.result?.repositories?.some((repository) =>
         repository.snapshot_sha && repository.push_status !== 'pushed'
         && !['LOCAL_SNAPSHOT_MISSING', 'LOCAL_SNAPSHOT_EXPIRED', 'LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE']
           .includes(repository.error_code ?? '')) === true,
