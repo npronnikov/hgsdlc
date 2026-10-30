@@ -131,6 +131,10 @@ class FailureSnapshotServiceTest {
             assertNotNull(((Map<?, ?>) persisted.get("main")).get("snapshot_sha"));
             assertNotNull(((Map<?, ?>) persisted.get("other")).get("snapshot_sha"));
             String sha = invocation.getArgument(2);
+            if (sha.equals(secondSha)) {
+                assertEquals(FailureSnapshotStatus.PENDING, operations.first().getStatus(),
+                        "a pushed repository must not make an in-progress operation look terminal");
+            }
             return sha.equals(firstSha)
                     ? new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, firstSha, null)
                     : new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.FAILED, null, "FAILURE_SNAPSHOT_PUSH_FAILED");

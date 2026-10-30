@@ -329,13 +329,13 @@ public class FailureSnapshotService {
     }
 
     private FailureSnapshotStatus status(Map<String, RepositoryState> states) {
-        long pushed = states.values().stream().filter(state -> "PUSHED".equals(state.status)).count();
-        if (pushed == states.size() && pushed > 0) return FailureSnapshotStatus.SUCCEEDED;
-        if (pushed > 0) return FailureSnapshotStatus.PARTIAL;
         if (states.values().stream().anyMatch(state -> "PENDING".equals(state.status)
                 || "CAPTURING".equals(state.status) || "CAPTURED".equals(state.status))) {
             return FailureSnapshotStatus.PENDING;
         }
+        long pushed = states.values().stream().filter(state -> "PUSHED".equals(state.status)).count();
+        if (pushed == states.size() && pushed > 0) return FailureSnapshotStatus.SUCCEEDED;
+        if (pushed > 0) return FailureSnapshotStatus.PARTIAL;
         return FailureSnapshotStatus.FAILED;
     }
 
