@@ -5,7 +5,7 @@ An `external_gate` node starts a Jenkins job or GitLab CI pipeline, waits for it
 ## Before you begin
 
 1. Ensure the backend can reach Jenkins/GitLab and the selected job or pipeline can check the Run branch. HG SDLC pushes the working branch to the remote when entering the gate and passes its name to the external system.
-2. Set `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` so adapter secrets survive backend restarts. Without it, they remain only in process memory. For `CALLBACK`, also set `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` to a URL the external system can reach. See [local installation](../getting-started/local-installation.md#настроить-external-gates) or [Docker Compose](../getting-started/docker-installation.md).
+2. Set `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` so adapter secrets survive backend restarts. Without it, they remain only in process memory. For `CALLBACK`, also set `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` to a URL the external system can reach. See [local installation](../getting-started/local-installation.md#настроить-external-gates) or [Docker Compose](../getting-started/docker-installation.md).
 3. Prepare a Jenkins username and API token or a GitLab access token with access to the target project and pipeline. Enter the secret separately from YAML; it cannot be read back.
 
 ## Create and test an adapter

@@ -58,7 +58,7 @@ late binding, два режима завершения). Vault исключён:
   `jenkins/JenkinsExternalGateProvider` (safe YAML, вложенные job URL, buildWithParameters,
   queue/build poll, callback, evidence: artifact → testReport → console).
 - `adapters/persistence/externalgate` — SecretStore-ы: `EncryptedDbSecretStore` (AES-256-GCM,
-  master key из `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY`), `InMemorySecretStore` (dev/тесты, warn при старте).
+  master key из `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`), `InMemorySecretStore` (dev/тесты, warn при старте).
 
 ## Интеграция с движком
 

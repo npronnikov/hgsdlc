@@ -42,7 +42,7 @@ docker compose -f deploy/compose.dev.yaml ps
 ## Настроить External Gates
 
 Для сохранения токенов адаптеров Jenkins/GitLab между перезапусками backend задайте
-`HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` в окружении процесса backend. Один раз
+`HGSDLC_SECRET_STORE_ENCRYPTION_KEY` в окружении процесса backend. Один раз
 сгенерируйте значение командой `openssl rand -base64 32`, сохраните его в защищённом месте
 и используйте тот же ключ при следующих запусках. Смена или потеря ключа сделает уже
 сохранённые токены недоступными. Без ключа токены хранятся только в памяти процесса.
@@ -55,7 +55,7 @@ docker compose -f deploy/compose.dev.yaml ps
 Перед запуском `./gradlew bootRun` установите переменные в терминале либо в Run Configuration IDE:
 
 ```bash
-export HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY='<сохранённый ключ Base64>'
+export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
 export HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='http://127.0.0.1:8080'
 ```
 

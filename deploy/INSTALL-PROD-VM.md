@@ -47,7 +47,7 @@ cp .env.prod.example .env.prod
 - `INITIAL_ADMIN_USERNAME` — логин первого администратора
 - `INITIAL_ADMIN_PASSWORD_FILE=/opt/hgsdlc/secrets/initial-admin-password`
 
-Для External Gates также задайте `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` —
+Для External Gates также задайте `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` —
 один раз создайте значение командой `openssl rand -base64 32` и сохраняйте его
 между перезапусками для расшифровки токенов адаптеров из БД. Без ключа токены
 хранятся только в памяти. Для режима входящего запроса задайте

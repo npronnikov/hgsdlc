@@ -54,7 +54,7 @@ cp .env.prod.example .env.prod
 
 Для External Gates добавьте в `.env.prod`:
 
-- `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` — один раз сгенерированный
+- `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` — один раз сгенерированный
   `openssl rand -base64 32` ключ для шифрования токенов адаптеров в БД. Храните его
   между обновлениями и перезапусками: при потере ключа сохранённые токены нельзя расшифровать.
   Если оставить значение пустым, токены будут храниться только в памяти backend.
