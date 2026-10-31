@@ -300,7 +300,7 @@ for case in ("default", "missing-file", "missing-directory", "empty-directory", 
     with running(directory, args, "missing") as base_url:
         warning = (directory / "missing.err").read_text()
         assert warning.count("[WARN]") == 1, warning
-        assert f"cli.js not found: {source / 'cli.js'};" in warning, warning
+        assert f"cli.js not found: {(source / 'cli.js').resolve()};" in warning, warning
         assert "GigaCode distribution is unavailable" in warning
         assert "restart the server" in warning
         output = (directory / "missing.out").read_text()

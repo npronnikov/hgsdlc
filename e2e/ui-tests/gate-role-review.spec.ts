@@ -301,7 +301,7 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     await capture(page, `${language}-actions-${width}`);
     await page.getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await noAuxiliaryUi(page);
-    const copy = language === 'ru' ? { approve: 'Одобрить результат', rework: 'Отправить на доработку', send: 'Ревью', confirm: 'Ок' }
+    const copy = language === 'ru' ? { approve: 'Одобрить результат', rework: 'Отправить на доработку', send: 'Ревью', confirm: 'ОК' }
       : { approve: 'Approve', rework: 'Rework', send: 'Send for review', confirm: 'OK' };
     for (const [index, action] of [copy.approve, copy.rework].entries()) {
       await openAction(page, action);

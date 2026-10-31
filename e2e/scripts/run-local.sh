@@ -120,6 +120,7 @@ if [[ "$SKIP_BACKEND" -eq 0 ]]; then
   (
     cd "$REPO_ROOT/backend"
     exec env SERVER_PORT="$BACKEND_PORT" SPRING_PROFILES_ACTIVE=e2e \
+      HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL="$BACKEND_URL" \
       ./gradlew bootRun --no-daemon
   ) > "$RUN_DIR/backend.log" 2>&1 &
   PIDS+=("$!")

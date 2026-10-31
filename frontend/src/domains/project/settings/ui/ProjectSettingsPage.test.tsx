@@ -106,10 +106,11 @@ describe('commit settings authorship', () => {
   it('places the visible settings inside the selected tab panel', async () => {
     page();
     await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
-    expect(within(screen.getByRole('tabpanel')).getByLabelText(en.projectSettings.commitMessageTemplate))
+    expect(within(screen.getByRole('tabpanel', { name: en.projectSettings.commitTemplatesTab }))
+      .getByLabelText(en.projectSettings.commitMessageTemplate))
       .toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: en.projectSettings.commitAuthorshipTab }));
-    expect(within(screen.getByRole('tabpanel')).getByRole('radio', {
+    expect(within(screen.getByRole('tabpanel', { name: en.projectSettings.commitAuthorshipTab })).getByRole('radio', {
       name: en.projectSettings.commitIdentityTechnical,
     })).toBeChecked();
   });

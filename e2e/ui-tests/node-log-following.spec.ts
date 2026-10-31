@@ -6,6 +6,10 @@ import { PERMISSION_KEYS } from '../../frontend/src/shared/auth/types';
 
 const monacoAssets = fileURLToPath(new URL('../../frontend/node_modules/monaco-editor/min/vs/', import.meta.url));
 const lines = (prefix: string, count = 100) => Array.from({ length: count }, (_, i) => `${prefix} line ${i}`).join('\n');
+const scrollLineUpKey = process.platform === 'darwin' ? 'Control+PageUp' : 'Control+ArrowUp';
+const scrollLineDownKey = process.platform === 'darwin' ? 'Control+PageDown' : 'Control+ArrowDown';
+const cursorTopKey = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
+const cursorBottomKey = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 
 async function prepare(page: Page, debuggerView = false, running = true) {
   page.on('pageerror', error => console.error('pageerror:', error.message));
@@ -116,10 +120,10 @@ for (const scenario of [
     const logs = await prepare(page, scenario.debuggerView, scenario.running);
     await expectTail(page);
     await page.locator('.node-detail-log-editor .monaco-editor').click({ position: { x: 120, y: 50 } });
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press(cursorBottomKey);
     await expectTail(page);
     const before = await metrics(page);
-    await page.keyboard.press('Control+ArrowUp');
+    await page.keyboard.press(scrollLineUpKey);
     await settleScroll(page);
     const after = await metrics(page);
     expect(after.gap).toBeGreaterThan(0);
@@ -127,8 +131,8 @@ for (const scenario of [
     const jump = page.getByRole('button', { name: 'Jump to end of log', exact: true });
     await expect(jump).toBeVisible();
     if (!scenario.running) {
-      await page.keyboard.press('Control+ArrowUp');
-      await page.keyboard.press('Control+ArrowDown');
+      await page.keyboard.press(scrollLineUpKey);
+      await page.keyboard.press(scrollLineDownKey);
       await settleScroll(page);
       expect((await metrics(page)).top).toBe(after.top);
       await expect(jump).toBeVisible();
@@ -142,14 +146,14 @@ for (const scenario of [
       expect((await metrics(page)).top).toBe(after.top);
       expect((await metrics(page)).selection).toEqual(after.selection);
     }
-    await page.keyboard.press('Control+ArrowUp');
+    await page.keyboard.press(scrollLineUpKey);
     await settleScroll(page);
     expect((await metrics(page)).top).toBeLessThan(after.top);
     await expect(jump).toBeVisible();
-    await page.keyboard.press('Control+End');
+    await page.keyboard.press(cursorBottomKey);
     await expectTail(page);
     await expect(jump).toBeHidden();
-    await page.keyboard.press('Control+ArrowUp');
+    await page.keyboard.press(scrollLineUpKey);
     await expect(jump).toBeVisible();
     await jump.click();
     await expectTail(page);
@@ -201,8 +205,8 @@ for (const theme of ['light', 'dark']) {
     await expect(page.locator('.node-detail-log-viewer .node-detail-log-controls')).toHaveCount(0);
     await expect(page.locator('.node-detail-tabs > .ant-tabs-nav .node-detail-log-controls')).toBeVisible();
     await viewer.locator('.monaco-editor').click({ position: { x: 120, y: 50 } });
-    await page.keyboard.press('Control+End');
-    await page.keyboard.press('Control+ArrowUp');
+    await page.keyboard.press(cursorBottomKey);
+    await page.keyboard.press(scrollLineUpKey);
     await expect(jump).toBeVisible();
     await expect(jump).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
     expect((await viewer.boundingBox())!.height).toBe(original!.height);
@@ -301,9 +305,9 @@ test('preserves history and selection, resumes by keyboard button and manual scr
   await expectTail(page);
   // Exercise Monaco keyboard navigation, not a programmatic scroll API.
   await page.locator('.node-detail-log-editor .monaco-editor').click({ position: { x: 120, y: 50 } });
-  await page.keyboard.press('Control+Home');
+  await page.keyboard.press(cursorTopKey);
   await expect(jump).toBeVisible();
-  await page.keyboard.press('Control+End');
+  await page.keyboard.press(cursorBottomKey);
   await expect(jump).toBeHidden();
   logs.stdout += '\nKEYBOARD-END';
   await expect.poll(async () => (await metrics(page)).value.endsWith('KEYBOARD-END')).toBe(true);

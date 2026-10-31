@@ -4,6 +4,11 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SERVER="$REPO_ROOT/cli/server.py"
 TMP_ROOT="$(mktemp -d)"
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  bash_profile_name=".bash_profile"
+else
+  bash_profile_name=".bashrc"
+fi
 
 cleanup() {
   if [[ -n "${SERVER_PID:-}" ]]; then
@@ -82,7 +87,7 @@ assert spec.loader is not None
 sys.modules[spec.name] = server
 spec.loader.exec_module(server)
 
-archive = server.build_gigacode_archive(fixture_dir / "cli.js")
+archive = server.build_gigacode_archive(fixture_dir)
 with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
     actual = sorted(member.name for member in tar.getmembers() if member.isfile())
 
@@ -605,7 +610,7 @@ SHELL=/bin/bash \
 PATH="$self_install_bin:/usr/bin:/bin" \
 "$self_install_home/.hgsdlc/bin/hgsdlc" install >/dev/null
 assert_contains "$(cat "$self_install_home/.zshrc")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
-assert_contains "$(cat "$self_install_home/.bashrc")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
+assert_contains "$(cat "$self_install_home/$bash_profile_name")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
 
 printf '%s\n' \
   '# >>> hgsdlc managed PATH >>>' \
@@ -631,7 +636,7 @@ if grep -Fxq 'export PATH="$HOME/.hgsdlc/bin:$PATH"' "$self_install_home/.zshrc"
 fi
 assert_contains "$(cat "$self_install_home/.zshrc")" '# disabled example: export PATH="$HOME/.hgsdlc/bin:$PATH"'
 assert_contains "$(cat "$self_install_home/.zshrc")" 'echo preserve-user-authored-block'
-if grep -Fxq 'export PATH="$HOME/.hgsdlc/bin:$PATH"' "$self_install_home/.bashrc"; then
+if grep -Fxq 'export PATH="$HOME/.hgsdlc/bin:$PATH"' "$self_install_home/$bash_profile_name"; then
   fail "uninstall must remove PATH entries created by later installs from another shell"
 fi
 
@@ -713,13 +718,13 @@ assert_contains "$removed_gigacode_update_output" "unknown command: gigacode"
 install_output="$(hgsdlc setup)"
 assert_contains "$install_output" "Installed gigacode to"
 assert_contains "$install_output" "$home_dir/.gigacode/bin"
-assert_contains "$install_output" "Added gigacode PATH entry to $home_dir/.bashrc"
-assert_contains "$install_output" "source $home_dir/.bashrc"
+assert_contains "$install_output" "Added gigacode PATH entry to $home_dir/$bash_profile_name"
+assert_contains "$install_output" "source $home_dir/$bash_profile_name"
 
 [[ -x "$home_dir/.gigacode/bin/gigacode" ]] || fail "setup must create gigacode launcher in managed install dir"
 [[ -f "$home_dir/.gigacode/bin/cli.js" ]] || fail "expected cli.js copied from gigacode archive"
 [[ "$(cat "$home_dir/.gigacode/.install-dir")" == "$home_dir/.gigacode/bin" ]] || fail "expected .install-dir to point at gigacode bin"
-assert_contains "$(cat "$home_dir/.bashrc")" 'export PATH="$HOME/.gigacode/bin:$PATH"'
+assert_contains "$(cat "$home_dir/$bash_profile_name")" 'export PATH="$HOME/.gigacode/bin:$PATH"'
 [[ ! -e "$npm_prefix/bin/gigacode" ]] || fail "setup must remove obsolete npm gigacode proxy"
 
 export PATH="$home_dir/.gigacode/bin:$PATH"
@@ -728,7 +733,7 @@ assert_contains "$proxy_version" "gigacode 0.0.1"
 
 same_setup_output="$(hgsdlc setup)"
 assert_contains "$same_setup_output" "Installed gigacode to"
-[[ "$(grep -Fc '$HOME/.gigacode/bin' "$home_dir/.bashrc")" == "1" ]] || fail "setup must not duplicate gigacode PATH entry"
+[[ "$(grep -Fc '$HOME/.gigacode/bin' "$home_dir/$bash_profile_name")" == "1" ]] || fail "setup must not duplicate gigacode PATH entry"
 
 cat > "$home_dir/.gigacode/bin/cli.js" <<'EOF'
 #!/usr/bin/env node
