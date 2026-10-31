@@ -11,9 +11,9 @@ function checkResponse(result: FlowValidationResponse): FlowValidationResponse {
 }
 
 /** Every request belongs to one flow, version and draft revision, even on A → B → A. */
-export function useFlowValidation({ owner, version, yaml }: { owner: string; version: string; yaml: string }) {
+export function useFlowValidation({ owner, version, yaml, enabled = true }: { owner: string; version: string; yaml: string; enabled?: boolean }) {
   const [retryRevision, setRetryRevision] = useState(0);
-  const identity = JSON.stringify([owner, version, yaml, retryRevision]);
+  const identity = JSON.stringify([owner, version, yaml, retryRevision, enabled]);
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
   const epoch = useRef(0);
@@ -29,6 +29,7 @@ export function useFlowValidation({ owner, version, yaml }: { owner: string; ver
     let active = true;
     const ownsRequest = () => active && currentIdentity.current === identity && epoch.current === requestEpoch;
     setState({ identity });
+    if (!enabled) return () => { active = false; };
     void validateFlowYaml(yaml).then(result => {
       if (!ownsRequest()) return;
       checkResponse(result);
@@ -37,9 +38,10 @@ export function useFlowValidation({ owner, version, yaml }: { owner: string; ver
       if (ownsRequest()) setState({ identity, error: error instanceof Error ? error.message : String(error) });
     });
     return () => { active = false; };
-  }, [identity, yaml]);
+  }, [enabled, identity, yaml]);
 
   const ensureValid = useCallback(async (draftYaml: string): Promise<boolean> => {
+    if (!enabled) return false;
     if (state.identity === identity && state.result?.valid === true && draftYaml === yaml) return true;
     const requestIdentity = identity;
     const requestEpoch = ++epoch.current;
@@ -58,16 +60,16 @@ export function useFlowValidation({ owner, version, yaml }: { owner: string; ver
       if (ownsRequest()) setState({ identity, error: error instanceof Error ? error.message : String(error) });
       return false;
     }
-  }, [identity, state, yaml]);
+  }, [enabled, identity, state, yaml]);
 
   const ownedState = state.identity === identity ? state : undefined;
   return {
     ensureValid,
     valid: ownedState?.result?.valid === true,
-    loading: !ownedState?.result && !ownedState?.error,
-    errors: ownedState?.result?.errors ?? [],
-    error: ownedState?.error ?? null,
-    normalizedAssignments: ownedState?.result?.valid ? ownedState.result.normalized_assignments : {},
+    loading: enabled && !ownedState?.result && !ownedState?.error,
+    errors: enabled ? ownedState?.result?.errors ?? [] : [],
+    error: enabled ? ownedState?.error ?? null : null,
+    normalizedAssignments: enabled && ownedState?.result?.valid ? ownedState.result.normalized_assignments : {},
     retry: useCallback(() => setRetryRevision(revision => revision + 1), []),
   };
 }

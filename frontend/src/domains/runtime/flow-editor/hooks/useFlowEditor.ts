@@ -179,9 +179,11 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [graphDirection, setGraphDirection] = useState<EdgeDirection>('TB');
   const [retryableNodeErrorCodes, setRetryableNodeErrorCodes] = useState<string[]>([]);
+  const [loadedEditorOwner, setLoadedEditorOwner] = useState<string | null>(null);
   const loadRequestRef = useRef(0);
   const actorId = typeof user?.id === 'string' ? user.id : user?.username || '';
   const editorOwner = JSON.stringify([token || '', actorId, isCreateMode ? 'create' : 'route', flowId ?? '']);
+  const validationReady = isCreateMode || loadedEditorOwner === editorOwner;
   const editorOwnerRef = useRef(editorOwner);
   const editorMountedRef = useRef(true);
   editorOwnerRef.current = editorOwner;
@@ -292,7 +294,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const sourceIdentity = JSON.stringify([editorOwner, versionsSlice.flowVersion, sourceRef.current.yaml]);
   const [validationDraft, setValidationDraftState] = useState<{ source: string; yaml: string } | null>(null);
   const validationYaml = validationDraft?.source === sourceIdentity ? validationDraft.yaml : sourceRef.current.yaml;
-  const serverValidation = useFlowValidation({ owner: `${editorOwner}\u0000${user?.username ?? ''}`, version: versionsSlice.flowVersion, yaml: validationYaml });
+  const serverValidation = useFlowValidation({ owner: `${editorOwner}\u0000${user?.username ?? ''}`, version: versionsSlice.flowVersion, yaml: validationYaml, enabled: validationReady });
   const setValidationDraft = (yaml: string) => setValidationDraftState({ source: sourceIdentity, yaml });
 
   // ---- publication slice ----
@@ -321,7 +323,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- validation (derived) ----
   const localValidationIssues = useMemo(
-    () => validateFlowIssues(
+    () => validationReady ? validateFlowIssues(
       nodesSlice.nodes,
       flowMeta,
       catalogSlice.skillsCatalog,
@@ -329,8 +331,9 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       t,
       catalogSlice.mcpServersCatalog,
       catalogSlice.mcpServersLoaded,
-    ),
+    ) : [],
     [
+      validationReady,
       nodesSlice.nodes,
       flowMeta,
       catalogSlice.skillsCatalog,
@@ -383,6 +386,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       versionsSlice.setResourceVersion(data.resource_version ?? 0);
       nodesSlice.setNodes(() => parsedNodes);
       nodesSlice.setSelectedNodeId(parsedNodes[0]?.id ?? null);
+      setLoadedEditorOwner(requestOwner);
       return true;
     } catch (err) {
       if (!shouldApply()) {
@@ -410,6 +414,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   // ---- loadFlow on flowId/create-mode change ----
   useEffect(() => {
     loadRequestRef.current += 1;
+    setLoadedEditorOwner(null);
     if (isCreateMode) {
       setFlowMetaState(emptyFlow);
       nodesSlice.setNodes(() => []);

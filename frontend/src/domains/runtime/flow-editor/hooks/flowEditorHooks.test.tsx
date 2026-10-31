@@ -3199,6 +3199,63 @@ describe('useFlowEditor', () => {
     });
   });
 
+  it('waits for an existing flow before showing validation issues or validating its YAML', async () => {
+    const pendingFlow = deferred<Record<string, unknown>>();
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
+      if (path === '/flows/my-flow') return pendingFlow.promise;
+      if (path === '/flows/my-flow/versions') return [];
+      if (path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { result } = renderHook(() => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }), { wrapper });
+
+    expect(result.current.validationErrors).toEqual([]);
+    expect(result.current.validationLoading).toBe(false);
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/flows/validate')).toBe(false);
+
+    await act(async () => {
+      pendingFlow.resolve({
+        flow_id: 'my-flow', title: 'My Flow', version: '1.0', status: 'published',
+        resource_version: 7, start_node_id: 'ai-1', failure_node_id: 'end-1',
+        flow_yaml: FLOW_YAML,
+      });
+      await pendingFlow.promise;
+    });
+
+    await waitFor(() => expect(result.current.validationErrors).toContain('Start AI node requires instruction: ai-1'));
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/flows/validate')).toBe(true);
+  });
+
+  it('does not reuse validation readiness when returning to a previously loaded route', async () => {
+    const secondA = deferred<Record<string, unknown>>();
+    let aLoads = 0;
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/flows/validate') return { valid: true, errors: [], normalized_assignments: {} };
+      if (path === '/flows/flow-a') {
+        aLoads += 1;
+        return aLoads === 1
+          ? { flow_id: 'flow-a', version: '1.0', status: 'published', start_node_id: 'ai-1', failure_node_id: 'end-1', flow_yaml: FLOW_YAML }
+          : secondA.promise;
+      }
+      if (path === '/flows/flow-b') return deferred<Record<string, unknown>>().promise;
+      if (path.endsWith('/versions') || path.startsWith('/skills') || path.startsWith('/subagents') || path === '/settings/mcp-servers') return [];
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    const { result, rerender } = renderHook(
+      ({ flowId }) => useFlowEditor({ flowId, isCreateMode: false }),
+      { wrapper, initialProps: { flowId: 'flow-a' } },
+    );
+    await waitFor(() => expect(result.current.flowMeta.flowId).toBe('flow-a'));
+    expect(result.current.validationErrors).toContain('Start AI node requires instruction: ai-1');
+
+    rerender({ flowId: 'flow-b' });
+    expect(result.current.validationErrors).toEqual([]);
+    rerender({ flowId: 'flow-a' });
+    expect(result.current.validationErrors).toEqual([]);
+    expect(aLoads).toBe(2);
+  });
+
   it.each([true, false])('switches the complete saved snapshot A → B → A (changed topology: %s)', async (changedTopology) => {
     const yamlA = '# original A comment\n' + FLOW_YAML;
     const endB = changedTopology ? 'end-2' : 'end-1';
