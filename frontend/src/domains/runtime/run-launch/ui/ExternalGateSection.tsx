@@ -57,7 +57,7 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
   const single = nodes.filter((node) => node.status === 'ok');
 
   return (
-    <div data-testid={TESTIDS.runLaunch.externalGateSection}>
+    <div className="run-launch-external-gates" data-testid={TESTIDS.runLaunch.externalGateSection}>
       {missing.map((node) => (
         <Alert
           key={node.node_id}
@@ -71,24 +71,20 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
         />
       ))}
       {single.map((node) => (
-        <Alert
-          key={node.node_id}
-          type="info"
-          showIcon
-          style={{ marginBottom: 8 }}
-          message={t('runLaunch.externalGateBound', {
+        <div key={node.node_id} className="run-launch-external-gate-bound">
+          {t('runLaunch.externalGateBound', {
             nodeId: node.node_id,
             adapter: node.active_adapters[0]?.display_name ?? node.adapter_type,
           })}
-        />
+        </div>
       ))}
       {loading && <Spin size="small" />}
       {choiceNodes.map((node) => (
         <Form.Item
           key={node.node_id}
+          className="run-launch-external-gate-choice"
           name={['external_gate_bindings', node.node_id]}
           label={t('runLaunch.externalGateChoose', { nodeId: node.node_id })}
-          style={{ marginBottom: 8 }}
         >
           <Select
             placeholder={t('runLaunch.externalGatePlaceholder')}

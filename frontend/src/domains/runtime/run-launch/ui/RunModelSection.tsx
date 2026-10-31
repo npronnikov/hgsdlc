@@ -2,6 +2,7 @@ import { Alert, Button, Form, Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { formatErrorMessage } from '@shared/index';
 import type { UseRunLaunchResult } from '../hooks';
+import { FieldHelp } from './FieldHelp';
 
 export function RunModelSection({ vm }: { vm: UseRunLaunchResult }): JSX.Element {
   const { t } = useTranslation();
@@ -27,11 +28,18 @@ export function RunModelSection({ vm }: { vm: UseRunLaunchResult }): JSX.Element
   }
   return (
     <div className="run-launch-model-section">
+      <div className="run-launch-field-heading">
+        <label htmlFor="run_model" className="run-launch-required-label">
+          {t('runLaunch.fieldRunModel')}
+        </label>
+        <FieldHelp
+          label={t('runLaunch.runModelHelpLabel')}
+          description={t('runLaunch.fieldRunModelExtra')}
+        />
+      </div>
       <Form.Item
         name="run_model"
-        label={t('runLaunch.fieldRunModel')}
         rules={[{ required: true, message: t('runLaunch.validationSelectRunModel') }]}
-        extra={t('runLaunch.fieldRunModelExtra')}
       >
         <Select
           loading={preflight.loading}

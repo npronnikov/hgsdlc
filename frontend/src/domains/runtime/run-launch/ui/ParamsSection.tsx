@@ -31,6 +31,7 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { displayUserName } from '@domains/runtime/lib';
 import type { UseRunLaunchResult } from '../hooks';
+import { FieldHelp } from './FieldHelp';
 
 interface ParamsSectionProps {
   vm: UseRunLaunchResult;
@@ -398,16 +399,24 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
       </Row>
       <Row gutter={12} className="run-launch-control-row run-launch-secondary-fields-row">
         <Col xs={24} md={12}>
-          <Form.Item
-            label={t('runLaunch.fieldWorkBranch')}
-            name="work_branch"
-            extra={workBranchBlocked ? t('runLaunch.workBranchBlockedMultiPr') : undefined}
-          >
-            <Input
-              placeholder={t('runLaunch.placeholderWorkBranch')}
-              disabled={workBranchBlocked}
-            />
-          </Form.Item>
+          <div className="run-launch-work-branch">
+            <div className="run-launch-field-heading">
+              <label htmlFor="work_branch">{t('runLaunch.fieldWorkBranch')}</label>
+              <FieldHelp
+                label={t('runLaunch.workBranchHelpLabel')}
+                description={t('runLaunch.workBranchHelp')}
+              />
+            </div>
+            <Form.Item
+              name="work_branch"
+              extra={workBranchBlocked ? t('runLaunch.workBranchBlockedMultiPr') : undefined}
+            >
+              <Input
+                placeholder={t('runLaunch.placeholderWorkBranch')}
+                disabled={workBranchBlocked}
+              />
+            </Form.Item>
+          </div>
         </Col>
       </Row>
       {publishModeValue === 'direct_push' && (

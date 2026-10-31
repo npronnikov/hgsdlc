@@ -272,12 +272,14 @@ export function RunLaunchPage(): JSX.Element {
                     />
                   </AutoComplete>
                   <RepoSection vm={vm} />
-                  <FlowSection vm={vm} />
+                  <div className="run-launch-flow-setup">
+                    <FlowSection vm={vm} />
+                    <ExternalGateSection
+                      nodes={externalGatePreflight.nodes}
+                      loading={externalGatePreflight.loading}
+                    />
+                  </div>
                   <RunModelSection vm={vm} />
-                  <ExternalGateSection
-                    nodes={externalGatePreflight.nodes}
-                    loading={externalGatePreflight.loading}
-                  />
                   <ParamsSection vm={vm} />
                 </div>
                 <div className="run-launch-section run-launch-section-params">

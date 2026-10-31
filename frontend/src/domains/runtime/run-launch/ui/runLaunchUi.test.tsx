@@ -7,7 +7,7 @@ import { ExternalGateSection, availableExternalGateBindings, externalGateLaunchR
 import userEvent from '@testing-library/user-event';
 import i18next from 'i18next';
 import type { UseRunLaunchResult } from '../hooks';
-import { FeatureRequestComposer, userFilesValidator } from './ParamsSection';
+import { FeatureRequestComposer, ParamsSection, userFilesValidator } from './ParamsSection';
 import { ApiRequestError } from '@shared/index';
 import type { RunModelPreflightResponse } from '../model';
 import { RunModelSection } from './RunModelSection';
@@ -77,8 +77,18 @@ describe('ExternalGateSection', () => {
     expect(screen.getByTestId('run-launch-external-gates')).toBeInTheDocument();
     expect(screen.getByText(/no ACTIVE jenkins adapter/i)).toBeInTheDocument();
     expect(screen.getByText(/Only/)).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     // Нет узлов выбора — селектов нет
     expect(screen.queryByTestId('run-launch-external-gate-g1')).not.toBeInTheDocument();
+  });
+
+  it('keeps a required adapter choice directly visible in the flow settings', () => {
+    const { container } = render(<FormHarness onForm={() => undefined} />);
+
+    expect(container.querySelector('.run-launch-external-gate-choice')).toContainElement(
+      screen.getByTestId('run-launch-external-gate-e2e-gate'),
+    );
+    expect(screen.getByText('Adapter for e2e-gate')).toBeInTheDocument();
   });
 });
 
@@ -451,7 +461,9 @@ describe('RunModelSection', () => {
     });
 
     expect(screen.getByText('Coding agent model')).toBeInTheDocument();
-    expect(screen.getByText('Used for AI nodes without a model and for configured models unavailable to this agent.')).toBeInTheDocument();
+    expect(screen.queryByText('Used for AI nodes without a model and for configured models unavailable to this agent.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'About coding agent model' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Coding agent model' })).toBeInTheDocument();
     expect(screen.queryByText('1 AI node(s) without a model will use this selection.')).not.toBeInTheDocument();
     expect(screen.getByText('1 unavailable node model(s) will be replaced after confirmation.')).toBeInTheDocument();
   });
@@ -497,4 +509,26 @@ describe('RunModelSection', () => {
     expect(screen.queryByText('Coding agent model')).not.toBeInTheDocument();
   });
 });
+});
+
+describe('Run launch compact field help', () => {
+  it('shows a short work branch label with accessible help', () => {
+    function Harness(): JSX.Element {
+      const [form] = Form.useForm();
+      const vm = {
+        form,
+        requiredEnvVars: [],
+        publishModeSelectOptions: [{ value: 'branch', label: 'Branch' }],
+        publishModeValue: 'branch',
+        selectedRepositoryAliasesValue: ['repo'],
+      } as unknown as UseRunLaunchResult;
+      return <Form form={form} layout="vertical"><ParamsSection vm={vm} /></Form>;
+    }
+
+    render(<Harness />);
+    expect(screen.getByText('Work branch')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'About work branch' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Work branch' })).toBeInTheDocument();
+    expect(screen.queryByText('Work branch for all selected repos')).not.toBeInTheDocument();
+  });
 });
