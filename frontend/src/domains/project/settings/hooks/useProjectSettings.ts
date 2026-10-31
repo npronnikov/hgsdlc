@@ -129,6 +129,7 @@ export interface ProjectSettingsHook {
   saveTemplates: (values: Record<string, string>) => Promise<void>;
   resetTemplates: () => Promise<void>;
   hasUnsavedTemplateChanges: () => boolean;
+  isTemplateFieldDirty: (field: keyof TemplateDefaultFlags) => boolean;
   saveRepositories: (
     values: { scm_provider_id?: string; repositories: { repo_url?: string }[] },
   ) => Promise<void>;
@@ -346,6 +347,11 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     return baseline !== null && !sameTemplates(templateValues(form.getFieldsValue([...TEMPLATE_FIELDS])), baseline);
   }, [form]);
 
+  const isTemplateFieldDirty = useCallback((field: keyof TemplateDefaultFlags) => {
+    const baseline = baselineRef.current;
+    return baseline !== null && form.getFieldValue(field) !== baseline[field];
+  }, [form]);
+
   const resetTemplates = useCallback(async () => {
     if (!projectId || !mountedRef.current || projectIdRef.current !== projectId || activeTemplateOperationRef.current) return;
     const captured = templateValues(form.getFieldsValue([...TEMPLATE_FIELDS]));
@@ -493,6 +499,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     saveTemplates,
     resetTemplates,
     hasUnsavedTemplateChanges,
+    isTemplateFieldDirty,
     saveRepositories,
     onRulesSaved,
     reload,

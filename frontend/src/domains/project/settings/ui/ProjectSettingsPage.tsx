@@ -32,7 +32,7 @@ import {
   EXTERNAL_GATES_SECTION,
   WEBHOOKS_SECTION,
 } from '../hooks';
-import type { ScmProviderConfig } from '../hooks';
+import type { ScmProviderConfig, TemplateDefaultFlags } from '../hooks';
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { LaunchProfilesSection } from './LaunchProfilesSection';
 import { ExternalGatesSection } from './ExternalGatesSection';
@@ -193,13 +193,61 @@ function RepositoryFormList({
 }
 
 interface TemplateEditorProps {
-  name: string | (string | number)[];
+  name: keyof TemplateDefaultFlags;
   label: string;
   hint: string;
   variableScope: 'publication' | 'approval' | 'takeover' | 'failure';
   isDefault: boolean;
   height?: number;
   monacoTheme: string;
+}
+
+type TemplateField = keyof TemplateDefaultFlags;
+
+const TEMPLATE_TABS: {
+  name: TemplateField;
+  tabLabelKey: string;
+  labelKey: string;
+  hintKey: string;
+  variableScope: TemplateEditorProps['variableScope'];
+  height: number;
+}[] = [
+  { name: 'publish_commit_message_template', tabLabelKey: 'projectSettings.templateTabPublication', labelKey: 'projectSettings.commitMessageTemplate', hintKey: 'projectSettings.commitMessageTemplateHint', variableScope: 'publication', height: 190 },
+  { name: 'human_approval_commit_message_template', tabLabelKey: 'projectSettings.templateTabApproval', labelKey: 'projectSettings.humanApprovalCommitTemplate', hintKey: 'projectSettings.humanApprovalCommitTemplateHint', variableScope: 'approval', height: 190 },
+  { name: 'takeover_snapshot_commit_message_template', tabLabelKey: 'projectSettings.templateTabTakeover', labelKey: 'projectSettings.takeoverSnapshotCommitTemplate', hintKey: 'projectSettings.takeoverSnapshotCommitTemplateHint', variableScope: 'takeover', height: 190 },
+  { name: 'failure_snapshot_commit_message_template', tabLabelKey: 'projectSettings.templateTabFailure', labelKey: 'projectSettings.failureSnapshotCommitTemplate', hintKey: 'projectSettings.failureSnapshotCommitTemplateHint', variableScope: 'failure', height: 190 },
+  { name: 'publish_pr_title_template', tabLabelKey: 'projectSettings.prTitleTemplate', labelKey: 'projectSettings.prTitleTemplate', hintKey: 'projectSettings.prTitleTemplateHint', variableScope: 'publication', height: 90 },
+  { name: 'publish_pr_body_template', tabLabelKey: 'projectSettings.prBodyTemplate', labelKey: 'projectSettings.prBodyTemplate', hintKey: 'projectSettings.prBodyTemplateHint', variableScope: 'publication', height: 240 },
+];
+
+function TemplateTabLabel({
+  name,
+  label,
+  form,
+  isDirty,
+}: {
+  name: TemplateField;
+  label: string;
+  form: ReturnType<typeof Form.useForm>[0];
+  isDirty: (field: TemplateField) => boolean;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const value = Form.useWatch(name, form);
+  const dirty = value !== undefined && isDirty(name);
+
+  return (
+    <span className="project-template-tab-label">
+      {label}
+      {dirty && (
+        <span
+          className="project-template-tab-dirty"
+          role="img"
+          aria-label={t('projectSettings.templateUnsavedChanges')}
+          title={t('projectSettings.templateUnsavedChanges')}
+        />
+      )}
+    </span>
+  );
 }
 
 const COMMON_TEMPLATE_VARIABLES = [
@@ -351,6 +399,7 @@ function EditableProjectSettingsPage(): JSX.Element {
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');
+  const [activeTemplate, setActiveTemplate] = useState<TemplateField>('publish_commit_message_template');
   const {
     scmProviders,
     loading,
@@ -371,6 +420,7 @@ function EditableProjectSettingsPage(): JSX.Element {
     saveTemplates,
     resetTemplates,
     hasUnsavedTemplateChanges,
+    isTemplateFieldDirty,
     saveRepositories,
     onRulesSaved,
   } = useProjectSettingsSettings(projectId);
@@ -499,6 +549,13 @@ function EditableProjectSettingsPage(): JSX.Element {
                         onFinish={(values) => {
                           void saveTemplates(values as Record<string, string>);
                         }}
+                        onFinishFailed={({ errorFields }) => {
+                          const firstInvalidTemplate = errorFields[0]?.name[0];
+                          if (typeof firstInvalidTemplate === 'string'
+                            && TEMPLATE_TABS.some((template) => template.name === firstInvalidTemplate)) {
+                            setActiveTemplate(firstInvalidTemplate as TemplateField);
+                          }
+                        }}
                       >
                         <SettingSection
                           title={t('projectSettings.runtimeCommits')}
@@ -524,59 +581,34 @@ function EditableProjectSettingsPage(): JSX.Element {
                           }
                           last
                         >
-                          <TemplateEditor
-                            name="publish_commit_message_template"
-                            label={t('projectSettings.commitMessageTemplate')}
-                            hint={t('projectSettings.commitMessageTemplateHint')}
-                            variableScope="publication"
-                            isDefault={defaultFlags.publish_commit_message_template}
-                            height={190}
-                            monacoTheme={monacoTheme}
-                          />
-                          <TemplateEditor
-                            name="human_approval_commit_message_template"
-                            label={t('projectSettings.humanApprovalCommitTemplate')}
-                            hint={t('projectSettings.humanApprovalCommitTemplateHint')}
-                            variableScope="approval"
-                            isDefault={defaultFlags.human_approval_commit_message_template}
-                            height={190}
-                            monacoTheme={monacoTheme}
-                          />
-                          <TemplateEditor
-                            name="takeover_snapshot_commit_message_template"
-                            label={t('projectSettings.takeoverSnapshotCommitTemplate')}
-                            hint={t('projectSettings.takeoverSnapshotCommitTemplateHint')}
-                            variableScope="takeover"
-                            isDefault={defaultFlags.takeover_snapshot_commit_message_template}
-                            height={190}
-                            monacoTheme={monacoTheme}
-                          />
-                          <TemplateEditor
-                            name="failure_snapshot_commit_message_template"
-                            label={t('projectSettings.failureSnapshotCommitTemplate')}
-                            hint={t('projectSettings.failureSnapshotCommitTemplateHint')}
-                            variableScope="failure"
-                            isDefault={defaultFlags.failure_snapshot_commit_message_template}
-                            height={190}
-                            monacoTheme={monacoTheme}
-                          />
-                          <TemplateEditor
-                            name="publish_pr_title_template"
-                            label={t('projectSettings.prTitleTemplate')}
-                            hint={t('projectSettings.prTitleTemplateHint')}
-                            variableScope="publication"
-                            isDefault={defaultFlags.publish_pr_title_template}
-                            height={90}
-                            monacoTheme={monacoTheme}
-                          />
-                          <TemplateEditor
-                            name="publish_pr_body_template"
-                            label={t('projectSettings.prBodyTemplate')}
-                            hint={t('projectSettings.prBodyTemplateHint')}
-                            variableScope="publication"
-                            isDefault={defaultFlags.publish_pr_body_template}
-                            height={240}
-                            monacoTheme={monacoTheme}
+                          <Tabs
+                            className="project-template-tabs"
+                            size="small"
+                            activeKey={activeTemplate}
+                            onChange={(key) => setActiveTemplate(key as TemplateField)}
+                            items={TEMPLATE_TABS.map((template) => ({
+                              key: template.name,
+                              forceRender: true,
+                              label: (
+                                <TemplateTabLabel
+                                  name={template.name}
+                                  label={t(template.tabLabelKey)}
+                                  form={form}
+                                  isDirty={isTemplateFieldDirty}
+                                />
+                              ),
+                              children: (
+                                <TemplateEditor
+                                  name={template.name}
+                                  label={t(template.labelKey)}
+                                  hint={t(template.hintKey)}
+                                  variableScope={template.variableScope}
+                                  isDefault={defaultFlags[template.name]}
+                                  height={template.height}
+                                  monacoTheme={monacoTheme}
+                                />
+                              ),
+                            }))}
                           />
                         </SettingSection>
                       </Form>

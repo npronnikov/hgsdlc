@@ -1619,6 +1619,39 @@ body {
   max-width: 804px;
 }
 
+.project-template-tabs > .ant-tabs-nav {
+  margin-bottom: 14px;
+}
+
+.project-template-tabs > .ant-tabs-nav::before,
+.project-template-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
+  display: none;
+}
+
+.project-template-tabs > .ant-tabs-nav .ant-tabs-tab {
+  margin: 0 4px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+
+.project-template-tabs > .ant-tabs-nav .ant-tabs-tab-active {
+  background: var(--surface-2);
+}
+
+.project-template-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.project-template-tab-dirty {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
 .launch-profiles-table .ant-table {
   border: 1px solid var(--border);
 }
