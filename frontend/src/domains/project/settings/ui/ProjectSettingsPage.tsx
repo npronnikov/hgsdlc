@@ -14,7 +14,6 @@ import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
-  canEditSettings,
   canEditProjectSettings,
   configureMonacoThemes,
   getMonacoThemeName,
@@ -395,7 +394,7 @@ function EditableProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();
-  const canManageExternalGates = canEditSettings(user);
+  const canManageExternalGates = canEditProjectSettings(user);
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');

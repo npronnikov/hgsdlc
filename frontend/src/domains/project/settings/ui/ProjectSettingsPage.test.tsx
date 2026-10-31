@@ -74,6 +74,12 @@ it('shows project webhooks in project settings navigation', async () => {
   expect(navItem(en.projectSettings.sectionWebhooks)).toBeInTheDocument();
 });
 
+it('shows external gates to a team user who can edit project settings without platform settings access', async () => {
+  page();
+  await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+  expect(navItem(en.projectSettings.sectionExternalGates)).toBeInTheDocument();
+});
+
 it('shows only read-only webhooks when project settings cannot be edited', () => {
   currentUser = { permissions: { project_settings_edit: false } };
   page();

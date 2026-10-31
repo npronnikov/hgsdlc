@@ -133,6 +133,19 @@ describe('ExternalGatesSection', () => {
     expect(screen.getByText(/Authorization: Bearer hgdcb_AbC123/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['ru', 'Недостаточно прав для управления внешними проверками в этом проекте.'],
+    ['en', 'You do not have permission to manage external gates in this project.'],
+  ])('localizes a forbidden adapter request in %s', async (language, expected) => {
+    await i18n.changeLanguage(language);
+    testConnection.mockRejectedValueOnce(new ApiRequestError(
+      'forbidden: PRODUCT_OWNER cannot manage external gates', 'forbidden', [], 403));
+    page();
+    fireEvent.click(screen.getByRole('button', { name: language === 'ru' ? 'Проверить подключение' : 'Test connection' }));
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText(/PRODUCT_OWNER cannot manage external gates/)).not.toBeInTheDocument();
+  });
+
   it('warns while editing only when the completion mode changes', async () => {
     page();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));

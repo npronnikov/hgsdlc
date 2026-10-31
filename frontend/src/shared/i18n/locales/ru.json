@@ -1852,6 +1852,7 @@
     "externalGatesDeleteContent": "Адаптер будет удалён из настроек проекта. Это действие нельзя отменить.",
     "externalGatesDeleteActiveRun": "Адаптер используется активным запуском. Завершите или отмените запуск перед удалением.",
     "externalGatesSaved": "Адаптер сохранён",
+    "externalGatesAccessDenied": "Недостаточно прав для управления внешними проверками в этом проекте.",
     "externalGatesCallbackBaseUrlRequired": "Задайте переменную окружения HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL — укажите базовый URL HGSDLC, доступный внешней системе, затем перезапустите backend. Либо выберите режим «Опрос результата».",
     "externalGatesConnectionSucceeded": "Подключение успешно",
     "externalGatesUnreachable": "Не удалось связаться с внешним сервисом для адаптера «{{name}}». Проверьте адрес и доступность сервиса с сервера приложения.",

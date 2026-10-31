@@ -2,6 +2,8 @@ package ru.hgd.sdlc.externalgate;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -14,6 +16,7 @@ import java.time.Instant;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.util.UUID;
+import java.util.Map;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -50,6 +53,38 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post(url).header("Authorization", "Bearer " + token)
                         .contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TEAM_MEMBER", "DEV", "QA", "SA"})
+    void teamMemberCanManageAdaptersOnlyInOwnProject(String role) throws Exception {
+        var team = createTeam("external-gate-" + role.toLowerCase());
+        Project own = createProject("https://example.com/external-gate-member.git", team.getId());
+        String username = "member-gate-" + UUID.randomUUID().toString().substring(0, 8);
+        createTeamUser(username, "password123", TeamRole.valueOf(role), team.getId());
+        String token = login(username, "password123");
+        String ownUrl = "/api/projects/" + own.getId() + "/external-gates/adapters";
+        String foreignUrl = "/api/projects/" + project.getId() + "/external-gates/adapters";
+
+        mockMvc.perform(get(ownUrl).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "providerType", "jenkins",
+                "displayName", "Team CI",
+                "configYaml", "connection:\n  baseUrl: http://127.0.0.1:8089\n  username: demo\njob:\n  path: e2e/gate-job\n",
+                "secretInput", "test-token",
+                "activate", false,
+                "completion_mode", "POLLING",
+                "completion_timeout_seconds", 300,
+                "poll_interval_seconds", 5));
+        mockMvc.perform(post(ownUrl).header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isCreated());
+        mockMvc.perform(get(foreignUrl).header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(foreignUrl).header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isNotFound());
     }
 
     @Test

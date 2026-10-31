@@ -118,6 +118,7 @@ class AuthorizationServiceTest {
         AuthorizationService service = service();
         assertEquals(project, service.requireLaunchFromProductUi(projectId, actor));
         assertEquals(project, service.requireLaunchFromRunConsole(projectId, actor));
+        assertEquals(project, service.requireProjectExternalGateManage(projectId, actor));
         assertDoesNotThrow(() -> service.requireCatalogEdit(actor));
         assertDoesNotThrow(() -> service.requirePlatformOperator(actor, "benchmark"));
         if ("ADMIN".equals(role)) assertDoesNotThrow(() -> service.requireUsersManage(actor));

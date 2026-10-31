@@ -49,6 +49,9 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const gates = useExternalGates(projectId);
+  const errorMessage = (error: unknown) => error instanceof ApiRequestError && error.status === 403
+    ? t('projectSettings.externalGatesAccessDenied')
+    : error instanceof Error ? error.message : String(error);
   const currentProjectId = useRef(projectId);
   currentProjectId.current = projectId;
   const [form] = Form.useForm<FormValues>();
@@ -126,7 +129,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
           || error.message.includes('public-base-url'));
       message.error(missingCallbackBaseUrl
         ? t('projectSettings.externalGatesCallbackBaseUrlRequired')
-        : error instanceof Error ? error.message : String(error));
+        : errorMessage(error));
     } finally { setSaving(false); }
   };
   const rotate = async (adapter: ExternalAdapterConfig) => {
@@ -139,7 +142,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
       if (currentProjectId.current !== submittedProjectId) return;
       if (response.callback_token) setToken(response.callback_token);
       await gates.reload();
-    } catch (error) { message.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { message.error(errorMessage(error)); }
     finally {
       rotating.current.delete(adapter.id);
       setRotatingIds(Array.from(rotating.current));
@@ -160,7 +163,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
         } catch (error) {
           message.error(error instanceof ApiRequestError && error.status === 409
             ? t('projectSettings.externalGatesDeleteActiveRun')
-            : error instanceof Error ? error.message : String(error));
+            : errorMessage(error));
         }
       },
     });
@@ -177,7 +180,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
           duration: 8,
         });
       } else message.warning(`${result.code}: ${result.message}`);
-    } catch (error) { message.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { message.error(errorMessage(error)); }
   };
 
   return <>

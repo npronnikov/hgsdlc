@@ -200,8 +200,10 @@ public class AuthorizationService implements AuthorizeUseCase {
     }
 
     public Project requireProjectExternalGateManage(UUID projectId, User user) {
-        Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
-        requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can manage external gates");
+        Project project = requireProjectEdit(projectId, user);
+        if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage external gates");
+        }
         return project;
     }
 

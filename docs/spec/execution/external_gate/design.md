@@ -76,7 +76,7 @@ late binding, два режима завершения). Vault исключён:
 
 | Endpoint | Назначение |
 |----------|-----------|
-| `GET/POST/PUT/DELETE /api/projects/{projectId}/external-gates/adapters` | CRUD проектных адаптеров; управление только ADMIN/FLOW_CONFIGURATOR, секрет write-only |
+| `GET/POST/PUT/DELETE /api/projects/{projectId}/external-gates/adapters` | CRUD проектных адаптеров; управление участникам команды проекта, кроме PRODUCT_OWNER, и ADMIN/FLOW_CONFIGURATOR; секрет write-only |
 | `POST /api/projects/{projectId}/external-gates/adapters/{id}/test-connection` | Безопасный GET метаданных job |
 | `POST /api/projects/{projectId}/external-gates/adapters/{id}/callback-token/rotate` | Ротация токена с однократным возвратом plaintext |
 | `GET /api/runs/external-gate-preflight?flow_canonical_name=` | Статус late binding по узлам |
@@ -132,7 +132,7 @@ Callback-режим требует, чтобы джоба сама сообщи�
 - Конкурентные дубликаты callback сворачиваются в duplicate_count (гонку
   вставок ловит констрейнт, отправитель получает 202).
 - Рантайм-эндпоинты гейта под run-scope authz (view/operate), CRUD адаптеров —
-  под проверкой проекта и роли ADMIN/FLOW_CONFIGURATOR; dedupe-ключ обрезается до 200; тело callback
+  под проверкой проекта; участники его команды, кроме PRODUCT_OWNER, и ADMIN/FLOW_CONFIGURATOR имеют доступ. Dedupe-ключ обрезается до 200; тело callback
   читается с жёстким лимитом байт до буферизации.
 - Недоступный секрет/конфиг на dispatch и poll — техническая ошибка гейта
   (SECRET_UNAVAILABLE/CONFIG_INVALID), не бесконечный ретрай до deadline.

@@ -15,7 +15,7 @@ Check Run changes in an external Jenkins job or GitLab CI pipeline and continue 
 
 ## Prepare the connection
 
-An `ADMIN` or `FLOW_CONFIGURATOR` creates an adapter in **project settings → External Gates**. Enter its provider, name, connection YAML, separate secret, and timeout. Jenkins requires `connection.baseUrl`, `connection.username`, `job.path`, and the user's API token. GitLab CI requires `connection.baseUrl`, `project.id`, `project.ref`, and an access token. Test the connection; the adapter must be `ACTIVE` for launch. Adapter secrets survive restarts when `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` is set.
+A member of the project's team (except `PRODUCT_OWNER`), an `ADMIN`, or a `FLOW_CONFIGURATOR` creates an adapter in **project settings → External Gates**. Enter its provider, name, connection YAML, separate secret, and timeout. Jenkins requires `connection.baseUrl`, `connection.username`, `job.path`, and the user's API token. GitLab CI requires `connection.baseUrl`, `project.id`, `project.ref`, and an access token. Test the connection; the adapter must be `ACTIVE` for launch. Adapter secrets survive restarts when `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` is set.
 
 ```yaml
 # Jenkins

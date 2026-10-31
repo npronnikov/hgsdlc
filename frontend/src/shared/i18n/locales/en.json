@@ -1848,6 +1848,7 @@
     "externalGatesDeleteContent": "This adapter will be removed from the project settings. This action can’t be undone.",
     "externalGatesDeleteActiveRun": "This adapter is used by an active run. Finish or cancel the run before deleting it.",
     "externalGatesSaved": "Adapter saved",
+    "externalGatesAccessDenied": "You do not have permission to manage external gates in this project.",
     "externalGatesCallbackBaseUrlRequired": "Set the HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL environment variable to the HGSDLC base URL reachable from the external system, then restart the backend. Alternatively, select “Result polling” mode.",
     "externalGatesConnectionSucceeded": "Connection succeeded",
     "externalGatesUnreachable": "Couldn’t reach the external service for adapter “{{name}}”. Check the URL and make sure the service is reachable from the application server.",

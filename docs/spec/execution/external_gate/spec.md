@@ -21,7 +21,7 @@ polling или входящий callback и продолжает Flow по од�
 
 | Участник | Роль |
 |---------|------|
-| ADMIN / FLOW_CONFIGURATOR | Настраивает адаптеры в настройках проекта |
+| Участник команды проекта, кроме PRODUCT_OWNER; ADMIN / FLOW_CONFIGURATOR | Настраивает адаптеры в настройках проекта |
 | Flow-автор | Объявляет узел `external_gate` с `adapter.type` и тремя handler-ами |
 | Внешняя система | Выполняет проверку (Jenkins job) и/или отправляет callback |
 | Ядро внешнего гейта | Dispatch, поллинг/deadline-сканер, журнал exchange, резолюция |

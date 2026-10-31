@@ -10,7 +10,7 @@ An `external_gate` node starts a Jenkins job or GitLab CI pipeline, waits for it
 
 ## Create and test an adapter
 
-An `ADMIN` or `FLOW_CONFIGURATOR` opens **project settings → External Gates**, adds an adapter, and selects **Jenkins** or **GitLab CI**. Enter a name, connection YAML, secret, completion mode, and timeout. For `POLLING`, also set the poll interval. Save the adapter and use **Test connection**. It must be `ACTIVE` to be selected for a Run.
+A member of the project's team (except `PRODUCT_OWNER`), an `ADMIN`, or a `FLOW_CONFIGURATOR` opens **project settings → External Gates**, adds an adapter, and selects **Jenkins** or **GitLab CI**. Enter a name, connection YAML, secret, completion mode, and timeout. For `POLLING`, also set the poll interval. Save the adapter and use **Test connection**. It must be `ACTIVE` to be selected for a Run.
 
 Jenkins YAML example (the separate secret is the API token for `svc-hgsdlc`):
 
