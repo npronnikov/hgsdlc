@@ -34,7 +34,7 @@ Content-Type: application/json
 
 Обязательны `project_id` и `flow_canonical_name`. Если не переданы, defaults: `publish_mode=branch`, `ai_session_mode=isolated_attempt_sessions`, target branch — default branch первого репозитория Project.
 
-Дополнительно поддерживаются `work_branch`, `env`, `outbound_hooks`, multi-repository aliases/mapping/branch overrides, `flow_repository_alias` и `run_model`.
+Дополнительно поддерживаются `work_branch`, `env`, multi-repository aliases/mapping/branch overrides, `flow_repository_alias` и `run_model`. Устаревшее поле `outbound_hooks` допускается для совместимости, но не выбирает получателей уведомлений.
 
 Неизвестные поля верхнего уровня отклоняются с HTTP 400. Ответ содержит `error.code=validation_error` и `error.message=Unsupported request field: <имя поля>`. Это относится и к удалённому полю `pr_commit_strategy`, включая значение `null`. Ошибки синтаксиса JSON возвращают общий текст `Malformed request body or parameter`.
 
@@ -44,29 +44,11 @@ Content-Type: application/json
 
 Используйте новый `Idempotency-Key` для нового бизнес-запроса и тот же ключ для безопасного повтора потерянного HTTP-ответа.
 
-## Inbound webhook
-
-```http
-POST /api/webhooks/in/{name}
-Authorization: ApiKey <token>
-Content-Type: application/json
-```
-
-```json
-{
-  "runId": "00000000-0000-0000-0000-000000000000",
-  "value": "approved",
-  "payload": {
-    "source": "ci"
-  }
-}
-```
-
-Inbound hook предварительно создается в Settings. Его имя находится в URL, а payload связывается с ожидающим Run согласно конфигурации hook.
-
 ## Outbound webhook
 
-Создайте endpoint в Settings → Webhooks и подключите его при запуске. Платформа сохраняет записи отправки на уровне Run. Используйте HTTPS, проверяйте authentication header на принимающей стороне и делайте consumer идемпотентным.
+Создайте получателя в настройках проекта → «Вебхуки» и включите отправку для этого проекта. По умолчанию она выключена. События запуска автоматически доставляются подходящим получателям этого проекта; отдельный выбор при запуске не нужен. Выключение отправки прекращает уведомления, включая события гейтов, но не влияет на работу самих гейтов. Платформа сохраняет записи доставки на уровне Run. Используйте HTTPS, проверяйте authentication header на принимающей стороне и делайте consumer идемпотентным.
+
+Настройки доступны через `GET/PUT /api/projects/{projectId}/webhooks/settings`, получатели — через `GET/POST /api/projects/{projectId}/webhooks/outbound` и `GET/PUT/DELETE /api/projects/{projectId}/webhooks/outbound/{id}`. История доставок: `GET /api/runs/{runId}/outbound-records`. При переходе на проектные настройки прежние глобальные получатели и их история удаляются.
 
 ## External Gate callback
 
@@ -107,7 +89,7 @@ provider-specific маршрут `/api/external-gates/callback/{providerType}` �
 - `400` — неверный payload, неизвестное поле верхнего уровня или отсутствует idempotency key.
 - `401` — ключ отсутствует, истек, отозван или неверен.
 - `403` — ключ не разрешен для Project.
-- `404` — Project/hook не найден.
+- `404` — Project/hook не найден или недоступен пользователю.
 - `409` — конфликт состояния или idempotency payload.
 
 Обычные UI endpoints используют session authentication и не являются заменой внешнему стабильному API `/api/external/v1`.

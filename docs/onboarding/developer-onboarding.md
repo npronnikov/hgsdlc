@@ -1584,7 +1584,7 @@ classDiagram
 - **Catalog** — URL/ref/credentials каталога, ветки публикации и repair/import;
 - **SCM Providers** — именованные API connections (`github`, `bitbucket`, `bitbucket-cloud`, `gitea`, `source-control`) для создания и отслеживания PR;
 - **MCP Servers** — canonical name, enabled flag и provider-neutral config, на которую ссылается `mcp_refs`;
-- **API Keys** и **Webhooks** — machine access и событийные интеграции;
+- **API Keys** — machine access; исходящие webhooks настраиваются отдельно для каждого проекта;
 - **Настройки сервера** — параметры сбора метрик и очистки воркспейсов runs; **Мониторинг** — график CPU/RAM, свободное место и журналы.
 
 Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. MCP-конфигурацию изменяет только `ADMIN`; preview показывает, как она будет материализована для выбранного coding agent.
@@ -1618,13 +1618,13 @@ MCP server создаётся в `/api/settings/mcp-servers` под устойч
 
 ### Webhooks
 
-Двунаправленная HTTP-интеграция платформы с внешними системами.
+Исходящие HTTP-уведомления платформы о событиях запусков конкретного проекта.
 
-**OutboundHook** — платформа отправляет HTTP-запрос на внешний URL при событиях run: `RUN_STARTED`, `RUN_COMPLETED`, `RUN_FAILED`, `GATE_WAITING`, `GATE_DECIDED`, `WAITING_PUBLISH` и др. Все настроенные хуки автоматически работают для запусков всех проектов по соответствующему событию; каждый вызов пишется в `OutboundHookRecordEntity` (аудит).
+**OutboundHook** — платформа отправляет HTTP-запрос на внешний URL при событиях run: `RUN_STARTED`, `RUN_COMPLETED`, `RUN_FAILED`, `GATE_WAITING`, `GATE_DECIDED`, `WAITING_PUBLISH` и др. Для каждого проекта есть свой каталог и переключатель, по умолчанию выключенный. Отправляются только хуки проекта запуска с совпадающим событием; каждый вызов пишется в `OutboundHookRecordEntity` (аудит).
 
-**InboundHook** — платформа открывает именованный HTTP-endpoint, который внешняя система вызывает для разблокировки ожидающей ноды или передачи результата.
+Выключение уведомлений не меняет состояние ручных или внешних гейтов. При переходе с глобальных настроек миграция удаляет прежние хуки и историю их доставок.
 
-Конфигурируется в Settings (роль Admin). Домен: `domain/webhook/`, сервис: `application/webhook/`.
+Конфигурируется в настройках проекта пользователями с `project_settings_edit`. Домен: `domain/webhook/`, сервис: `application/webhook/`.
 
 ### API Keys
 

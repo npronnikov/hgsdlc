@@ -11,14 +11,13 @@ domain: integrations
 
 # External API and webhooks
 
-Connect HG SDLC to CI or an issue tracker: the external system can launch Flows, and the platform can report progress back to it. API launches use access keys; event exchange uses webhooks.
+Connect HG SDLC to CI or an issue tracker: the external system can launch Flows, and the platform can report progress back to it. API launches use access keys; event notifications use outbound webhooks.
 
 ## Who is involved
 
 - An external system with an API key launches a Run through the External API.
-- An external system calls a configured inbound webhook.
 - HG SDLC sends events to configured outbound notification destinations.
-- `ADMIN` manages API keys; authorized operators configure webhooks.
+- `ADMIN` manages API keys; users who can edit project settings manage that project's webhooks.
 
 ## External API
 
@@ -30,19 +29,12 @@ Connect HG SDLC to CI or an issue tracker: the external system can launch Flows,
 
 The secret is stored as a hash for verification and is not returned again after creation.
 
-## Inbound webhooks
-
-1. An operator creates a named inbound webhook configuration.
-2. The external system calls `/api/webhooks/in/{name}` with the agreed data.
-3. The system checks the configuration and performs the associated action.
-4. The association between the webhook and the Run is saved for diagnostics.
-
 ## Outbound webhooks
 
-1. An operator creates a recipient destination and selects events and authentication parameters.
-2. When a Run event occurs, the system constructs an HTTP request.
-3. The delivery result is recorded in the outbound notification history.
-4. The user can view the Run's delivery history.
+1. Open **Project Settings → Webhooks**, create a recipient destination, and select an event and authentication parameters.
+2. Enable outbound webhooks for that project. They are disabled by default.
+3. For each Run event, the platform sends requests only to matching destinations in that Run's project.
+4. Delivery results appear in the Run history. Turning webhooks off stops notifications only; human and external gates keep working.
 
 ## Things to consider
 
@@ -50,13 +42,14 @@ The secret is stored as a hash for verification and is not returned again after 
 - When launching through the External API, send the `Idempotency-Key` header. To retry the same request, reuse the original key and the same data; a new key indicates a separate request.
 - A notification recipient's error does not change the Run status already recorded.
 - Webhook/API secrets are not returned in plain text in ordinary read API responses.
+- Upgrading to project settings deletes the old outbound webhook configurations and their delivery history.
 
 ## Where to find it
 
 - External API: `POST /api/external/v1/runs/launch`.
 - API keys: `/api/settings/api-keys`.
-- Inbound event reception: `POST /api/webhooks/in/{name}`.
-- Webhook configuration: `/api/webhooks/inbound`, `/api/webhooks/outbound`.
+- Webhook settings: `/api/projects/{projectId}/webhooks/settings` and `/api/projects/{projectId}/webhooks/outbound`.
+- Run delivery history: `/api/runs/{runId}/outbound-records`.
 
 ## Further reading
 
