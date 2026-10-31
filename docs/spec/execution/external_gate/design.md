@@ -58,7 +58,7 @@ late binding, два режима завершения). Vault исключён:
   `jenkins/JenkinsExternalGateProvider` (safe YAML, вложенные job URL, buildWithParameters,
   queue/build poll, callback, evidence: artifact → testReport → console).
 - `adapters/persistence/externalgate` — SecretStore-ы: `EncryptedDbSecretStore` (AES-256-GCM,
-  master key из `HGSDLC_SECRET_MASTER_KEY`), `InMemorySecretStore` (dev/тесты, warn при старте).
+  master key из `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY`), `InMemorySecretStore` (dev/тесты, warn при старте).
 
 ## Интеграция с движком
 
@@ -82,7 +82,7 @@ late binding, два режима завершения). Vault исключён:
 | `GET /api/runs/external-gate-preflight?flow_canonical_name=` | Статус late binding по узлам |
 | `GET /api/runs/{runId}/external-gates?nodeExecutionId={id}`, `/api/external-gates/executions/{id}/exchanges` | UI выбранной попытки и её HTTP-обменов; без фильтра первый endpoint возвращает все попытки |
 | `POST /api/external-gates/executions/{id}/retry-dispatch` | Ручной retry DELIVERY_UNKNOWN |
-| `POST /api/external-gates/callback/{providerType}` и `POST /api/external-gates/callback/{runId}/{gateId}` | Публичные callback (permitAll), `Authorization: Callback <token>` |
+| `POST /api/external-gates/callback/{providerType}` и `POST /api/external-gates/callback/{runId}/{gateId}` | Публичные callback (permitAll), `Authorization: Bearer <token>` |
 
 POST создания требует явный `completion_mode`; технический ID генерирует сервер.
 CALLBACK при создании или переходе из POLLING выпускает 32 случайных байта в
@@ -99,7 +99,7 @@ Callback-режим требует, чтобы джоба сама сообщи�
    Джоба получает `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` при каждом запуске,
    проверяет ветку из `HGSDLC_RUN_BRANCH`/`HGSDLC_REPO_*_BRANCH`.
 2. Post-build step (shared library / plugin / `curl` в pipeline):
-   `curl -X POST -H "Authorization: Callback $HGSDLC_CALLBACK_TOKEN" \
+   `curl -X POST -H "Authorization: Bearer $HGSDLC_CALLBACK_TOKEN" \
    -H "X-HGSDLC-Event-Id: ${JOB_NAME}#${BUILD_NUMBER}:completed" \
    -d "{\"gate_id\":\"$HGSDLC_GATE_ID\",\"building\":false,\"result\":\"${currentBuild.result}\",\"build_number\":${BUILD_NUMBER},\"build_url\":\"${BUILD_URL}\"}" \
    "$HGSDLC_CALLBACK_URL"`
@@ -140,8 +140,9 @@ Callback-режим требует, чтобы джоба сама сообщи�
 ## Известные ограничения (v1)
 
 - Single-JVM dispatch/poll (как весь runtime); multi-instance потребует lease.
-- Jenkins поддерживает `callback.contextPlacement` в YAML; для GitLab контекст
-  передаётся переменными pipeline.
+- Jenkins получает ID гейта и callback URL параметрами `buildWithParameters`;
+  GitLab получает их переменными pipeline. Callback-токен передаётся только
+  входящим запросом в заголовке `Authorization`.
 - Benchmark пока не передаёт выбор адаптера при нескольких ACTIVE конфигурациях
   одного типа и не сможет запустить такой Flow.
 - Callback резолвится синхронно в HTTP-потоке (evidence ≤ ~24с); при медленных

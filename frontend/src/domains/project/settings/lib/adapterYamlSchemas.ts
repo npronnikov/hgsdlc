@@ -58,18 +58,6 @@ const jenkinsSchema = {
         },
       },
     },
-    callback: {
-      type: 'object',
-      additionalProperties: false,
-      description: 'Куда положить контекст гейта в callback-режиме (сам режим — поле адаптера в БД)',
-      properties: {
-        contextPlacement: {
-          type: 'string',
-          enum: ['body', 'headers'],
-          default: 'body',
-        },
-      },
-    },
   },
 };
 

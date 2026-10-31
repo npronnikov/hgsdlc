@@ -4,10 +4,12 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { CopyOutlined } from '@ant-design/icons';
 import { App, Button, Descriptions, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { apiRequest } from '@shared/index';
+import { formatDateTimeRu } from '@shared/lib/format';
 import { TESTIDS } from '@shared/testids/testids';
 
 export interface StepSummaryFailure {
@@ -82,6 +84,14 @@ interface ExternalGatePanelProps {
   runId: string | null | undefined;
   nodeExecutionId: string;
   active: boolean;
+}
+
+function formatExchangeBody(body: string): string {
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2);
+  } catch {
+    return body;
+  }
 }
 
 export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGatePanelProps): JSX.Element | null {
@@ -240,7 +250,21 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
         columns={[
           { title: '#', dataIndex: 'sequence_no', width: 44 },
           { title: t('runDetail.externalGateColDir'), dataIndex: 'direction', width: 90 },
-          { title: t('runDetail.externalGateColType'), dataIndex: 'exchange_type' },
+          {
+            title: t('runDetail.externalGateColType'),
+            dataIndex: 'exchange_type',
+            render: (value: string) => (
+              <span title={value.length > 9 ? value : undefined}>
+                {value.length > 9 ? `${value.slice(0, 9)}...` : value}
+              </span>
+            ),
+          },
+          {
+            title: t('runDetail.externalGateColRecordedAt'),
+            dataIndex: 'created_at',
+            width: 170,
+            render: (value: string) => <span className="mono">{formatDateTimeRu(value)}</span>,
+          },
           {
             title: t('runDetail.externalGateColCode'),
             dataIndex: 'response_code',
@@ -280,23 +304,25 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
       />
       <Modal
         open={selectedBody !== null}
+        style={{ top: 24 }}
         title={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateRequestBody' : 'runDetail.externalGateResponseBody')}
         onCancel={() => setSelectedBody(null)}
-        footer={(
-          <Space>
-            <Button
-              aria-label={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateCopyRequestBody' : 'runDetail.externalGateCopyResponseBody')}
-              onClick={() => void copyBody(selectedBody?.body ?? '')}
-            >
-              {t('common.copy')}
-            </Button>
-            <Button onClick={() => setSelectedBody(null)}>{t('common.close')}</Button>
-          </Space>
-        )}
+        footer={<Button onClick={() => setSelectedBody(null)}>{t('common.close')}</Button>}
       >
-        <pre className="code-block" style={{ maxHeight: 480, overflow: 'auto' }}>
-          {selectedBody?.body}
-        </pre>
+        <div className="external-gate-body-viewer">
+          <pre className="code-block" style={{ margin: 0, width: '100%', boxSizing: 'border-box', maxHeight: 'min(480px, 50vh)', overflow: 'auto' }}>
+            {selectedBody ? formatExchangeBody(selectedBody.body) : null}
+          </pre>
+          <Button
+            aria-label={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateCopyRequestBody' : 'runDetail.externalGateCopyResponseBody')}
+            className="external-gate-body-copy"
+            icon={<CopyOutlined />}
+            onClick={() => void copyBody(selectedBody?.body ?? '')}
+            size="small"
+            title={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateCopyRequestBody' : 'runDetail.externalGateCopyResponseBody')}
+            type="text"
+          />
+        </div>
       </Modal>
     </div>
   );

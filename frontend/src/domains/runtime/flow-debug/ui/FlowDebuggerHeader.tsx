@@ -13,6 +13,7 @@
 import { Alert, Button, Dropdown, Space, Tooltip } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import {
+  AppstoreOutlined,
   DownOutlined,
   PlayCircleOutlined,
   StopOutlined,
@@ -170,7 +171,9 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
             </>
           )}
           <Dropdown trigger={['click']} menu={viewsMenu}>
-            <Button>{t('flowDebug.btnViews')} <DownOutlined /></Button>
+            <Button type="text" icon={<AppstoreOutlined />}>
+              {t('flowDebug.btnViews')} <DownOutlined />
+            </Button>
           </Dropdown>
         </Space>
       </div>

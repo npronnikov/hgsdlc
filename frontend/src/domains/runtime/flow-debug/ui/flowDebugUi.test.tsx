@@ -218,6 +218,14 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     expect(rows[1]!.className).toContain('debugger-run-item--selected');
     expect(searchParam(captured, 'runId')).toBe('run-2');
   });
+
+  it('keeps panel visibility controls visually secondary to run actions', async () => {
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow', captured);
+    await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
+
+    expect(screen.getByRole('button', { name: /views/i })).toHaveClass('ant-btn-text');
+  });
 });
 });
 

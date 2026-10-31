@@ -4,6 +4,7 @@
 
 - [Получить код](#получить-код)
 - [Запустить PostgreSQL](#запустить-postgresql)
+- [Настроить External Gates](#настроить-external-gates)
 - [Запустить backend](#запустить-backend)
 - [Запустить frontend](#запустить-frontend)
 - [Проверить установку](#проверить-установку)
@@ -37,6 +38,28 @@ docker compose -f deploy/compose.dev.yaml ps
 | Database | `hgsdlc` |
 | Username | `hgsdlc` |
 | Password | `hgsdlc` |
+
+## Настроить External Gates
+
+Для сохранения токенов адаптеров Jenkins/GitLab между перезапусками backend задайте
+`HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` в окружении процесса backend. Один раз
+сгенерируйте значение командой `openssl rand -base64 32`, сохраните его в защищённом месте
+и используйте тот же ключ при следующих запусках. Смена или потеря ключа сделает уже
+сохранённые токены недоступными. Без ключа токены хранятся только в памяти процесса.
+
+Для режима входящего запроса задайте также `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` —
+базовый URL backend, доступный Jenkins/GitLab. Например, если эмулятор и backend запущены
+на одном компьютере, используйте `http://127.0.0.1:8080`. Адрес `localhost` не подойдёт,
+если внешняя система работает на другом компьютере или в контейнере.
+
+Перед запуском `./gradlew bootRun` установите переменные в терминале либо в Run Configuration IDE:
+
+```bash
+export HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY='<сохранённый ключ Base64>'
+export HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='http://127.0.0.1:8080'
+```
+
+В режиме опроса результата callback URL не требуется.
 
 ## Запустить backend
 

@@ -374,8 +374,8 @@ public class ExternalAdapterConfigService {
         if (mode == ExternalGateCompletionMode.CALLBACK
                 && (properties.getPublicBaseUrl() == null || properties.getPublicBaseUrl().isBlank())) {
             throw new ValidationException(
-                    "CALLBACK completion requires a public-base-url reachable from the external system;"
-                            + " use polling mode otherwise");
+                    "To use CALLBACK completion, set the HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL environment variable"
+                            + " to a base URL reachable from the external system. Otherwise, use polling mode.");
         }
     }
 

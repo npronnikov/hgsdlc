@@ -9,7 +9,7 @@ import java.util.Map;
  * <pre>
  * connection: { baseUrl, username, crumb: auto|on|off }
  * job: { path, parameters: {...} }
- * completion (mode/timeout/pollInterval) — поля адаптера в БД; contextPlacement: { callback: { contextPlacement: body } } при callback-режиме
+ * completion (mode/timeout/pollInterval) — поля адаптера в БД.
  * </pre>
  */
 public record JenkinsGateConfig(
@@ -17,13 +17,10 @@ public record JenkinsGateConfig(
         String username,
         CrumbMode crumb,
         String jobPath,
-        Map<String, String> parameters,
-        ContextPlacement contextPlacement
+        Map<String, String> parameters
 ) implements ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig {
 
     public enum CrumbMode { AUTO, ON, OFF }
-
-    public enum ContextPlacement { BODY, HEADERS }
 
     public enum ContentType { FORM_URLENCODED }
 

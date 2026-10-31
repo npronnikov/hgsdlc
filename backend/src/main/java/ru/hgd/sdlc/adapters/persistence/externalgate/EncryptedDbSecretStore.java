@@ -17,7 +17,7 @@ import java.util.UUID;
 
 /**
  * Серверное хранилище секретов: AES-256-GCM, шифротекст в БД, master key —
- * только вне БД (env HGSDLC_SECRET_MASTER_KEY, base64 из 32 байт). Потеря ключа
+ * только вне БД (env HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY, base64 из 32 байт). Потеря ключа
  * означает повторный ввод токенов командами: восстановления нет.
  */
 public class EncryptedDbSecretStore implements SecretStorePort {
@@ -106,7 +106,7 @@ public class EncryptedDbSecretStore implements SecretStorePort {
     public static byte[] decodeMasterKey(String base64) {
         byte[] key = Base64.getDecoder().decode(base64.trim());
         if (key.length != 32) {
-            throw new IllegalArgumentException("HGSDLC_SECRET_MASTER_KEY must decode to 32 bytes");
+            throw new IllegalArgumentException("HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY must decode to 32 bytes");
         }
         return key;
     }

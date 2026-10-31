@@ -82,12 +82,13 @@ Inbound hook предварительно создается в Settings. Его
 Скопируйте его в секреты внешней job/pipeline: получить прежнее открытое значение
 повторным GET нельзя, потерянный токен нужно ротировать в настройках проекта.
 
-При запуске внешняя система получает `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL`,
-но токен ей не передаётся. Для generic callback отправьте:
+При запуске Jenkins получает `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` как параметры
+job, GitLab — как переменные pipeline. Токен при запуске не передаётся: внешняя
+система берёт его из своих секретов. Для generic callback отправьте:
 
 ```http
 POST /api/external-gates/callback/{runId}/{gateId}
-Authorization: Callback hgdcb_<token>
+Authorization: Bearer hgdcb_<token>
 X-HGSDLC-Event-Id: <unique-event-id>
 Content-Type: application/json
 

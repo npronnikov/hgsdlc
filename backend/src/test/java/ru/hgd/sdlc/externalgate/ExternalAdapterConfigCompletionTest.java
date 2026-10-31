@@ -89,16 +89,16 @@ class ExternalAdapterConfigCompletionTest {
         var rotated = service.rotateCallbackToken(id);
         assertThat(rotated.callbackTokenOnce()).isNotEqualTo(switched.callbackTokenOnce());
         var tokens = new ExternalGateCallbackTokenService();
-        assertThat(tokens.matches("Callback " + switched.callbackTokenOnce(), rotated.adapter().getCallbackTokenHash()))
+        assertThat(tokens.matches("Bearer " + switched.callbackTokenOnce(), rotated.adapter().getCallbackTokenHash()))
                 .isFalse();
-        assertThat(tokens.matches("Callback " + rotated.callbackTokenOnce(), rotated.adapter().getCallbackTokenHash()))
+        assertThat(tokens.matches("Bearer " + rotated.callbackTokenOnce(), rotated.adapter().getCallbackTokenHash()))
                 .isTrue();
     }
 
     @Test
     void callbackNeedsPublicBaseUrlAndTimeoutRangeIsValidated() {
         assertThatThrownBy(() -> service.create(command(ExternalGateCompletionMode.CALLBACK)))
-                .isInstanceOf(ValidationException.class).hasMessageContaining("public-base-url");
+                .isInstanceOf(ValidationException.class).hasMessageContaining("HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL");
         assertThatThrownBy(() -> service.create(new ExternalAdapterConfigService.CreateCommand(
                 UUID.randomUUID(), "jenkins", "Bad", "connection: {}", "secret", true,
                 ExternalGateCompletionMode.POLLING, 10, 1)))

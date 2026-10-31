@@ -1869,6 +1869,7 @@ describe('NodeDetailPanel external gate summary', () => {
 
 describe('ExternalGatePanel exchange responses', () => {
   it('opens the stored response from its exchange row in a modal', async () => {
+    const rawResponse = '{"ok":true,"nested":{"count":2}}';
     vi.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/runs/run-1/external-gates?nodeExecutionId=attempt-2') {
         return [{
@@ -1885,7 +1886,7 @@ describe('ExternalGatePanel exchange responses', () => {
             exchange_type: 'EVIDENCE_CONSOLE', duplicate_count: 0,
             request_method: 'GET', request_url: 'https://jenkins.example/job/1/console',
             request_body: 'stored request body', response_code: 200,
-            response_body: 'stored response body', observation: 'TERMINAL',
+            response_body: rawResponse, observation: 'TERMINAL',
             error_code: null, duration_ms: 10, created_at: '2026-10-30T11:00:00Z',
           },
           {
@@ -1903,13 +1904,19 @@ describe('ExternalGatePanel exchange responses', () => {
 
     render(<App><ExternalGatePanel runId="run-1" nodeExecutionId="attempt-2" active={false} /></App>);
 
-    await screen.findByText('EVIDENCE_CONSOLE');
+    await screen.findByText('CALLBACK');
+    const shortenedType = screen.getByText('EVIDENCE_...');
+    expect(shortenedType).toHaveAttribute('title', 'EVIDENCE_CONSOLE');
     expect(screen.getAllByRole('button', { name: 'Show response' })).toHaveLength(1);
-    expect(screen.queryByText('stored response body')).not.toBeInTheDocument();
+    expect(screen.queryByText(rawResponse)).not.toBeInTheDocument();
     expect(screen.queryByText('stored request body')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show response' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('stored response body')).toBeInTheDocument();
+    expect(dialog.querySelector('pre.code-block')?.textContent).toBe('{\n  "ok": true,\n  "nested": {\n    "count": 2\n  }\n}');
+    const responseCopyButton = within(dialog).getByRole('button', { name: 'Copy stored response body' });
+    expect(responseCopyButton.closest('.external-gate-body-viewer')).toBeInTheDocument();
+    expect(responseCopyButton.querySelector('.anticon-copy')).toBeInTheDocument();
+    expect(dialog.querySelector('.ant-modal-footer')).not.toContainElement(responseCopyButton);
 
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1919,7 +1926,7 @@ describe('ExternalGatePanel exchange responses', () => {
     });
     try {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Copy stored response body' }));
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith('stored response body'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(rawResponse));
     } finally {
       if (clipboardDescriptor) {
         Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
@@ -1930,10 +1937,11 @@ describe('ExternalGatePanel exchange responses', () => {
     fireEvent.click(within(dialog).getByText('Close'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    fireEvent.click(within(screen.getByRole('row', { name: /EVIDENCE_CONSOLE/ })).getByRole('button', { name: 'Show request' }));
+    fireEvent.click(within(screen.getByRole('row', { name: /EVIDENCE_\.\.\./ })).getByRole('button', { name: 'Show request' }));
     const requestDialog = screen.getByRole('dialog');
     expect(within(requestDialog).getByText('stored request body')).toBeInTheDocument();
-    expect(within(requestDialog).queryByText('stored response body')).not.toBeInTheDocument();
+    expect(within(requestDialog).queryByText(rawResponse)).not.toBeInTheDocument();
+    expect(within(requestDialog).getByRole('button', { name: 'Copy stored request body' }).closest('.external-gate-body-viewer')).toBeInTheDocument();
   });
 });
 

@@ -10,14 +10,16 @@ const update = vi.fn();
 const rotate = vi.fn();
 const remove = vi.fn();
 const reload = vi.fn();
+const testConnection = vi.fn();
 const adapter = { id: 'jenkins@abcdef', project_id: 'project-a', provider_type: 'jenkins',
   display_name: 'CI', config_yaml: 'connection: {}', status: 'active', completion_mode: 'callback',
   completion_timeout_seconds: 300, poll_interval_seconds: 5,
   callback_token_configured: true, callback_token_issued_at: '2026-10-30T00:00:00Z' };
+let adapters = [adapter];
 
 vi.mock('../hooks/useExternalGates', () => ({ useExternalGates: () => ({
-  adapters: [adapter], publicBaseUrl: 'https://gate.example', loading: false,
-  create, update, rotate, reload, remove, testConnection: vi.fn(),
+  adapters, publicBaseUrl: 'https://gate.example', loading: false,
+  create, update, rotate, reload, remove, testConnection,
 }) }));
 vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useThemeMode: () => ({ isDark: false }), getMonacoThemeName: () => 'vs', configureMonacoThemes: vi.fn(),
@@ -38,6 +40,7 @@ function page(projectId = 'project-a') {
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   vi.clearAllMocks();
+  adapters = [adapter];
   reload.mockResolvedValue(undefined);
   create.mockResolvedValue({ ...adapter, callback_token: 'hgdcb_created' });
   update.mockResolvedValue(adapter);
@@ -46,13 +49,97 @@ beforeEach(async () => {
 });
 
 describe('ExternalGatesSection', () => {
+  it('enables Create only after required fields are filled, including fields on another tab', async () => {
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
+    const createButton = screen.getByRole('button', { name: 'Create' });
+    expect(createButton).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'CI new' } });
+    expect(createButton).toBeDisabled();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Result receipt mode' }));
+    fireEvent.click(await screen.findByText('Inbound request', { selector: '.ant-select-item-option-content' }));
+    expect(createButton).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Outbound request' }));
+    fireEvent.change(screen.getByLabelText('Outbound secret'), { target: { value: 'secret' } });
+    expect(createButton).toBeEnabled();
+  });
+
+  it('shows the callback URL toast after submitting a complete new adapter', async () => {
+    create.mockRejectedValueOnce(new ApiRequestError(
+      'validation_error: To use CALLBACK completion, set the HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL environment variable',
+      'validation_error', [], 400));
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'CI new' } });
+    fireEvent.change(screen.getByLabelText('Outbound secret'), { target: { value: 'secret' } });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Result receipt mode' }));
+    fireEvent.click(await screen.findByText('Inbound request', { selector: '.ant-select-item-option-content' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText(/Set the HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL environment variable/))
+      .toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['ru', 'polling', 'Опрос результата'],
+    ['en', 'callback', 'Inbound request'],
+  ])('shows the translated %s table mode for %s', async (language, mode, label) => {
+    await i18n.changeLanguage(language);
+    adapters = [{ ...adapter, completion_mode: mode }];
+    page();
+    const table = screen.getByTestId('external-gates-table');
+    expect(within(table).getByText(label)).toBeInTheDocument();
+    expect(within(table).queryByText(mode)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['ru', 'http://127.0.0.1:8089/job/e2e/api/json', /Не удалось связаться с внешним сервисом для адаптера «CI»/, /127\.0\.0\.1 указывает на этот контейнер/],
+    ['en', 'https://gitlab.example.invalid/api', /Couldn’t reach the external service for adapter “CI”/, null],
+  ])('explains an unreachable adapter in %s', async (language, url, expected, loopbackHint) => {
+    await i18n.changeLanguage(language);
+    testConnection.mockResolvedValueOnce({
+      ok: false, code: 'UNREACHABLE', message: 'connection failed: ' + url, jobInfo: null,
+    });
+    page();
+    fireEvent.click(screen.getByRole('button', { name: language === 'ru' ? 'Проверить подключение' : 'Test connection' }));
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText(/UNREACHABLE|connection failed/)).not.toBeInTheDocument();
+    if (loopbackHint) expect(screen.getByText(loopbackHint)).toBeInTheDocument();
+    else expect(screen.queryByText(/127\.0\.0\.1/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'Set the HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL environment variable'],
+    ['ru', 'Задайте переменную окружения HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL'],
+  ])('explains missing callback URL in %s without an error code', async (language, expected) => {
+    await i18n.changeLanguage(language);
+    update.mockRejectedValueOnce(new ApiRequestError(
+      'validation_error: CALLBACK completion requires a public-base-url reachable from the external system; use polling mode otherwise',
+      'validation_error', [], 400));
+    page();
+    fireEvent.click(screen.getByRole('button', { name: language === 'ru' ? 'Изменить' : 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: language === 'ru' ? 'Сохранить' : 'Save' }));
+    expect(await screen.findByText(new RegExp(expected))).toBeInTheDocument();
+    expect(screen.queryByText(/validation_error:/)).not.toBeInTheDocument();
+  });
+
+  it('opens inbound instructions when callback mode is selected for a new adapter', async () => {
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Result receipt mode' }));
+    fireEvent.click(await screen.findByText('Inbound request', { selector: '.ant-select-item-option-content' }));
+    expect(screen.getByRole('tab', { name: 'Inbound request' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/When you click Create, HGSDLC generates a callback token/)).toBeInTheDocument();
+    expect(screen.getByText(/Authorization: Bearer hgdcb_AbC123/)).toBeInTheDocument();
+  });
+
   it('warns while editing only when the completion mode changes', async () => {
     page();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByText(/Changing completion mode/)).not.toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Completion' }));
-    fireEvent.click(await screen.findByText('Polling', { selector: '.ant-select-item-option-content' }));
-    expect(await screen.findByText(/Changing completion mode/)).toBeInTheDocument();
+    expect(screen.queryByText(/Changing the result receipt mode/)).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Result receipt mode' }));
+    fireEvent.click(await screen.findByText('Result polling', { selector: '.ant-select-item-option-content' }));
+    expect(await screen.findByText(/Changing the result receipt mode/)).toBeInTheDocument();
   });
 
   it('blocks a second rotation until the first completes', async () => {
@@ -83,12 +170,26 @@ describe('ExternalGatesSection', () => {
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
 
+  it('shows a localized deletion confirmation in Russian', async () => {
+    await i18n.changeLanguage('ru');
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleName('Удалить адаптер «CI»?');
+    expect(within(dialog).getByText('Адаптер будет удалён из настроек проекта. Это действие нельзя отменить.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Удалить' })).toHaveClass('ant-btn-dangerous');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('explains why an adapter bound to an active run cannot be deleted', async () => {
     remove.mockRejectedValueOnce(new ApiRequestError('conflict', 'conflict', [], 409));
     page();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+    expect(dialog).toHaveAccessibleName('Delete adapter “CI”?');
+    expect(within(dialog).getByText('This adapter will be removed from the project settings. This action can’t be undone.')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText(/used by an active run/)).toBeInTheDocument();
     expect(reload).not.toHaveBeenCalled();
   });

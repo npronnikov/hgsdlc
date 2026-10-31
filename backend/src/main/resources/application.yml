@@ -107,19 +107,19 @@ runtime:
       max-backoff: 30s
   external-gate:
     # Исходящие HTTP ядра внешнего гейта (trigger/poll и evidence отдельно)
-    http-timeout: 15s
+    http-timeout: ${HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT:15s}
     evidence-timeout: 8s
-    # Callback-режим: публичный base URL, по которому внешняя система достучится
-    # до колбек-эндпоинта. Пусто = адаптеры можно сохранять только в polling.
-    public-base-url: ${HGSDLC_PUBLIC_BASE_URL:}
+    # Базовый URL HGSDLC, доступный внешней системе для обратного вызова.
+    # Пусто = адаптеры можно сохранять только в polling.
+    public-base-url: ${HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL:}
     # Журнал exchange: храним первый (TRIGGER) + последние девять
     max-exchanges: 10
     body-cap-bytes: 262144
     inbound-body-cap-bytes: 262144
     # Потолок чтения ответа внешней системы (console-tail бывают огромными)
     max-response-bytes: 4194304
-    max-dispatch-attempts: 3
-    dispatch-retry-delay: 10s
+    max-dispatch-attempts: ${HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS:3}
+    dispatch-retry-delay: ${HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY:10s}
   model-names-cache:
     ttl: 24h
     refresh-on-miss-min-age: 1h

@@ -86,7 +86,7 @@ polling или входящий callback и продолжает Flow по од�
 - Ран/node execution паркуются в `WAITING_EXTERNAL_GATE`; агент ACP усыпляется sweeper-ом;
   ожидание переживает рестарт (restart-recovery трогает только RUNNING).
 - Ровно один механизм: POLLING (dispatch worker → queue poll → build poll) или CALLBACK
-  (отдельный токен адаптера в заголовке `Authorization: Callback hgdcb_…`, только SHA-256
+  (отдельный токен адаптера в заголовке `Authorization: Bearer hgdcb_…`, только SHA-256
   хэш в БД). Polling в
   callback-режиме не запускается.
 - Deadline-сканер — единственная точка `on_timeout` для обоих режимов.
@@ -100,7 +100,7 @@ polling или входящий callback и продолжает Flow по од�
 ### REQ-04: Безопасность
 
 - Секрет адаптера вводится write-only, хранится AES-256-GCM (master key из
-  `HGSDLC_SECRET_MASTER_KEY`, вне БД) либо in-memory без ключа; никогда не возвращается API.
+  `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY`, вне БД) либо in-memory без ключа; никогда не возвращается API.
 - Заголовки авторизации, callback-токены и crumb редактируются до записи в журнал.
 - Callback-endpoint публичен (permitAll), авторизация — токен своего ACTIVE-адаптера
   и того же проекта только в режиме CALLBACK:

@@ -59,11 +59,13 @@ function SettingSection({
   desc,
   children,
   last,
+  extra,
 }: {
   title: string;
   desc?: string;
   children: React.ReactNode;
   last?: boolean;
+  extra?: React.ReactNode;
 }): JSX.Element {
   return (
     <div
@@ -73,7 +75,10 @@ function SettingSection({
         borderBottom: last ? 'none' : '1px solid var(--border)',
       }}
     >
-      <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600 }}>{title}</h3>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 4 }}>
+        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{title}</h3>
+        {extra}
+      </div>
       {desc && (
         <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: 12.5 }}>{desc}</p>
       )}
@@ -361,25 +366,6 @@ export function ProjectSettingsPage(): JSX.Element {
               >
                 {t('common.save')}
               </Button>
-              {isCommitTemplatesSection && commitView === 'templates' && (
-                <Button
-                  loading={templateResetPending}
-                  disabled={loading || templateOperationPending || Object.values(defaultFlags).every(Boolean)}
-                  onClick={() => {
-                    const hasDraft = hasUnsavedTemplateChanges();
-                    Modal.confirm({
-                      title: t('projectSettings.restoreAllTemplates'),
-                      content: <>
-                        {t('projectSettings.restoreAllTemplatesConfirm')}
-                        {hasDraft && <p>{t('projectSettings.restoreAllTemplatesDraftWarning')}</p>}
-                      </>,
-                      onOk: () => resetTemplates(),
-                    });
-                  }}
-                >
-                  {t('projectSettings.restoreAllTemplates')}
-                </Button>
-              )}
             </Space>
           </div>
         ) : null}
@@ -478,6 +464,25 @@ export function ProjectSettingsPage(): JSX.Element {
                         <SettingSection
                           title={t('projectSettings.runtimeCommits')}
                           desc={t('projectSettings.runtimeCommitsDesc')}
+                          extra={
+                            <Button
+                              loading={templateResetPending}
+                              disabled={loading || templateOperationPending || Object.values(defaultFlags).every(Boolean)}
+                              onClick={() => {
+                                const hasDraft = hasUnsavedTemplateChanges();
+                                Modal.confirm({
+                                  title: t('projectSettings.restoreAllTemplates'),
+                                  content: <>
+                                    {t('projectSettings.restoreAllTemplatesConfirm')}
+                                    {hasDraft && <p>{t('projectSettings.restoreAllTemplatesDraftWarning')}</p>}
+                                  </>,
+                                  onOk: () => resetTemplates(),
+                                });
+                              }}
+                            >
+                              {t('projectSettings.restoreAllTemplates')}
+                            </Button>
+                          }
                           last
                         >
                           <TemplateEditor

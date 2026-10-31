@@ -78,7 +78,7 @@ class ExternalGateCallbackServiceTest {
     }
 
     private String body() { return "{\"gate_id\":\"" + gateId + "\",\"result\":\"SUCCESS\"}"; }
-    private String header() { return "Callback " + token; }
+    private String header() { return "Bearer " + token; }
 
     private void rejectedWith(int status, Runnable action) {
         assertThatThrownBy(action::run)
@@ -99,6 +99,15 @@ class ExternalGateCallbackServiceTest {
     }
 
     @Test
+    void bearerSchemeIsCaseInsensitiveAndAllowsMultipleSpaces() {
+        when(provider.parseCallback(any(), any(), any())).thenReturn(new ExternalGateProviderPort.CallbackTerminal(
+                new ExternalGateProviderPort.TerminalResult(
+                        ExternalGateProviderPort.GateOutcome.SUCCESS, "SUCCESS", 1, null)));
+        var accepted = service.accept("jenkins", "bearer  " + token, "evt", body());
+        assertThat(accepted.result()).isEqualTo(ExternalGateCallbackService.AcceptResult.ACCEPTED);
+    }
+
+    @Test
     void genericCallbackAcceptsAdapterTokenAndRecordsResult() {
         var accepted = service.acceptGeneric(runId, gateId, header(), "evt", "success",
                 java.util.Map.of("tests", 5), "{\"status\":\"success\"}");
@@ -109,7 +118,9 @@ class ExternalGateCallbackServiceTest {
     @Test
     void missingWrongAndApiKeyTokensHaveSameUnauthorizedResponse() {
         rejectedWith(401, () -> service.accept("jenkins", null, "evt", body()));
-        rejectedWith(401, () -> service.accept("jenkins", "Callback hgdcb_wrong", "evt", body()));
+        rejectedWith(401, () -> service.accept("jenkins", "Bearer hgdcb_wrong", "evt", body()));
+        rejectedWith(401, () -> service.accept("jenkins", "Callback " + token, "evt", body()));
+        rejectedWith(401, () -> service.accept("jenkins", token, "evt", body()));
         rejectedWith(401, () -> service.accept("jenkins", "ApiKey hgd_abc", "evt", body()));
         verify(tx, never()).appendExchange(any());
     }

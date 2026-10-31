@@ -380,7 +380,7 @@ describe('GatePanel actor and phase permissions', () => {
     ru: {
       startApprove: 'Ревью', startRework: 'Ревью',
       approve: 'Одобрить результат', rework: 'Отправить на доработку',
-      withReview: 'С ревью', withoutReview: 'Без ревью', ok: 'Ок',
+      withReview: 'С ревью', withoutReview: 'Без ревью', ok: 'ОК',
       hint: 'Ревьюеры проверят ваше решение. При расхождении окончательное решение останется за вами',
     },
     en: {

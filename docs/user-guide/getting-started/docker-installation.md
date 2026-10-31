@@ -52,6 +52,24 @@ cp .env.prod.example .env.prod
 - `INITIAL_ADMIN_USERNAME`;
 - `INITIAL_ADMIN_PASSWORD_FILE=/opt/hgsdlc/secrets/initial-admin-password`.
 
+Для External Gates добавьте в `.env.prod`:
+
+- `HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY` — один раз сгенерированный
+  `openssl rand -base64 32` ключ для шифрования токенов адаптеров в БД. Храните его
+  между обновлениями и перезапусками: при потере ключа сохранённые токены нельзя расшифровать.
+  Если оставить значение пустым, токены будут храниться только в памяти backend.
+- `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` — базовый URL HGSDLC, доступный из Jenkins/GitLab,
+  например `https://hgsdlc.example.com`. Нужен для режима входящего запроса;
+  для опроса результата его можно оставить пустым.
+- `HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT` — таймаут исходящего HTTP-запроса
+  триггера или опроса, по умолчанию `15s`.
+- `HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS` — максимум попыток отправить
+  триггер при повторяемой ошибке, по умолчанию `3`.
+- `HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY` — задержка между попытками
+  отправки триггера, по умолчанию `10s`.
+
+`compose.prod.yml` передаёт эти значения из `.env.prod` в backend-контейнер.
+
 Не добавляйте `.env.prod` в Git.
 
 ## Авторизация Qwen в контейнере

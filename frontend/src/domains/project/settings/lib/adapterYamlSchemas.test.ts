@@ -13,17 +13,15 @@ describe('adapterYamlSchemas', () => {
       additionalProperties: boolean;
       properties: Record<string, { properties: Record<string, unknown>; required?: string[] }>;
     };
-    // корень: только connection/job (+callback с contextPlacement)
+    // корень: только connection/job
     expect(schema.additionalProperties).toBe(false);
     expect(schema.required).toEqual(['connection', 'job']);
-    expect(Object.keys(schema.properties).sort()).toEqual(['callback', 'connection', 'job']);
+    expect(Object.keys(schema.properties).sort()).toEqual(['connection', 'job']);
     expect(schema.properties.connection!.required).toEqual(['baseUrl', 'username']);
     // crumb — auto|on|off, как CrumbMode на бэкенде
     expect((schema.properties.connection!.properties.crumb as { enum: string[] }).enum)
       .toEqual(['auto', 'on', 'off']);
     expect(schema.properties.job!.required).toEqual(['path']);
-    expect((schema.properties.callback!.properties.contextPlacement as { enum: string[] }).enum)
-      .toEqual(['body', 'headers']);
   });
 
   it('gitlab schema mirrors server-side contract', () => {

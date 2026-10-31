@@ -53,19 +53,19 @@ test('project adapter callback token authorizes both callback routes and rotates
     const nextToken = ((await rotated.json()) as { data: { callback_token: string } }).data.callback_token;
     expect(nextToken).not.toBe(adapter.callback_token);
     const old = await request.post(callbackUrl, {
-      headers: { Authorization: `Callback ${adapter.callback_token}` },
+      headers: { Authorization: `Bearer ${adapter.callback_token}` },
       data: { status: 'success' },
     });
     expect(old.status()).toBe(401);
 
     const providerBody = { gate_id: gateId, building: true, result: null };
     const provider = await request.post('/api/external-gates/callback/jenkins', {
-      headers: { Authorization: `Callback ${nextToken}`, 'X-HGSDLC-Event-Id': 'building' },
+      headers: { Authorization: `Bearer ${nextToken}`, 'X-HGSDLC-Event-Id': 'building' },
       data: providerBody,
     });
     expect(provider.status(), await provider.text()).toBe(202);
 
-    const headers = { Authorization: `Callback ${nextToken}`, 'X-HGSDLC-Event-Id': 'terminal' };
+    const headers = { Authorization: `Bearer ${nextToken}`, 'X-HGSDLC-Event-Id': 'terminal' };
     const accepted = await request.post(callbackUrl, { headers, data: { status: 'success' } });
     expect(accepted.status(), await accepted.text()).toBe(202);
     const duplicate = await request.post(callbackUrl, { headers, data: { status: 'success' } });

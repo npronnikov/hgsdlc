@@ -22,10 +22,15 @@ public class ExternalGateCallbackTokenService {
     }
 
     public boolean matches(String header, String expectedHash) {
-        if (header == null || expectedHash == null || !header.startsWith("Callback ")) {
+        if (header == null || expectedHash == null || header.length() < 8
+                || !header.regionMatches(true, 0, "Bearer", 0, 6) || header.charAt(6) != ' ') {
             return false;
         }
-        String token = header.substring("Callback ".length());
+        int tokenStart = 7;
+        while (tokenStart < header.length() && header.charAt(tokenStart) == ' ') {
+            tokenStart++;
+        }
+        String token = header.substring(tokenStart);
         if (!token.matches("hgdcb_[A-Za-z0-9_-]{43}") || !expectedHash.matches("[0-9a-f]{64}")) {
             return false;
         }
