@@ -4,8 +4,9 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
+import { PlusOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag } from 'antd';
+import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
@@ -20,6 +21,7 @@ import type {
   OutboundHookFormValues,
   ProjectOutboundWebhook,
 } from '../model/projectWebhooks';
+import { ProjectWebhookDetailsModal } from './ProjectWebhookDetailsModal';
 
 interface ProjectWebhooksSectionProps {
   projectId: string;
@@ -42,6 +44,7 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
   const [outboundForm] = Form.useForm<OutboundHookFormValues>();
   const [outboundModalOpen, setOutboundModalOpen] = useState(false);
   const [editingOutbound, setEditingOutbound] = useState<ProjectOutboundWebhook | null>(null);
+  const [viewedOutbound, setViewedOutbound] = useState<ProjectOutboundWebhook | null>(null);
 
   const openOutboundModal = (record: ProjectOutboundWebhook | null = null): void => {
     setEditingOutbound(record);
@@ -83,21 +86,23 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
 
 
   const outboundColumns: ColumnsType<ProjectOutboundWebhook> = [
-    { title: t('projectSettings.webhooks.name'), dataIndex: 'name' },
-    { title: t('projectSettings.webhooks.event'), dataIndex: 'event' },
-    { title: t('projectSettings.webhooks.method'), dataIndex: 'method' },
-    { title: 'URL', dataIndex: 'url', ellipsis: true },
-    { title: t('projectSettings.webhooks.header'), dataIndex: 'header_name' },
+    { title: t('projectSettings.webhooks.name'), dataIndex: 'name', width: '18%', ellipsis: true },
+    { title: t('projectSettings.webhooks.event'), dataIndex: 'event', width: '20%', ellipsis: true },
+    { title: t('projectSettings.webhooks.method'), dataIndex: 'method', width: '10%' },
+    { title: 'URL', dataIndex: 'url', width: '22%', ellipsis: true },
     {
-      title: t('projectSettings.webhooks.headerValue'),
-      render: (_value: unknown, row: ProjectOutboundWebhook) =>
-        row.token_masked ? <Tag>{t('projectSettings.webhooks.masked')}</Tag> : '—',
-    },
-    {
-      title: '',
-      width: 140,
+      title: t('common.actions'),
+      width: '30%',
+      className: 'project-webhook-actions-cell',
       render: (_value: unknown, row: ProjectOutboundWebhook) => (
-        <Space size={6}>
+        <Space size={6} wrap className="project-webhook-actions">
+          <Button
+            size="small"
+            aria-label={t('projectSettings.webhooks.viewNamed', { name: row.name })}
+            onClick={() => setViewedOutbound(row)}
+          >
+            {t('projectSettings.webhooks.view')}
+          </Button>
           <Button size="small" onClick={() => openOutboundModal(row)} disabled={readOnly}>
             {t('common.edit')}
           </Button>
@@ -142,20 +147,28 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
             </SettingRow>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-            <Button onClick={() => openOutboundModal()} disabled={readOnly}>
+            <Button
+              icon={<PlusOutlined />}
+              aria-label={t('projectSettings.webhooks.addOutgoingHook')}
+              onClick={() => openOutboundModal()}
+              disabled={readOnly}
+            >
               {t('projectSettings.webhooks.addOutgoingHook')}
             </Button>
           </div>
           <Table<ProjectOutboundWebhook>
-            title={() => t('projectSettings.webhooks.outgoingHooks')}
+            className="project-webhooks-table"
             rowKey="id"
             size="small"
+            tableLayout="fixed"
             loading={loading}
             pagination={false}
             dataSource={outboundHooks}
             columns={outboundColumns}
           />
         </div>
+
+        <ProjectWebhookDetailsModal webhook={viewedOutbound} onClose={() => setViewedOutbound(null)} />
 
         <Modal
           title={editingOutbound ? t('projectSettings.webhooks.editOutgoingHook') : t('projectSettings.webhooks.addOutgoingHook')}

@@ -1717,6 +1717,25 @@ body {
   line-height: 1.4;
 }
 
+.project-webhooks-table .project-webhook-actions-cell {
+  padding-inline: 8px;
+}
+
+.project-webhook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.project-webhook-actions .ant-btn {
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+
+.project-webhook-details .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+}
+
 .launch-profile-binding code {
   white-space: normal;
   overflow-wrap: anywhere;
