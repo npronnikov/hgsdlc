@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
-import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -333,27 +332,6 @@ class RuntimeRestMapperTest {
         Assertions.assertEquals("admin", mapped.triggeredBy());
         Assertions.assertEquals(512L, response.disk().freeBytes());
         Assertions.assertEquals(1024L, response.disk().totalBytes());
-    }
-
-    @Test
-    void mapsCleanupRunResultIntoRunResponse() {
-        RuntimeController.WorkspaceCleanupRunResponse response = mapper.toWorkspaceCleanupRunResponse(
-                new CleanupWorkspaceResult(2, 4096L),
-                new DiskSpaceInfo(512L, 1024L)
-        );
-
-        Assertions.assertEquals(2, response.deletedRunCount());
-        Assertions.assertEquals(4096L, response.bytesFreed());
-        Assertions.assertFalse(response.skipped());
-        Assertions.assertEquals(512L, response.disk().freeBytes());
-        Assertions.assertEquals(1024L, response.disk().totalBytes());
-
-        RuntimeController.WorkspaceCleanupRunResponse skipped = mapper.toWorkspaceCleanupRunResponse(
-                new CleanupWorkspaceResult(0, 0L, true),
-                new DiskSpaceInfo(512L, 1024L)
-        );
-
-        Assertions.assertTrue(skipped.skipped());
     }
 
     @Test

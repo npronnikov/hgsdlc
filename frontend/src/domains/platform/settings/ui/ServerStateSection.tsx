@@ -4,12 +4,13 @@
  * только при открытом мониторинге.
  */
 
-import { useEffect, useRef } from 'react';
-import { Button, Form, Input, InputNumber, Segmented, Table, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Button, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
+import type { Dayjs } from 'dayjs';
 import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag, TESTIDS } from '@shared/index';
 import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
@@ -49,7 +50,7 @@ export function ServerStateSection({
     running,
     byteUnits,
     saveSettings,
-    triggerCleanup,
+    triggerPurge,
   } = useWorkspaceCleanup(readOnly);
   const {
     windowMinutes,
@@ -66,6 +67,17 @@ export function ServerStateSection({
   } = useServerStateMetrics(readOnly || mode !== 'monitoring');
   const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  const [purgeDate, setPurgeDate] = useState<Dayjs | null>(null);
+
+  const handlePurge = async (): Promise<void> => {
+    if (!purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day')) return;
+    const deleted = await triggerPurge(purgeDate.add(1, 'day').startOf('day').toISOString());
+    if (deleted) {
+      setPurgeOpen(false);
+      setPurgeDate(null);
+    }
+  };
 
   useEffect(() => {
     // серверские значения применяем ровно один раз — повторное setFieldsValue затёрло бы правки пользователя
@@ -217,7 +229,7 @@ export function ServerStateSection({
         extra={(
           <Button
             danger
-            onClick={() => void triggerCleanup()}
+            onClick={() => { setPurgeDate(null); setPurgeOpen(true); }}
             loading={running}
             disabled={readOnly}
           >
@@ -305,6 +317,37 @@ export function ServerStateSection({
         </SettingRow>
       </SettingSection>
       </Form>}
+      {mode === 'settings' && <Modal
+        title={t('settingsPage.purgeRunsTitle')}
+        open={purgeOpen}
+        onCancel={() => {
+          if (!running) {
+            setPurgeOpen(false);
+            setPurgeDate(null);
+          }
+        }}
+        onOk={() => void handlePurge()}
+        okText={t('settingsPage.purgeRunsConfirm')}
+        okButtonProps={{ danger: true, disabled: !purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day') }}
+        confirmLoading={running}
+        cancelButtonProps={{ disabled: running }}
+        closable={!running}
+        maskClosable={!running}
+        destroyOnHidden
+      >
+        <p>{t('settingsPage.purgeRunsWarning')}</p>
+        <label htmlFor="purge-runs-date" style={{ display: 'block', marginBottom: 8 }}>
+          {t('settingsPage.purgeRunsDate')}
+        </label>
+        <DatePicker
+          id="purge-runs-date"
+          aria-label={t('settingsPage.purgeRunsDate')}
+          value={purgeDate}
+          onChange={setPurgeDate}
+          disabled={running}
+          disabledDate={(date) => date.isAfter(dayjs().subtract(1, 'day'), 'day')}
+        />
+      </Modal>}
       {mode === 'monitoring' && <SettingSection
         title={t('settingsPage.workspaceCleanup')}
         last={!showAppLogs}

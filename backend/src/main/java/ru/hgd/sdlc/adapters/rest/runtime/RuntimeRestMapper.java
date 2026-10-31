@@ -487,18 +487,6 @@ public class RuntimeRestMapper {
         );
     }
 
-    public RuntimeController.WorkspaceCleanupRunResponse toWorkspaceCleanupRunResponse(
-            CleanupWorkspaceResult result,
-            DiskSpaceInfo diskSpace
-    ) {
-        return new RuntimeController.WorkspaceCleanupRunResponse(
-                result.deletedRunCount(),
-                result.bytesFreed(),
-                result.skipped(),
-                toDiskSpaceResponse(diskSpace)
-        );
-    }
-
     private RuntimeController.WorkspaceCleanupLogEntryResponse toWorkspaceCleanupLogEntryResponse(
             RunWorkspaceCleanupLogEntity entry
     ) {

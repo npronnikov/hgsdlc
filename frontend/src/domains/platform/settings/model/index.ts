@@ -29,7 +29,7 @@ export type {
   WorkspaceCleanupLogEntry,
   DiskSpaceInfo,
   WorkspaceCleanupStatus,
-  WorkspaceCleanupRunResult,
+  RunPurgeResult,
   ServerStateSettings,
   ServerMetricSample,
   ServerStateMetrics,

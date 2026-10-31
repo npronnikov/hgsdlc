@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
@@ -237,17 +236,6 @@ public class RuntimeController {
         authorizationService.requirePlatformOperator(user, "Workspace cleanup is available only to platform operators");
         return mapper.toWorkspaceCleanupStatusResponse(
                 executionQueryUseCase.findWorkspaceCleanupLog(),
-                executionQueryUseCase.getWorkspaceDiskSpace()
-        );
-    }
-
-    @PostMapping("/runtime/workspace-cleanup/run")
-    public WorkspaceCleanupRunResponse runWorkspaceCleanup(@AuthenticationPrincipal User user) {
-        authorizationService.requirePlatformOperator(user, "Workspace cleanup is available only to platform operators");
-        return mapper.toWorkspaceCleanupRunResponse(
-                executionCommandUseCase.cleanupWorkspaces(new CleanupWorkspacesCommand(
-                        user == null ? "system" : user.getUsername()
-                )),
                 executionQueryUseCase.getWorkspaceDiskSpace()
         );
     }
@@ -1168,13 +1156,6 @@ public class RuntimeController {
             @JsonProperty("reason") String reason,
             @JsonProperty("cleaned_at") Instant cleanedAt,
             @JsonProperty("triggered_by") String triggeredBy
-    ) {}
-
-    public record WorkspaceCleanupRunResponse(
-            @JsonProperty("deleted_run_count") int deletedRunCount,
-            @JsonProperty("bytes_freed") long bytesFreed,
-            @JsonProperty("skipped") boolean skipped,
-            @JsonProperty("disk") DiskSpaceResponse disk
     ) {}
 
     public record DiskSpaceResponse(

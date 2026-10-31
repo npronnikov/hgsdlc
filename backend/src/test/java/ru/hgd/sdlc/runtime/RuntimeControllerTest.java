@@ -2944,6 +2944,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Path oldWorkspace = Path.of(oldRun.getWorkspaceRoot());
         Files.createDirectories(oldWorkspace);
         Files.writeString(oldWorkspace.resolve("note.txt"), "old");
+        Files.createDirectories(oldWorkspace.resolve(".hgsdlc/logs"));
+        Files.writeString(oldWorkspace.resolve(".hgsdlc/logs/agent.log"), "platform-log");
 
         project.setLastRunId(oldRun.getId());
         projectRepository.save(project);
@@ -3036,7 +3038,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void workspaceCleanupReturns403ForTeamUser() throws Exception {
+    void workspaceCleanupStatusReturns403ForTeamUser() throws Exception {
         var team = createTeam("cleanup-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
 
@@ -3044,17 +3046,11 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + teamToken))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(post("/api/runtime/workspace-cleanup/run")
-                        .header("Authorization", "Bearer " + teamToken))
-                .andExpect(status().isForbidden());
     }
 
     @Test
-    void unauthenticatedWorkspaceCleanupReturns401() throws Exception {
+    void unauthenticatedWorkspaceCleanupStatusReturns401() throws Exception {
         mockMvc.perform(get("/api/runtime/workspace-cleanup"))
-                .andExpect(status().isUnauthorized());
-
-        mockMvc.perform(post("/api/runtime/workspace-cleanup/run"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -3177,33 +3173,10 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void runWorkspaceCleanupDeletesAgedTerminalRunWorkspace() throws Exception {
-        RunEntity oldRun = persistRun("ctrl-cleanup-run", Instant.now().minus(Duration.ofDays(4)));
-        Path runRoot = Path.of(oldRun.getWorkspaceRoot());
-        Files.createDirectories(runRoot.resolve("main"));
-        String workspaceContent = "old workspace";
-        Files.writeString(runRoot.resolve("main").resolve("README.md"), workspaceContent);
-        Files.createDirectories(runRoot.resolve(".hgsdlc").resolve("logs"));
-        Files.writeString(runRoot.resolve(".hgsdlc").resolve("logs").resolve("agent.log"), "platform-log");
-
+    void manualWorkspaceCleanupEndpointIsRemoved() throws Exception {
         mockMvc.perform(post("/api/runtime/workspace-cleanup/run")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.deleted_run_count").value(1))
-                .andExpect(jsonPath("$.data.bytes_freed").value(workspaceContent.length()))
-                .andExpect(jsonPath("$.data.disk.free_bytes").isNumber())
-                .andExpect(jsonPath("$.data.disk.total_bytes").isNumber());
-
-        assertFalse(Files.exists(runRoot.resolve("main")));
-        assertTrue(Files.exists(runRoot.resolve(".hgsdlc").resolve("logs").resolve("agent.log")));
-
-        mockMvc.perform(get("/api/runtime/workspace-cleanup")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.log.length()").value(1))
-                .andExpect(jsonPath("$.data.log[0].run_id").value(oldRun.getId().toString()))
-                .andExpect(jsonPath("$.data.log[0].reason").value("age"))
-                .andExpect(jsonPath("$.data.log[0].triggered_by").value("test"));
+                .andExpect(status().isNotFound());
     }
 
     @Test
