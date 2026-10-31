@@ -67,6 +67,7 @@ export interface TemplateDefaultFlags {
   publish_pr_body_template: boolean;
   human_approval_commit_message_template: boolean;
   takeover_snapshot_commit_message_template: boolean;
+  failure_snapshot_commit_message_template: boolean;
 }
 
 const TEMPLATE_FIELDS = [
@@ -75,6 +76,7 @@ const TEMPLATE_FIELDS = [
   'publish_pr_body_template',
   'human_approval_commit_message_template',
   'takeover_snapshot_commit_message_template',
+  'failure_snapshot_commit_message_template',
 ] as const;
 
 type TemplateValues = Record<(typeof TEMPLATE_FIELDS)[number], string>;
@@ -90,6 +92,7 @@ function templateFlags(source: Record<string, unknown>): TemplateDefaultFlags {
     publish_pr_body_template: Boolean(source.publish_pr_body_is_default),
     human_approval_commit_message_template: Boolean(source.human_approval_commit_message_is_default),
     takeover_snapshot_commit_message_template: Boolean(source.takeover_snapshot_commit_message_is_default),
+    failure_snapshot_commit_message_template: Boolean(source.failure_snapshot_commit_message_is_default),
   };
 }
 
@@ -175,6 +178,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     publish_pr_body_template: true,
     human_approval_commit_message_template: true,
     takeover_snapshot_commit_message_template: true,
+    failure_snapshot_commit_message_template: true,
   });
 
   const reload = useCallback(

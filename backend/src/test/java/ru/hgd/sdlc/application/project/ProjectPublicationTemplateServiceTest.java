@@ -30,6 +30,34 @@ class ProjectPublicationTemplateServiceTest {
     }
 
     @Test
+    void failureSnapshotTemplateUsesPackagedDefaultAndStoresProjectOverride() {
+        ProjectPublicationTemplateService service = service();
+        String packaged = service.getTemplates(projectId).failureSnapshotCommitMessageTemplate();
+        assertTrue(packaged.contains("${run.id}"));
+        assertTrue(service.getTemplates(projectId).failureSnapshotCommitMessageIsDefault());
+
+        ProjectPublicationTemplatesResult stored = service.updateTemplates(projectId, command("custom"));
+        assertEquals("custom failure", stored.failureSnapshotCommitMessageTemplate());
+        assertFalse(stored.failureSnapshotCommitMessageIsDefault());
+        assertEquals("custom failure", repository.rows.get(projectId).getFailureSnapshotCommitMessage());
+        assertEquals(packaged, service.resetTemplates(projectId).failureSnapshotCommitMessageTemplate());
+    }
+
+    @Test
+    void existingProjectOverrideWithoutFailureTemplateUsesCurrentPackagedDefault() {
+        ProjectPublicationTemplateService service = service();
+        String packaged = service.getTemplates(projectId).failureSnapshotCommitMessageTemplate();
+        service.updateTemplates(projectId, command("existing"));
+        repository.rows.get(projectId).setFailureSnapshotCommitMessage(null);
+
+        ProjectPublicationTemplatesResult result = service.getTemplates(projectId);
+
+        assertEquals("existing commit", result.publishCommitMessageTemplate());
+        assertEquals(packaged, result.failureSnapshotCommitMessageTemplate());
+        assertTrue(result.failureSnapshotCommitMessageIsDefault());
+    }
+
+    @Test
     void takeoverDefaultRendersExistingMessageWithOptionalTrailers() {
         String template = service().getTemplates(projectId).takeoverSnapshotCommitMessageTemplate();
         InstructionTemplateRenderer renderer = new InstructionTemplateRenderer();
@@ -114,17 +142,21 @@ class ProjectPublicationTemplateServiceTest {
         service.updateTemplates(projectId, command("old"));
         int writes = repository.writes;
         assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
-                new ProjectPublicationTemplateService.UpdateCommand("new", " ", "body", "approve", "takeover")));
+                new ProjectPublicationTemplateService.UpdateCommand("new", " ", "body", "approve", "takeover", "failure")));
         assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
-                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "${run.id", "approve", "takeover")));
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "${run.id", "approve", "takeover", "failure")));
         assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
-                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", "${gate.id")));
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", "${gate.id", "failure")));
         assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
-                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", " ")));
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", " ", "failure")));
+        assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", "takeover", " ")));
+        assertThrows(ValidationException.class, () -> service.updateTemplates(projectId,
+                new ProjectPublicationTemplateService.UpdateCommand("new", "title", "body", "approve", "takeover", "${snapshot.operation_id")));
         assertEquals(writes, repository.writes);
         assertEquals("old commit", repository.rows.get(projectId).getPublishCommitMessage());
         service.updateTemplates(projectId, new ProjectPublicationTemplateService.UpdateCommand(
-                "${step.release_note.change_request}", "${run.id}", "${env.RELEASE_LABEL!''}", "${gate.id}", "${takeover.username}"));
+                "${step.release_note.change_request}", "${run.id}", "${env.RELEASE_LABEL!''}", "${gate.id}", "${takeover.username}", "${snapshot.operation_id}"));
         assertEquals("${step.release_note.change_request}", repository.rows.get(projectId).getPublishCommitMessage());
     }
 
@@ -144,7 +176,7 @@ class ProjectPublicationTemplateServiceTest {
 
     private ProjectPublicationTemplateService.UpdateCommand command(String prefix) {
         return new ProjectPublicationTemplateService.UpdateCommand(
-                prefix + " commit", prefix + " title", prefix + " body", prefix + " approve", prefix + " takeover");
+                prefix + " commit", prefix + " title", prefix + " body", prefix + " approve", prefix + " takeover", prefix + " failure");
     }
 
     private ProjectPublicationTemplateService service() {
@@ -153,7 +185,8 @@ class ProjectPublicationTemplateServiceTest {
                 new ClassPathResource("runtime/publish-pr-title-template.md"),
                 new ClassPathResource("runtime/publish-pr-body-template.md"),
                 new ClassPathResource("runtime/human-approval-commit-message-template.md"),
-                new ClassPathResource("runtime/takeover-snapshot-commit-message-template.md"));
+                new ClassPathResource("runtime/takeover-snapshot-commit-message-template.md"),
+                new ClassPathResource("runtime/failure-snapshot-commit-message-template.md"));
     }
 
     private static class FakeRepository implements ProjectPublicationTemplatesRepository {

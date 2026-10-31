@@ -333,11 +333,13 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.publish_pr_body_template").value(org.hamcrest.Matchers.containsString("${run.feature_request}")))
                 .andExpect(jsonPath("$.data.human_approval_commit_message_template").value(org.hamcrest.Matchers.containsString("${gate.id}")))
                 .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_template").value(org.hamcrest.Matchers.containsString("${gate.id}")))
+                .andExpect(jsonPath("$.data.failure_snapshot_commit_message_template").value(org.hamcrest.Matchers.containsString("${snapshot.operation_id}")))
                 .andExpect(jsonPath("$.data.publish_commit_message_is_default").value(true))
                 .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(true))
                 .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(true))
                 .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(true))
-                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(true));
+                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(true))
+                .andExpect(jsonPath("$.data.failure_snapshot_commit_message_is_default").value(true));
     }
 
     @Test
@@ -382,7 +384,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                                 "publish_pr_title_template", "Title ${run.id}",
                                 "publish_pr_body_template", "Body ${run.feature_request}",
                                 "human_approval_commit_message_template", "Approve ${gate.id}",
-                                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}"))))
+                                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}",
+                                "failure_snapshot_commit_message_template", "Failure ${run.id}"))))
                 .andExpect(status().isOk());
         org.junit.jupiter.api.Assertions.assertTrue(templatesRepository.existsById(project.getId()));
         mockMvc.perform(delete("/api/projects/{projectId}/publication-templates", project.getId())
@@ -497,7 +500,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 "publish_pr_title_template", "Title ${run.id}",
                 "publish_pr_body_template", "Body ${run.feature_request}",
                 "human_approval_commit_message_template", "Approve ${gate.id}",
-                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}"
+                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}",
+                "failure_snapshot_commit_message_template", "Failure ${run.id}"
         ));
 
         mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
@@ -510,7 +514,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(false))
                 .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(false))
                 .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(false))
-                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(false));
+                .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(false))
+                .andExpect(jsonPath("$.data.failure_snapshot_commit_message_is_default").value(false));
 
         var row = templatesRepository.findById(project.getId()).orElseThrow();
         org.junit.jupiter.api.Assertions.assertEquals("Commit ${run.id}", row.getPublishCommitMessage());
@@ -518,6 +523,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         org.junit.jupiter.api.Assertions.assertEquals("Body ${run.feature_request}", row.getPublishPrBody());
         org.junit.jupiter.api.Assertions.assertEquals("Approve ${gate.id}", row.getHumanApprovalCommitMessage());
         org.junit.jupiter.api.Assertions.assertEquals("Takeover ${gate.id}", row.getTakeoverSnapshotCommitMessage());
+        org.junit.jupiter.api.Assertions.assertEquals("Failure ${run.id}", row.getFailureSnapshotCommitMessage());
 
         settingsService.updateWorkspaceRoot(tempDir.resolve("different-workspace").toAbsolutePath().toString(), "test");
         mockMvc.perform(get("/api/projects/{projectId}/publication-templates", project.getId())
@@ -532,7 +538,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                                 "publish_commit_message_template", "bad ${run.id",
                                 "publish_pr_title_template", "Title", "publish_pr_body_template", "Body",
                                 "human_approval_commit_message_template", "Approve",
-                                "takeover_snapshot_commit_message_template", "Takeover"))))
+                                "takeover_snapshot_commit_message_template", "Takeover",
+                                "failure_snapshot_commit_message_template", "Failure"))))
                 .andExpect(status().isBadRequest());
         org.junit.jupiter.api.Assertions.assertEquals("Commit ${run.id}",
                 templatesRepository.findById(project.getId()).orElseThrow().getPublishCommitMessage());
@@ -545,7 +552,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                     .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(true))
                     .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(true))
                     .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(true))
-                    .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(true));
+                    .andExpect(jsonPath("$.data.takeover_snapshot_commit_message_is_default").value(true))
+                    .andExpect(jsonPath("$.data.failure_snapshot_commit_message_is_default").value(true));
         }
         org.junit.jupiter.api.Assertions.assertFalse(templatesRepository.existsById(project.getId()));
     }
@@ -576,6 +584,32 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void updatePublicationTemplatesRequiresFailureSnapshotValue() throws Exception {
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/templates-failure-required.git");
+        var payload = objectMapper.createObjectNode()
+                .put("publish_commit_message_template", "Commit")
+                .put("publish_pr_title_template", "Title")
+                .put("publish_pr_body_template", "Body")
+                .put("human_approval_commit_message_template", "Approve")
+                .put("takeover_snapshot_commit_message_template", "Takeover");
+
+        for (int state = 0; state < 3; state++) {
+            if (state == 1) {
+                payload.putNull("failure_snapshot_commit_message_template");
+            } else if (state == 2) {
+                payload.put("failure_snapshot_commit_message_template", " ");
+            }
+            mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload.toString()))
+                    .andExpect(status().isBadRequest());
+            org.junit.jupiter.api.Assertions.assertFalse(templatesRepository.existsById(project.getId()));
+        }
+    }
+
+    @Test
     void productOwnerCannotUpdatePublicationTemplates() throws Exception {
         settingsService.updateWorkspaceRoot(tempDir.toAbsolutePath().toString(), "test");
         Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
@@ -590,7 +624,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 "publish_pr_title_template", "Title ${run.id}",
                 "publish_pr_body_template", "Body ${run.feature_request}",
                 "human_approval_commit_message_template", "Approve ${gate.id}",
-                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}"
+                "takeover_snapshot_commit_message_template", "Takeover ${gate.id}",
+                "failure_snapshot_commit_message_template", "Failure ${run.id}"
         ));
 
         mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())

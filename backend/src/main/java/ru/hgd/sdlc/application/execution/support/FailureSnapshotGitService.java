@@ -3,6 +3,8 @@ package ru.hgd.sdlc.application.execution.support;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
@@ -15,15 +17,16 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Captures a run repository's working tree without changing its HEAD or real index. */
@@ -32,8 +35,9 @@ import java.util.regex.Pattern;
 public class FailureSnapshotGitService {
     private static final String ZERO_SHA = "0000000000000000000000000000000000000000";
     private static final Pattern OBJECT_ID = Pattern.compile("(?:[0-9a-f]{40}|[0-9a-f]{64})");
-    private static final Pattern SNAPSHOT_SUBJECT = Pattern.compile(
-            "hgdlc\\(failure-snapshot\\): run=([0-9a-f-]+) operation=([0-9a-f-]+)");
+    private static final String RUN_HEADER = "hgdlc-run-id ";
+    private static final String OPERATION_HEADER = "hgdlc-operation-id ";
+    private static final String SOURCE_HEAD_HEADER = "hgdlc-source-head ";
     private static final int LOCAL_TIMEOUT_SECONDS = 30;
     private static final int REMOTE_TIMEOUT_SECONDS = 60;
 
@@ -42,6 +46,8 @@ public class FailureSnapshotGitService {
     private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ScmGitAuthService scmGitAuthService;
+    private final ProjectPublicationTemplateService projectPublicationTemplateService;
+    private final InstructionTemplateRenderer templateRenderer;
 
     public record CaptureResult(String sourceHeadSha, String snapshotSha) {
     }
@@ -121,10 +127,18 @@ public class FailureSnapshotGitService {
             if (parent != null) {
                 commitCommand.addAll(List.of("-p", parent));
             }
-            commitCommand.addAll(List.of("-m", commitMessage(run, operationId, sourceHead)));
+            Path messageFile = temporary.resolve("snapshot-commit-message");
+            try {
+                Files.writeString(messageFile,
+                        renderCommitMessage(run, repository, operationId, sourceHead), StandardCharsets.UTF_8);
+            } catch (IOException ex) {
+                throw failure("FAILURE_SNAPSHOT_COMMIT_MESSAGE_WRITE_FAILED");
+            }
+            commitCommand.addAll(List.of("-F", messageFile.toString()));
             Map<String, String> commitEnvironment = commitEnvironment();
-            String snapshot = requireObjectId(runGit(run, repository, temporary, "commit_tree",
+            String plainCommit = requireObjectId(runGit(run, repository, temporary, "commit_tree",
                     commitCommand, commitEnvironment, false), "FAILURE_SNAPSHOT_COMMIT_FAILED");
+            String snapshot = withMetadataHeaders(run, repository, operationId, sourceHead, plainCommit, temporary);
             if (!Objects.equals(sourceHead, resolveRef(run, repository, "HEAD^{commit}", temporary))) {
                 throw failure("FAILURE_SNAPSHOT_HEAD_CHANGED");
             }
@@ -431,37 +445,34 @@ public class FailureSnapshotGitService {
 
     private SnapshotMetadata readSnapshotMetadata(RunEntity run, RunRepositoryWorkspace repository, String sha,
                                                   UUID expectedOperationId, Path temporary, String failureCode) {
+        CommandResult type = runGit(run, repository, temporary, "read_snapshot_type",
+                List.of("git", "cat-file", "-t", sha), Map.of(), false);
+        if (type.exitCode() != 0 || !"commit".equals(type.stdout().strip())) {
+            throw failure(failureCode);
+        }
         CommandResult result = runGit(run, repository, temporary, "read_snapshot_message",
-                List.of("git", "show", "-s", "--format=%B", sha), Map.of(), false);
+                List.of("git", "cat-file", "-p", sha), Map.of(), false);
         if (result.exitCode() != 0 || result.stdout() == null) {
             throw failure(failureCode);
         }
-        String[] lines = result.stdout().split("\\R");
-        if (lines.length < 5) {
+        int separator = result.stdout().indexOf("\n\n");
+        if (separator < 0) {
             throw failure(failureCode);
         }
-        Matcher subject = SNAPSHOT_SUBJECT.matcher(lines[0]);
-        if (!subject.matches()) {
+        String[] headers = result.stdout().substring(0, separator).split("\n");
+        UUID headerRun = parseCanonicalUuid(singleHeader(headers, RUN_HEADER));
+        UUID headerOperation = parseCanonicalUuid(singleHeader(headers, OPERATION_HEADER));
+        String sourceHead = singleHeader(headers, SOURCE_HEAD_HEADER);
+        if (headerRun == null || !headerRun.equals(run.getId())
+                || headerOperation == null
+                || (expectedOperationId != null && !expectedOperationId.equals(headerOperation))
+                || sourceHead == null || (!"unborn".equals(sourceHead) && !isObjectId(sourceHead))) {
             throw failure(failureCode);
         }
-        UUID subjectRun = parseCanonicalUuid(subject.group(1));
-        UUID subjectOperation = parseCanonicalUuid(subject.group(2));
-        UUID trailerRun = parseCanonicalUuid(singleTrailer(lines, "Run-Id: "));
-        UUID trailerOperation = parseCanonicalUuid(singleTrailer(lines, "Operation-Id: "));
-        String sourceHead = singleTrailer(lines, "Source-Head: ");
-        String nodeId = singleTrailer(lines, "Node-Id: ");
-        if (subjectRun == null || !subjectRun.equals(run.getId())
-                || subjectOperation == null || !subjectOperation.equals(trailerOperation)
-                || !subjectRun.equals(trailerRun)
-                || (expectedOperationId != null && !expectedOperationId.equals(subjectOperation))
-                || sourceHead == null || (!"unborn".equals(sourceHead) && !isObjectId(sourceHead))
-                || nodeId == null || nodeId.isBlank()) {
-            throw failure(failureCode);
-        }
-        return new SnapshotMetadata(subjectOperation, "unborn".equals(sourceHead) ? null : sourceHead);
+        return new SnapshotMetadata(headerOperation, "unborn".equals(sourceHead) ? null : sourceHead);
     }
 
-    private String singleTrailer(String[] lines, String prefix) {
+    private String singleHeader(String[] lines, String prefix) {
         String value = null;
         for (String line : lines) {
             if (line.startsWith(prefix)) {
@@ -655,12 +666,59 @@ public class FailureSnapshotGitService {
         return value != null && OBJECT_ID.matcher(value).matches();
     }
 
-    private String commitMessage(RunEntity run, UUID operationId, String sourceHead) {
-        return "hgdlc(failure-snapshot): run=" + run.getId() + " operation=" + operationId + "\n\n"
-                + "Operation-Id: " + operationId + "\n"
-                + "Run-Id: " + run.getId() + "\n"
-                + "Source-Head: " + (sourceHead == null ? "unborn" : sourceHead) + "\n"
-                + "Node-Id: " + (run.getCurrentNodeId() == null ? "unknown" : run.getCurrentNodeId());
+    private String renderCommitMessage(RunEntity run, RunRepositoryWorkspace repository,
+                                       UUID operationId, String sourceHead) {
+        String template = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId())
+                .failureSnapshotCommitMessageTemplate();
+        Map<String, Object> runModel = new LinkedHashMap<>();
+        runModel.put("id", run.getId().toString());
+        runModel.put("flow", run.getFlowCanonicalName());
+        runModel.put("target_branch", run.getTargetBranch());
+        runModel.put("work_branch", run.getWorkBranch());
+        runModel.put("feature_request", run.getFeatureRequest());
+        runModel.put("created_by", run.getCreatedBy());
+        Map<String, Object> model = Map.of(
+                "run", runModel,
+                "repository", Map.of("alias", repository.alias()),
+                "snapshot", Map.of("operation_id", operationId.toString(),
+                        "source_head", sourceHead == null ? "unborn" : sourceHead,
+                        "node_id", run.getCurrentNodeId() == null ? "unknown" : run.getCurrentNodeId())
+        );
+        try {
+            String message = templateRenderer.renderTemplate("failure_snapshot_commit_message", template, model)
+                    .replace("\r\n", "\n");
+            if (message.isBlank()) {
+                throw failure("FAILURE_SNAPSHOT_TEMPLATE_EMPTY");
+            }
+            return message;
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw failure("FAILURE_SNAPSHOT_TEMPLATE_FAILED");
+        }
+    }
+
+    private String withMetadataHeaders(RunEntity run, RunRepositoryWorkspace repository,
+                                       UUID operationId, String sourceHead, String plainCommit, Path temporary) {
+        String raw = requireSuccess(runGit(run, repository, temporary, "read_plain_commit",
+                List.of("git", "cat-file", "-p", plainCommit), Map.of(), false),
+                "FAILURE_SNAPSHOT_COMMIT_FAILED").stdout();
+        int separator = raw == null ? -1 : raw.indexOf("\n\n");
+        if (separator < 0) {
+            throw failure("FAILURE_SNAPSHOT_COMMIT_FAILED");
+        }
+        String withHeaders = raw.substring(0, separator)
+                + "\n" + RUN_HEADER + run.getId()
+                + "\n" + OPERATION_HEADER + operationId
+                + "\n" + SOURCE_HEAD_HEADER + (sourceHead == null ? "unborn" : sourceHead)
+                + raw.substring(separator);
+        Path objectFile = temporary.resolve("snapshot-commit-object");
+        try {
+            Files.writeString(objectFile, withHeaders, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw failure("FAILURE_SNAPSHOT_COMMIT_FAILED");
+        }
+        return requireObjectId(runGit(run, repository, temporary, "write_snapshot_commit",
+                List.of("git", "hash-object", "-t", "commit", "-w", objectFile.toString()), Map.of(), false),
+                "FAILURE_SNAPSHOT_COMMIT_FAILED");
     }
 
     private String operationRef(UUID operationId) {

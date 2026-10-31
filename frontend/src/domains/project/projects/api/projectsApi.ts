@@ -172,6 +172,7 @@ export interface ProjectPublicationTemplatesPayload {
   publish_pr_body_template: string;
   human_approval_commit_message_template: string;
   takeover_snapshot_commit_message_template: string;
+  failure_snapshot_commit_message_template: string;
 }
 
 /** PUT /projects/:id/publication-templates. */

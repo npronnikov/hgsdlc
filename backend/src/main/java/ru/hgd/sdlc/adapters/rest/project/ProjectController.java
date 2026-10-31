@@ -207,7 +207,8 @@ public class ProjectController {
             @JsonProperty("publish_pr_title_template") String publishPrTitleTemplate,
             @JsonProperty("publish_pr_body_template") String publishPrBodyTemplate,
             @JsonProperty("human_approval_commit_message_template") String humanApprovalCommitMessageTemplate,
-            @JsonProperty("takeover_snapshot_commit_message_template") String takeoverSnapshotCommitMessageTemplate
+            @JsonProperty("takeover_snapshot_commit_message_template") String takeoverSnapshotCommitMessageTemplate,
+            @JsonProperty("failure_snapshot_commit_message_template") String failureSnapshotCommitMessageTemplate
     ) {
         ProjectPublicationTemplateService.UpdateCommand toCommand() {
             return new ProjectPublicationTemplateService.UpdateCommand(
@@ -215,7 +216,8 @@ public class ProjectController {
                     publishPrTitleTemplate,
                     publishPrBodyTemplate,
                     humanApprovalCommitMessageTemplate,
-                    takeoverSnapshotCommitMessageTemplate
+                    takeoverSnapshotCommitMessageTemplate,
+                    failureSnapshotCommitMessageTemplate
             );
         }
     }
@@ -256,11 +258,13 @@ public class ProjectController {
             @JsonProperty("publish_pr_body_template") String publishPrBodyTemplate,
             @JsonProperty("human_approval_commit_message_template") String humanApprovalCommitMessageTemplate,
             @JsonProperty("takeover_snapshot_commit_message_template") String takeoverSnapshotCommitMessageTemplate,
+            @JsonProperty("failure_snapshot_commit_message_template") String failureSnapshotCommitMessageTemplate,
             @JsonProperty("publish_commit_message_is_default") boolean publishCommitMessageIsDefault,
             @JsonProperty("publish_pr_title_is_default") boolean publishPrTitleIsDefault,
             @JsonProperty("publish_pr_body_is_default") boolean publishPrBodyIsDefault,
             @JsonProperty("human_approval_commit_message_is_default") boolean humanApprovalCommitMessageIsDefault,
-            @JsonProperty("takeover_snapshot_commit_message_is_default") boolean takeoverSnapshotCommitMessageIsDefault
+            @JsonProperty("takeover_snapshot_commit_message_is_default") boolean takeoverSnapshotCommitMessageIsDefault,
+            @JsonProperty("failure_snapshot_commit_message_is_default") boolean failureSnapshotCommitMessageIsDefault
     ) {
         static ProjectPublicationTemplatesResponse from(ProjectPublicationTemplatesResult result) {
             return new ProjectPublicationTemplatesResponse(
@@ -270,11 +274,13 @@ public class ProjectController {
                     result.publishPrBodyTemplate(),
                     result.humanApprovalCommitMessageTemplate(),
                     result.takeoverSnapshotCommitMessageTemplate(),
+                    result.failureSnapshotCommitMessageTemplate(),
                     result.publishCommitMessageIsDefault(),
                     result.publishPrTitleIsDefault(),
                     result.publishPrBodyIsDefault(),
                     result.humanApprovalCommitMessageIsDefault(),
-                    result.takeoverSnapshotCommitMessageIsDefault()
+                    result.takeoverSnapshotCommitMessageIsDefault(),
+                    result.failureSnapshotCommitMessageIsDefault()
             );
         }
     }

@@ -193,7 +193,7 @@ interface TemplateEditorProps {
   name: string | (string | number)[];
   label: string;
   hint: string;
-  variableScope: 'publication' | 'approval' | 'takeover';
+  variableScope: 'publication' | 'approval' | 'takeover' | 'failure';
   isDefault: boolean;
   height?: number;
   monacoTheme: string;
@@ -221,6 +221,11 @@ const TEMPLATE_VARIABLES_BY_SCOPE = {
     ...COMMON_TEMPLATE_VARIABLES,
     ...GATE_TEMPLATE_VARIABLES,
     { labelKey: 'projectSettings.templateVariablesTakeover', paths: ['takeover.username', 'takeover.comment'] },
+  ],
+  failure: [
+    { labelKey: 'projectSettings.templateVariablesRun', paths: ['run.id', 'run.flow', 'run.target_branch', 'run.work_branch', 'run.feature_request', 'run.created_by'] },
+    { labelKey: 'projectSettings.templateVariablesSnapshot', paths: ['snapshot.operation_id', 'snapshot.source_head', 'snapshot.node_id'] },
+    { labelKey: 'projectSettings.templateVariablesRepository', paths: ['repository.alias'] },
   ],
 } as const;
 
@@ -297,7 +302,9 @@ function TemplateEditor({
               ))}
             </div>
           ))}
-          <div>{t('projectSettings.templateVariablesDynamicHelp')}</div>
+          <div>{t(variableScope === 'failure'
+            ? 'projectSettings.templateVariablesFailureHelp'
+            : 'projectSettings.templateVariablesDynamicHelp')}</div>
         </div>
       </details>
     </div>
@@ -509,6 +516,15 @@ export function ProjectSettingsPage(): JSX.Element {
                             hint={t('projectSettings.takeoverSnapshotCommitTemplateHint')}
                             variableScope="takeover"
                             isDefault={defaultFlags.takeover_snapshot_commit_message_template}
+                            height={190}
+                            monacoTheme={monacoTheme}
+                          />
+                          <TemplateEditor
+                            name="failure_snapshot_commit_message_template"
+                            label={t('projectSettings.failureSnapshotCommitTemplate')}
+                            hint={t('projectSettings.failureSnapshotCommitTemplateHint')}
+                            variableScope="failure"
+                            isDefault={defaultFlags.failure_snapshot_commit_message_template}
                             height={190}
                             monacoTheme={monacoTheme}
                           />

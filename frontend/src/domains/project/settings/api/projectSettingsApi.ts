@@ -35,6 +35,7 @@ export interface ProjectSettingsState {
     publish_pr_body_template: boolean;
     human_approval_commit_message_template: boolean;
     takeover_snapshot_commit_message_template: boolean;
+    failure_snapshot_commit_message_template: boolean;
   };
 }
 
@@ -83,6 +84,9 @@ export async function loadProjectSettings(projectId: string): Promise<ProjectSet
       ),
       takeover_snapshot_commit_message_template: Boolean(
         (templates as { takeover_snapshot_commit_message_is_default?: boolean }).takeover_snapshot_commit_message_is_default,
+      ),
+      failure_snapshot_commit_message_template: Boolean(
+        (templates as { failure_snapshot_commit_message_is_default?: boolean }).failure_snapshot_commit_message_is_default,
       ),
     },
   };

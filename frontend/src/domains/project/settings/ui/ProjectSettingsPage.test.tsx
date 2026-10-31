@@ -31,20 +31,20 @@ vi.mock('@monaco-editor/react', () => ({ default: ({ value = '', onChange, 'aria
 
 const stored = { publish_commit_message_template: 'stored commit', publish_pr_title_template: 'stored title',
   publish_pr_body_template: 'stored body', human_approval_commit_message_template: 'stored approval',
-  takeover_snapshot_commit_message_template: 'stored takeover' };
+  takeover_snapshot_commit_message_template: 'stored takeover', failure_snapshot_commit_message_template: 'stored failure' };
 const defaults = { publish_commit_message_template: 'default commit', publish_pr_title_template: 'default title',
   publish_pr_body_template: 'default body', human_approval_commit_message_template: 'default approval',
-  takeover_snapshot_commit_message_template: 'default takeover' };
+  takeover_snapshot_commit_message_template: 'default takeover', failure_snapshot_commit_message_template: 'default failure' };
 function response(values: typeof stored, flag: boolean) { return { ...values,
   publish_commit_message_is_default: flag, publish_pr_title_is_default: flag,
   publish_pr_body_is_default: flag, human_approval_commit_message_is_default: flag,
-  takeover_snapshot_commit_message_is_default: flag }; }
+  takeover_snapshot_commit_message_is_default: flag, failure_snapshot_commit_message_is_default: flag }; }
 function loaded(values = stored, flag = false) { return { project: { id: 'project-a', name: 'Project A', resource_version: 3, repositories: [] },
   commitSettings: { gate_commit_identity_mode: 'technical' as const, resource_version: 3 },
   scmProviders: [], templates: response(values, flag), defaultFlags: {
     publish_commit_message_template: flag, publish_pr_title_template: flag,
     publish_pr_body_template: flag, human_approval_commit_message_template: flag,
-    takeover_snapshot_commit_message_template: flag } }; }
+    takeover_snapshot_commit_message_template: flag, failure_snapshot_commit_message_template: flag } }; }
 function deferred<T>() { let resolve!: (value: T) => void;
   const promise = new Promise<T>((yes) => { resolve = yes; }); return { promise, resolve }; }
 function navItem(label: string) {
@@ -323,6 +323,16 @@ describe('commit settings authorship', () => {
 });
 
 describe('publication template reset', () => {
+  it('shows a separate failure snapshot commit template', async () => {
+    page();
+    expect(await screen.findByLabelText('Failure snapshot commit message'))
+      .toHaveValue('stored failure');
+    const details = screen.getByTestId('template-variables-failure_snapshot_commit_message_template');
+    fireEvent.click(within(details).getByText(en.projectSettings.templateVariables));
+    expect(within(details).getByText('${snapshot.operation_id}')).toBeInTheDocument();
+    expect(within(details).getByText('${repository.alias}')).toBeInTheDocument();
+    expect(within(details).queryByText('${env["KEY"]}')).toBeNull();
+  });
   it('shows the takeover template and its usage hint', async () => {
     page();
     expect(await screen.findByLabelText(en.projectSettings.takeoverSnapshotCommitTemplate))
@@ -380,7 +390,7 @@ describe('publication template reset', () => {
     expect(await screen.findByRole('button', { name: 'Restore all default templates' })).toBeDisabled();
   });
 
-  it('names all five templates, cancels without a request, then restores', async () => {
+  it('names all six templates, cancels without a request, then restores', async () => {
     vi.mocked(resetProjectPublicationTemplates).mockResolvedValue(response(defaults, true));
     page();
     const button = await screen.findByRole('button', { name: 'Restore all default templates' });
@@ -395,6 +405,7 @@ describe('publication template reset', () => {
     await waitFor(() => expect(resetProjectPublicationTemplates).toHaveBeenCalledWith('project-a'));
     await waitFor(() => expect(screen.getByLabelText(en.projectSettings.commitMessageTemplate)).toHaveValue('default commit'));
     expect(screen.getByLabelText(en.projectSettings.takeoverSnapshotCommitTemplate)).toHaveValue('default takeover');
+    expect(screen.getByLabelText(en.projectSettings.failureSnapshotCommitTemplate)).toHaveValue('default failure');
     expect(message.success).toHaveBeenCalledWith(en.projectSettings.templatesRestored);
   });
 
@@ -501,7 +512,7 @@ describe('pending operation responses', () => {
     expect(result.current.hasUnsavedTemplateChanges()).toBe(true);
   });
 
-  it('sends all five fields and preserves newer edits on save success', async () => {
+  it('sends all six fields and preserves newer edits on save success', async () => {
     const pending = deferred<Record<string, unknown>>();
     vi.mocked(updateProjectPublicationTemplates).mockReturnValue(pending.promise);
     const { result } = renderHook(() => useProjectSettings('project-a'));
@@ -601,6 +612,6 @@ it('defines the same reset keys and scope in Russian and English', () => {
   expect(en.projectSettings.templateVariablesTakeover).toBeTruthy();
   expect(ru.projectSettings.templateVariablesTakeover).toBeTruthy();
   expect(Object.keys(ru.projectSettings).sort()).toEqual(Object.keys(en.projectSettings).sort());
-  expect(ru.projectSettings.restoreAllTemplatesConfirm).toContain('всех пяти шаблонов');
-  expect(en.projectSettings.restoreAllTemplatesConfirm).toContain('all five project templates');
+  expect(ru.projectSettings.restoreAllTemplatesConfirm).toContain('всех шести шаблонов');
+  expect(en.projectSettings.restoreAllTemplatesConfirm).toContain('all six project templates');
 });

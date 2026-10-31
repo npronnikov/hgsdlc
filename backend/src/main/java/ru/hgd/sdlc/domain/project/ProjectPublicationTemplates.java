@@ -41,6 +41,9 @@ public class ProjectPublicationTemplates {
     @Column(name = "takeover_snapshot_commit_message", nullable = false, columnDefinition = "TEXT")
     private String takeoverSnapshotCommitMessage;
 
+    @Column(name = "failure_snapshot_commit_message", columnDefinition = "TEXT")
+    private String failureSnapshotCommitMessage;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

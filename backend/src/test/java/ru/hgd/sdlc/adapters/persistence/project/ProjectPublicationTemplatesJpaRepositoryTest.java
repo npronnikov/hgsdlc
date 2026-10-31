@@ -23,7 +23,7 @@ class ProjectPublicationTemplatesJpaRepositoryTest {
     @Autowired JdbcTemplate jdbc;
 
     @Test
-    void schemaContainsRequiredTakeoverSnapshotTemplateColumn() {
+    void schemaContainsRequiredSnapshotTemplateColumns() {
         Integer columns = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
                 WHERE TABLE_NAME = 'PROJECT_PUBLICATION_TEMPLATES'
@@ -31,6 +31,12 @@ class ProjectPublicationTemplatesJpaRepositoryTest {
                   AND IS_NULLABLE = 'NO'
                 """, Integer.class);
         assertEquals(1, columns);
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_NAME = 'PROJECT_PUBLICATION_TEMPLATES'
+                  AND COLUMN_NAME = 'FAILURE_SNAPSHOT_COMMIT_MESSAGE'
+                  AND IS_NULLABLE = 'YES'
+                """, Integer.class));
     }
 
     @Test
@@ -41,6 +47,7 @@ class ProjectPublicationTemplatesJpaRepositoryTest {
                 .projectId(id).publishCommitMessage("commit").publishPrTitle("title")
                 .publishPrBody("body").humanApprovalCommitMessage("approve")
                 .takeoverSnapshotCommitMessage("takeover")
+                .failureSnapshotCommitMessage("failure")
                 .createdAt(created).updatedAt(created).build();
         templates.saveAndFlush(row);
         ProjectPublicationTemplates stored = templates.findById(id).orElseThrow();
@@ -49,6 +56,7 @@ class ProjectPublicationTemplatesJpaRepositoryTest {
         assertEquals("body", stored.getPublishPrBody());
         assertEquals("approve", stored.getHumanApprovalCommitMessage());
         assertEquals("takeover", stored.getTakeoverSnapshotCommitMessage());
+        assertEquals("failure", stored.getFailureSnapshotCommitMessage());
         assertEquals(created.toEpochMilli(), stored.getCreatedAt().toEpochMilli());
         assertEquals(0, stored.getResourceVersion());
 

@@ -5,6 +5,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
@@ -25,6 +28,66 @@ import static org.mockito.Mockito.when;
 
 class FailureSnapshotGitServiceTest {
     @TempDir Path tempDir;
+
+    @Test
+    void customTemplateControlsEntireVisibleMessageAndStillAllowsPinRecovery() throws Exception {
+        Fixture fixture = fixture("custom-message");
+        Path repo = fixture.repository.root();
+        Files.writeString(repo.resolve("file.txt"), "work");
+        String template = "Failed ${run.id}\n\nRepository ${repository.alias}; node ${snapshot.node_id}";
+        FailureSnapshotGitService service = service(fixture.process, template);
+        UUID operationId = UUID.randomUUID();
+
+        var captured = service.capture(fixture.run, fixture.repository, operationId);
+
+        assertEquals("Failed " + fixture.run.getId() + "\n\nRepository custom-message; node node-a",
+                git(repo, "show", "-s", "--format=%B", captured.snapshotSha()));
+        assertEquals(captured, service.findPinnedSnapshot(fixture.run, fixture.repository, operationId).orElseThrow());
+        assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
+                service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha()).status());
+    }
+
+    @Test
+    void customTemplatePreservesLeadingAndTrailingWhitespace() throws Exception {
+        Fixture fixture = fixture("whitespace-message");
+        Files.writeString(fixture.repository.root().resolve("file.txt"), "work");
+        FailureSnapshotGitService service = service(fixture.process, "\n  Failed ${run.id}  \n\n");
+
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        String message = gitRaw(fixture.repository.root(), "show", "-s", "--format=%B", captured.snapshotSha());
+
+        assertTrue(message.startsWith("\n  Failed " + fixture.run.getId() + "  \n\n"), message);
+    }
+
+    @Test
+    void largeRenderedMessageCanBeCommittedWithoutProcessArgumentLimits() throws Exception {
+        Fixture fixture = fixture("large-message");
+        Files.writeString(fixture.repository.root().resolve("file.txt"), "work");
+        String message = "Failure details: " + "x".repeat(1_200_000);
+        FailureSnapshotGitService service = service(fixture.process, message);
+
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+
+        assertTrue(gitRaw(fixture.repository.root(), "show", "-s", "--format=%B", captured.snapshotSha())
+                .startsWith(message));
+    }
+
+    @Test
+    void pinnedBlobWithForgedHeadersIsRejected() throws Exception {
+        Fixture fixture = fixture("forged-blob");
+        UUID operationId = UUID.randomUUID();
+        Path payload = tempDir.resolve("forged-metadata.txt");
+        Files.writeString(payload, "hgdlc-run-id " + fixture.run.getId()
+                + "\nhgdlc-operation-id " + operationId
+                + "\nhgdlc-source-head unborn\n\nNot a commit\n");
+        String blob = git(fixture.repository.root(), "hash-object", "-w", payload.toString());
+        git(fixture.repository.root(), "update-ref", "refs/hgdlc/failure-snapshots/" + operationId, blob);
+
+        FailureSnapshotGitService.SnapshotException failure = assertThrows(
+                FailureSnapshotGitService.SnapshotException.class,
+                () -> fixture.service.findPinnedSnapshotLocally(fixture.run, fixture.repository, operationId));
+        assertEquals("FAILURE_SNAPSHOT_PIN_INVALID", failure.errorCode());
+    }
 
     @Test
     void currentTreeComparisonIncludesWorktreeChangesWithoutChangingHeadIndexOrStatus() throws Exception {
@@ -452,8 +515,8 @@ class FailureSnapshotGitServiceTest {
         assertEquals("FAILURE_SNAPSHOT_REMOTE_UNKNOWN", invalidRemote.errorCode());
 
         UUID remoteOperation = UUID.randomUUID();
-        String validRemote = git(repo, "commit-tree", nextTree, "-p", first.snapshotSha(), "-m",
-                snapshotMessage(fixture.run.getId(), remoteOperation, sourceHead));
+        String validRemote = snapshotCommit(repo, nextTree, first.snapshotSha(),
+                fixture.run.getId(), remoteOperation, sourceHead);
         git(repo, "push", "--force", "origin", validRemote + ":" + remoteBranch);
         var advanced = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
         assertEquals(validRemote, git(repo, "rev-parse", advanced.snapshotSha() + "^"));
@@ -463,8 +526,8 @@ class FailureSnapshotGitServiceTest {
         var retained = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
         assertEquals(advanced.snapshotSha(), git(repo, "rev-parse", retained.snapshotSha() + "^"));
 
-        String validDivergence = git(repo, "commit-tree", nextTree, "-p", first.snapshotSha(), "-m",
-                snapshotMessage(fixture.run.getId(), UUID.randomUUID(), sourceHead));
+        String validDivergence = snapshotCommit(repo, nextTree, first.snapshotSha(),
+                fixture.run.getId(), UUID.randomUUID(), sourceHead);
         git(repo, "push", "--force", "origin", validDivergence + ":" + remoteBranch);
         FailureSnapshotGitService.SnapshotException divergedRemote = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
@@ -492,25 +555,50 @@ class FailureSnapshotGitServiceTest {
     }
 
     private FailureSnapshotGitService service(ProcessExecutionPort process, ScmGitAuthService auth) {
+        return service(process, auth, "hgdlc(failure-snapshot): run=${run.id} operation=${snapshot.operation_id}\n\n"
+                + "Operation-Id: ${snapshot.operation_id}\nRun-Id: ${run.id}\n"
+                + "Source-Head: ${snapshot.source_head}\nNode-Id: ${snapshot.node_id}");
+    }
+
+    private FailureSnapshotGitService service(ProcessExecutionPort process, String template) {
+        return service(process, new ScmGitAuthService(), template);
+    }
+
+    private FailureSnapshotGitService service(ProcessExecutionPort process, ScmGitAuthService auth, String template) {
         SettingsService settings = Mockito.mock(SettingsService.class);
         SettingsService.RuntimeSettings runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
         when(settings.getRuntimeSettings()).thenReturn(runtime);
         when(runtime.localGitUsername()).thenReturn("runtime bot");
         when(runtime.localGitEmail()).thenReturn("bot@example.com");
         RunGitCommandRunner runner = new RunGitCommandRunner(process, settings);
+        ProjectPublicationTemplateService templates = Mockito.mock(ProjectPublicationTemplateService.class);
+        ProjectPublicationTemplatesResult values = Mockito.mock(ProjectPublicationTemplatesResult.class);
+        when(values.failureSnapshotCommitMessageTemplate()).thenReturn(template);
+        when(templates.resolveEffectiveTemplates(Mockito.nullable(UUID.class))).thenReturn(values);
         return new FailureSnapshotGitService(runner, settings,
-                Mockito.mock(ProjectRepository.class), Mockito.mock(ScmProviderConfigService.class), auth);
+                Mockito.mock(ProjectRepository.class), Mockito.mock(ScmProviderConfigService.class), auth,
+                templates, new InstructionTemplateRenderer());
     }
 
-    private String snapshotMessage(UUID runId, UUID operationId, String sourceHead) {
-        return "hgdlc(failure-snapshot): run=" + runId + " operation=" + operationId + "\n\n"
-                + "Operation-Id: " + operationId + "\n"
-                + "Run-Id: " + runId + "\n"
-                + "Source-Head: " + sourceHead + "\n"
-                + "Node-Id: node-a";
+    private String snapshotCommit(Path repo, String tree, String parent, UUID runId,
+                                  UUID operationId, String sourceHead) throws Exception {
+        String plain = git(repo, "commit-tree", tree, "-p", parent, "-m", "Any visible message");
+        String raw = git(repo, "cat-file", "-p", plain);
+        int separator = raw.indexOf("\n\n");
+        Path objectFile = tempDir.resolve("test-snapshot-" + operationId);
+        Files.writeString(objectFile, raw.substring(0, separator)
+                + "\nhgdlc-run-id " + runId
+                + "\nhgdlc-operation-id " + operationId
+                + "\nhgdlc-source-head " + sourceHead
+                + raw.substring(separator) + "\n");
+        return git(repo, "hash-object", "-t", "commit", "-w", objectFile.toString());
     }
 
     private String git(Path directory, String... args) throws Exception {
+        return gitRaw(directory, args).trim();
+    }
+
+    private String gitRaw(Path directory, String... args) throws Exception {
         List<String> command = new ArrayList<>(List.of("git"));
         command.addAll(List.of(args));
         ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true);
@@ -519,7 +607,7 @@ class FailureSnapshotGitServiceTest {
         Process process = builder.start();
         String output = new String(process.getInputStream().readAllBytes());
         assertEquals(0, process.waitFor(), () -> String.join(" ", command) + "\n" + output);
-        return output.trim();
+        return output;
     }
 
     private record Fixture(RunEntity run, RunRepositoryWorkspace repository, Path remote,

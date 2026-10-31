@@ -229,3 +229,5 @@ databaseChangeLog:
       file: db/changelog/118-external-gate-retry-reservation.sql
   - include:
       file: db/changelog/119-drop-legacy-gate-chat-messages.sql
+  - include:
+      file: db/changelog/120-failure-snapshot-commit-template.sql
