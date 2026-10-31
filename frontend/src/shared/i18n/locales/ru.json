@@ -1326,11 +1326,16 @@
       "discussions": "Обсуждения",
       "resizeDiscussions": "Изменить ширину обсуждений",
       "actions": "Действия",
-      "participants": "Участники согласования",
+      "participants": "Участники",
       "people": {
         "notStarted": "Ревью ещё не запущено",
         "disagreement": "Ревью завершено · решения расходятся",
-        "assignee": "assignee",
+        "oneDecision": "Может согласовать любой из списка",
+        "assigneeFirst": "Сначала решает ответственный",
+        "onePerRole": "По одному решению от каждой роли ревьюера",
+        "assigneeDecides": "Решает ответственный",
+        "assignee": "ответственный",
+        "reviewer": "ревьюер",
         "unassigned": "Пользователь не назначен"
       },
       "actionHints": {

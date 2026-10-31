@@ -349,7 +349,7 @@ describe('HumanGatePanel role-aware warnings', () => {
 
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Approval participants' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Participants' }));
     expect(await screen.findByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).not.toBeInTheDocument();
@@ -1116,7 +1116,7 @@ describe('HumanGatePanel optional role review', () => {
       fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'fix' } });
       fireEvent.click(screen.getByTestId('gate-rework-confirm'));
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Approval participants' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Participants' }));
     await screen.findByRole('img', { name: 'QA: Pending' });
     expect(onResolved).not.toHaveBeenCalled();
     const start = state.calls.find(([path]) => path.endsWith('/start-review'));

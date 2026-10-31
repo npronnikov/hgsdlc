@@ -1322,11 +1322,16 @@
       "discussions": "Discussions",
       "resizeDiscussions": "Resize discussions",
       "actions": "Actions",
-      "participants": "Approval participants",
+      "participants": "Participants",
       "people": {
         "notStarted": "Review has not started yet",
         "disagreement": "Review completed · decisions differ",
+        "oneDecision": "Anyone on the list can approve",
+        "assigneeFirst": "The assignee decides first",
+        "onePerRole": "One decision from each reviewer role",
+        "assigneeDecides": "The assignee decides",
         "assignee": "assignee",
+        "reviewer": "reviewer",
         "unassigned": "No user assigned"
       },
       "actionHints": {

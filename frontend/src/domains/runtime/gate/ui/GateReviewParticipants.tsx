@@ -43,10 +43,11 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
       addRole(slot.id, slot.reviewer_role, slot.status, actor);
     }
   }
-  const caption = initial ? ''
-    : state?.cycle?.status === 'RETURNED_TO_ASSIGNEE' ? t('gate.review.people.disagreement')
-      : state?.cycle?.status === 'COMPLETED_UNANIMOUS' && state.phase === 'REVIEW_IN_PROGRESS' ? t('gate.review.pendingApplication')
-        : state ? t(`gate.review.phase.${state.phase}`) : '';
+  const caption = initial ? t(reviewerRoles.length ? 'gate.review.people.assigneeFirst' : 'gate.review.people.oneDecision')
+    : state?.phase === 'REVIEW_IN_PROGRESS' && state.cycle?.status === 'IN_PROGRESS'
+      ? t('gate.review.people.onePerRole')
+      : state?.phase === 'AWAITING_FINAL_ASSIGNEE_DECISION' && state.cycle?.status === 'RETURNED_TO_ASSIGNEE'
+        ? t('gate.review.people.assigneeDecides') : '';
   return <section className="gate-review-people">
     <header className="gate-review-people-head">
       <h3>{t('gate.review.participants')}</h3>
@@ -57,7 +58,7 @@ export function GateReviewParticipants({ state, reviewerRoles, loading }: {
       {people.map((person) => <li className="gate-review-person" key={person.key}>
         <GateReviewAvatar name={person.name} />
         <div className="gate-review-person-copy"><strong>{person.name}</strong>
-          <div>{person.role}{person.assignee && ` · ${t('gate.review.people.assignee')}`}</div>
+          <div>{person.role} · {t(person.assignee ? 'gate.review.people.assignee' : 'gate.review.people.reviewer')}</div>
         </div>
         <Tooltip open={visible ? undefined : false} title={t(`gate.review.slot.${person.status}`)} trigger={['hover', 'focus']}>
           <span className="gate-review-person-status" role="img" aria-label={person.label} tabIndex={0} data-status={person.status}>

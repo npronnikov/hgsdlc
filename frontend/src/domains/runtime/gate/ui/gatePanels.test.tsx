@@ -18,6 +18,7 @@ import { GateReviewCommentModal } from './GateReviewCommentModal';
 import type { CodeDiffContext } from '../../code/model/types';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 import { GateReviewPanel } from './GateReviewPanel';
+import { GateReviewParticipants } from './GateReviewParticipants';
 import type { UseGateReviewResult } from '../hooks/useGateReview';
 import { useReworkComments } from '../hooks/useReworkComments';
 import { GateReworkComments } from './GateReworkComments';
@@ -135,7 +136,7 @@ describe('selected gate persisted comments and10.3 integration', () => {
     await draft(); fireEvent.click(screen.getByRole('button', { name: 'Switch file' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
     expect(await screen.findByText('saved inline body')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Approval participants' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Participants' }));
     expect(await screen.findByText('qa-owner')).toBeInTheDocument(); expect(onResolved).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox', { name: 'Review comment' })).toBeNull();
     const command = JSON.parse(String(vi.mocked(apiRequest).mock.calls.find(([,o]) => o?.method === 'POST')?.[1]?.body));
@@ -548,7 +549,7 @@ describe('GatePanel actor and phase permissions', () => {
     render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
     expect(screen.queryByTestId('workbench')).toBeNull();
     await showParticipants();
-    expect(await screen.findByRole('heading', { name: 'Approval participants' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Participants' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'QA: Pending' })).toBeInTheDocument();
     expect(onResolved).not.toHaveBeenCalled();
     expect(screen.queryByTestId('workbench')).toBeNull();
@@ -624,7 +625,7 @@ describe('GateActionRail', () => {
   it('opens approval actions from one menu and places participants before the trigger', async () => {
     render(<GateActionRail {...base} participants={<span>QA: Pending</span>} />);
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-    const people = screen.getByRole('button', { name: 'Approval participants' });
+    const people = screen.getByRole('button', { name: 'Participants' });
     const actions = screen.getByRole('button', { name: 'Actions' });
     expect(people.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(people);
@@ -926,6 +927,54 @@ function hook(state: GateReview): UseGateReviewResult {
 }
 beforeEach(async () => { await i18n.changeLanguage('en'); });
 describe('GateReviewPanel', () => {
+  it.each([
+    ['en', 'Participants', 'Anyone on the list can approve'],
+    ['ru', 'Участники', 'Может согласовать любой из списка'],
+  ])('shows the one-decision subtitle for initial assignees in %s', async (language, heading, subtitle) => {
+    await i18n.changeLanguage(language);
+    render(<GateReviewParticipants state={reviewFixture()} reviewerRoles={[]} loading={false} />);
+    expect(screen.getByRole('heading', { name: heading }).parentElement).toHaveTextContent(subtitle);
+  });
+
+  it.each([
+    ['en', 'Participants', 'The assignee decides first', 'DEV · assignee', 'QA · reviewer', 'SA · reviewer'],
+    ['ru', 'Участники', 'Сначала решает ответственный', 'DEV · ответственный', 'QA · ревьюер', 'SA · ревьюер'],
+  ])('labels the assignee and planned reviewers in %s', async (language, heading, subtitle, assignee, qa, sa) => {
+    await i18n.changeLanguage(language);
+    const state = reviewFixture({ assignee_role: 'DEV' });
+    render(<GateReviewParticipants state={state} reviewerRoles={['QA', 'SA']} loading={false} />);
+    expect(screen.getByRole('heading', { name: heading }).parentElement).toHaveTextContent(subtitle);
+    expect(screen.getByText(assignee)).toBeInTheDocument();
+    expect(screen.getByText(qa)).toBeInTheDocument();
+    expect(screen.getByText(sa)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'Participants', 'One decision from each reviewer role'],
+    ['ru', 'Участники', 'По одному решению от каждой роли ревьюера'],
+  ])('shows the per-role subtitle during review in %s', async (language, heading, subtitle) => {
+    await i18n.changeLanguage(language);
+    render(<GateReviewParticipants state={activeReviewFixture()} reviewerRoles={['QA']} loading={false} />);
+    expect(screen.getByRole('heading', { name: heading }).parentElement).toHaveTextContent(subtitle);
+  });
+
+  it.each([
+    ['en', 'Participants', 'The assignee decides'],
+    ['ru', 'Участники', 'Решает ответственный'],
+  ])('shows the assignee subtitle after disagreement in %s', async (language, heading, subtitle) => {
+    await i18n.changeLanguage(language);
+    const state = activeReviewFixture({ phase: 'AWAITING_FINAL_ASSIGNEE_DECISION' });
+    state.cycle!.status = 'RETURNED_TO_ASSIGNEE';
+    render(<GateReviewParticipants state={state} reviewerRoles={['QA']} loading={false} />);
+    expect(screen.getByRole('heading', { name: heading }).parentElement).toHaveTextContent(subtitle);
+  });
+
+  it('does not show a decision subtitle after the gate closes', () => {
+    const state = activeReviewFixture({ phase: 'APPROVED' });
+    render(<GateReviewParticipants state={state} reviewerRoles={['QA']} loading={false} />);
+    expect(screen.getByRole('heading', { name: 'Participants' }).parentElement?.querySelector('p')).toBeNull();
+  });
+
   it('shows candidates from every default assignee role', () => {
     const state = reviewFixture({ assignee_role: 'TEAM_MEMBER' });
     Object.assign(state, {
@@ -990,8 +1039,8 @@ describe('GateReviewPanel', () => {
     Object.assign(state.cycle!, { initiated_by_display_name: 'Иван Петров' });
     Object.assign(state.slots[0]!, { reviewer_display_name: 'Анна Смирнова', status: 'REWORK_REQUESTED' });
     render(<GateReviewPanel display="participants" review={hook(state)} decisionComment="" onDecisionCommentChange={vi.fn()} />);
-    expect(screen.getByRole('heading', { name: 'Approval participants' })).toBeInTheDocument();
-    const people = within(screen.getByRole('list', { name: 'Approval participants' })).getAllByRole('listitem');
+    expect(screen.getByRole('heading', { name: 'Participants' })).toBeInTheDocument();
+    const people = within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem');
     expect(people).toHaveLength(2);
     expect(within(people[0]!).getByText('Иван Петров')).toBeInTheDocument();
     expect(within(people[0]!).getByText('PRODUCT_OWNER · assignee')).toBeInTheDocument();
@@ -999,7 +1048,7 @@ describe('GateReviewPanel', () => {
     expect(approved).toBeInTheDocument();
     expect(within(people[0]!).queryByText('Approved')).toBeNull();
     expect(within(people[1]!).getByText('Анна Смирнова')).toBeInTheDocument();
-    expect(within(people[1]!).getByText('QA')).toBeInTheDocument();
+    expect(within(people[1]!).getByText('QA · reviewer')).toBeInTheDocument();
     const rework = within(people[1]!).getByRole('img', { name: 'QA: Rework requested · Анна Смирнова' });
     expect(within(people[1]!).queryByText('Rework requested')).toBeNull();
     await user.hover(rework);
