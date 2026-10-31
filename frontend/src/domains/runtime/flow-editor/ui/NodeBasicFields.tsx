@@ -141,6 +141,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
               { value: 'command', label: NODE_KIND_META.command!.label },
               { value: 'human_input', label: NODE_KIND_META.human_input!.label },
               { value: 'human_approval', label: NODE_KIND_META.human_approval!.label },
+              { value: 'external_gate', label: NODE_KIND_META.external_gate!.label },
               { value: 'terminal', label: NODE_KIND_META.terminal!.label },
             ]}
           />

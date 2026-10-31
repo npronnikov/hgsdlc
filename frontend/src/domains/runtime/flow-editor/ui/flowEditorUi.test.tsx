@@ -2197,6 +2197,12 @@ const editor = (fields: Record<string, unknown> = {}, kind = 'human_approval'): 
 } as unknown as UseFlowEditorResult);
 const selectFor = (label: string): HTMLElement => screen.getByText(label).parentElement!.querySelector('.ant-select')!;
 
+it('shows the external gate node type label in the Inspector field', () => {
+  render(<NodeBasicFields editor={editor({}, 'external_gate')} />);
+  expect(selectFor('Node type *')).toHaveTextContent('External Gate');
+  expect(selectFor('Node type *')).not.toHaveTextContent('external_gate');
+});
+
 describe('server assignment controls', () => {
   beforeEach(() => { auth.roleCatalog = catalog(); auth.roleCatalogError = null; auth.roleCatalogLoading = false; auth.reloadRoleCatalog.mockClear(); });
   it('displays the server default without persisting it and offers new server roles', () => {
