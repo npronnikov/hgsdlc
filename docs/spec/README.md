@@ -49,7 +49,7 @@ last_updated: YYYY-MM-DD
 
 | Возможность | spec.md | design.md | Описание |
 |------------|---------|-----------|---------|
-| [Webhooks](webhooks/spec.md) | [spec](webhooks/spec.md) | [design](webhooks/design.md) | Исходящие HTTP-уведомления о событиях запуска; входящие HTTP-вызовы от внешних систем. |
+| [Webhooks](webhooks/spec.md) | [spec](webhooks/spec.md) | [design](webhooks/design.md) | Исходящие HTTP-уведомления о событиях запусков по настройкам проекта. |
 | [API Keys](api_keys/spec.md) | [spec](api_keys/spec.md) | [design](api_keys/design.md) | Долгосрочные машинные токены для внешнего доступа (CI/скрипты). Верификация bcrypt, привязка к проекту. |
 
 ---

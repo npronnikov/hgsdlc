@@ -4,7 +4,7 @@ title: External API and webhooks
 group: Integrations
 order: 25
 status: implemented
-last_updated: 2026-09-25
+last_updated: 2026-10-31
 id: INT-001
 domain: integrations
 ---
@@ -35,6 +35,8 @@ The secret is stored as a hash for verification and is not returned again after 
 2. Enable outbound webhooks for that project. They are disabled by default.
 3. For each Run event, the platform sends requests only to matching destinations in that Run's project.
 4. Delivery results appear in the Run history. Turning webhooks off stops notifications only; human and external gates keep working.
+
+Destinations are selected by project and event when the notification is sent, including for existing Runs. You do not select them when launching a Flow.
 
 ## Things to consider
 

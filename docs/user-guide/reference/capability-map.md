@@ -13,7 +13,7 @@
 | Расширения | Skills, Subagents, MCP servers, Project Rules | Catalog / Settings / Project |
 | Human-in-loop | Input, approval, rework, diff, chat, takeover | Gate inbox / Run |
 | Публикация кода | Branch, direct push, Pull Request | Run launch / Project |
-| Автоматизация | External launch API, inbound/outbound webhooks, schedules | Settings / API / Schedules |
+| Автоматизация | External launch API, исходящие webhooks проекта, schedules | API; Projects → Settings → Webhooks; Schedules |
 | Наблюдаемость | Run tree, node log, audit, artifacts, changes/diff | Run details |
 | Аналитика | Команды, участники, Run, автономность проектов | Analytics |
 | Оценка | Benchmark suites, cells, judge, override, export — 🧪 **экспериментальный функционал** | Benchmark (доступен только по прямой ссылке) |

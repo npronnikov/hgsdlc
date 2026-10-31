@@ -4,7 +4,7 @@ title: Launching a Flow
 group: Execution
 order: 17
 status: implemented
-last_updated: 2026-10-08
+last_updated: 2026-10-31
 id: RUN-001
 domain: execution
 ---
@@ -38,7 +38,7 @@ The following steps apply to the technical launch form for `ADMIN`, `FLOW_CONFIG
 
 1. Select a project and a published Flow, and describe the task.
 2. Set the required environment variables, AI session mode, and publication mode. Select a [Gate mode](../human-gates/gate-processing.md#gate-modes): `require_all_gates`, `require_po_gates_only`, or `skip_all_gates`. Use `require_all_gates` for human review at every Human Gate.
-3. Select repositories, map their names (aliases) to the Flow, and specify branches. Add outgoing webhooks if needed.
+3. Select repositories, map their names (aliases) to the Flow, and specify branches.
 4. Select a model. If it is unavailable, review the suggested replacement or correct the agent settings.
 5. Launch the process. HG SDLC validates permissions, dependencies, and parameters, stores them in the Run, and prepares the working directories.
 6. Go to Run Console to monitor the steps and respond to approval requests.
@@ -59,10 +59,11 @@ Manual and scheduled launches freeze approval assignee/reviewer roles from the s
 - Inconsistent project and Flow aliases are rejected.
 - If the working branch is in use, select a free branch or finish the blocking Run.
 - Rerunning a completed Run opens a form with its saved parameters and warns about unavailable dependencies.
+- Outbound webhooks are configured in project settings and apply automatically to that project's Run events when enabled. You do not select destinations at launch.
 
 ## Parameters and result
 
-- Parameters: project, Flow version, task description, variables, repositories, modes, webhooks, and model.
+- Parameters: project, Flow version, task description, variables, repositories, modes, and model.
 - Result: a Run ID, launch source, saved parameters, and initial status.
 
 ## Where to find it
