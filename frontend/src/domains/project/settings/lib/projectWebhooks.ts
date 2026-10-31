@@ -1,9 +1,9 @@
 export function buildHookNameRules(t: (key: string) => string) {
   return [
-    { required: true, message: t('settingsPage.hookNameRequired') },
+    { required: true, message: t('projectSettings.webhooks.hookNameRequired') },
     {
       pattern: /^[a-z][a-z_-]*[a-z]$/,
-      message: t('settingsPage.hookNamePattern'),
+      message: t('projectSettings.webhooks.hookNamePattern'),
     },
   ];
 }

@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import i18n from 'i18next';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TESTIDS } from '@shared/index';
@@ -65,5 +66,14 @@ describe('project card navigation', () => {
 
     expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
     expect(screen.getByText('Alpha')).toBeInTheDocument();
+  });
+
+  it('offers project settings in the menu without edit permission', async () => {
+    renderProjects({ project_settings_edit: false });
+
+    await userEvent.click(document.querySelector('.resource-card-menu') as HTMLElement);
+    await userEvent.click(await screen.findByText(i18n.t('projects.projectSettings')));
+
+    expect(screen.getByText('Project settings page')).toBeInTheDocument();
   });
 });

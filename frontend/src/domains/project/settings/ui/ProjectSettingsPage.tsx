@@ -315,6 +315,35 @@ function TemplateEditor({
 }
 
 export function ProjectSettingsPage(): JSX.Element {
+  const { user } = useAuth();
+  return canEditProjectSettings(user)
+    ? <EditableProjectSettingsPage />
+    : <ReadOnlyProjectSettingsPage />;
+}
+
+function ReadOnlyProjectSettingsPage(): JSX.Element {
+  const { t } = useTranslation();
+  const { projectId } = useParams<{ projectId: string }>();
+
+  return (
+    <div className="settings-page">
+      <div className="settings-body">
+        <nav className="settings-subnav">
+          <div className="settings-subnav-item active">{t('projectSettings.sectionWebhooks')}</div>
+        </nav>
+        <div className="settings-content project-settings-content">
+          <div className="settings-section-header">
+            <h1>{t('projectSettings.sectionWebhooks')}</h1>
+            <p>{t('projectSettings.descWebhooks')}</p>
+          </div>
+          {projectId ? <ProjectWebhooksSection key={projectId} projectId={projectId} readOnly /> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EditableProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();

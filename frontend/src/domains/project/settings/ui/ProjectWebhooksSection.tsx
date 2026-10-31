@@ -9,6 +9,7 @@ import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
+import { SettingRow } from '@shared/ui/SettingRow';
 import { useProjectWebhooks } from '../hooks/useProjectWebhooks';
 import {
   buildHookNameRules,
@@ -72,8 +73,8 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
 
   const deleteOutbound = (record: ProjectOutboundWebhook): void => {
     modal.confirm({
-      title: t('settingsPage.deleteOutgoingHookTitle'),
-      content: t('settingsPage.deleteOutgoingHookContent', { name: record.name }),
+      title: t('projectSettings.webhooks.deleteOutgoingHookTitle'),
+      content: t('projectSettings.webhooks.deleteOutgoingHookContent', { name: record.name }),
       okText: t('common.delete'),
       okButtonProps: { danger: true },
       onOk: () => removeOutbound(record),
@@ -82,15 +83,15 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
 
 
   const outboundColumns: ColumnsType<ProjectOutboundWebhook> = [
-    { title: t('settingsPage.name'), dataIndex: 'name' },
-    { title: t('settingsPage.event'), dataIndex: 'event' },
-    { title: t('settingsPage.method'), dataIndex: 'method' },
+    { title: t('projectSettings.webhooks.name'), dataIndex: 'name' },
+    { title: t('projectSettings.webhooks.event'), dataIndex: 'event' },
+    { title: t('projectSettings.webhooks.method'), dataIndex: 'method' },
     { title: 'URL', dataIndex: 'url', ellipsis: true },
-    { title: t('settingsPage.header'), dataIndex: 'header_name' },
+    { title: t('projectSettings.webhooks.header'), dataIndex: 'header_name' },
     {
-      title: t('settingsPage.headerValue'),
+      title: t('projectSettings.webhooks.headerValue'),
       render: (_value: unknown, row: ProjectOutboundWebhook) =>
-        row.token_masked ? <Tag>{t('settingsPage.masked')}</Tag> : '—',
+        row.token_masked ? <Tag>{t('projectSettings.webhooks.masked')}</Tag> : '—',
     },
     {
       title: '',
@@ -126,31 +127,27 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         <div>
           <div style={{ marginBottom: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 12px',
-            border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 500 }}>{t('settingsPage.outboundHook')}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                {t('settingsPage.outboundHookHint')}
-              </div>
-            </div>
-            <Switch
-              aria-label={t('settingsPage.outboundHook')}
-              checked={settings.outbound_enabled}
-              onChange={(checked) =>
-                setSettings((current) => ({ ...current, outbound_enabled: checked }))
-              }
-              disabled={readOnly}
-            />
-          </div>
+            <SettingRow
+              label={t('projectSettings.webhooks.outboundHook')}
+              hint={t('projectSettings.webhooks.outboundHookHint')}
+            >
+              <Switch
+                aria-label={t('projectSettings.webhooks.outboundHook')}
+                checked={settings.outbound_enabled}
+                onChange={(checked) =>
+                  setSettings((current) => ({ ...current, outbound_enabled: checked }))
+                }
+                disabled={readOnly}
+              />
+            </SettingRow>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
             <Button onClick={() => openOutboundModal()} disabled={readOnly}>
-              {t('settingsPage.addOutgoingHook')}
+              {t('projectSettings.webhooks.addOutgoingHook')}
             </Button>
           </div>
           <Table<ProjectOutboundWebhook>
-            title={() => t('settingsPage.outgoingHooks')}
+            title={() => t('projectSettings.webhooks.outgoingHooks')}
             rowKey="id"
             size="small"
             loading={loading}
@@ -161,7 +158,7 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
         </div>
 
         <Modal
-          title={editingOutbound ? t('settingsPage.editOutgoingHook') : t('settingsPage.addOutgoingHook')}
+          title={editingOutbound ? t('projectSettings.webhooks.editOutgoingHook') : t('projectSettings.webhooks.addOutgoingHook')}
           open={outboundModalOpen}
           onCancel={() => {
             setOutboundModalOpen(false);
@@ -169,26 +166,26 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
             outboundForm.resetFields();
           }}
           onOk={() => void handleOutboundSubmit()}
-          okText={editingOutbound ? t('common.save') : t('settingsPage.add')}
+          okText={editingOutbound ? t('common.save') : t('projectSettings.webhooks.add')}
           okButtonProps={{ disabled: readOnly }}
         >
           <Form form={outboundForm} layout="vertical" disabled={readOnly}>
-            <Form.Item label={t('settingsPage.name')} name="name" rules={buildHookNameRules(t)}>
+            <Form.Item label={t('projectSettings.webhooks.name')} name="name" rules={buildHookNameRules(t)}>
               <Input placeholder="hook-name" />
             </Form.Item>
-            <Form.Item label={t('settingsPage.displayName')} name="display_name" rules={[{ required: true }]}>
+            <Form.Item label={t('projectSettings.webhooks.displayName')} name="display_name" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item label={t('settingsPage.event')} name="event" rules={[{ required: true }]}>
+                <Form.Item label={t('projectSettings.webhooks.event')} name="event" rules={[{ required: true }]}>
                   <Select
                     options={OUTBOUND_EVENT_OPTIONS.map((value) => ({ value, label: value }))}
                   />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
-                <Form.Item label={t('settingsPage.method')} name="method" rules={[{ required: true }]}>
+                <Form.Item label={t('projectSettings.webhooks.method')} name="method" rules={[{ required: true }]}>
                   <Select
                     options={HTTP_METHOD_OPTIONS.map((value) => ({ value, label: value }))}
                   />
@@ -200,13 +197,13 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
             </Form.Item>
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item label={t('settingsPage.headerName')} name="header_name">
+                <Form.Item label={t('projectSettings.webhooks.headerName')} name="header_name">
                   <Input placeholder="Authorization" />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
                 <Form.Item
-                  label={t('settingsPage.headerValue')}
+                  label={t('projectSettings.webhooks.headerValue')}
                   name="token"
                   dependencies={['header_name']}
                   rules={[
@@ -217,14 +214,14 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
                         if (!headerName || token) {
                           return Promise.resolve();
                         }
-                        return Promise.reject(new Error(t('settingsPage.enterHeaderValue')));
+                        return Promise.reject(new Error(t('projectSettings.webhooks.enterHeaderValue')));
                       },
                     }),
                   ]}
                 >
                   <Input.Password
                     placeholder={
-                      editingOutbound?.token_masked ? t('settingsPage.leaveEmptyToClear') : ''
+                      editingOutbound?.token_masked ? t('projectSettings.webhooks.leaveEmptyToClear') : ''
                     }
                   />
                 </Form.Item>

@@ -24,7 +24,6 @@ export {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
-  RequireProjectSettings,
 } from '@shared/rbac/guards';
 
 export {

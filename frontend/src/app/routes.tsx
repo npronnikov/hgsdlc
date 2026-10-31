@@ -7,7 +7,6 @@ import {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
-  RequireProjectSettings,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
@@ -108,14 +107,7 @@ export function AppRoutes(): JSX.Element {
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId/rules" element={<LegacyProjectRulesRedirect />} />
-        <Route
-          path="projects/:projectId/settings"
-          element={
-            <RequireProjectSettings>
-              <ProjectSettingsPage />
-            </RequireProjectSettings>
-          }
-        />
+        <Route path="projects/:projectId/settings" element={<ProjectSettingsPage />} />
         <Route
           path="flows"
           element={

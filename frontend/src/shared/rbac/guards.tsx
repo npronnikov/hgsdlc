@@ -57,7 +57,3 @@ export function RequireRunList({ children }: { children: ReactNode }): ReactNode
 export function RequireBenchmark({ children }: { children: ReactNode }): ReactNode {
   return <RequirePermission permission="benchmark">{children}</RequirePermission>;
 }
-
-export function RequireProjectSettings({ children }: { children: ReactNode }): ReactNode {
-  return <RequirePermission permission="project_settings_edit">{children}</RequirePermission>;
-}

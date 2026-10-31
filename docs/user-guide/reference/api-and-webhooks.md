@@ -50,6 +50,17 @@ Content-Type: application/json
 
 Настройки доступны через `GET/PUT /api/projects/{projectId}/webhooks/settings`, получатели — через `GET/POST /api/projects/{projectId}/webhooks/outbound` и `GET/PUT/DELETE /api/projects/{projectId}/webhooks/outbound/{id}`. История доставок: `GET /api/runs/{runId}/outbound-records`. При переходе на проектные настройки прежние глобальные получатели и их история удаляются.
 
+### Локальная проверка доставки
+
+Запустите [тестовый приёмник](../../../tools/webhook-receiver/README.md) из корня репозитория:
+
+```bash
+cd tools/webhook-receiver
+./webhook.sh
+```
+
+Укажите `http://127.0.0.1:8091/hook` как URL получателя в настройках проекта, выберите событие, включите исходящие вебхуки и сохраните переключатель. После события приёмник напечатает метод, путь, все заголовки и тело запроса в своём терминале. Успешная доставка будет иметь HTTP `204` в истории запуска. Для проверки самого приёмника до запуска сценария используйте пример `curl` в его README. Заголовки, включая токены, выводятся без маскирования — используйте тестовые значения.
+
 ## External Gate callback
 
 Для `POST /api/run-schedules` отсутствие `external_gate_bindings` позволяет автоматически

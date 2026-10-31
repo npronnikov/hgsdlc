@@ -166,12 +166,11 @@ describe('Catalog access RBAC (v2 guards)', () => {
       expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
     });
 
-    it('cannot open project settings (access denied)', async () => {
+    it('can open the read-only project settings route', async () => {
       setUser(['PRODUCT_OWNER']);
-      const { container } = renderAt('/projects/project-1/settings');
+      renderAt('/projects/project-1/settings');
 
-      expectAccessDenied(container);
-      expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
+      expect(await screen.findByText('Project settings page')).toBeInTheDocument();
     });
   });
 

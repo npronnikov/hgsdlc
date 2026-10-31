@@ -11,15 +11,23 @@ import { useProjectSettings } from '../hooks/useProjectSettings';
 import { getProjectRules, loadProjectSettings, resetProjectPublicationTemplates, updateProject, updateProjectPublicationTemplates, updateProjectCommitSettings, updateProjectRules } from '../api';
 import type { Project } from '../../projects/api/projectsApi';
 
+let currentUser: { permissions: { project_settings_edit: boolean } } = {
+  permissions: { project_settings_edit: true },
+};
+
 vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api')>('../api'),
   loadProjectSettings: vi.fn(), resetProjectPublicationTemplates: vi.fn(), updateProjectPublicationTemplates: vi.fn(),
   updateProject: vi.fn(), updateProjectCommitSettings: vi.fn(),
   getProjectRules: vi.fn(), updateProjectRules: vi.fn() }));
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
-  useAuth: () => ({ user: null }), canUseBenchmark: () => false,
+  useAuth: () => ({ user: currentUser }), canUseBenchmark: () => false,
   configureMonacoThemes: vi.fn(), getMonacoThemeName: () => 'vs', useThemeMode: () => ({ isDark: false }),
   message: { success: vi.fn(), errorFrom: vi.fn() } }));
+vi.mock('./ProjectWebhooksSection', () => ({
+  ProjectWebhooksSection: ({ readOnly }: { readOnly: boolean }) =>
+    <div data-testid="project-webhooks-section" data-read-only={String(readOnly)} />,
+}));
 // Локальный monaco-бандл в jsdom не грузим: гейт обёрток открывается сразу
 vi.mock('@shared/lib/monacoBootstrap', () => ({
   ensureMonaco: () => Promise.resolve({}),
@@ -56,6 +64,7 @@ function page() { return render(<MemoryRouter initialEntries={['/projects/projec
 </Routes></MemoryRouter>); }
 
 beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage('en');
+  currentUser = { permissions: { project_settings_edit: true } };
   vi.mocked(loadProjectSettings).mockResolvedValue(loaded()); });
 afterEach(() => { Modal.destroyAll(); });
 
@@ -63,6 +72,16 @@ it('shows project webhooks in project settings navigation', async () => {
   page();
   await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
   expect(navItem(en.projectSettings.sectionWebhooks)).toBeInTheDocument();
+});
+
+it('shows only read-only webhooks when project settings cannot be edited', () => {
+  currentUser = { permissions: { project_settings_edit: false } };
+  page();
+
+  expect(navItem(en.projectSettings.sectionWebhooks)).toBeInTheDocument();
+  expect(screen.getByTestId('project-webhooks-section')).toHaveAttribute('data-read-only', 'true');
+  expect(screen.queryByText(en.projectSettings.sectionRepositories)).not.toBeInTheDocument();
+  expect(loadProjectSettings).not.toHaveBeenCalled();
 });
 
 describe('commit settings authorship', () => {

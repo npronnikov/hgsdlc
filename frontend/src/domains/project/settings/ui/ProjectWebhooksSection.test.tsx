@@ -32,7 +32,7 @@ beforeEach(async () => {
 
 it('saves the switch for the selected project', async () => {
   render(<ProjectWebhooksSection projectId="project-a" readOnly={false} />);
-  const toggle = await screen.findByRole('switch', { name: en.settingsPage.outboundHook });
+  const toggle = await screen.findByRole('switch', { name: en.projectSettings.webhooks.outboundHook });
   await waitFor(() => expect(toggle).not.toBeChecked());
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole('button', { name: en.common.save }));
@@ -42,6 +42,6 @@ it('saves the switch for the selected project', async () => {
 
 it('does not allow edits without project settings permission', async () => {
   render(<ProjectWebhooksSection projectId="project-a" readOnly />);
-  expect(await screen.findByRole('switch', { name: en.settingsPage.outboundHook })).toBeDisabled();
-  expect(screen.getByRole('button', { name: en.settingsPage.addOutgoingHook })).toBeDisabled();
+  expect(await screen.findByRole('switch', { name: en.projectSettings.webhooks.outboundHook })).toBeDisabled();
+  expect(screen.getByRole('button', { name: en.projectSettings.webhooks.addOutgoingHook })).toBeDisabled();
 });

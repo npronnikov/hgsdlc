@@ -28,6 +28,7 @@ class ProjectWebhookMigrationTest {
                 statement.execute("INSERT INTO projects VALUES ('" + firstProject + "'), ('" + secondProject + "')");
                 statement.execute("INSERT INTO runs VALUES ('" + runId + "')");
                 statement.execute("INSERT INTO system_settings VALUES ('webhooks.outbound.enabled')");
+                statement.execute("INSERT INTO system_settings VALUES ('unrelated.setting')");
                 statement.execute("INSERT INTO outbound_hook VALUES ('" + oldHook + "', 'old-hook')");
                 statement.execute("INSERT INTO run_outbound_hook VALUES ('" + UUID.randomUUID()
                         + "', '" + runId + "', '" + oldHook + "')");
@@ -51,9 +52,11 @@ class ProjectWebhookMigrationTest {
                     rows.next();
                     assertThat(rows.getInt(1)).isZero();
                 }
-                try (var rows = statement.executeQuery("SELECT count(*) FROM system_settings")) {
+                try (var rows = statement.executeQuery(
+                        "SELECT setting_key FROM system_settings ORDER BY setting_key")) {
                     rows.next();
-                    assertThat(rows.getInt(1)).isZero();
+                    assertThat(rows.getString(1)).isEqualTo("unrelated.setting");
+                    assertThat(rows.next()).isFalse();
                 }
                 try (var rows = statement.executeQuery("SELECT count(*) FROM projects WHERE outbound_webhooks_enabled")) {
                     rows.next();
