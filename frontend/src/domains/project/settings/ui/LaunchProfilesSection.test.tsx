@@ -79,10 +79,60 @@ describe('LaunchProfilesSection', () => {
     renderSection();
 
     expect(await screen.findByText('Ночная сборка')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Scenario' })).toBeInTheDocument();
     expect(screen.getByText('payments@1.0')).toBeInTheDocument();
-    expect(screen.getByText('pr')).toBeInTheDocument();
-    expect(screen.getByText('require_all_gates')).toBeInTheDocument();
+    expect(screen.getByText('Pull request')).toBeInTheDocument();
+    expect(screen.getByText('Require all gates')).toBeInTheDocument();
     expect(screen.getByTestId('launch-profile-delete-p1')).toBeInTheDocument();
+  });
+
+  it('shows readable Russian labels for every publish and gate mode in the table', async () => {
+    await i18next.changeLanguage('ru');
+    fetchMock.mockResolvedValue([
+      { ...profile, id: 'branch', name: 'branch', publish_mode: 'branch', gate_mode: 'require_all_gates' },
+      { ...profile, id: 'push', name: 'push', publish_mode: 'direct_push', gate_mode: 'skip_all_gates' },
+      { ...profile, id: 'pr', name: 'pr', publish_mode: 'pr', gate_mode: 'require_po_gates_only' },
+      { ...profile, id: 'local', name: 'local', publish_mode: 'local', gate_mode: 'require_all_gates' },
+    ] as never);
+    renderSection();
+
+    await screen.findByText('branch');
+    expect(screen.getByText('Ветка')).toBeInTheDocument();
+    expect(screen.getByText('Прямая отправка')).toBeInTheDocument();
+    expect(screen.getByText('Запрос на слияние')).toBeInTheDocument();
+    expect(screen.getByText('Без публикации')).toBeInTheDocument();
+    expect(screen.getAllByText('Требовать все гейты')).toHaveLength(2);
+    expect(screen.getByText('Пропустить все гейты')).toBeInTheDocument();
+    expect(screen.getByText('Только PO-гейты')).toBeInTheDocument();
+  });
+
+  it('shows every saved launch parameter in a read-only details dialog', async () => {
+    renderSection();
+    await screen.findByText('Ночная сборка');
+
+    fireEvent.click(screen.getByRole('button', { name: 'View configuration Ночная сборка' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleName('Launch configuration: Ночная сборка');
+    expect(within(dialog).getByText('payments@1.0')).toBeInTheDocument();
+    expect(within(dialog).getByText('artifacts')).toBeInTheDocument();
+    expect(within(dialog).getByText('pr')).toBeInTheDocument();
+    expect(within(dialog).getByText('require_all_gates')).toBeInTheDocument();
+    expect(within(dialog).getByText('gate-a → jenkins@ci')).toBeInTheDocument();
+    expect(within(dialog).getByText('tester')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByText('Close'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(apiRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('shows unset repository and automatic gate binding defaults in details', async () => {
+    fetchMock.mockResolvedValue([{ ...profile, flow_repository_alias: null, external_gate_bindings: {} } as never]);
+    renderSection();
+    await screen.findByText('Ночная сборка');
+
+    fireEvent.click(screen.getByRole('button', { name: 'View configuration Ночная сборка' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('not set')).toBeInTheDocument();
+    expect(within(dialog).getByText('auto')).toBeInTheDocument();
   });
 
   it('confirms deletion in a modal, allows cancellation, then reloads after deletion', async () => {

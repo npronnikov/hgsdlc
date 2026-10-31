@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Spin, Table, Tag, Typography, message } from 'antd';
+import { App, Button, Space, Spin, Table, Tag, Typography, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { hasPermission, useAuth } from '@shared/index';
@@ -16,6 +16,7 @@ import {
   fetchProjectLaunchProfiles,
   type ProjectLaunchProfile,
 } from '@domains/runtime/run-launch';
+import { LaunchProfileDetailsModal } from './LaunchProfileDetailsModal';
 
 const HEALTH_COLORS: Record<string, string> = {
   ok: 'success',
@@ -26,10 +27,24 @@ const HEALTH_COLORS: Record<string, string> = {
   retired: 'warning',
 };
 
+const PUBLISH_MODE_LABELS: Record<string, string> = {
+  branch: 'projectSettings.launchProfilesPublishModes.branch',
+  direct_push: 'projectSettings.launchProfilesPublishModes.direct_push',
+  pr: 'projectSettings.launchProfilesPublishModes.pr',
+  local: 'projectSettings.launchProfilesPublishModes.local',
+};
+
+const GATE_MODE_LABELS: Record<string, string> = {
+  skip_all_gates: 'runLaunch.gateModeSkipAll',
+  require_all_gates: 'runLaunch.gateModeRequireAll',
+  require_po_gates_only: 'runLaunch.gateModeRequirePoOnly',
+};
+
 export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX.Element | null {
   const { t } = useTranslation();
   const { user } = useAuth();
   const [profiles, setProfiles] = useState<ProjectLaunchProfile[]>([]);
+  const [viewedProfile, setViewedProfile] = useState<ProjectLaunchProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [messageApi, messageContext] = message.useMessage();
   const { modal } = App.useApp();
@@ -77,14 +92,11 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
   return (
     <div className="project-launch-profiles" data-testid="project-launch-profiles">
       {messageContext}
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        {t('projectSettings.launchProfilesIntro')}
-      </Typography.Paragraph>
       <Table<ProjectLaunchProfile>
         className="launch-profiles-table"
         size="small"
         tableLayout="fixed"
-        scroll={{ x: 860 }}
+        scroll={{ x: 800 }}
         rowKey="id"
         dataSource={profiles}
         locale={{ emptyText: t('projectSettings.launchProfilesEmpty') }}
@@ -93,13 +105,14 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
           {
             title: t('projectSettings.launchProfilesName'),
             dataIndex: 'name',
-            width: 200,
+            width: 165,
             ellipsis: true,
             render: (name: string) => <Typography.Text strong title={name}>{name}</Typography.Text>,
           },
           {
             title: t('projectSettings.launchProfilesFlow'),
             dataIndex: 'flow_canonical_name',
+            width: 210,
             render: (flow: string, profile) => (
               <div className="launch-profile-flow">
                 <Typography.Text className="launch-profile-flow-name" title={flow}>
@@ -116,29 +129,50 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
           {
             title: t('projectSettings.launchProfilesPublish'),
             dataIndex: 'publish_mode',
-            width: 130,
-            render: (mode: string) => <Tag>{mode}</Tag>,
+            width: 110,
+            className: 'launch-profile-mode-cell',
+            render: (mode: string) => (
+              <Tag className="launch-profile-mode-tag">
+                {PUBLISH_MODE_LABELS[mode] ? t(PUBLISH_MODE_LABELS[mode]) : mode}
+              </Tag>
+            ),
           },
           {
             title: t('projectSettings.launchProfilesGate'),
             dataIndex: 'gate_mode',
-            width: 190,
-            render: (mode: string) => <Tag>{mode}</Tag>,
+            width: 145,
+            className: 'launch-profile-mode-cell',
+            render: (mode: string) => (
+              <Tag className="launch-profile-mode-tag">
+                {GATE_MODE_LABELS[mode] ? t(GATE_MODE_LABELS[mode]) : mode}
+              </Tag>
+            ),
           },
           {
             title: t('common.actions'),
-            width: 100,
+            width: 170,
             align: 'right',
-            render: (_, profile) =>
-              canDelete ? (
-                <Button size="small" danger data-testid={`launch-profile-delete-${profile.id}`}
-                  onClick={() => confirmRemove(profile)}>
-                  {t('common.delete')}
+            className: 'launch-profile-actions-cell',
+            render: (_, profile) => (
+              <Space size={4} className="launch-profile-actions">
+                <Button size="small"
+                  aria-label={t('projectSettings.launchProfilesViewNamed', { name: profile.name })}
+                  onClick={() => setViewedProfile(profile)}>
+                  {t('projectSettings.launchProfilesView')}
                 </Button>
-              ) : null,
+                {canDelete && (
+                  <Button size="small" danger
+                    data-testid={`launch-profile-delete-${profile.id}`}
+                    onClick={() => confirmRemove(profile)}>
+                    {t('common.delete')}
+                  </Button>
+                )}
+              </Space>
+            ),
           },
         ]}
       />
+      <LaunchProfileDetailsModal profile={viewedProfile} onClose={() => setViewedProfile(null)} />
     </div>
   );
 }

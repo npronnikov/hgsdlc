@@ -1616,7 +1616,7 @@ body {
 }
 
 .project-settings-content > .project-launch-profiles {
-  max-width: 1100px;
+  max-width: 804px;
 }
 
 .launch-profiles-table .ant-table {
@@ -1657,6 +1657,52 @@ body {
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.launch-profile-actions {
+  display: inline-flex;
+  align-items: center;
+}
+
+.launch-profiles-table .ant-table.ant-table-small .ant-table-container .launch-profile-actions-cell {
+  padding-inline: 8px;
+}
+
+.launch-profile-actions .ant-btn {
+  height: 23px;
+  padding-inline: 4px;
+}
+
+.launch-profiles-table .ant-table.ant-table-small .ant-table-container .launch-profile-mode-cell {
+  padding-inline: 8px;
+}
+
+.launch-profiles-table .launch-profile-mode-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.launch-profile-binding code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.launch-profile-details .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+}
+
+.launch-profile-bindings {
+  display: grid;
+  gap: 6px;
+}
+
+.launch-profile-binding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-content::-webkit-scrollbar {
