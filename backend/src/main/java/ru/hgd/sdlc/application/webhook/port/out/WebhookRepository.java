@@ -10,15 +10,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface WebhookRepository {
-    List<OutboundHookEntity> findAllOutboundHooks();
+    List<OutboundHookEntity> findOutboundHooksByProjectId(UUID projectId);
+    List<OutboundHookEntity> findOutboundHooksByProjectIdAndEvent(UUID projectId, WebhookEvent event);
     Optional<OutboundHookEntity> findOutboundHookById(UUID id);
-    Optional<OutboundHookEntity> findOutboundHookByName(String name);
-    List<OutboundHookEntity> findOutboundHooksByIdInAndEvent(List<UUID> ids, WebhookEvent event);
+    Optional<OutboundHookEntity> findOutboundHookByProjectIdAndName(UUID projectId, String name);
     OutboundHookEntity saveOutboundHook(OutboundHookEntity entity);
     void deleteOutboundHook(OutboundHookEntity entity);
 
 
-    RunOutboundHookEntity saveRunOutboundHook(RunOutboundHookEntity entity);
     List<RunOutboundHookEntity> findRunOutboundHooks(UUID runId);
 
 

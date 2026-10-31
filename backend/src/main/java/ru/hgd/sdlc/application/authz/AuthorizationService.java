@@ -205,6 +205,14 @@ public class AuthorizationService implements AuthorizeUseCase {
         return project;
     }
 
+    public Project requireProjectWebhookManage(UUID projectId, User user) {
+        Project project = requireProjectEdit(projectId, user);
+        if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage project webhooks");
+        }
+        return project;
+    }
+
     public Project requireProjectRulesEdit(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {

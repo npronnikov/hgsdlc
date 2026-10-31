@@ -231,3 +231,5 @@ databaseChangeLog:
       file: db/changelog/119-drop-legacy-gate-chat-messages.sql
   - include:
       file: db/changelog/120-failure-snapshot-commit-template.sql
+  - include:
+      file: db/changelog/121-project-outbound-webhooks.sql

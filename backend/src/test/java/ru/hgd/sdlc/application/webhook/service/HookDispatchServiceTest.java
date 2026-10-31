@@ -49,7 +49,7 @@ class HookDispatchServiceTest {
         });
         server.start();
         service = new HookDispatchService(settings, hooks, runs, projects, mapper);
-        when(settings.isOutboundEnabled()).thenReturn(true);
+        when(settings.isOutboundEnabled(any(UUID.class))).thenReturn(true);
         when(hooks.saveOutboundHookRecord(any())).thenAnswer(invocation -> {
             OutboundHookRecordEntity record = invocation.getArgument(0);
             records.add(record);
@@ -69,7 +69,8 @@ class HookDispatchServiceTest {
         run.setStatus(RunStatus.WAITING_GATE);
         var hook = hook(WebhookEvent.GATE_WAITING);
         hook.setUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/gate-action");
-        when(hooks.findAllOutboundHooks()).thenReturn(List.of(hook));
+        when(hooks.findOutboundHooksByProjectIdAndEvent(run.getProjectId(), WebhookEvent.GATE_WAITING))
+                .thenReturn(List.of(hook));
         server.createContext("/gate-action", exchange -> {
             // Models the synchronous approve/rework call made by a webhook consumer.
             workflowLock.withLock(run.getId(), () -> {
@@ -92,23 +93,26 @@ class HookDispatchServiceTest {
 
     @ParameterizedTest
     @EnumSource(WebhookEvent.class)
-    void sendsAllMatchingHooksForRunsFromDifferentProjects(WebhookEvent event) throws Exception {
-        OutboundHookEntity first = hook(event);
-        OutboundHookEntity second = hook(event);
-        WebhookEvent otherEvent = event == WebhookEvent.RUN_STARTED
-                ? WebhookEvent.RUN_COMPLETED : WebhookEvent.RUN_STARTED;
-        when(hooks.findAllOutboundHooks()).thenReturn(List.of(first, second, hook(otherEvent)));
+    void sendsOnlyMatchingHooksForEachProject(WebhookEvent event) throws Exception {
         RunEntity firstRun = run();
         RunEntity secondRun = run();
+        OutboundHookEntity first = hook(event);
+        first.setProjectId(firstRun.getProjectId());
+        OutboundHookEntity second = hook(event);
+        second.setProjectId(secondRun.getProjectId());
+        when(hooks.findOutboundHooksByProjectIdAndEvent(firstRun.getProjectId(), event))
+                .thenReturn(List.of(first));
+        when(hooks.findOutboundHooksByProjectIdAndEvent(secondRun.getProjectId(), event))
+                .thenReturn(List.of(second));
 
         service.dispatch(firstRun.getId(), event);
         service.dispatch(secondRun.getId(), event);
 
-        assertThat(requests).hasSize(4);
+        assertThat(requests).hasSize(2);
         assertThat(mapper.readTree(requests.get(0)).path("runId").asText()).isEqualTo(firstRun.getId().toString());
-        assertThat(mapper.readTree(requests.get(2)).path("runId").asText()).isEqualTo(secondRun.getId().toString());
+        assertThat(mapper.readTree(requests.get(1)).path("runId").asText()).isEqualTo(secondRun.getId().toString());
         assertThat(records).extracting(OutboundHookRecordEntity::getHookId)
-                .containsExactly(first.getId(), second.getId(), first.getId(), second.getId());
+                .containsExactly(first.getId(), second.getId());
         assertThat(records).allSatisfy(record -> {
             assertThat(record.getEvent()).isEqualTo(event);
             assertThat(record.getHttpStatus()).isEqualTo(204);
@@ -118,10 +122,12 @@ class HookDispatchServiceTest {
     @Test
     void picksUpCatalogChangesForAnExistingRun() {
         RunEntity run = run();
-        when(hooks.findAllOutboundHooks()).thenReturn(List.of());
+        when(hooks.findOutboundHooksByProjectIdAndEvent(run.getProjectId(), WebhookEvent.RUN_STARTED))
+                .thenReturn(List.of());
         service.dispatch(run.getId(), WebhookEvent.RUN_STARTED);
         OutboundHookEntity added = hook(WebhookEvent.RUN_COMPLETED);
-        when(hooks.findAllOutboundHooks()).thenReturn(List.of(added));
+        when(hooks.findOutboundHooksByProjectIdAndEvent(run.getProjectId(), WebhookEvent.RUN_COMPLETED))
+                .thenReturn(List.of(added));
 
         service.dispatch(run.getId(), WebhookEvent.RUN_COMPLETED);
 
@@ -130,15 +136,36 @@ class HookDispatchServiceTest {
     }
 
     @Test
-    void globalSwitchDisablesDelivery() {
+    void projectSwitchDisablesDeliveryWithoutChangingGateState() {
         RunEntity run = run();
-        when(hooks.findAllOutboundHooks()).thenReturn(List.of(hook(WebhookEvent.RUN_COMPLETED)));
-        when(settings.isOutboundEnabled()).thenReturn(false);
+        run.setStatus(RunStatus.WAITING_GATE);
+        RunEntity otherRun = run();
+        otherRun.setStatus(RunStatus.WAITING_GATE);
+        OutboundHookEntity hook = hook(WebhookEvent.GATE_WAITING);
+        hook.setProjectId(run.getProjectId());
+        OutboundHookEntity otherHook = hook(WebhookEvent.GATE_WAITING);
+        otherHook.setProjectId(otherRun.getProjectId());
+        when(hooks.findOutboundHooksByProjectIdAndEvent(run.getProjectId(), WebhookEvent.GATE_WAITING))
+                .thenReturn(List.of(hook));
+        when(hooks.findOutboundHooksByProjectIdAndEvent(otherRun.getProjectId(), WebhookEvent.GATE_WAITING))
+                .thenReturn(List.of(otherHook));
+        when(settings.isOutboundEnabled(run.getProjectId())).thenReturn(false);
 
-        service.dispatch(run.getId(), WebhookEvent.RUN_COMPLETED);
+        service.dispatch(run.getId(), WebhookEvent.GATE_WAITING);
 
         assertThat(requests).isEmpty();
         assertThat(records).isEmpty();
+        assertThat(run.getStatus()).isEqualTo(RunStatus.WAITING_GATE);
+
+        service.dispatch(otherRun.getId(), WebhookEvent.GATE_WAITING);
+        assertThat(records).extracting(OutboundHookRecordEntity::getHookId)
+                .containsExactly(otherHook.getId());
+
+        when(settings.isOutboundEnabled(run.getProjectId())).thenReturn(true);
+        service.dispatch(run.getId(), WebhookEvent.GATE_WAITING);
+        assertThat(records).extracting(OutboundHookRecordEntity::getHookId)
+                .containsExactly(otherHook.getId(), hook.getId());
+        assertThat(run.getStatus()).isEqualTo(RunStatus.WAITING_GATE);
     }
 
     private RunEntity run() {

@@ -47,6 +47,10 @@ public class Project {
     @Column(name = "last_run_id")
     private UUID lastRunId;
 
+    @Builder.Default
+    @Column(name = "outbound_webhooks_enabled", nullable = false)
+    private boolean outboundWebhooksEnabled = false;
+
     @Column(name = "bench_tasks_dir", length = 2048)
     private String benchTasksDir;
 

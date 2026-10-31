@@ -26,8 +26,13 @@ public class WebhookRepositoryImpl implements WebhookRepository {
     }
 
     @Override
-    public List<OutboundHookEntity> findAllOutboundHooks() {
-        return outboundHooks.findAllByOrderByCreatedAtDesc();
+    public List<OutboundHookEntity> findOutboundHooksByProjectId(UUID projectId) {
+        return outboundHooks.findByProjectIdOrderByCreatedAtDesc(projectId);
+    }
+
+    @Override
+    public List<OutboundHookEntity> findOutboundHooksByProjectIdAndEvent(UUID projectId, WebhookEvent event) {
+        return outboundHooks.findByProjectIdAndEvent(projectId, event);
     }
 
     @Override
@@ -36,13 +41,8 @@ public class WebhookRepositoryImpl implements WebhookRepository {
     }
 
     @Override
-    public Optional<OutboundHookEntity> findOutboundHookByName(String name) {
-        return outboundHooks.findByName(name);
-    }
-
-    @Override
-    public List<OutboundHookEntity> findOutboundHooksByIdInAndEvent(List<UUID> ids, WebhookEvent event) {
-        return outboundHooks.findByIdInAndEvent(ids, event);
+    public Optional<OutboundHookEntity> findOutboundHookByProjectIdAndName(UUID projectId, String name) {
+        return outboundHooks.findByProjectIdAndName(projectId, name);
     }
 
     @Override
@@ -55,11 +55,6 @@ public class WebhookRepositoryImpl implements WebhookRepository {
         outboundHooks.delete(entity);
     }
 
-
-    @Override
-    public RunOutboundHookEntity saveRunOutboundHook(RunOutboundHookEntity entity) {
-        return runOutboundHooks.save(entity);
-    }
 
     @Override
     public List<RunOutboundHookEntity> findRunOutboundHooks(UUID runId) {

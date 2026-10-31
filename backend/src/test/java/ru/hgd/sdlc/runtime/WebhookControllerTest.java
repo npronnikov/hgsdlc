@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -26,6 +27,7 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -53,12 +55,12 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
 
     @Test
     void managesWebhookSettingsAndCatalogs() throws Exception {
-        mockMvc.perform(get("/api/webhooks/settings")
+        mockMvc.perform(get("/api/projects/{projectId}/webhooks/settings", project.getId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.outbound_enabled").value(false));
 
-        mockMvc.perform(put("/api/webhooks/settings")
+        mockMvc.perform(put("/api/projects/{projectId}/webhooks/settings", project.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -67,7 +69,7 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.outbound_enabled").value(true));
 
-        mockMvc.perform(post("/api/webhooks/outbound")
+        mockMvc.perform(post("/api/projects/{projectId}/webhooks/outbound", project.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -86,12 +88,80 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.header_name").value("X-API-Key"))
                 .andExpect(jsonPath("$.data.token_masked").value(true));
 
+        mockMvc.perform(get("/api/webhooks/outbound").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/webhooks/settings").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+
+    }
+
+    @Test
+    void projectCatalogsAndSwitchesAreIndependent() throws Exception {
+        Project other = createProject(projectRepoUrl(project));
+        String hookPath = "/api/projects/{projectId}/webhooks/outbound";
+        String settingsPath = "/api/projects/{projectId}/webhooks/settings";
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", "same-name", "display_name", "Same name",
+                "url", "https://ci.example.com/hook", "method", "POST", "event", "GATE_WAITING"));
+
+        var first = mockMvc.perform(post(hookPath, project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated()).andReturn();
+        UUID firstId = UUID.fromString(objectMapper.readTree(readBody(first)).path("data").path("id").asText());
+        mockMvc.perform(post(hookPath, other.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post(hookPath, project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put(settingsPath, project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"outbound_enabled\":true}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(settingsPath, other.getId()).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.outbound_enabled").value(false));
+        mockMvc.perform(put(settingsPath, other.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get(hookPath + "/{id}", other.getId(), firstId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete(hookPath + "/{id}", other.getId(), firstId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(hookPath, project.getId()).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    void productOwnerCannotChangeWebhooksAndOtherTeamCannotReadThem() throws Exception {
+        var team = createTeam("webhook-access");
+        Project own = createProject(projectRepoUrl(project), team.getId());
+        String username = "po-hook-" + UUID.randomUUID().toString().substring(0, 8);
+        createTeamUser(username, "password123", TeamRole.PRODUCT_OWNER, team.getId());
+        String ownerToken = login(username, "password123");
+
+        mockMvc.perform(get("/api/projects/{projectId}/webhooks/settings", own.getId())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/projects/{projectId}/webhooks/settings", own.getId())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"outbound_enabled\":true}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/projects/{projectId}/webhooks/settings", project.getId())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isNotFound());
     }
 
     @Test
     void hookNamesRejectUppercaseSpacesNumbersAndSpecialCharacters() throws Exception {
         for (String invalidName : java.util.List.of("Hook-name", "hook name", "hook-123", "hook.name")) {
-            mockMvc.perform(post("/api/webhooks/outbound")
+            mockMvc.perform(post("/api/projects/{projectId}/webhooks/outbound", project.getId())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
@@ -109,7 +179,7 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
 
     @ParameterizedTest
     @ValueSource(strings = {"omitted", "empty", "legacy"})
-    void createRunDispatchesGlobalHooksWithoutSelection(String selection) throws Exception {
+    void createRunDispatchesProjectHooksWithoutSelection(String selection) throws Exception {
         var flow = createPublishedFlow("webhook-out-flow", terminalOnlyFlowYaml("webhook-out-flow"), "complete");
         AtomicReference<String> receivedHeader = new AtomicReference<>();
         CountDownLatch requestReceived = new CountDownLatch(1);
@@ -123,13 +193,13 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
         server.start();
 
         try {
-            mockMvc.perform(put("/api/webhooks/settings")
+            mockMvc.perform(put("/api/projects/{projectId}/webhooks/settings", project.getId())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("outbound_enabled", true))))
                     .andExpect(status().isOk());
 
-            mockMvc.perform(post("/api/webhooks/outbound")
+            mockMvc.perform(post("/api/projects/{projectId}/webhooks/outbound", project.getId())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
@@ -170,6 +240,13 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
             waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
             org.junit.jupiter.api.Assertions.assertTrue(requestReceived.await(2, TimeUnit.SECONDS));
             org.junit.jupiter.api.Assertions.assertEquals("custom-secret", receivedHeader.get());
+
+            var otherTeam = createTeam("webhook-history");
+            String otherUser = "hook-view-" + UUID.randomUUID().toString().substring(0, 8);
+            createTeamUser(otherUser, "password123", TeamRole.PRODUCT_OWNER, otherTeam.getId());
+            mockMvc.perform(get("/api/runs/{runId}/outbound-records", runId)
+                            .header("Authorization", "Bearer " + login(otherUser, "password123")))
+                    .andExpect(status().isNotFound());
 
             mockMvc.perform(get("/api/runs/{runId}/outbound-records", runId)
                             .header("Authorization", "Bearer " + token))

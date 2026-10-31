@@ -2,8 +2,9 @@ package ru.hgd.sdlc.application.webhook.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -17,25 +18,25 @@ import java.util.UUID;
 
 @Service
 public class HookManagementService {
-    public static final String OUTBOUND_ENABLED_KEY = "webhooks.outbound.enabled";
-
     private final WebhookRepository webhookRepository;
-    private final SystemSettingStore settings;
+    private final ProjectRepository projects;
 
     public HookManagementService(
             WebhookRepository webhookRepository,
-            SystemSettingStore settings
+            ProjectRepository projects
     ) {
         this.webhookRepository = webhookRepository;
-        this.settings = settings;
+        this.projects = projects;
     }
 
-    public List<OutboundHookEntity> listOutbound() {
-        return webhookRepository.findAllOutboundHooks();
+    public List<OutboundHookEntity> listOutbound(UUID projectId) {
+        requireProject(projectId);
+        return webhookRepository.findOutboundHooksByProjectId(projectId);
     }
 
     @Transactional
     public OutboundHookEntity createOutbound(
+            UUID projectId,
             String name,
             String displayName,
             String url,
@@ -44,12 +45,14 @@ public class HookManagementService {
             String headerName,
             String token
     ) {
+        requireProject(projectId);
         String normalizedName = normalizeName(name);
-        webhookRepository.findOutboundHookByName(normalizedName).ifPresent(existing -> {
+        webhookRepository.findOutboundHookByProjectIdAndName(projectId, normalizedName).ifPresent(existing -> {
             throw new ValidationException("Outbound hook already exists: " + normalizedName);
         });
         OutboundHookEntity entity = OutboundHookEntity.builder()
                 .id(UUID.randomUUID())
+                .projectId(projectId)
                 .name(normalizedName)
                 .displayName(nonBlank(displayName, "display_name"))
                 .url(nonBlank(url, "url"))
@@ -62,12 +65,16 @@ public class HookManagementService {
         return webhookRepository.saveOutboundHook(entity);
     }
 
-    public OutboundHookEntity getOutbound(UUID id) {
-        return webhookRepository.findOutboundHookById(id).orElseThrow(() -> new NotFoundException("Outbound hook not found: " + id));
+    public OutboundHookEntity getOutbound(UUID projectId, UUID id) {
+        requireProject(projectId);
+        return webhookRepository.findOutboundHookById(id)
+                .filter(hook -> projectId.equals(hook.getProjectId()))
+                .orElseThrow(() -> new NotFoundException("Outbound hook not found: " + id));
     }
 
     @Transactional
     public OutboundHookEntity updateOutbound(
+            UUID projectId,
             UUID id,
             String name,
             String displayName,
@@ -77,9 +84,9 @@ public class HookManagementService {
             String headerName,
             String token
     ) {
-        OutboundHookEntity entity = getOutbound(id);
+        OutboundHookEntity entity = getOutbound(projectId, id);
         String normalizedName = normalizeName(name);
-        webhookRepository.findOutboundHookByName(normalizedName)
+        webhookRepository.findOutboundHookByProjectIdAndName(projectId, normalizedName)
                 .filter(existing -> !existing.getId().equals(id))
                 .ifPresent(existing -> {
                     throw new ValidationException("Outbound hook already exists: " + normalizedName);
@@ -95,26 +102,34 @@ public class HookManagementService {
     }
 
     @Transactional
-    public void deleteOutbound(UUID id) {
-        webhookRepository.deleteOutboundHook(getOutbound(id));
+    public void deleteOutbound(UUID projectId, UUID id) {
+        webhookRepository.deleteOutboundHook(getOutbound(projectId, id));
     }
 
-
-    public WebhookSettings settings() {
-        return new WebhookSettings(isOutboundEnabled());
+    public WebhookSettings settings(UUID projectId) {
+        return new WebhookSettings(requireProject(projectId).isOutboundWebhooksEnabled());
     }
 
-    public WebhookSettings updateSettings(Boolean outboundEnabled, String actorId) {
-        if (outboundEnabled != null) {
-            settings.upsert(OUTBOUND_ENABLED_KEY, Boolean.toString(outboundEnabled), actorId);
+    @Transactional
+    public WebhookSettings updateSettings(UUID projectId, boolean outboundEnabled) {
+        Project project = requireProject(projectId);
+        if (project.isOutboundWebhooksEnabled() != outboundEnabled) {
+            project.setOutboundWebhooksEnabled(outboundEnabled);
+            project.setUpdatedAt(Instant.now());
+            projects.save(project);
         }
-        return settings();
+        return new WebhookSettings(project.isOutboundWebhooksEnabled());
     }
 
-    public boolean isOutboundEnabled() {
-        return settings.findSetting(OUTBOUND_ENABLED_KEY)
-                .map(value -> Boolean.parseBoolean(value.getSettingValue()))
+    public boolean isOutboundEnabled(UUID projectId) {
+        return projects.findById(projectId)
+                .map(Project::isOutboundWebhooksEnabled)
                 .orElse(false);
+    }
+
+    private Project requireProject(UUID projectId) {
+        return projects.findById(projectId)
+                .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
     }
 
     private String normalizeName(String value) {

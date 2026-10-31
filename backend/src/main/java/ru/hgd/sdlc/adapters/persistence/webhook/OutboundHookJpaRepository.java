@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface OutboundHookJpaRepository extends JpaRepository<OutboundHookEntity, UUID> {
-    Optional<OutboundHookEntity> findByName(String name);
-    List<OutboundHookEntity> findAllByOrderByCreatedAtDesc();
-    List<OutboundHookEntity> findByIdInAndEvent(List<UUID> ids, WebhookEvent event);
+    Optional<OutboundHookEntity> findByProjectIdAndName(UUID projectId, String name);
+    List<OutboundHookEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+    List<OutboundHookEntity> findByProjectIdAndEvent(UUID projectId, WebhookEvent event);
 }

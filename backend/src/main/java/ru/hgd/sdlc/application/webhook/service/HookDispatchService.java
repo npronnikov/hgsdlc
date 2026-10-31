@@ -57,17 +57,19 @@ public class HookDispatchService {
     // loop and rolled back the audit of already-delivered hooks when a later one failed.
     // Each repository call keeps its own short TX (SimpleJpaRepository defaults).
     public void dispatch(UUID runId, WebhookEvent event) {
-        if (runId == null || event == null || !hookManagementService.isOutboundEnabled()) {
+        if (runId == null || event == null) {
             return;
         }
         RunEntity run = runs.findById(runId).orElse(null);
         if (run == null) {
             return;
         }
-        // Hooks are global; resolve the current catalog for every event, including existing runs.
-        List<OutboundHookEntity> hooks = webhookRepository.findAllOutboundHooks().stream()
-                .filter(hook -> hook.getEvent() == event)
-                .toList();
+        UUID projectId = run.getProjectId();
+        if (projectId == null || !hookManagementService.isOutboundEnabled(projectId)) {
+            return;
+        }
+        // Resolve the current catalog for this run's project, including existing runs.
+        List<OutboundHookEntity> hooks = webhookRepository.findOutboundHooksByProjectIdAndEvent(projectId, event);
         for (OutboundHookEntity hook : hooks) {
             fireHook(run, hook, event);
         }

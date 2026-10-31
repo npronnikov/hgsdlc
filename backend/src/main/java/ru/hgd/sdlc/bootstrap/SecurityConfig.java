@@ -65,7 +65,6 @@ public class SecurityConfig {
                         .requestMatchers(new DispatcherTypeRequestMatcher(DispatcherType.ASYNC)).permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg", "/manifest.webmanifest").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
-                        .requestMatchers("/api/webhooks/in/**").permitAll()
                         // Callback внешних гейтов: публичный вход, авторизация —
                         // bearer-токен адаптера (constant-time сравнение hash в сервисе)
                         .requestMatchers("/api/external-gates/callback/**").permitAll()

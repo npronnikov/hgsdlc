@@ -12,13 +12,17 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
-@Table(name = "outbound_hook")
+@Table(name = "outbound_hook", uniqueConstraints = @UniqueConstraint(
+        name = "uq_outbound_hook_project_name", columnNames = {"project_id", "name"}))
 public class OutboundHookEntity {
     @Id
     @Column(nullable = false, updatable = false)
     private UUID id;
 
-    @Column(nullable = false, unique = true, length = 128)
+    @Column(name = "project_id", nullable = false)
+    private UUID projectId;
+
+    @Column(nullable = false, length = 128)
     private String name;
 
     @Column(name = "display_name", nullable = false, length = 255)
