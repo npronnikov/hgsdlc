@@ -227,3 +227,5 @@ databaseChangeLog:
       file: db/changelog/117-external-adapter-retirement.sql
   - include:
       file: db/changelog/118-external-gate-retry-reservation.sql
+  - include:
+      file: db/changelog/119-drop-legacy-gate-chat-messages.sql
