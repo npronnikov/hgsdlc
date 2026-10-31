@@ -343,6 +343,7 @@ export function ServerStateSection({
           id="purge-runs-date"
           aria-label={t('settingsPage.purgeRunsDate')}
           value={purgeDate}
+          defaultPickerValue={dayjs().subtract(1, 'day')}
           onChange={setPurgeDate}
           disabled={running}
           disabledDate={(date) => date.isAfter(dayjs().subtract(1, 'day'), 'day')}
