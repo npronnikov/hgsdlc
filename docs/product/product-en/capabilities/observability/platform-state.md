@@ -4,7 +4,7 @@ title: Server status and working file cleanup
 group: Observability
 order: 28
 status: implemented
-last_updated: 2026-09-25
+last_updated: 2026-10-31
 id: OBS-002
 domain: observability
 ---
@@ -23,11 +23,11 @@ Monitor server load and free disk space to spot resource shortages in time. This
 2. Check CPU load, memory, and the state of the agent's ACP processes.
 3. Configure metric intervals, working directory retention periods, the cleanup schedule, and the minimum free space reserve.
 4. Check the rules for completed and active Runs separately. When space is low, cleanup starts with the oldest directories that match these rules.
-5. Review the cleanup log. If needed, run cleanup manually after saving any results you need.
+5. Review automatic working file cleanup in the cleanup log. To permanently delete old Runs, click **Clean up now** and choose a date no later than yesterday. Eligible Runs created through that date are deleted with their related database records and entire directories, including `.hgsdlc`. The application then shows the number of deleted Runs.
 
 ## Retained data
 
-Cleanup deletes Run working files. Run records, audit data, and `.hgsdlc` service data are retained; deleted code and artifacts from the Workspace are no longer available.
+Automatic cleanup deletes Run working files. Run records, audit data, and `.hgsdlc` contents are retained; deleted code from the Workspace is no longer available. Manual purge by date deletes Run records and entire Run directories.
 
 ## Things to consider
 
