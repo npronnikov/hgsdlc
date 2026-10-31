@@ -1952,6 +1952,7 @@
     "launchProfilesNoBindings": "авто",
     "launchProfilesDeleted": "Конфигурация запуска удалена",
     "launchProfilesDeleteConfirm": "Удалить эту конфигурацию запуска?",
+    "launchProfilesDeleteContent": "Конфигурация запуска «{{name}}» будет удалена из проекта и больше не будет отображаться в списке конфигураций запуска.",
     "launchProfilesHealth": {
       "ok": "ок",
       "disabled": "отключён",

@@ -62,6 +62,7 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
   const confirmRemove = (profile: ProjectLaunchProfile): void => {
     modal.confirm({
       title: t('projectSettings.launchProfilesDeleteConfirm'),
+      content: t('projectSettings.launchProfilesDeleteContent', { name: profile.name }),
       okText: t('common.delete'),
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },

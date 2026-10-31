@@ -1948,6 +1948,7 @@
     "launchProfilesNoBindings": "auto",
     "launchProfilesDeleted": "Launch configuration deleted",
     "launchProfilesDeleteConfirm": "Delete this launch configuration?",
+    "launchProfilesDeleteContent": "Launch configuration “{{name}}” will be deleted from this project and will no longer appear in the launch configurations list.",
     "launchProfilesHealth": {
       "ok": "ok",
       "disabled": "disabled",

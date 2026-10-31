@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from 'antd';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import i18next from 'i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LaunchProfilesSection } from './LaunchProfilesSection';
 import { apiRequest } from '@shared/api/request';
@@ -63,10 +64,15 @@ function renderSection(): void {
 }
 
 describe('LaunchProfilesSection', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18next.changeLanguage('en');
     fetchMock.mockReset().mockResolvedValue([profile as never]);
     deleteMock.mockReset().mockResolvedValue(undefined);
     apiRequestMock.mockReset();
+  });
+
+  afterEach(async () => {
+    await i18next.changeLanguage('en');
   });
 
   it('renders saved profiles with flow, modes and delete for launch-capable user', async () => {
@@ -86,6 +92,7 @@ describe('LaunchProfilesSection', () => {
     fireEvent.click(screen.getByTestId('launch-profile-delete-p1'));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAccessibleName('Delete this launch configuration?');
+    expect(within(dialog).getByText('Launch configuration “Ночная сборка” will be deleted from this project and will no longer appear in the launch configurations list.')).toBeInTheDocument();
     const confirm = within(dialog).getByRole('button', { name: 'Delete' });
     expect(confirm).toHaveClass('ant-btn-dangerous');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -96,6 +103,16 @@ describe('LaunchProfilesSection', () => {
 
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('proj-1', 'p1'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('explains in Russian which configuration disappears from the list', async () => {
+    await i18next.changeLanguage('ru');
+    renderSection();
+    await screen.findByText('Ночная сборка');
+
+    fireEvent.click(screen.getByTestId('launch-profile-delete-p1'));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Конфигурация запуска «Ночная сборка» будет удалена из проекта и больше не будет отображаться в списке конфигураций запуска.')).toBeInTheDocument();
   });
 
   it('marks profiles whose flow was removed', async () => {
