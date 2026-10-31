@@ -4,7 +4,7 @@ title: Handling Human Gates
 group: Human involvement
 order: 20
 status: implemented
-last_updated: 2026-10-11
+last_updated: 2026-10-31
 id: HITL-001
 domain: human-gates
 ---
@@ -45,6 +45,19 @@ Start review stores the initial verdict and, for Rework, its instruction, keep/d
 Ownership follows the saved user ID. A username or role change does not transfer it; the owner must remain enabled and retain Run access. Reviewers do not choose rework policies, edit code or use takeover.
 
 Aggregation waits for every slot. It closes automatically only when every verdict matches the initial verdict; otherwise the assignee makes the final decision. Automatic decisions show SYSTEM as final actor and retain the human initiator separately. Returning through `on_rework` creates a new gate instance with its own possible review cycle, retaining the old history.
+
+## Example with two reviewers
+
+For product owner approval with development and QA review, add this to `human_approval`:
+
+```yaml
+assignee: PRODUCT_OWNER
+reviewers:
+  - DEV
+  - QA
+```
+
+Publish the Flow and launch it with `require_all_gates` or from the product owner interface. At the open gate, the product owner chooses Approve/Rework and starts review. DEV and QA each submit a separate verdict; comments do not claim slots. If both agree with the initial verdict, the gate closes automatically. If either disagrees, the product owner makes the final decision. See the [step-by-step guide and complete node YAML](../../../../user-guide/flow-authoring/multiple-approval-review.en.md).
 
 ## Comments and rework
 

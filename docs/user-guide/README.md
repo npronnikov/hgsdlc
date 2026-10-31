@@ -19,6 +19,11 @@
 - [Справочник](reference/README.md)
 - [Эксплуатация](operations/README.md)
 
+## Интеграции и согласование
+
+- [Jenkins и GitLab CI: внешние гейты](team-setup/external-gates.md) · [English](team-setup/external-gates.en.md)
+- [Множественное ревью в Human Approval](flow-authoring/multiple-approval-review.md) · [English](flow-authoring/multiple-approval-review.en.md)
+
 ## Как читать документацию
 
 Названия экранов и полей приводятся в том виде, в котором они отображаются в UI. `Flow`, `Run`, `Skill`, `Subagent`, `Gate`, `Artifact` и `Workspace` обозначают сущности HG SDLC. Ссылки «Назад» и «Далее» внизу страниц образуют последовательный учебный маршрут.

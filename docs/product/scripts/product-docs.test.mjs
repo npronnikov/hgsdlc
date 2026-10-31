@@ -51,7 +51,7 @@ test('both languages contain complete documents with unique IDs and working inte
   const document = window.document;
   const ru = [...document.querySelectorAll('[data-document][lang="ru"]')];
   const en = [...document.querySelectorAll('[data-document][lang="en"]')];
-  assert.equal(ru.length, 38);
+  assert.equal(ru.length, 39);
   assert.deepEqual(en.map(item => item.dataset.document), ru.map(item => item.dataset.document));
   const ids = [...document.querySelectorAll('[id]')].map(item => item.id);
   assert.equal(new Set(ids).size, ids.length);
@@ -113,7 +113,7 @@ test('search uses the active language and clears the old query on switching', as
   assert.equal(window.document.querySelector('#nav-empty').textContent, 'No results found');
   await changeHash(window, () => window.document.querySelector('[data-language="ru"]').click());
   assert.equal(search.value, '');
-  assert.equal(window.document.querySelectorAll('[data-nav-key]:not([hidden])').length, 38);
+  assert.equal(window.document.querySelectorAll('[data-nav-key]:not([hidden])').length, 39);
   assert.equal(window.document.querySelector('#nav-empty').style.display, 'none');
 });
 

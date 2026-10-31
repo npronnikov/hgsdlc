@@ -10,6 +10,7 @@ Run фиксирует Project, версию Flow, launch parameters, репоз
 | `QUEUED` | Ожидает доступного execution slot |
 | `RUNNING` | Выполняется нода или системная операция |
 | `WAITING_GATE` | Ожидается input/approval человека |
+| `WAITING_EXTERNAL_GATE` | Ожидается результат Jenkins job или GitLab CI pipeline |
 | `HUMAN_TAKEOVER` | Workspace передан человеку |
 | `WAITING_PUBLISH` | Выполнение завершено, идет публикация |
 | `PUBLISH_FAILED` | Код готов, публикация не удалась |
@@ -30,6 +31,8 @@ Runtime клонирует репозитории, материализует Pr
 ## Gates
 
 При `WAITING_GATE` уполномоченный пользователь может отправить input, approve или request rework. Human Approval также позволяет просмотреть changes/diff, задать вопрос агенту и при поддержке начать takeover.
+
+При `WAITING_EXTERNAL_GATE` результат приходит через опрос или callback выбранного проектного адаптера. Попытки и HTTP-обмены видны на странице Run → External Gates; [настройка и диагностика](../team-setup/external-gates.md).
 
 ## Retry, recover, repeat
 

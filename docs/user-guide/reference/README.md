@@ -8,6 +8,8 @@
 - [Поля Flow YAML](flow-yaml.md)
 - [Runtime settings](runtime-settings.md)
 - [External API и webhooks](api-and-webhooks.md)
+- [Jenkins и GitLab CI: внешние гейты](../team-setup/external-gates.md)
+- [Множественное ревью в Human Approval](../flow-authoring/multiple-approval-review.md)
 - [Жизненный цикл Run](run-lifecycle.md)
 - [Ошибки и диагностика](errors.md)
 - [Глоссарий](glossary.md)

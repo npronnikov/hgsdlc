@@ -16,6 +16,7 @@
 10. [Retry, rework и sessions](retries-and-rework.md)
 11. [Валидация и Flow Debug](validation-and-debug.md)
 12. [Публикация](publishing.md)
+13. [Множественное ревью в Human Approval](multiple-approval-review.md) · [English](multiple-approval-review.en.md)
 
 Краткая таблица всех полей: [Flow YAML reference](../reference/flow-yaml.md).
 
