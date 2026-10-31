@@ -6,7 +6,6 @@ export { NewKeyRevealModal } from './NewKeyRevealModal';
 export { ApiKeysSection } from './ApiKeysSection';
 export { ServerStateSection } from './ServerStateSection';
 export { ServerStateChart } from './ServerStateChart';
-export { WebhooksSettingsSection } from './WebhooksSettingsSection';
 export { RuntimeSettingsSection } from './RuntimeSettingsSection';
 export { CatalogSettingsSection } from './CatalogSettingsSection';
 export { GitSettingsSection } from './GitSettingsSection';

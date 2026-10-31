@@ -7,6 +7,7 @@ export {
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
   EXTERNAL_GATES_SECTION,
+  WEBHOOKS_SECTION,
   type ProjectSettingsHook,
   type TemplateDefaultFlags,
 } from './useProjectSettings';
@@ -18,3 +19,4 @@ export {
 } from './useProjectRules';
 
 export { type ScmProviderConfig, type Project } from '../api';
+export { useProjectWebhooks, type UseProjectWebhooksResult } from './useProjectWebhooks';

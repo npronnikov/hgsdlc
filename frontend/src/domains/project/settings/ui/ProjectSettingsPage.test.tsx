@@ -59,6 +59,12 @@ beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage('en');
   vi.mocked(loadProjectSettings).mockResolvedValue(loaded()); });
 afterEach(() => { Modal.destroyAll(); });
 
+it('shows project webhooks in project settings navigation', async () => {
+  page();
+  await screen.findByLabelText(en.projectSettings.commitMessageTemplate);
+  expect(navItem(en.projectSettings.sectionWebhooks)).toBeInTheDocument();
+});
+
 describe('commit settings authorship', () => {
   it.each([['en', en.projectSettings], ['ru', ru.projectSettings]] as const)(
     'shows the outer and inner navigation in %s with technical selected', async (language, labels) => {

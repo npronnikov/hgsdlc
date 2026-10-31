@@ -1801,6 +1801,8 @@
     "contextPreviousSuccessfulRuns_many": "{{count}} предыдущих успешных запусков"
   },
   "projectSettings": {
+    "sectionWebhooks": "Webhooks",
+    "descWebhooks": "Outbound event notifications for this project.",
     "sectionExternalGates": "External Gates",
     "descExternalGates": "Project adapters for external gate nodes and their callback credentials.",
     "externalGatesAdd": "Add adapter",
@@ -2376,8 +2378,6 @@
     "sectionMcpDesc": "Global Model Context Protocol server definitions for AI nodes.",
     "sectionApiKeys": "API Keys Settings",
     "sectionApiKeysDesc": "Keys that allow external systems and CI pipelines to launch flows via the API.",
-    "sectionWebhooks": "Webhooks Settings",
-    "sectionWebhooksDesc": "Event notifications for external services.",
     "sectionServerSettings": "Server Settings",
     "sectionServerSettingsDesc": "Workspace cleanup and metric collection settings.",
     "sectionMonitoring": "Monitoring",
@@ -2569,7 +2569,7 @@
     "auth": "Auth",
     "publicLabel": "Public",
     "outboundHook": "Webhooks",
-    "outboundHookHint": "Configured webhooks automatically receive events of all project runs. If off, events are not sent.",
+    "outboundHookHint": "Send event notifications for runs in this project. Turning this off does not stop gates.",
     "outgoingHooks": "Webhooks",
     "addOutgoingHook": "Add webhook",
     "editOutgoingHook": "Edit webhook",

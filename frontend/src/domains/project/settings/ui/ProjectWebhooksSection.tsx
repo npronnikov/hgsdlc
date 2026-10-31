@@ -1,7 +1,6 @@
 /**
- * WebhooksSettingsSection — state-full блок Webhooks Settings.
- * Дословный порт из pages/Settings.jsx (функция WebhooksSection).
- * API-вызовы инкапсулированы в useWebhooks (lint rule: ui → hooks → api).
+ * ProjectWebhooksSection — project-scoped outbound webhook settings.
+ * API calls are isolated in useProjectWebhooks.
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
@@ -10,23 +9,23 @@ import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { useWebhooks } from '../hooks';
+import { useProjectWebhooks } from '../hooks/useProjectWebhooks';
 import {
   buildHookNameRules,
   HTTP_METHOD_OPTIONS,
   OUTBOUND_EVENT_OPTIONS,
-} from '../lib';
+} from '../lib/projectWebhooks';
 import type {
   OutboundHookFormValues,
-  OutboundWebhook,
-} from '../model';
-import { SettingRow } from './SettingSection';
+  ProjectOutboundWebhook,
+} from '../model/projectWebhooks';
 
-interface WebhooksSettingsSectionProps {
+interface ProjectWebhooksSectionProps {
+  projectId: string;
   readOnly: boolean;
 }
 
-export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionProps): JSX.Element {
+export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
   const {
@@ -38,12 +37,12 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     saveSettings,
     submitOutbound,
     removeOutbound,
-  } = useWebhooks();
+  } = useProjectWebhooks(projectId);
   const [outboundForm] = Form.useForm<OutboundHookFormValues>();
   const [outboundModalOpen, setOutboundModalOpen] = useState(false);
-  const [editingOutbound, setEditingOutbound] = useState<OutboundWebhook | null>(null);
+  const [editingOutbound, setEditingOutbound] = useState<ProjectOutboundWebhook | null>(null);
 
-  const openOutboundModal = (record: OutboundWebhook | null = null): void => {
+  const openOutboundModal = (record: ProjectOutboundWebhook | null = null): void => {
     setEditingOutbound(record);
     outboundForm.setFieldsValue(
       record
@@ -71,7 +70,7 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
   };
 
 
-  const deleteOutbound = (record: OutboundWebhook): void => {
+  const deleteOutbound = (record: ProjectOutboundWebhook): void => {
     modal.confirm({
       title: t('settingsPage.deleteOutgoingHookTitle'),
       content: t('settingsPage.deleteOutgoingHookContent', { name: record.name }),
@@ -82,7 +81,7 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
   };
 
 
-  const outboundColumns: ColumnsType<OutboundWebhook> = [
+  const outboundColumns: ColumnsType<ProjectOutboundWebhook> = [
     { title: t('settingsPage.name'), dataIndex: 'name' },
     { title: t('settingsPage.event'), dataIndex: 'event' },
     { title: t('settingsPage.method'), dataIndex: 'method' },
@@ -90,13 +89,13 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
     { title: t('settingsPage.header'), dataIndex: 'header_name' },
     {
       title: t('settingsPage.headerValue'),
-      render: (_value: unknown, row: OutboundWebhook) =>
+      render: (_value: unknown, row: ProjectOutboundWebhook) =>
         row.token_masked ? <Tag>{t('settingsPage.masked')}</Tag> : '—',
     },
     {
       title: '',
       width: 140,
-      render: (_value: unknown, row: OutboundWebhook) => (
+      render: (_value: unknown, row: ProjectOutboundWebhook) => (
         <Space size={6}>
           <Button size="small" onClick={() => openOutboundModal(row)} disabled={readOnly}>
             {t('common.edit')}
@@ -127,25 +126,30 @@ export function WebhooksSettingsSection({ readOnly }: WebhooksSettingsSectionPro
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         <div>
           <div style={{ marginBottom: 12 }}>
-          <SettingRow
-            label={t('settingsPage.outboundHook')}
-            hint={t('settingsPage.outboundHookHint')}
-          >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 12px',
+            border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 500 }}>{t('settingsPage.outboundHook')}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                {t('settingsPage.outboundHookHint')}
+              </div>
+            </div>
             <Switch
+              aria-label={t('settingsPage.outboundHook')}
               checked={settings.outbound_enabled}
               onChange={(checked) =>
                 setSettings((current) => ({ ...current, outbound_enabled: checked }))
               }
               disabled={readOnly}
             />
-          </SettingRow>
+          </div>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
             <Button onClick={() => openOutboundModal()} disabled={readOnly}>
               {t('settingsPage.addOutgoingHook')}
             </Button>
           </div>
-          <Table<OutboundWebhook>
+          <Table<ProjectOutboundWebhook>
             title={() => t('settingsPage.outgoingHooks')}
             rowKey="id"
             size="small"

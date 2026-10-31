@@ -3,8 +3,7 @@
  * Дословный порт render-части из pages/Settings.jsx (function Settings → return (...)).
  *
  * Состояние — в useSettings. UI-секции state-less: RuntimeSettingsSection,
- * CatalogSettingsSection, GitSettingsSection, ApiKeysSection,
- * WebhooksSection.
+ * CatalogSettingsSection, GitSettingsSection, ApiKeysSection.
  */
 
 import { useEffect, useState } from 'react';
@@ -29,7 +28,6 @@ import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
 import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
-import { WebhooksSettingsSection } from './WebhooksSettingsSection';
 import { ServerStateSection } from './ServerStateSection';
 
 const { Text } = Typography;
@@ -40,7 +38,6 @@ type ActiveSection =
   | 'Git Settings'
   | 'MCP Servers'
   | 'API Keys Settings'
-  | 'Webhooks Settings'
   | 'Server Settings'
   | 'Monitoring';
 
@@ -260,10 +257,6 @@ export function SettingsPage(): JSX.Element {
             />
           )}
 
-          {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (
-            <WebhooksSettingsSection readOnly={isReadOnlySettings} />
-          )}
-
           {!isFormSection && !loading && activeSection === 'MCP Servers' && (
             <McpServersSection readOnly={isReadOnlyMcpSettings} />
           )}
@@ -273,7 +266,6 @@ export function SettingsPage(): JSX.Element {
             activeSection !== 'API Keys Settings' &&
             activeSection !== 'Server Settings' &&
             activeSection !== 'Monitoring' &&
-            activeSection !== 'Webhooks Settings' &&
             activeSection !== 'MCP Servers' &&
             activeSection !== 'External Gates' && (
               <div className="settings-stub">

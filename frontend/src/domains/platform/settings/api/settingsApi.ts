@@ -11,11 +11,8 @@ import type {
   ApiKey,
   ApiKeyCreateResponse,
   CatalogRepairResult,
-  WebhookSettings,
-  OutboundWebhook,
   ScmProviderConfig,
   ProviderFormValues,
-  OutboundHookFormValues,
   SettingsFormValues,
   AcpStatus,
   CodingAgentModel,
@@ -192,51 +189,6 @@ export function updateApiKeyProjects(
     body: JSON.stringify({ allowed_project_ids: allowedProjectIds }),
   });
 }
-
-/** GET /webhooks/settings. */
-export function getWebhookSettings(): Promise<WebhookSettings> {
-  return apiRequest<WebhookSettings>('/webhooks/settings');
-}
-
-/** PUT /webhooks/settings. */
-export function updateWebhookSettings(payload: WebhookSettings): Promise<WebhookSettings> {
-  return apiRequest<WebhookSettings>('/webhooks/settings', {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  });
-}
-
-/** GET /webhooks/outbound. */
-export async function listOutboundWebhooks(): Promise<OutboundWebhook[]> {
-  const data = await apiRequest<OutboundWebhook[]>('/webhooks/outbound');
-  return Array.isArray(data) ? data : [];
-}
-
-
-/** POST/PUT /webhooks/outbound/:id?. */
-export function saveOutboundWebhook(
-  payload: OutboundHookFormValues,
-  existingId: string | null,
-): Promise<OutboundWebhook> {
-  const body = {
-    ...payload,
-    header_name: payload.header_name?.trim() || undefined,
-  };
-  return apiRequest<OutboundWebhook>(
-    existingId ? `/webhooks/outbound/${existingId}` : '/webhooks/outbound',
-    {
-      method: existingId ? 'PUT' : 'POST',
-      body: JSON.stringify(body),
-    },
-  );
-}
-
-
-/** DELETE /webhooks/outbound/:id. */
-export function deleteOutboundWebhook(id: string): Promise<void> {
-  return apiRequest<void>(`/webhooks/outbound/${id}`, { method: 'DELETE' });
-}
-
 
 // === MCP Servers ===
 

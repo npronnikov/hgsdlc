@@ -1,5 +1,5 @@
 /**
- * Типы для домена platform/settings. Соответствие полей runtime-settings/webhooks/api-keys.
+ * Типы для домена platform/settings. Соответствие полей runtime-settings/api-keys.
  */
 
 export interface ScmProviderOption {
@@ -133,23 +133,6 @@ export interface CatalogRepairResult {
   [key: string]: unknown;
 }
 
-export interface WebhookSettings {
-  outbound_enabled: boolean;
-}
-
-export interface OutboundWebhook {
-  id: string;
-  name: string;
-  display_name?: string;
-  event?: string;
-  method?: string;
-  url?: string;
-  header_name?: string;
-  token_masked?: boolean;
-  [key: string]: unknown;
-}
-
-
 export interface ProviderFormValues {
   name: string;
   scm_provider: string;
@@ -157,17 +140,6 @@ export interface ProviderFormValues {
   username: string;
   api_token: string;
 }
-
-export interface OutboundHookFormValues {
-  name: string;
-  display_name: string;
-  event: string;
-  method: string;
-  url: string;
-  header_name?: string;
-  token?: string;
-}
-
 
 export type McpTransport = 'STDIO' | 'HTTP';
 export type McpConnectionType = 'LOCAL_COMMAND' | 'REMOTE_ENDPOINT';

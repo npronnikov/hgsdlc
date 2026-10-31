@@ -1805,6 +1805,8 @@
     "waitTotalSummary": "Всего: ввод {{input}}, согласования {{approvals}}"
   },
   "projectSettings": {
+    "sectionWebhooks": "Вебхуки",
+    "descWebhooks": "Исходящие уведомления о событиях этого проекта.",
     "sectionExternalGates": "Внешние гейты",
     "descExternalGates": "Адаптеры проекта для внешних гейтов и их callback-токены.",
     "externalGatesAdd": "Добавить адаптер",
@@ -2380,8 +2382,6 @@
     "sectionMcpDesc": "Глобальные определения серверов Model Context Protocol для AI-узлов.",
     "sectionApiKeys": "Настройки API-ключей",
     "sectionApiKeysDesc": "Ключи, позволяющие внешним системам и CI-пайплайнам запускать сценарии через API.",
-    "sectionWebhooks": "Настройки вебхуков",
-    "sectionWebhooksDesc": "Уведомления о событиях для внешних сервисов.",
     "sectionServerSettings": "Настройки сервера",
     "sectionServerSettingsDesc": "Очистка рабочих пространств и параметры сбора метрик.",
     "sectionMonitoring": "Мониторинг",
@@ -2573,7 +2573,7 @@
     "auth": "Авторизация",
     "publicLabel": "Публичный",
     "outboundHook": "Вебхуки",
-    "outboundHookHint": "Настроенные вебхуки автоматически получают события запусков всех проектов. Если выключено, события не отправляются.",
+    "outboundHookHint": "Отправлять уведомления о событиях запусков этого проекта. Выключение не останавливает гейты.",
     "outgoingHooks": "Вебхуки",
     "addOutgoingHook": "Добавить вебхук",
     "editOutgoingHook": "Изменить вебхук",

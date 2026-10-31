@@ -26,38 +26,9 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: 'Git Settings', titleKey: 'settingsPage.sectionGit', descKey: 'settingsPage.sectionGitDesc' },
   { key: 'MCP Servers', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
   { key: 'API Keys Settings', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
-  { key: 'Webhooks Settings', titleKey: 'settingsPage.sectionWebhooks', descKey: 'settingsPage.sectionWebhooksDesc' },
   { key: 'Server Settings', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
   { key: 'Monitoring', titleKey: 'settingsPage.sectionMonitoring', descKey: 'settingsPage.sectionMonitoringDesc' },
 ];
-
-export function buildHookNameRules(t: (key: string) => string) {
-  return [
-    { required: true, message: t('settingsPage.hookNameRequired') },
-    {
-      pattern: /^[a-z][a-z_-]*[a-z]$/,
-      message: t('settingsPage.hookNamePattern'),
-    },
-  ];
-}
-
-export const OUTBOUND_EVENT_OPTIONS = [
-  'RUN_STARTED',
-  'RUN_COMPLETED',
-  'RUN_FAILED',
-  'RUN_CRASHED',
-  'RUN_CANCELLED',
-  'GATE_WAITING',
-  'GATE_DECIDED',
-  'WAITING_PUBLISH',
-  'PUBLISH_STARTED',
-  'PUBLISH_COMPLETED',
-  'PUBLISH_FAILED',
-  // PR-группа открыта, ран ждёт ручного мёрджа в SCM-хосте (RunStatus.AWAITING_MERGE)
-  'AWAITING_MERGE',
-] as const;
-
-export const HTTP_METHOD_OPTIONS = ['POST', 'GET', 'PUT'] as const;
 
 export function defaultAgentLaunchCommand(agent: string | null | undefined): string {
   const n = String(agent || '').trim().toLowerCase();

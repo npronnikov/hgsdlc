@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
+  canEditProjectSettings,
   configureMonacoThemes,
   getMonacoThemeName,
   useAuth,
@@ -29,11 +30,13 @@ import {
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
   EXTERNAL_GATES_SECTION,
+  WEBHOOKS_SECTION,
 } from '../hooks';
 import type { ScmProviderConfig } from '../hooks';
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { LaunchProfilesSection } from './LaunchProfilesSection';
 import { ExternalGatesSection } from './ExternalGatesSection';
+import { ProjectWebhooksSection } from './ProjectWebhooksSection';
 
 const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
@@ -604,6 +607,10 @@ export function ProjectSettingsPage(): JSX.Element {
           ) : null}
           {activeSection === EXTERNAL_GATES_SECTION && canManageExternalGates && projectId ? (
             <ExternalGatesSection projectId={projectId} />
+          ) : null}
+          {activeSection === WEBHOOKS_SECTION && projectId ? (
+            <ProjectWebhooksSection key={projectId} projectId={projectId}
+              readOnly={!canEditProjectSettings(user)} />
           ) : null}
         </div>
       </div>

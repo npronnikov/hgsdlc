@@ -53,6 +53,11 @@ export const PROJECT_SETTINGS_SECTIONS = [
     titleKey: 'projectSettings.sectionExternalGates',
     descKey: 'projectSettings.descExternalGates',
   },
+  {
+    key: 'Webhooks',
+    titleKey: 'projectSettings.sectionWebhooks',
+    descKey: 'projectSettings.descWebhooks',
+  },
 ] as const;
 
 export const REPOSITORIES_SECTION = 'Repositories';
@@ -60,6 +65,7 @@ export const COMMIT_TEMPLATES_SECTION = 'Commit message templates';
 export const PROJECT_RULES_SECTION = 'Project rules';
 export const LAUNCH_PROFILES_SECTION = 'Launch profiles';
 export const EXTERNAL_GATES_SECTION = 'External Gates';
+export const WEBHOOKS_SECTION = 'Webhooks';
 
 export interface TemplateDefaultFlags {
   publish_commit_message_template: boolean;

@@ -20,3 +20,10 @@ export {
   updateProjectRules,
   getProjectRulesTemplate,
 } from './projectSettingsApi';
+export {
+  getProjectWebhookSettings,
+  updateProjectWebhookSettings,
+  listProjectOutboundWebhooks,
+  saveProjectOutboundWebhook,
+  deleteProjectOutboundWebhook,
+} from './projectWebhooksApi';
