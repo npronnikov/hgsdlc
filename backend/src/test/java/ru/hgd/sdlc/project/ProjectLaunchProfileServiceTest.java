@@ -10,6 +10,9 @@ import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
+import ru.hgd.sdlc.application.project.service.ProductOwnerFlowEligibility;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
@@ -54,6 +57,8 @@ class ProjectLaunchProfileServiceTest {
     private ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository workflowRepository;
     private ExternalAdapterConfigRepository adapterConfigs;
     private AuthorizationService authorization;
+    private ProductOwnerFlowEligibility eligibility;
+    private ExternalGateBindingService gateBindings;
     private ProjectLaunchProfileService service;
 
     private final UUID projectId = UUID.randomUUID();
@@ -69,11 +74,14 @@ class ProjectLaunchProfileServiceTest {
         workflowRepository = mock(ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository.class);
         adapterConfigs = mock(ExternalAdapterConfigRepository.class);
         authorization = mock(AuthorizationService.class);
+        eligibility = mock(ProductOwnerFlowEligibility.class);
+        gateBindings = mock(ExternalGateBindingService.class);
         lenient().when(workflowRepository.findFirstByCanonicalName("flow@1.0"))
                 .thenReturn(Optional.of(publishedFlow()));
         service = new ProjectLaunchProfileService(
                 profiles, projectRepository, workflowRepository, projectRefs, adapterConfigs,
-                authorization, new ObjectMapper());
+                authorization, new ObjectMapper(), eligibility, gateBindings);
+        lenient().when(eligibility.requireLaunchable("flow@1.0")).thenReturn(mock(FlowModel.class));
 
         lenient().when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         lenient().when(projectRefs.findByProjectIdOrderByAliasAsc(projectId)).thenReturn(java.util.List.of(
@@ -89,6 +97,95 @@ class ProjectLaunchProfileServiceTest {
     private ProjectLaunchProfileService.UpsertCommand command(Map<String, String> bindings, Long version) {
         return new ProjectLaunchProfileService.UpsertCommand(
                 PROFILE_NAME, "flow@1.0", "artifacts", "pr", "require_all_gates", bindings, version);
+    }
+
+    @Test
+    void productOwnerSeesOnlySharedProfilesAndCannotReadClosedProfile() {
+        User owner = enabledUser();
+        owner.setTeamRole(ru.hgd.sdlc.domain.auth.TeamRole.PRODUCT_OWNER);
+        owner.setTeamId(teamId);
+        ProjectLaunchProfileEntity closed = existingProfile(1L);
+        ProjectLaunchProfileEntity shared = existingProfile(1L);
+        shared.setSharedWithProductOwner(true);
+        when(profiles.findByProjectIdOrderByNameAsc(projectId)).thenReturn(java.util.List.of(closed, shared));
+        when(profiles.findByIdAndProjectId(closed.getId(), projectId)).thenReturn(Optional.of(closed));
+        when(authorization.requireProjectView(projectId, owner)).thenReturn(project);
+
+        assertThat(service.listByProject(projectId, owner)).extracting(ProjectLaunchProfileService.ProfileView::id)
+                .containsExactly(shared.getId());
+        assertThatThrownBy(() -> service.get(projectId, closed.getId(), owner))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void productOwnerGlobalListAndSearchExcludeClosedProfiles() {
+        User owner = enabledUser();
+        owner.setTeamRole(ru.hgd.sdlc.domain.auth.TeamRole.PRODUCT_OWNER);
+        owner.setTeamId(teamId);
+        ProjectLaunchProfileEntity closed = existingProfile(1L);
+        ProjectLaunchProfileEntity shared = existingProfile(1L);
+        shared.setSharedWithProductOwner(true);
+        when(authorization.listAccessibleProjects(owner)).thenReturn(java.util.List.of(project));
+        when(profiles.findByProjectIdIn(java.util.List.of(projectId)))
+                .thenReturn(java.util.List.of(closed, shared));
+
+        assertThat(service.listAccessible(owner)).extracting(ProjectLaunchProfileService.ProfileView::id)
+                .containsExactly(shared.getId());
+        assertThat(service.search(PROFILE_NAME, owner)).extracting(ProjectLaunchProfileService.ProfileView::id)
+                .containsExactly(shared.getId());
+    }
+
+    @Test
+    void editingSharedProfileRevokesProductOwnerAccess() {
+        ProjectLaunchProfileEntity stored = existingProfile(3L);
+        stored.setSharedWithProductOwner(true);
+        stored.setProductOwnerRepositoryAlias("artifacts");
+        when(profiles.findByProjectIdAndName(projectId, PROFILE_NAME)).thenReturn(Optional.of(stored));
+
+        service.upsert(projectId, command(Map.of(), 3L), actor);
+
+        assertThat(stored.isSharedWithProductOwner()).isFalse();
+        assertThat(stored.getProductOwnerRepositoryAlias()).isNull();
+    }
+
+    @Test
+    void openingProfileRejectsStaleVersion() {
+        ProjectLaunchProfileEntity stored = existingProfile(4L);
+        when(profiles.findByIdAndProjectId(stored.getId(), projectId)).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> service.setProductOwnerAccess(projectId, stored.getId(), true,
+                "artifacts", 3L, actor)).isInstanceOf(ConflictException.class);
+        verify(profiles, never()).save(stored);
+    }
+
+    @Test
+    void openedProfileSuppliesSavedRunValues() {
+        ProjectLaunchProfileEntity stored = existingProfile(4L);
+        stored.setExternalGateBindingsJson("{\"gate-node\":\"jenkins@ci\"}");
+        when(adapterConfigs.findById("jenkins@ci")).thenReturn(Optional.of(adapter(ExternalAdapterStatus.ACTIVE)));
+        when(profiles.findByIdAndProjectId(stored.getId(), projectId)).thenReturn(Optional.of(stored));
+        when(authorization.requireLaunchFromProductUi(projectId, actor)).thenReturn(project);
+
+        service.setProductOwnerAccess(projectId, stored.getId(), true, "artifacts", 4L, actor);
+        var values = service.prepareProductOwnerRun(projectId, stored.getId(), 4L, actor);
+
+        assertThat(values.flowCanonicalName()).isEqualTo("flow@1.0");
+        assertThat(values.repositoryAlias()).isEqualTo("artifacts");
+        assertThat(values.publishMode()).isEqualTo("pr");
+        assertThat(values.gateMode()).isEqualTo("require_all_gates");
+        assertThat(values.externalGateBindings()).containsExactlyInAnyOrderEntriesOf(Map.of("gate-node", "jenkins@ci"));
+        verify(gateBindings, Mockito.times(2)).validateBindingPossible(eq(projectId), any(),
+                eq(Map.of("gate-node", "jenkins@ci")));
+    }
+
+    @Test
+    void revokedProfileCannotStartRun() {
+        ProjectLaunchProfileEntity stored = existingProfile(4L);
+        when(profiles.findByIdAndProjectId(stored.getId(), projectId)).thenReturn(Optional.of(stored));
+        when(authorization.requireLaunchFromProductUi(projectId, actor)).thenReturn(project);
+
+        assertThatThrownBy(() -> service.prepareProductOwnerRun(projectId, stored.getId(), 4L, actor))
+                .isInstanceOf(NotFoundException.class);
     }
 
 

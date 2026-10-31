@@ -62,6 +62,7 @@ function profile(id: string, projectId = PROJECT_A, canonical = flow.canonical_n
     flow_repository_alias: 'main', publish_mode: 'pr', gate_mode: 'require_all_gates',
     external_gate_bindings: {}, flow_status: 'ok', repository_alias_status: 'ok', bindings_health: [],
     resource_version: 0, created_by: 'tester', created_at: '', updated_at: '',
+    shared_with_product_owner: false, product_owner_repository_alias: null,
   };
 }
 

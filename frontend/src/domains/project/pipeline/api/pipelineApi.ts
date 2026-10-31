@@ -1,16 +1,16 @@
 /**
  * Api-слой product pipeline (MVP). Порт дословный из pages/ProductPipelineMvp.jsx:
  *   - loadProjectPipeline — Promise.allSettled([/projects, /product-pipeline/flows]);
- *   - startRun — POST /projects/:id/runs (idempotency) + /flows/:id + /runs/:id + /runs/:id/nodes;
+ *   - startProfileRun — POST /projects/:id/launch-profiles/:profileId/runs (idempotency) + /flows/:id;
  *   - cancelRun — POST /runs/:id/cancel;
  *   - getRun / getRunNodes — polling.
  *
- * Idempotency: POST /projects/:id/runs обёрнут idempotencyHeader.
+ * Idempotency: запуск конфигурации передаёт ключ через withIdempotencyKey.
  */
 
 import { apiRequest, withIdempotencyKey, fetchProjectsLookup, fetchFlowDetailsLookup } from '@shared/index';
 import { i18n } from '@shared/i18n';
-import { buildRepositoryLaunchPayload } from './repositoryLaunch';
+import type { ProjectLaunchProfile } from '@domains/runtime/run-launch';
 
 export interface PipelineProject {
   id: string;
@@ -100,46 +100,34 @@ export async function loadProjectPipeline(): Promise<LoadProjectPipelineResult> 
   return { projects: projectList, flows, loadError };
 }
 
-export interface StartRunPayloadArgs {
+export interface StartProfileRunArgs {
   projectId: string;
-  flow: PipelineFlow;
-  project: PipelineProject | undefined;
+  profile: ProjectLaunchProfile;
   task: string;
-  /** Алиасы репозиториев проекта для не-multirepo flow (порт repository_aliases из v1). */
-  repositoryAliases?: string[];
+  flow?: PipelineFlow;
 }
 
 /**
- * POST /projects/:id/runs (idempotency) — старт прогона с polling.
+ * POST /projects/:id/launch-profiles/:profileId/runs — старт прогона.
  * Возвращает { runResponse, flowDetails } — UI нужно для построения flow node meta.
  *
- * Продакт-пайплайн всегда запускается с publish_mode='branch' и
- * gate_mode='require_po_gates_only' (feat(product-pipeline): constrain product owner
- * launches) — как в pages/ProductPipelineMvp.jsx:616-624.
+ * Режимы запуска сервер берёт из сохранённой конфигурации.
  */
-export async function startRun(args: StartRunPayloadArgs): Promise<{
+export async function startProfileRun(args: StartProfileRunArgs): Promise<{
   runResponse: StartRunResponse;
   flowDetails: PipelineFlow;
 }> {
-  const { projectId, flow, project, task, repositoryAliases } = args;
-  if (!flow.canonical_name) {
-    throw new Error(i18n.t('pipeline.flowCanonicalNameMissing'));
-  }
-  const flowDetails = await fetchFlowDetailsLookup<PipelineFlow>(flow.flow_id);
-  const runResponse = await apiRequest<StartRunResponse>(`/projects/${projectId}/runs`, {
+  const { projectId, profile, task, flow } = args;
+  const flowDetails = flow?.flow_id
+    ? await fetchFlowDetailsLookup<PipelineFlow>(flow.flow_id).catch(() => flow)
+    : { flow_id: '', flow_yaml: '' };
+  const runResponse = await apiRequest<StartRunResponse>(
+    `/projects/${projectId}/launch-profiles/${profile.id}/runs`, {
     method: 'POST',
     headers: withIdempotencyKey(),
     body: JSON.stringify({
-      flow_canonical_name: flow.canonical_name,
       feature_request: task.trim(),
-      ai_session_mode: 'isolated_attempt_sessions',
-      publish_mode: 'branch',
-      gate_mode: 'require_po_gates_only',
-      ...buildRepositoryLaunchPayload({
-        flow: flowDetails,
-        project,
-        aliases: repositoryAliases,
-      }),
+      expected_resource_version: profile.resource_version,
     }),
   });
   if (!runResponse?.run_id) {

@@ -24,6 +24,7 @@ vi.mock('@shared/index', async () => {
 
 const apiRequestMock = vi.mocked(apiRequest);
 const deleteMock = vi.fn();
+const accessMock = vi.fn();
 
 vi.mock('@domains/runtime/run-launch/api', async () => {
   const actual = await vi.importActual<typeof import('@domains/runtime/run-launch/api')>(
@@ -33,6 +34,7 @@ vi.mock('@domains/runtime/run-launch/api', async () => {
     ...actual,
     fetchProjectLaunchProfiles: vi.fn(),
     deleteProjectLaunchProfile: (...args: Parameters<typeof deleteProjectLaunchProfile>) => deleteMock(...args),
+    setProductOwnerProfileAccess: (...args: unknown[]) => accessMock(...args),
   };
 });
 
@@ -57,6 +59,8 @@ const profile = {
   created_at: '2026-10-20T10:00:00Z',
   updated_at: '2026-10-20T10:00:00Z',
   resource_version: 3,
+  shared_with_product_owner: false,
+  product_owner_repository_alias: null,
 } as const;
 
 function renderSection(): void {
@@ -68,6 +72,8 @@ describe('LaunchProfilesSection', () => {
     await i18next.changeLanguage('en');
     fetchMock.mockReset().mockResolvedValue([profile as never]);
     deleteMock.mockReset().mockResolvedValue(undefined);
+    accessMock.mockReset().mockResolvedValue({ ...profile, shared_with_product_owner: true,
+      product_owner_repository_alias: 'artifacts', resource_version: 4 });
     apiRequestMock.mockReset();
   });
 
@@ -78,12 +84,55 @@ describe('LaunchProfilesSection', () => {
   it('renders saved profiles with flow, modes and delete for launch-capable user', async () => {
     renderSection();
 
-    expect(await screen.findByText('Ночная сборка')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Scenario' })).toBeInTheDocument();
-    expect(screen.getByText('payments@1.0')).toBeInTheDocument();
+    const name = await screen.findByText('Ночная сборка');
+    const scenario = screen.getByText('payments@1.0');
+    expect(screen.getByRole('columnheader', { name: 'Name/Scenario' })).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader')).toHaveLength(5);
+    expect(screen.queryByRole('columnheader', { name: 'Scenario' })).not.toBeInTheDocument();
+    expect(name.closest('td')).toBe(scenario.closest('td'));
+    expect(name.compareDocumentPosition(scenario) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'PO access' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveStyle({ textAlign: 'left' });
+    expect(screen.getByRole('button', { name: 'Share with PO' }).closest('td'))
+      .toHaveStyle({ textAlign: 'left' });
     expect(screen.getByText('Pull request')).toBeInTheDocument();
     expect(screen.getByText('Require all gates')).toBeInTheDocument();
     expect(screen.getByTestId('launch-profile-delete-p1')).toBeInTheDocument();
+  });
+
+  it('opens configuration to product owners after showing launch parameters and repository', async () => {
+    render(<App><LaunchProfilesSection projectId="proj-1" repositoryAliases={['artifacts']} /></App>);
+    await screen.findByText('Ночная сборка');
+    fireEvent.click(screen.getByRole('button', { name: 'Share with PO' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('payments@1.0')).toBeInTheDocument();
+    expect(within(dialog).getByText('pr')).toBeInTheDocument();
+    expect(within(dialog).getByText('require_all_gates')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open access' }));
+    await waitFor(() => expect(accessMock).toHaveBeenCalledWith('proj-1', 'p1', {
+      shared_with_product_owner: true, product_owner_repository_alias: 'artifacts',
+      expected_resource_version: 3,
+    }));
+  });
+
+  it('requires a repository choice when the project has several repositories', async () => {
+    fetchMock.mockResolvedValue([{ ...profile, flow_repository_alias: null } as never]);
+    render(<App><LaunchProfilesSection projectId="proj-1"
+      repositoryAliases={['main', 'secondary']} /></App>);
+    await screen.findByText('Ночная сборка');
+    fireEvent.click(screen.getByRole('button', { name: 'Share with PO' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Open access' });
+    expect(confirm).toBeDisabled();
+    fireEvent.mouseDown(within(dialog).getByRole('combobox'));
+    fireEvent.click(screen.getAllByText('secondary').find((item) =>
+      item.classList.contains('ant-select-item-option-content'))!);
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(accessMock).toHaveBeenCalledWith('proj-1', 'p1', {
+      shared_with_product_owner: true, product_owner_repository_alias: 'secondary',
+      expected_resource_version: 3,
+    }));
   });
 
   it('shows readable Russian labels for every publish and gate mode in the table', async () => {
@@ -97,6 +146,9 @@ describe('LaunchProfilesSection', () => {
     renderSection();
 
     await screen.findByText('branch');
+    expect(screen.getByRole('columnheader', { name: 'Имя/Сценарий' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Доступ ВП' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Поделиться с ВП' })).toHaveLength(4);
     expect(screen.getByText('Ветка')).toBeInTheDocument();
     expect(screen.getByText('Прямая отправка')).toBeInTheDocument();
     expect(screen.getByText('Запрос на слияние')).toBeInTheDocument();

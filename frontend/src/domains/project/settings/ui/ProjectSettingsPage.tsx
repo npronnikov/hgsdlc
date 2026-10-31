@@ -400,6 +400,7 @@ function EditableProjectSettingsPage(): JSX.Element {
   const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');
   const [activeTemplate, setActiveTemplate] = useState<TemplateField>('publish_commit_message_template');
   const {
+    project,
     scmProviders,
     loading,
     saving,
@@ -663,7 +664,8 @@ function EditableProjectSettingsPage(): JSX.Element {
           ) : null}
 
           {activeSection === LAUNCH_PROFILES_SECTION && projectId ? (
-            <LaunchProfilesSection projectId={projectId} />
+            <LaunchProfilesSection projectId={projectId}
+              repositoryAliases={(project?.repositories ?? []).map((repo) => repo.alias).filter((alias): alias is string => Boolean(alias))} />
           ) : null}
           {activeSection === EXTERNAL_GATES_SECTION && canManageExternalGates && projectId ? (
             <ExternalGatesSection projectId={projectId} />

@@ -8,8 +8,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
@@ -48,6 +46,7 @@ public class RuntimeController {
     private final ObjectMapper objectMapper;
     private final ServerMetricSamplerService serverMetricSamplerService;
     private final ExecutionGateReviewUseCase gateReviews;
+    private final RunCreationFacade runCreationFacade;
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
     public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
@@ -104,7 +103,7 @@ public class RuntimeController {
         RunLaunchSource launchSource = request != null && Boolean.TRUE.equals(request.debugMode())
                 ? RunLaunchSource.FLOW_DEBUGGER
                 : RunLaunchSource.RUN_CONSOLE;
-        return createRunInternal(request, request == null ? null : request.projectId(), launchSource, user);
+        return runCreationFacade.create(request, request == null ? null : request.projectId(), launchSource, user);
     }
 
     @PostMapping("/projects/{projectId}/runs")
@@ -115,7 +114,8 @@ public class RuntimeController {
             @RequestBody ProjectRunCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return createRunInternal(toRunCreateRequest(projectId, request), projectId, RunLaunchSource.PRODUCT_UI, user);
+        authorizationService.requireLaunchFromRunConsole(projectId, user);
+        return runCreationFacade.create(toRunCreateRequest(projectId, request), projectId, RunLaunchSource.PRODUCT_UI, user);
     }
 
     @GetMapping("/runs/{runId}")
@@ -959,34 +959,6 @@ public class RuntimeController {
                     repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
                     List.of(), Map.of());
         }
-    }
-
-    private RunCreateResponse createRunInternal(
-            RunCreateRequest request,
-            UUID projectId,
-            RunLaunchSource launchSource,
-            User user
-    ) {
-        if (request == null) {
-            throw new ValidationException("Request body is required");
-        }
-        RunEntity run = executionCommandUseCase.createRun(
-                mapper.toCreateRunCommand(request, projectId, launchSource),
-                user
-        );
-        RunCreateResponse created = mapper.toRunCreateResponse(run);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            UUID createdRunId = run.getId();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    executionCommandUseCase.dispatchStartRun(createdRunId);
-                }
-            });
-        } else {
-            executionCommandUseCase.dispatchStartRun(run.getId());
-        }
-        return created;
     }
 
     private List<RunResponse> toRunResponses(List<RunEntity> runs, User user) {

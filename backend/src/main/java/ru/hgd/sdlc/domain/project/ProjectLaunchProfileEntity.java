@@ -56,6 +56,12 @@ public class ProjectLaunchProfileEntity {
     @Column(name = "external_gate_bindings_json", columnDefinition = "text")
     private String externalGateBindingsJson;
 
+    @Column(name = "shared_with_product_owner", nullable = false)
+    private boolean sharedWithProductOwner;
+
+    @Column(name = "product_owner_repository_alias", length = 255)
+    private String productOwnerRepositoryAlias;
+
     @Column(name = "created_by_user_id", nullable = false, updatable = false)
     private UUID createdByUserId;
 

@@ -1674,6 +1674,7 @@ body {
   white-space: nowrap;
 }
 
+.launch-profile-identification,
 .launch-profile-flow {
   display: flex;
   flex-direction: column;
@@ -1682,12 +1683,16 @@ body {
   min-width: 0;
 }
 
+.launch-profile-name,
 .launch-profile-flow-name {
   display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.launch-profile-flow-name {
   font-family: var(--font-mono);
   font-size: 12px;
 }

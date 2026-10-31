@@ -12,11 +12,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Контракт REST-слоя конфигураций запуска: null-поля (артефакт-репозиторий не
@@ -36,7 +38,7 @@ class ProjectLaunchProfileControllerTest {
         return new ProjectLaunchProfileService.ProfileView(
                 UUID.randomUUID(), PROJECT_ID, "Trio Project", "Ночная сборка", "flow@1.0", repositoryAlias,
                 "pr", "require_all_gates", Map.of(), "ok", "unset", List.of(),
-                "tester", Instant.now(), Instant.now(), 0L);
+                "tester", Instant.now(), Instant.now(), 0L, false, null);
     }
 
     @Test
@@ -70,5 +72,15 @@ class ProjectLaunchProfileControllerTest {
         verify(service).upsert(eq(PROJECT_ID), captor.capture(), eq(actor));
         assertThat(captor.getValue().name()).isEqualTo("Ночная сборка");
         assertThat(captor.getValue().flowCanonicalName()).isEqualTo("flow@1.0");
+    }
+
+    @Test
+    void accessChangeRequiresExplicitShareState() {
+        UUID profileId = UUID.randomUUID();
+        var request = new ProjectLaunchProfileController.ProductOwnerAccessRequest(null, "artifacts", 1L);
+
+        assertThatThrownBy(() -> controller.setProductOwnerAccess(PROJECT_ID, profileId, request, actor))
+                .hasMessageContaining("shared_with_product_owner is required");
+        verifyNoInteractions(service);
     }
 }

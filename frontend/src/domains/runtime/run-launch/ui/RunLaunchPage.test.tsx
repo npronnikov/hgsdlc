@@ -107,6 +107,8 @@ function profile(overrides: Partial<ProjectLaunchProfile> = {}): ProjectLaunchPr
     created_at: '2026-10-20T10:00:00Z',
     updated_at: '2026-10-20T10:00:00Z',
     resource_version: 3,
+    shared_with_product_owner: false,
+    product_owner_repository_alias: null,
     ...overrides,
   };
 }

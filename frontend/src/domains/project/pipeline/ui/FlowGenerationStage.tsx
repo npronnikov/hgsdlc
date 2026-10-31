@@ -1,12 +1,13 @@
 /**
- * FlowGenerationStage — state-less блок генерации (composer + project/flow selectors + run).
+ * FlowGenerationStage — блок ввода задачи, выбора проекта и конфигурации запуска.
  * Порт дословный render-блока `.vp-composer-shell` (when not running) из ProductPipelineMvp.jsx.
  */
 
 import { Button, Input, Select } from 'antd';
 import { ApartmentOutlined, AppstoreOutlined, CaretRightOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import type { PipelineProject, PipelineFlow } from '../hooks';
+import type { PipelineProject } from '../hooks';
+import type { ProjectLaunchProfile } from '@domains/runtime/run-launch';
 
 const { TextArea } = Input;
 
@@ -15,11 +16,13 @@ interface FlowGenerationStageProps {
   onTaskChange: (value: string) => void;
   onPressEnter: (event: { shiftKey: boolean; preventDefault: () => void }) => void;
   projects: PipelineProject[];
-  flows: PipelineFlow[];
+  profiles: ProjectLaunchProfile[];
+  profilesLoading: boolean;
+  profilesError: boolean;
   selectedProject: string | null;
   setSelectedProject: (value: string | null) => void;
-  selectedFlow: string | null;
-  setSelectedFlow: (value: string | null) => void;
+  selectedProfileId: string | null;
+  setSelectedProfileId: (value: string | null) => void;
   launching: boolean;
   hasRepository: boolean;
   onStartRun: () => void;
@@ -30,11 +33,13 @@ export function FlowGenerationStage({
   onTaskChange,
   onPressEnter,
   projects,
-  flows,
+  profiles,
+  profilesLoading,
+  profilesError,
   selectedProject,
   setSelectedProject,
-  selectedFlow,
-  setSelectedFlow,
+  selectedProfileId,
+  setSelectedProfileId,
   launching,
   hasRepository,
   onStartRun,
@@ -48,10 +53,10 @@ export function FlowGenerationStage({
       </span>
     ),
   }));
-  const flowOptions = flows.map((item) => {
-    const labelText = item.title || item.canonical_name || item.flow_id;
+  const profileOptions = profiles.map((item) => {
+    const labelText = item.name;
     return {
-      value: item.flow_id,
+      value: item.id,
       label: (
         <span className="vp-select-option-label" title={labelText}>
           {labelText}
@@ -96,10 +101,12 @@ export function FlowGenerationStage({
           <div className="vp-select-shell vp-select-shell-flow">
             <ApartmentOutlined />
             <Select
-              value={selectedFlow || undefined}
-              options={flowOptions}
-              onChange={setSelectedFlow}
-              placeholder={t('pipeline.selectFlow')}
+              value={selectedProfileId || undefined}
+              options={profileOptions}
+              onChange={setSelectedProfileId}
+              loading={profilesLoading}
+              disabled={!selectedProject || profilesLoading || profilesError || profiles.length === 0}
+              placeholder={t('pipeline.selectProfile')}
               style={{ width: '100%' }}
               className="vp-inline-select"
               popupClassName="vp-select-dropdown"
@@ -110,13 +117,19 @@ export function FlowGenerationStage({
           </div>
         </div>
 
+        {selectedProject && !profilesLoading && (profilesError || profiles.length === 0) && (
+          <div role={profilesError ? 'alert' : 'status'} className="vp-profile-message">
+            {t(profilesError ? 'pipeline.profilesLoadError' : 'pipeline.profilesEmpty')}
+          </div>
+        )}
+
         <Button
           type="primary"
           shape="circle"
           icon={<CaretRightOutlined />}
           className="vp-run-icon-btn is-run"
           onClick={onStartRun}
-          disabled={!task.trim() || !selectedProject || !selectedFlow || !hasRepository || launching}
+          disabled={!task.trim() || !selectedProject || !selectedProfileId || !hasRepository || launching}
           aria-label={t('pipeline.run')}
         />
       </div>

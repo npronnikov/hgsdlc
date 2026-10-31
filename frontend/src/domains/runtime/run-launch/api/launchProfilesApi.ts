@@ -30,6 +30,8 @@ export interface ProjectLaunchProfile {
   created_at: string;
   updated_at: string;
   resource_version: number;
+  shared_with_product_owner: boolean;
+  product_owner_repository_alias: string | null;
 }
 
 export interface SaveLaunchProfilePayload {
@@ -76,5 +78,16 @@ export function deleteProjectLaunchProfile(projectId: string, profileId: string)
   return apiRequest<void>(
     `/projects/${projectId}/launch-profiles/${profileId}`,
     { method: 'DELETE' },
+  );
+}
+
+export function setProductOwnerProfileAccess(projectId: string, profileId: string, payload: {
+  shared_with_product_owner: boolean;
+  product_owner_repository_alias: string | null;
+  expected_resource_version: number;
+}): Promise<ProjectLaunchProfile> {
+  return apiRequest<ProjectLaunchProfile>(
+    `/projects/${projectId}/launch-profiles/${profileId}/product-owner-access`,
+    { method: 'PUT', body: JSON.stringify(payload) },
   );
 }

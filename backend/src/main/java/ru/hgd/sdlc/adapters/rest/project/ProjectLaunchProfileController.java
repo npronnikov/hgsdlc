@@ -41,6 +41,13 @@ public class ProjectLaunchProfileController {
     ) {
     }
 
+    public record ProductOwnerAccessRequest(
+            Boolean shared_with_product_owner,
+            String product_owner_repository_alias,
+            Long expected_resource_version
+    ) {
+    }
+
     @GetMapping
     public List<Map<String, Object>> list(
             @PathVariable UUID projectId,
@@ -87,6 +94,21 @@ public class ProjectLaunchProfileController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/{profileId}/product-owner-access")
+    public Map<String, Object> setProductOwnerAccess(@PathVariable UUID projectId,
+            @PathVariable UUID profileId, @RequestBody ProductOwnerAccessRequest request,
+            @AuthenticationPrincipal User actor) {
+        if (request == null || request.expected_resource_version() == null) {
+            throw new ru.hgd.sdlc.domain.shared.ValidationException("expected_resource_version is required");
+        }
+        if (request.shared_with_product_owner() == null) {
+            throw new ru.hgd.sdlc.domain.shared.ValidationException("shared_with_product_owner is required");
+        }
+        return toView(service.setProductOwnerAccess(projectId, profileId,
+                request.shared_with_product_owner(), request.product_owner_repository_alias(),
+                request.expected_resource_version(), actor));
+    }
+
     public static Map<String, Object> toView(ProjectLaunchProfileService.ProfileView view) {
         // LinkedHashMap, а не Map.of: Map.entry запрещает null, а flow_repository_alias
         // легитимно отсутствует у конфигураций без артефакт-репозитория
@@ -113,6 +135,8 @@ public class ProjectLaunchProfileController {
         response.put("created_at", view.createdAt().toString());
         response.put("updated_at", view.updatedAt().toString());
         response.put("resource_version", view.resourceVersion());
+        response.put("shared_with_product_owner", view.sharedWithProductOwner());
+        response.put("product_owner_repository_alias", view.productOwnerRepositoryAlias());
         return response;
     }
 }

@@ -20,6 +20,7 @@ export {
 export {
   fetchProjectLaunchProfiles,
   deleteProjectLaunchProfile,
+  setProductOwnerProfileAccess,
 } from './api';
 export type {
   ProjectLaunchProfile,

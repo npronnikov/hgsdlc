@@ -29,6 +29,8 @@ export interface ProjectLaunchProfile {
   created_at: string;
   updated_at: string;
   resource_version: number;
+  shared_with_product_owner: boolean;
+  product_owner_repository_alias: string | null;
 }
 
 export interface SaveLaunchProfilePayload {

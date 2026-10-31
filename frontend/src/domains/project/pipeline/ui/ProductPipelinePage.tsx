@@ -7,7 +7,7 @@
  */
 
 import type { CSSProperties } from 'react';
-import { Modal, Select, Typography } from 'antd';
+import { Modal, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useProductPipeline } from '../hooks';
 import { IdeaStage } from './IdeaStage';
@@ -45,18 +45,19 @@ export function ProductPipelinePage(): JSX.Element {
     flows,
     selectedProject,
     setSelectedProject,
-    selectedFlow,
-    setSelectedFlow,
+    profiles,
+    profilesLoading,
+    profilesError,
+    selectedProfileId,
+    setSelectedProfileId,
+    selectedProfile,
     launching,
     openLaunchConfirmation,
     confirmLaunch,
     launchConfirmOpen,
     setLaunchConfirmOpen,
     selectedProjectRecord,
-    selectedFlowRecord,
     launchRepository,
-    launchRepositories,
-    setLaunchRepoAlias,
     requestStopRun,
     activeRunId,
     activeRun,
@@ -78,7 +79,7 @@ export function ProductPipelinePage(): JSX.Element {
       return;
     }
     event.preventDefault();
-    if (!isRunningFlow && task.trim() && selectedProject && selectedFlow && !launching) {
+    if (!isRunningFlow && task.trim() && selectedProject && selectedProfile && !launching) {
       openLaunchConfirmation();
     }
   };
@@ -106,23 +107,19 @@ export function ProductPipelinePage(): JSX.Element {
             <Typography.Text>{selectedProjectRecord?.name || selectedProject || '—'}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
+            <Typography.Text type="secondary">{t('pipeline.confirmProfile')}</Typography.Text>
+            <Typography.Text>{selectedProfile?.name || '—'}</Typography.Text>
+          </div>
+          <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">{t('pipeline.confirmFlow')}</Typography.Text>
             <Typography.Text>
-              {selectedFlowRecord?.title || selectedFlowRecord?.canonical_name || selectedFlow || '—'}
+              {flows.find((flow) => flow.canonical_name === selectedProfile?.flow_canonical_name)?.title
+                || selectedProfile?.flow_canonical_name || '—'}
             </Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">{t('pipeline.confirmRepository')}</Typography.Text>
-            {launchRepositories.length > 1 ? (
-              <Select
-                value={launchRepository?.alias}
-                onChange={setLaunchRepoAlias}
-                style={{ width: '100%' }}
-                options={launchRepositories.map((repo) => ({ value: repo.alias, label: repo.alias }))}
-              />
-            ) : (
-              <Typography.Text>{launchRepository?.alias || '—'}</Typography.Text>
-            )}
+            <Typography.Text>{launchRepository?.alias || '—'}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">{t('pipeline.confirmTargetBranch')}</Typography.Text>
@@ -130,11 +127,18 @@ export function ProductPipelinePage(): JSX.Element {
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">{t('pipeline.confirmPublish')}</Typography.Text>
-            <Typography.Text>{t('pipeline.publishModeBranch')}</Typography.Text>
+            <Typography.Text>{t(`projectSettings.launchProfilesPublishModes.${selectedProfile?.publish_mode}`,
+              { defaultValue: selectedProfile?.publish_mode || '—' })}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">{t('pipeline.confirmGates')}</Typography.Text>
-            <Typography.Text>{t('pipeline.gatesProductOwnerOnly')}</Typography.Text>
+            <Typography.Text>{selectedProfile?.gate_mode === 'skip_all_gates'
+              ? t('runLaunch.gateModeSkipAll')
+              : selectedProfile?.gate_mode === 'require_all_gates'
+                ? t('runLaunch.gateModeRequireAll')
+                : selectedProfile?.gate_mode === 'require_po_gates_only'
+                  ? t('runLaunch.gateModeRequirePoOnly')
+                  : selectedProfile?.gate_mode || '—'}</Typography.Text>
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">{t('pipeline.confirmAiSession')}</Typography.Text>
@@ -197,11 +201,13 @@ export function ProductPipelinePage(): JSX.Element {
                 onTaskChange={setTask}
                 onPressEnter={handleComposerEnter}
                 projects={projects}
-                flows={flows}
+                profiles={profiles}
+                profilesLoading={profilesLoading}
+                profilesError={profilesError}
                 selectedProject={selectedProject}
                 setSelectedProject={setSelectedProject}
-                selectedFlow={selectedFlow}
-                setSelectedFlow={setSelectedFlow}
+                selectedProfileId={selectedProfileId}
+                setSelectedProfileId={setSelectedProfileId}
                 launching={launching}
                 hasRepository={Boolean(launchRepository?.alias)}
                 onStartRun={openLaunchConfirmation}

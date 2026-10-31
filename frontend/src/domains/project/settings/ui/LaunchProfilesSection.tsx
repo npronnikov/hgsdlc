@@ -14,6 +14,7 @@ import { hasPermission, useAuth } from '@shared/index';
 import {
   deleteProjectLaunchProfile,
   fetchProjectLaunchProfiles,
+  setProductOwnerProfileAccess,
   type ProjectLaunchProfile,
 } from '@domains/runtime/run-launch';
 import { LaunchProfileDetailsModal } from './LaunchProfileDetailsModal';
@@ -40,15 +41,52 @@ const GATE_MODE_LABELS: Record<string, string> = {
   require_po_gates_only: 'runLaunch.gateModeRequirePoOnly',
 };
 
-export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX.Element | null {
+export function LaunchProfilesSection({ projectId, repositoryAliases = [] }: {
+  projectId: string; repositoryAliases?: string[];
+}): JSX.Element | null {
   const { t } = useTranslation();
   const { user } = useAuth();
   const [profiles, setProfiles] = useState<ProjectLaunchProfile[]>([]);
   const [viewedProfile, setViewedProfile] = useState<ProjectLaunchProfile | null>(null);
+  const [openingAccess, setOpeningAccess] = useState(false);
+  const [selectedRepositoryAlias, setSelectedRepositoryAlias] = useState<string | null>(null);
+  const [accessSaving, setAccessSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [messageApi, messageContext] = message.useMessage();
   const { modal } = App.useApp();
   const canDelete = hasPermission(user, 'run_console');
+
+  const openAccessDialog = (profile: ProjectLaunchProfile): void => {
+    const available = profile.flow_repository_alias
+      ? repositoryAliases.filter((alias) => alias === profile.flow_repository_alias)
+      : repositoryAliases;
+    setSelectedRepositoryAlias(available.length === 1 ? available[0] ?? null : null);
+    setViewedProfile(profile);
+    setOpeningAccess(true);
+  };
+
+  const changeAccess = async (profile: ProjectLaunchProfile, shared: boolean,
+    repositoryAlias: string | null): Promise<void> => {
+    setAccessSaving(true);
+    try {
+      await setProductOwnerProfileAccess(projectId, profile.id, {
+        shared_with_product_owner: shared,
+        product_owner_repository_alias: repositoryAlias,
+        expected_resource_version: profile.resource_version,
+      });
+      messageApi.success(t(shared ? 'projectSettings.launchProfilesOpened' : 'projectSettings.launchProfilesRevoked'));
+      setViewedProfile(null);
+      setOpeningAccess(false);
+      await reload();
+    } catch (error) {
+      messageApi.error(error instanceof Error ? error.message : String(error));
+      setViewedProfile(null);
+      setOpeningAccess(false);
+      await reload();
+    } finally {
+      setAccessSaving(false);
+    }
+  };
 
   const reload = useCallback(async (): Promise<void> => {
     try {
@@ -103,26 +141,24 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
         pagination={false}
         columns={[
           {
-            title: t('projectSettings.launchProfilesName'),
+            title: t('projectSettings.launchProfilesNameFlow'),
             dataIndex: 'name',
-            width: 165,
-            ellipsis: true,
-            render: (name: string) => <Typography.Text strong title={name}>{name}</Typography.Text>,
-          },
-          {
-            title: t('projectSettings.launchProfilesFlow'),
-            dataIndex: 'flow_canonical_name',
-            width: 210,
-            render: (flow: string, profile) => (
-              <div className="launch-profile-flow">
-                <Typography.Text className="launch-profile-flow-name" title={flow}>
-                  {flow}
+            width: 280,
+            render: (name: string, profile) => (
+              <div className="launch-profile-identification">
+                <Typography.Text strong className="launch-profile-name" title={name}>
+                  {name}
                 </Typography.Text>
-                {profile.flow_status !== 'ok' && (
-                  <Tag color={HEALTH_COLORS[profile.flow_status] ?? 'default'}>
-                    {t(`projectSettings.launchProfilesFlowStatus.${profile.flow_status}`)}
-                  </Tag>
-                )}
+                <div className="launch-profile-flow">
+                  <Typography.Text className="launch-profile-flow-name" title={profile.flow_canonical_name}>
+                    {profile.flow_canonical_name}
+                  </Typography.Text>
+                  {profile.flow_status !== 'ok' && (
+                    <Tag color={HEALTH_COLORS[profile.flow_status] ?? 'default'}>
+                      {t(`projectSettings.launchProfilesFlowStatus.${profile.flow_status}`)}
+                    </Tag>
+                  )}
+                </div>
               </div>
             ),
           },
@@ -149,9 +185,17 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
             ),
           },
           {
+            title: t('projectSettings.launchProfilesPoAccess'),
+            dataIndex: 'shared_with_product_owner',
+            width: 135,
+            render: (shared: boolean) => <Tag color={shared ? 'success' : 'default'}>
+              {t(shared ? 'projectSettings.launchProfilesOpen' : 'projectSettings.launchProfilesClosed')}
+            </Tag>,
+          },
+          {
             title: t('common.actions'),
-            width: 170,
-            align: 'right',
+            width: 320,
+            align: 'left',
             className: 'launch-profile-actions-cell',
             render: (_, profile) => (
               <Space size={4} className="launch-profile-actions">
@@ -160,6 +204,15 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
                   onClick={() => setViewedProfile(profile)}>
                   {t('projectSettings.launchProfilesView')}
                 </Button>
+                {canDelete && (profile.shared_with_product_owner ? (
+                  <Button size="small" onClick={() => void changeAccess(profile, false, null)}>
+                    {t('projectSettings.launchProfilesRevokeAccess')}
+                  </Button>
+                ) : (
+                  <Button size="small" onClick={() => openAccessDialog(profile)}>
+                    {t('projectSettings.launchProfilesOpenAccess')}
+                  </Button>
+                ))}
                 {canDelete && (
                   <Button size="small" danger
                     data-testid={`launch-profile-delete-${profile.id}`}
@@ -172,7 +225,17 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
           },
         ]}
       />
-      <LaunchProfileDetailsModal profile={viewedProfile} onClose={() => setViewedProfile(null)} />
+      <LaunchProfileDetailsModal profile={viewedProfile} onClose={() => {
+        setViewedProfile(null);
+        setOpeningAccess(false);
+      }} onOpenAccess={openingAccess && viewedProfile
+        ? (alias) => { void changeAccess(viewedProfile, true, alias); } : undefined}
+        repositoryAliases={viewedProfile?.flow_repository_alias
+          ? repositoryAliases.filter((alias) => alias === viewedProfile.flow_repository_alias)
+          : repositoryAliases}
+        selectedRepositoryAlias={selectedRepositoryAlias}
+        onRepositoryAliasChange={setSelectedRepositoryAlias}
+        accessSaving={accessSaving} />
     </div>
   );
 }

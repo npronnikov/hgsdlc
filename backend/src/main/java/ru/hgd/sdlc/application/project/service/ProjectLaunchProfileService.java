@@ -5,6 +5,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
@@ -19,6 +20,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.project.ProjectLaunchProfileEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -54,6 +56,8 @@ public class ProjectLaunchProfileService {
     private final ExternalAdapterConfigRepository adapterConfigs;
     private final AuthorizationService authorizationService;
     private final ObjectMapper mapper;
+    private final ProductOwnerFlowEligibility productOwnerFlowEligibility;
+    private final ExternalGateBindingService externalGateBindingService;
 
     public ProjectLaunchProfileService(
             ProjectLaunchProfileRepository profiles,
@@ -62,7 +66,9 @@ public class ProjectLaunchProfileService {
             ProjectRepositoryRefRepository projectRepositoryRefs,
             ExternalAdapterConfigRepository adapterConfigs,
             AuthorizationService authorizationService,
-            ObjectMapper mapper
+            ObjectMapper mapper,
+            ProductOwnerFlowEligibility productOwnerFlowEligibility,
+            ExternalGateBindingService externalGateBindingService
     ) {
         this.profiles = profiles;
         this.projectRepository = projectRepository;
@@ -71,6 +77,8 @@ public class ProjectLaunchProfileService {
         this.adapterConfigs = adapterConfigs;
         this.authorizationService = authorizationService;
         this.mapper = mapper;
+        this.productOwnerFlowEligibility = productOwnerFlowEligibility;
+        this.externalGateBindingService = externalGateBindingService;
     }
 
     public record UpsertCommand(
@@ -113,14 +121,25 @@ public class ProjectLaunchProfileService {
             String createdByUsername,
             Instant createdAt,
             Instant updatedAt,
-            long resourceVersion
+            long resourceVersion,
+            boolean sharedWithProductOwner,
+            String productOwnerRepositoryAlias
     ) {
+    }
+
+    public record ProductOwnerRunValues(String flowCanonicalName, String flowRepositoryAlias,
+            String repositoryAlias, String publishMode, String gateMode,
+            Map<String, String> externalGateBindings) {
     }
 
     /** Чтение — всем, кто видит проект (поиск в консоли, вкладка в настройках). */
     public ProfileView get(UUID projectId, UUID profileId, User actor) {
         authorizationService.requireProjectView(projectId, actor);
-        return toView(requireProject(projectId), requireProfile(projectId, profileId));
+        ProjectLaunchProfileEntity profile = requireProfile(projectId, profileId);
+        if (productOwnerOnly(actor) && !profile.isSharedWithProductOwner()) {
+            throw new NotFoundException("Launch profile not found: " + profileId);
+        }
+        return toView(requireProject(projectId), profile);
     }
 
     public List<ProfileView> listByProject(UUID projectId, User actor) {
@@ -128,6 +147,7 @@ public class ProjectLaunchProfileService {
         Project project = requireProject(projectId);
         ViewLookupCache cache = new ViewLookupCache();
         return profiles.findByProjectIdOrderByNameAsc(projectId).stream()
+                .filter(profile -> !productOwnerOnly(actor) || profile.isSharedWithProductOwner())
                 .map(profile -> toView(project, profile, cache))
                 .toList();
     }
@@ -163,6 +183,7 @@ public class ProjectLaunchProfileService {
         return profiles.findByProjectIdIn(new ArrayList<>(byId.keySet())).stream()
                 // страховка от чужих строк: только проекты, доступные актёру
                 .filter(profile -> byId.containsKey(profile.getProjectId()))
+                .filter(profile -> !productOwnerOnly(actor) || profile.isSharedWithProductOwner())
                 .filter(profile -> query.isEmpty() || matches(profile, byId.get(profile.getProjectId()), query))
                 .sorted(java.util.Comparator.comparing(ProjectLaunchProfileEntity::getUpdatedAt).reversed())
                 .limit(limit)
@@ -233,6 +254,8 @@ public class ProjectLaunchProfileService {
         existing.setPublishMode(publishMode.apiValue());
         existing.setGateMode(gateMode.name().toLowerCase(java.util.Locale.ROOT));
         existing.setExternalGateBindingsJson(toBindingsJson(bindings));
+        existing.setSharedWithProductOwner(false);
+        existing.setProductOwnerRepositoryAlias(null);
         existing.setUpdatedAt(Instant.now());
         try {
             return toView(project, profiles.save(existing));
@@ -248,6 +271,86 @@ public class ProjectLaunchProfileService {
         requireProject(projectId);
         ProjectLaunchProfileEntity profile = requireProfile(projectId, profileId);
         profiles.deleteById(profile.getId());
+    }
+
+    public ProfileView setProductOwnerAccess(UUID projectId, UUID profileId, boolean shared,
+            String repositoryAlias, long expectedResourceVersion, User actor) {
+        Project project = authorizationService.requireLaunchFromRunConsole(projectId, actor);
+        ProjectLaunchProfileEntity profile = requireProfile(projectId, profileId);
+        if (profile.getResourceVersion() != expectedResourceVersion) {
+            throw new ConflictException("Launch profile changed: reload and retry (resource_version mismatch)");
+        }
+        if (shared) {
+            if (project.getStatus() != ProjectStatus.ACTIVE) {
+                throw new ValidationException("Project is archived and cannot be launched: " + projectId);
+            }
+            var flowModel = productOwnerFlowEligibility.requireLaunchable(profile.getFlowCanonicalName());
+            String selectedAlias = validatedRepositoryAlias(project, repositoryAlias);
+            if (selectedAlias == null) {
+                throw new ValidationException("product_owner_repository_alias is required");
+            }
+            if (profile.getFlowRepositoryAlias() != null
+                    && !profile.getFlowRepositoryAlias().equals(selectedAlias)) {
+                throw new ValidationException("product_owner_repository_alias must match flow_repository_alias");
+            }
+            Map<String, String> bindings = validatedBindings(project, requiredBindings(profile));
+            externalGateBindingService.validateBindingPossible(projectId, flowModel, bindings);
+            profile.setProductOwnerRepositoryAlias(selectedAlias);
+        } else {
+            profile.setProductOwnerRepositoryAlias(null);
+        }
+        profile.setSharedWithProductOwner(shared);
+        profile.setUpdatedAt(Instant.now());
+        try {
+            return toView(project, profiles.save(profile));
+        } catch (org.springframework.dao.OptimisticLockingFailureException lost) {
+            throw new ConflictException("Launch profile changed: reload and retry (resource_version mismatch)");
+        }
+    }
+
+    public ProductOwnerRunValues prepareProductOwnerRun(UUID projectId, UUID profileId,
+            long expectedResourceVersion, User actor) {
+        Project project = authorizationService.requireLaunchFromProductUi(projectId, actor);
+        ProjectLaunchProfileEntity profile = requireProfile(projectId, profileId);
+        if (!profile.isSharedWithProductOwner()) {
+            throw new NotFoundException("Launch profile not found: " + profileId);
+        }
+        if (profile.getResourceVersion() != expectedResourceVersion) {
+            throw new ConflictException("Launch profile changed: reload and retry (resource_version mismatch)");
+        }
+        if (project.getStatus() != ProjectStatus.ACTIVE) {
+            throw new ValidationException("Project is archived and cannot be launched: " + projectId);
+        }
+        var flowModel = productOwnerFlowEligibility.requireLaunchable(profile.getFlowCanonicalName());
+        String repositoryAlias = validatedRepositoryAlias(project, profile.getProductOwnerRepositoryAlias());
+        if (repositoryAlias == null) {
+            throw new ValidationException("product_owner_repository_alias is required");
+        }
+        if (profile.getFlowRepositoryAlias() != null
+                && !profile.getFlowRepositoryAlias().equals(repositoryAlias)) {
+            throw new ValidationException("product_owner_repository_alias must match flow_repository_alias");
+        }
+        Map<String, String> bindings = validatedBindings(project, requiredBindings(profile));
+        externalGateBindingService.validateBindingPossible(projectId, flowModel, bindings);
+        return new ProductOwnerRunValues(profile.getFlowCanonicalName(), profile.getFlowRepositoryAlias(),
+                repositoryAlias, profile.getPublishMode(), profile.getGateMode(), bindings);
+    }
+
+    private Map<String, String> requiredBindings(ProjectLaunchProfileEntity profile) {
+        String json = profile.getExternalGateBindingsJson();
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return mapper.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {});
+        } catch (Exception ex) {
+            throw new ValidationException("Invalid stored external_gate_bindings");
+        }
+    }
+
+    private boolean productOwnerOnly(User actor) {
+        return actor != null && actor.hasTeamRole(TeamRole.PRODUCT_OWNER)
+                && !authorizationService.isPlatformOperator(actor);
     }
 
     /** Имя — ключ конфигурации в рамках проекта: без дефолтов, 1..128, одной строкой. */
@@ -401,7 +504,9 @@ public class ProjectLaunchProfileService {
                 profile.getCreatedByUsername(),
                 profile.getCreatedAt(),
                 profile.getUpdatedAt(),
-                profile.getResourceVersion());
+                profile.getResourceVersion(),
+                profile.isSharedWithProductOwner(),
+                profile.getProductOwnerRepositoryAlias());
     }
 
     /** Флоу мог быть удалён или снят с публикации после сохранения конфигурации:

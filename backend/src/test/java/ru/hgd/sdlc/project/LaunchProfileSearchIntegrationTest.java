@@ -5,11 +5,13 @@ import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.LinkedHashMap;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +25,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -187,6 +190,118 @@ class LaunchProfileSearchIntegrationTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/launch-profiles"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void productOwnerCanLaunchOnlyOpenedProfileWithSavedModes() throws Exception {
+        project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        String technicalToken = loginAsTestUser();
+        JsonNode saved = saveProfile(technicalToken, project.getId(), PROFILE_NAME);
+        String ownerUsername = "profile-owner-" + UUID.randomUUID();
+        String ownerToken = login(createTeamUser(ownerUsername, "test", TeamRole.PRODUCT_OWNER,
+                project.getTeamId()).getUsername(), "test");
+        Team foreignTeam = createTeam("profile-foreign-" + UUID.randomUUID());
+        String foreignOwnerUsername = "profile-foreign-owner-" + UUID.randomUUID();
+        String foreignOwnerToken = login(createTeamUser(foreignOwnerUsername, "test", TeamRole.PRODUCT_OWNER,
+                foreignTeam.getId()).getUsername(), "test");
+
+        mockMvc.perform(get("/api/projects/{projectId}/launch-profiles", project.getId())
+                        .header("Authorization", "Bearer " + foreignOwnerToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/projects/{projectId}/launch-profiles/{profileId}/product-owner-access",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "shared_with_product_owner", true,
+                                "product_owner_repository_alias", "main",
+                                "expected_resource_version", saved.path("resource_version").asLong()))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/projects/{projectId}/launch-profiles", project.getId())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mockMvc.perform(get("/api/projects/{projectId}/launch-profiles/{profileId}",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isNotFound());
+
+        Map<String, Object> direct = Map.of("flow_canonical_name", FLOW_CANONICAL_NAME,
+                "feature_request", "task", "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "direct_push", "gate_mode", "skip_all_gates",
+                "repository_aliases", List.of("main"));
+        mockMvc.perform(post("/api/projects/{projectId}/runs", project.getId())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(direct)))
+                .andExpect(status().isForbidden());
+
+        String openedBody = mockMvc.perform(put("/api/projects/{projectId}/launch-profiles/{profileId}/product-owner-access",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + technicalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "shared_with_product_owner", true,
+                                "product_owner_repository_alias", "main",
+                                "expected_resource_version", saved.path("resource_version").asLong()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.shared_with_product_owner").value(true))
+                .andReturn().getResponse().getContentAsString();
+        long openedVersion = objectMapper.readTree(openedBody).path("data").path("resource_version").asLong();
+
+        mockMvc.perform(post("/api/projects/{projectId}/launch-profiles/{profileId}/runs",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "feature_request", "task", "expected_resource_version", saved.path("resource_version").asLong()))))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(get("/api/projects/{projectId}/launch-profiles", project.getId())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+
+        String runBody = mockMvc.perform(post("/api/projects/{projectId}/launch-profiles/{profileId}/runs",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "feature_request", "task", "expected_resource_version", openedVersion,
+                                "flow_canonical_name", "client-supplied-flow",
+                                "publish_mode", "direct_push", "gate_mode", "skip_all_gates",
+                                "repository_aliases", List.of("client-supplied-repo"),
+                                "external_gate_bindings", Map.of("gate", "client-supplied-adapter")))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andReturn().getResponse().getContentAsString();
+        UUID runId = UUID.fromString(objectMapper.readTree(runBody).path("data").path("run_id").asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        assertThat(run.getPublishMode().apiValue()).isEqualTo("pr");
+        assertThat(run.getGateMode().name()).isEqualTo("REQUIRE_ALL_GATES");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED, RunStatus.FAILED,
+                RunStatus.PUBLISH_FAILED);
+
+        mockMvc.perform(put("/api/projects/{projectId}/launch-profiles/{profileId}/product-owner-access",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + technicalToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "shared_with_product_owner", false,
+                                "expected_resource_version", openedVersion))))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/projects/{projectId}/launch-profiles/{profileId}/runs",
+                        project.getId(), saved.path("id").asText())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "feature_request", "another task", "expected_resource_version", openedVersion))))
+                .andExpect(status().isNotFound());
     }
 
     private JsonNode saveProfile(String token, UUID projectId, String name) throws Exception {

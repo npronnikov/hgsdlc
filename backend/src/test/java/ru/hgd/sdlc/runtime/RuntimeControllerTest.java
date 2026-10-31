@@ -1318,7 +1318,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void productOwnerCanLaunchFromProductUiEndpointEvenWhenPayloadClaimsRunConsole() throws Exception {
+    void productOwnerCannotLaunchDirectlyFromProductUiEndpoint() throws Exception {
         var team = createTeam("po-product-ui");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
         Project ownProject = createProject(projectRepoUrl(project), team.getId());
@@ -1332,19 +1332,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "publish_mode", "local"
         ));
 
-        var result = mockMvc.perform(post("/api/projects/{projectId}/runs", ownProject.getId())
+        mockMvc.perform(post("/api/projects/{projectId}/runs", ownProject.getId())
                         .header("Authorization", "Bearer " + productOwnerToken)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().isCreated())
-                .andReturn();
-
-        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
-                .path("data")
-                .path("run_id")
-                .asText());
-        Assertions.assertEquals(RunLaunchSource.PRODUCT_UI, runRepository.findById(runId).orElseThrow().getLaunchSource());
+                .andExpect(status().isForbidden());
     }
 
     @Test

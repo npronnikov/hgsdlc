@@ -16,6 +16,7 @@ import {
   HumanFormViewer,
   isHumanForm,
   message,
+  ApiRequestError,
   useAuth,
   validateHumanForm,
   writeLastRunId,
@@ -27,7 +28,7 @@ import {
   type RunRecord,
   type GateSubmitInputArtifact,
   loadProjectPipeline,
-  startRun,
+  startProfileRun,
   cancelRun,
   getRun,
   getRunNodes,
@@ -35,6 +36,8 @@ import {
   approveGate,
   projectRepositories,
 } from '../api';
+import { fetchProjectLaunchProfiles } from '@domains/runtime/run-launch/api/launchProfilesApi';
+import type { ProjectLaunchProfile } from '@domains/runtime/run-launch/model/launchProfileTypes';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   buildFlowNodeMeta,
@@ -74,8 +77,12 @@ export interface ProductPipelineState {
   flows: PipelineFlow[];
   selectedProject: string | null;
   setSelectedProject: (value: string | null) => void;
-  selectedFlow: string | null;
-  setSelectedFlow: (value: string | null) => void;
+  profiles: ProjectLaunchProfile[];
+  profilesLoading: boolean;
+  profilesError: boolean;
+  selectedProfileId: string | null;
+  setSelectedProfileId: (value: string | null) => void;
+  selectedProfile: ProjectLaunchProfile | undefined;
   activeRunId: string | null;
   activeRun: RunRecord | null;
   launching: boolean;
@@ -119,10 +126,7 @@ export interface ProductPipelineState {
   progressMessageIndex: number;
   // Launch confirmation (порт openLaunchConfirmation/confirmLaunch + Modal из v1).
   selectedProjectRecord: PipelineProject | undefined;
-  selectedFlowRecord: PipelineFlow | undefined;
   launchRepository: { alias: string; repo_url: string; default_branch: string } | null;
-  launchRepositories: { alias: string; repo_url: string; default_branch: string }[];
-  setLaunchRepoAlias: (alias: string) => void;
   launchConfirmOpen: boolean;
   setLaunchConfirmOpen: (open: boolean) => void;
   openLaunchConfirmation: () => void;
@@ -145,8 +149,20 @@ export function useProductPipeline(): ProductPipelineState {
   const [task, setTask] = useState('');
   const [projects, setProjects] = useState<PipelineProject[]>([]);
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
-  const [selectedProject, setSelectedProject] = useState<string | null>(null);
-  const [selectedFlow, setSelectedFlow] = useState<string | null>(null);
+  const [selectedProject, setSelectedProjectState] = useState<string | null>(null);
+  const selectedProjectRef = useRef<string | null>(null);
+  const [profiles, setProfiles] = useState<ProjectLaunchProfile[]>([]);
+  const [profilesLoading, setProfilesLoading] = useState(false);
+  const [profilesError, setProfilesError] = useState(false);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const setSelectedProject = useCallback((value: string | null) => {
+    selectedProjectRef.current = value;
+    setSelectedProjectState(value);
+    setSelectedProfileId(null);
+    setProfiles([]);
+    setProfilesLoading(Boolean(value));
+    setProfilesError(false);
+  }, []);
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const runtimeSelectionRef = useRef<{ runId: string | null }>({ runId: null });
@@ -168,11 +184,6 @@ export function useProductPipeline(): ProductPipelineState {
   const [stageReady, setStageReady] = useState(false);
   const [stageGapHeight, setStageGapHeight] = useState<number | null>(null);
   const [progressMessageIndex, setProgressMessageIndex] = useState(0);
-  // Выбранный для запуска репозиторий (alias). null → берётся первый репозиторий
-  // проекта (паритет с v1). Селектор в launch-модале переключает это значение,
-  // когда у проекта больше одного репозитория.
-  const [launchRepoAlias, setLaunchRepoAlias] = useState<string | null>(null);
-
   const runIdFromQuery = searchParams.get('runId');
 
   const clearTimers = useCallback(() => {
@@ -199,16 +210,12 @@ export function useProductPipeline(): ProductPipelineState {
         if (!active) return;
         setProjects(result.projects);
         setFlows(result.flows);
-        setSelectedProject((current) =>
-          current && result.projects.some((item) => item.id === current)
-            ? current
-            : (result.projects[0]?.id || null),
-        );
-        setSelectedFlow((current) =>
-          current && result.flows.some((item) => item.flow_id === current)
-            ? current
-            : (result.flows[0]?.flow_id || null),
-        );
+        setSelectedProjectState((current) => {
+          const next = current && result.projects.some((item) => item.id === current)
+            ? current : (result.projects[0]?.id || null);
+          selectedProjectRef.current = next;
+          return next;
+        });
         if (result.loadError) {
           message.errorFrom(result.loadError as Error, t('pipeline.failedLoadProjectsFlows'));
         }
@@ -217,14 +224,40 @@ export function useProductPipeline(): ProductPipelineState {
         if (!active) return;
         setProjects([]);
         setFlows([]);
-        setSelectedProject(null);
-        setSelectedFlow(null);
+        setSelectedProjectState(null);
+        selectedProjectRef.current = null;
         message.errorFrom(err as Error, t('pipeline.failedLoadProjectsFlows'));
       });
     return () => {
       active = false;
     };
   }, [t]);
+
+  useEffect(() => {
+    if (!selectedProject) {
+      setProfiles([]);
+      setProfilesLoading(false);
+      return;
+    }
+    let active = true;
+    setProfilesLoading(true);
+    setProfilesError(false);
+    fetchProjectLaunchProfiles(selectedProject)
+      .then((items) => {
+        if (!active) return;
+        setProfiles(items.filter((item) => item.shared_with_product_owner));
+      })
+      .catch(() => {
+        if (!active) return;
+        setProfiles([]);
+        setProfilesError(true);
+      })
+      .finally(() => { if (active) setProfilesLoading(false); });
+    return () => { active = false; };
+  }, [selectedProject]);
+
+  const selectedProfile = useMemo(() => profiles.find((item) => item.id === selectedProfileId),
+    [profiles, selectedProfileId]);
 
   const isRunningFlow = launching || stopping || composerDocked || state !== APP_STATES.IDLE;
   const isRunLayoutActive =
@@ -364,17 +397,14 @@ export function useProductPipeline(): ProductPipelineState {
     if (!task.trim()) {
       return;
     }
-    const flowRecord = flows.find((item) => item.flow_id === selectedFlow);
-    if (!selectedProject || !selectedFlow || !flowRecord?.canonical_name) {
-      message.warning(t('pipeline.selectProjectAndFlow'));
+    if (!selectedProject || !selectedProfile) {
+      message.warning(t('pipeline.selectProjectAndProfile'));
       return;
     }
     const project = projects.find((item) => item.id === selectedProject);
-    // Порт repository-handling из ProductPipelineMvp.jsx:365-368,589-597:
-    // всегда отправляем alias первого репозитория проекта и блокируем запуск без репозитория.
+    // Проверяем сохранённый для конфигурации репозиторий перед запросом.
     const repos = projectRepositories(project);
-    const launchRepo =
-      (launchRepoAlias ? repos.find((r) => r.alias === launchRepoAlias) : undefined) ?? repos[0];
+    const launchRepo = repos.find((r) => r.alias === selectedProfile.product_owner_repository_alias);
     if (!launchRepo?.alias) {
       message.warning(t('pipeline.noRepositoryConfigured'));
       return;
@@ -390,12 +420,11 @@ export function useProductPipeline(): ProductPipelineState {
     clearRunRuntime();
     setLaunching(true);
     try {
-      const { runResponse, flowDetails } = await startRun({
+      const { runResponse, flowDetails } = await startProfileRun({
         projectId: selectedProject,
-        flow: flowRecord,
-        project,
+        profile: selectedProfile,
+        flow: flows.find((item) => item.canonical_name === selectedProfile.flow_canonical_name),
         task,
-        repositoryAliases: [launchRepo.alias],
       });
       const runId = runResponse?.run_id;
       if (!runId) {
@@ -426,6 +455,17 @@ export function useProductPipeline(): ProductPipelineState {
       setLaunching(false);
       await loadRunRuntime(runId);
     } catch (err) {
+      if (err instanceof ApiRequestError && (err.status === 409 || err.status === 404)) {
+        setSelectedProfileId(null);
+        void fetchProjectLaunchProfiles(selectedProject).then((items) => {
+          if (selectedProjectRef.current !== selectedProject) return;
+          setProfiles(items.filter((item) => item.shared_with_product_owner));
+        }).catch(() => {
+          if (selectedProjectRef.current !== selectedProject) return;
+          setProfiles([]);
+          setProfilesError(true);
+        });
+      }
       clearTimers();
       clearRunRuntime();
       setLaunching(false);
@@ -440,10 +480,9 @@ export function useProductPipeline(): ProductPipelineState {
     clearRunRuntime,
     clearTimers,
     flows,
-    launchRepoAlias,
     loadRunRuntime,
     projects,
-    selectedFlow,
+    selectedProfile,
     selectedProject,
     selectRun,
     setSearchParams,
@@ -470,29 +509,19 @@ export function useProductPipeline(): ProductPipelineState {
     () => projects.find((item) => item.id === selectedProject),
     [projects, selectedProject],
   );
-  const selectedFlowRecord = useMemo(
-    () => flows.find((item) => item.flow_id === selectedFlow),
-    [flows, selectedFlow],
-  );
-  const launchRepositories = useMemo(
-    () => projectRepositories(selectedProjectRecord),
-    [selectedProjectRecord],
-  );
   const launchRepository = useMemo(() => {
-    const list = launchRepositories;
-    if (list.length === 0) return null;
-    const picked = launchRepoAlias ? list.find((r) => r.alias === launchRepoAlias) : undefined;
-    return picked ?? list[0] ?? null;
-  }, [launchRepositories, launchRepoAlias]);
+    if (!selectedProfile?.product_owner_repository_alias) return null;
+    return projectRepositories(selectedProjectRecord)
+      .find((repo) => repo.alias === selectedProfile.product_owner_repository_alias) ?? null;
+  }, [selectedProjectRecord, selectedProfile]);
   const [launchConfirmOpen, setLaunchConfirmOpen] = useState(false);
 
   const openLaunchConfirmation = useCallback(() => {
     if (!task.trim()) {
       return;
     }
-    const flowRecord = flows.find((item) => item.flow_id === selectedFlow);
-    if (!selectedProject || !selectedFlow || !flowRecord?.canonical_name) {
-      message.warning(t('pipeline.selectProjectAndFlow'));
+    if (!selectedProject || !selectedProfile) {
+      message.warning(t('pipeline.selectProjectAndProfile'));
       return;
     }
     if (!launchRepository?.alias) {
@@ -500,7 +529,7 @@ export function useProductPipeline(): ProductPipelineState {
       return;
     }
     setLaunchConfirmOpen(true);
-  }, [flows, launchRepository, selectedFlow, selectedProject, t, task]);
+  }, [launchRepository, selectedProfile, selectedProject, t, task]);
 
   // Поведенческий фикс: модалка остаётся открытой во время запуска (startRunFn
   // переводит launching=true → confirmLoading отрисуется), закрывается после.
@@ -586,8 +615,12 @@ export function useProductPipeline(): ProductPipelineState {
     flows,
     selectedProject,
     setSelectedProject,
-    selectedFlow,
-    setSelectedFlow,
+    profiles,
+    profilesLoading,
+    profilesError,
+    selectedProfileId,
+    setSelectedProfileId,
+    selectedProfile,
     activeRunId,
     activeRun,
     launching,
@@ -629,10 +662,7 @@ export function useProductPipeline(): ProductPipelineState {
     isFlowFinished,
     progressMessageIndex,
     selectedProjectRecord,
-    selectedFlowRecord,
     launchRepository,
-    launchRepositories,
-    setLaunchRepoAlias,
     launchConfirmOpen,
     setLaunchConfirmOpen,
     openLaunchConfirmation,

@@ -17,6 +17,7 @@ import { MemoryRouter, useNavigate } from 'react-router-dom';
 vi.mock('../api', () => ({
   loadProjectPipeline: vi.fn(),
   startRun: vi.fn(),
+  startProfileRun: vi.fn(),
   cancelRun: vi.fn(),
   getRun: vi.fn(),
   getRunNodes: vi.fn(),
@@ -25,6 +26,12 @@ vi.mock('../api', () => ({
   // Синхронный хелпер (не async) — возвращает репозитории проекта.
   projectRepositories: vi.fn(() => []),
 }));
+
+vi.mock('@domains/runtime/run-launch/api/launchProfilesApi', async () => {
+  const actual = await vi.importActual<typeof import('@domains/runtime/run-launch/api/launchProfilesApi')>(
+    '@domains/runtime/run-launch/api/launchProfilesApi');
+  return { ...actual, fetchProjectLaunchProfiles: vi.fn() };
+});
 
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
@@ -38,13 +45,15 @@ vi.mock('@shared/index', async () => {
 });
 
 import * as pipelineApi from '../api';
+import { fetchProjectLaunchProfiles } from '@domains/runtime/run-launch/api/launchProfilesApi';
 import type { LoadProjectPipelineResult, PipelineProject, PipelineFlow, RunRecord } from '../api';
 import { useProductPipeline } from './useProductPipeline';
 
 // Публичный контракт: ровно эти ключи возвращает хук (источник — return-объект).
 const EXPECTED_KEYS = [
   'state', 'task', 'setTask', 'projects', 'flows',
-  'selectedProject', 'setSelectedProject', 'selectedFlow', 'setSelectedFlow',
+  'selectedProject', 'setSelectedProject', 'profiles', 'profilesLoading', 'profilesError',
+  'selectedProfileId', 'setSelectedProfileId', 'selectedProfile',
   'activeRunId', 'activeRun', 'launching', 'stopping', 'composerDocked',
   'revealHeadlineOnStop', 'stageReady', 'stageGapHeight', 'isRunningFlow',
   'isRunLayoutActive', 'isStageVisible', 'isHeadlineHidden', 'keepHeadlineSpaceOnStop',
@@ -54,14 +63,17 @@ const EXPECTED_KEYS = [
   'showsInlineHumanInputPanel', 'showsInlineGatePanel', 'currentGate', 'loadRunRuntime',
   'canSubmitInput', 'canApproveGate', 'gatePermissionsError', 'gatePermissionsLoading', 'gateDraftIdentity', 'reloadGatePermissions',
   'encodeBase64Utf8', 'resolveGateActionLabel', 'formatGateAssigneeRoleCopy',
-  'isFlowFinished', 'progressMessageIndex', 'selectedProjectRecord', 'selectedFlowRecord',
-  'launchRepository', 'launchRepositories', 'setLaunchRepoAlias', 'launchConfirmOpen',
+  'isFlowFinished', 'progressMessageIndex', 'selectedProjectRecord',
+  'launchRepository', 'launchConfirmOpen',
   'setLaunchConfirmOpen', 'openLaunchConfirmation', 'confirmLaunch',
 ];
 
 const REPO = { alias: 'main', repo_url: 'git@x:/y.git', default_branch: 'main' };
 const PROJECT: PipelineProject = { id: 'p1', name: 'Proj', repositories: [REPO] };
 const FLOW: PipelineFlow = { flow_id: 'f1', canonical_name: 'flow@1', title: 'Flow' };
+const PROFILE = { id: 'profile-1', project_id: 'p1', name: 'Ready', flow_canonical_name: 'flow@1',
+  product_owner_repository_alias: 'main', publish_mode: 'pr', gate_mode: 'skip_all_gates',
+  resource_version: 2, shared_with_product_owner: true };
 
 function makeCatalog(): LoadProjectPipelineResult {
   return { projects: [PROJECT], flows: [FLOW], loadError: null };
@@ -83,9 +95,9 @@ describe('useProductPipeline — characterization', () => {
     vi.clearAllMocks();
     vi.mocked(pipelineApi.loadProjectPipeline).mockResolvedValue(makeCatalog());
     vi.mocked(pipelineApi.projectRepositories).mockReturnValue([REPO]);
-    vi.mocked(pipelineApi.startRun).mockResolvedValue({
-      runResponse: { run_id: 'run-1' },
-      flowDetails: { flow_yaml: null },
+    vi.mocked(fetchProjectLaunchProfiles).mockReset().mockResolvedValue([PROFILE] as never);
+    vi.mocked(pipelineApi.startProfileRun).mockResolvedValue({
+      runResponse: { run_id: 'run-1' }, flowDetails: { flow_yaml: null },
     } as never);
     vi.mocked(pipelineApi.getRun).mockResolvedValue({
       run_id: 'run-1', status: 'running', project_id: 'p1',
@@ -125,28 +137,28 @@ describe('useProductPipeline — characterization', () => {
     expect(r.launchConfirmOpen).toBe(false);
   });
 
-  it('loads catalog on mount and selects first project/flow', async () => {
+  it('loads opened configurations for the selected project without choosing one', async () => {
     const { result } = renderHook(() => useProductPipeline(), { wrapper });
     await waitFor(() => expect(result.current.projects).toHaveLength(1));
     expect(result.current.flows).toEqual([FLOW]);
     expect(result.current.selectedProject).toBe('p1');
-    expect(result.current.selectedFlow).toBe('f1');
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
+    expect(result.current.selectedProfileId).toBeNull();
     expect(result.current.selectedProjectRecord).toMatchObject({ id: 'p1' });
-    expect(result.current.selectedFlowRecord).toMatchObject({ flow_id: 'f1' });
-    // launchRepository — первый репозиторий выбранного проекта (паритет с v1).
-    expect(result.current.launchRepository).toMatchObject({ alias: 'main' });
-    expect(result.current.launchRepositories).toHaveLength(1);
+    expect(result.current.launchRepository).toBeNull();
   });
 
   it('startRun launches a run and flips into RUN_STARTED with activeRunId', async () => {
     const { result } = renderHook(() => useProductPipeline(), { wrapper });
-    await waitFor(() => expect(result.current.selectedFlow).toBe('f1'));
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
 
-    act(() => result.current.setTask('do the thing'));
+    act(() => { result.current.setTask('do the thing'); result.current.setSelectedProfileId('profile-1'); });
     await act(async () => { await result.current.startRun(); });
     await flush();
 
-    expect(pipelineApi.startRun).toHaveBeenCalledTimes(1);
+    expect(pipelineApi.startProfileRun).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'p1', profile: PROFILE, task: 'do the thing',
+    }));
     expect(result.current.activeRunId).toBe('run-1');
     expect(result.current.state).toBe('RUN_STARTED');
     expect(result.current.launching).toBe(false);
@@ -155,12 +167,24 @@ describe('useProductPipeline — characterization', () => {
     expect(pipelineApi.getRunNodes).toHaveBeenCalledWith('run-1');
   });
 
-  it('openLaunchConfirmation opens the confirm modal when task+flow+repo are set', async () => {
+  it('openLaunchConfirmation requires an opened configuration', async () => {
     const { result } = renderHook(() => useProductPipeline(), { wrapper });
-    await waitFor(() => expect(result.current.selectedFlow).toBe('f1'));
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
     act(() => result.current.setTask('do the thing'));
     act(() => result.current.openLaunchConfirmation());
+    expect(result.current.launchConfirmOpen).toBe(false);
+    act(() => result.current.setSelectedProfileId('profile-1'));
+    act(() => result.current.openLaunchConfirmation());
     expect(result.current.launchConfirmOpen).toBe(true);
+  });
+
+  it('clears the selected configuration when project changes', async () => {
+    const { result } = renderHook(() => useProductPipeline(), { wrapper });
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
+    act(() => result.current.setSelectedProfileId('profile-1'));
+    act(() => result.current.setSelectedProject('p2'));
+    expect(result.current.selectedProfileId).toBeNull();
+    await waitFor(() => expect(fetchProjectLaunchProfiles).toHaveBeenCalledWith('p2'));
   });
 
   it('keeps the selected run when an old request finishes or an old callback reloads it', async () => {

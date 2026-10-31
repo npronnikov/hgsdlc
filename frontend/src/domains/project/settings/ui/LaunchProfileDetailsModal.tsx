@@ -1,4 +1,4 @@
-import { Button, Descriptions, Modal, Space, Tag, Typography } from 'antd';
+import { Button, Descriptions, Modal, Select, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import type { ProjectLaunchProfile } from '@domains/runtime/run-launch';
@@ -15,9 +15,19 @@ const HEALTH_COLORS: Record<string, string> = {
 export function LaunchProfileDetailsModal({
   profile,
   onClose,
+  onOpenAccess,
+  repositoryAliases = [],
+  selectedRepositoryAlias,
+  onRepositoryAliasChange,
+  accessSaving = false,
 }: {
   profile: ProjectLaunchProfile | null;
   onClose: () => void;
+  onOpenAccess?: (repositoryAlias: string) => void;
+  repositoryAliases?: string[];
+  selectedRepositoryAlias?: string | null;
+  onRepositoryAliasChange?: (repositoryAlias: string) => void;
+  accessSaving?: boolean;
 }): JSX.Element {
   const { t, i18n } = useTranslation();
   if (!profile) return <></>;
@@ -31,7 +41,14 @@ export function LaunchProfileDetailsModal({
       title={t('projectSettings.launchProfilesDetailsTitle', { name: profile.name })}
       onCancel={onClose}
       width={640}
-      footer={<Button onClick={onClose}>{t('common.close')}</Button>}
+      footer={<Space>
+        <Button onClick={onClose}>{t('common.close')}</Button>
+        {onOpenAccess && <Button type="primary" loading={accessSaving}
+          disabled={!selectedRepositoryAlias}
+          onClick={() => selectedRepositoryAlias && onOpenAccess(selectedRepositoryAlias)}>
+          {t('projectSettings.launchProfilesOpenAccessConfirm')}
+        </Button>}
+      </Space>}
     >
       <Descriptions bordered size="small" column={1} className="launch-profile-details">
         <Descriptions.Item label={t('projectSettings.launchProfilesName')}>
@@ -57,6 +74,13 @@ export function LaunchProfileDetailsModal({
             )}
           </Space>
         </Descriptions.Item>
+        {onOpenAccess && <Descriptions.Item label={t('projectSettings.launchProfilesLaunchRepo')}>
+          <Select value={selectedRepositoryAlias || undefined}
+            onChange={onRepositoryAliasChange} style={{ width: '100%' }}
+            options={repositoryAliases.map((alias) => ({ value: alias, label: alias }))}
+            disabled={repositoryAliases.length <= 1}
+            placeholder={t('projectSettings.launchProfilesChooseRepo')} />
+        </Descriptions.Item>}
         <Descriptions.Item label={t('projectSettings.launchProfilesPublish')}>
           {profile.publish_mode}
         </Descriptions.Item>
