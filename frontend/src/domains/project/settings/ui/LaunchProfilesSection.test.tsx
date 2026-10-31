@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { App } from 'antd';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { LaunchProfilesSection } from './LaunchProfilesSection';
@@ -57,6 +58,10 @@ const profile = {
   resource_version: 3,
 } as const;
 
+function renderSection(): void {
+  render(<App><LaunchProfilesSection projectId="proj-1" /></App>);
+}
+
 describe('LaunchProfilesSection', () => {
   beforeEach(() => {
     fetchMock.mockReset().mockResolvedValue([profile as never]);
@@ -65,7 +70,7 @@ describe('LaunchProfilesSection', () => {
   });
 
   it('renders saved profiles with flow, modes and delete for launch-capable user', async () => {
-    render(<LaunchProfilesSection projectId="proj-1" />);
+    renderSection();
 
     expect(await screen.findByText('Ночная сборка')).toBeInTheDocument();
     expect(screen.getByText('payments@1.0')).toBeInTheDocument();
@@ -74,13 +79,20 @@ describe('LaunchProfilesSection', () => {
     expect(screen.getByTestId('launch-profile-delete-p1')).toBeInTheDocument();
   });
 
-  it('delete calls api by profile id and reloads the list', async () => {
-    render(<LaunchProfilesSection projectId="proj-1" />);
+  it('confirms deletion in a modal, allows cancellation, then reloads after deletion', async () => {
+    renderSection();
     await screen.findByText('Ночная сборка');
 
     fireEvent.click(screen.getByTestId('launch-profile-delete-p1'));
-    const confirm = await screen.findByRole('button', { name: /^(ok|yes|да)$/i });
-    fireEvent.click(confirm);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleName('Delete this launch configuration?');
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' });
+    expect(confirm).toHaveClass('ant-btn-dangerous');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(deleteMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('launch-profile-delete-p1'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('proj-1', 'p1'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
@@ -91,7 +103,7 @@ describe('LaunchProfilesSection', () => {
       ...profile,
       flow_status: 'missing',
     } as never]);
-    render(<LaunchProfilesSection projectId="proj-1" />);
+    renderSection();
 
     expect(await screen.findByText('payments@1.0')).toBeInTheDocument();
     expect(screen.getByText(/flow removed|флоу удалён/i)).toBeInTheDocument();
@@ -102,7 +114,7 @@ describe('LaunchProfilesSection', () => {
       ...profile,
       bindings_health: [{ node_id: 'gate-a', adapter_id: 'jenkins@gone', status: 'missing' }],
     } as never]);
-    render(<LaunchProfilesSection projectId="proj-1" />);
+    renderSection();
 
     await screen.findByText('Ночная сборка');
     expect(screen.getAllByRole('columnheader')).toHaveLength(5);

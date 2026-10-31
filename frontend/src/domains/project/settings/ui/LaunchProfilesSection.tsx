@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Popconfirm, Spin, Table, Tag, Typography, message } from 'antd';
+import { App, Button, Spin, Table, Tag, Typography, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import { hasPermission, useAuth } from '@shared/index';
@@ -32,6 +32,7 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
   const [profiles, setProfiles] = useState<ProjectLaunchProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [messageApi, messageContext] = message.useMessage();
+  const { modal } = App.useApp();
   const canDelete = hasPermission(user, 'run_console');
 
   const reload = useCallback(async (): Promise<void> => {
@@ -56,6 +57,16 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
     } catch (error) {
       messageApi.error(error instanceof Error ? error.message : String(error));
     }
+  };
+
+  const confirmRemove = (profile: ProjectLaunchProfile): void => {
+    modal.confirm({
+      title: t('projectSettings.launchProfilesDeleteConfirm'),
+      okText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      okButtonProps: { danger: true },
+      onOk: () => remove(profile),
+    });
   };
 
   if (loading) {
@@ -119,14 +130,10 @@ export function LaunchProfilesSection({ projectId }: { projectId: string }): JSX
             align: 'right',
             render: (_, profile) =>
               canDelete ? (
-                <Popconfirm
-                  title={t('projectSettings.launchProfilesDeleteConfirm')}
-                  onConfirm={() => void remove(profile)}
-                >
-                  <Button size="small" danger data-testid={`launch-profile-delete-${profile.id}`}>
-                    {t('common.delete')}
-                  </Button>
-                </Popconfirm>
+                <Button size="small" danger data-testid={`launch-profile-delete-${profile.id}`}
+                  onClick={() => confirmRemove(profile)}>
+                  {t('common.delete')}
+                </Button>
               ) : null,
           },
         ]}
