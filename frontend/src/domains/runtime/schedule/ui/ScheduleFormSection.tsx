@@ -15,6 +15,7 @@ import { useEffect } from 'react';
 import { Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { UseScheduleResult } from '../hooks';
+import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 import {
   gateModeLabels,
   overlapLabels,
@@ -248,6 +249,9 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
               ))}
             </div>
           )}
+
+          <ScheduleExternalGateBindings form={form} open={createOpen}
+            flows={flowOptions} editingSchedule={editingSchedule} />
 
           <Form.Item
             name="publish_mode"

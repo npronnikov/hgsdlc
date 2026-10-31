@@ -113,6 +113,13 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void legacyGateChatTableIsAbsentFromAppliedSchema() {
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "select count(*) from information_schema.tables where lower(table_name) = 'gate_chat_messages'",
+                Integer.class));
+    }
+
+    @Test
     void strategyRemovalMigrationKeepsPopulatedRunsAndSchedules() throws Exception {
         try (var connection = java.sql.DriverManager.getConnection(
                 "jdbc:h2:mem:strategy_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
@@ -671,7 +678,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 null,
                 null,
                 null,
-                null
+                null,
+                null,
+                java.util.Map.of()
         );
 
         RunEntity run = runtimeCommandService.createRun(

@@ -8,10 +8,9 @@ import { message } from '@shared/index';
 import {
   getRuntimeSettings,
   getWorkspaceCleanupStatus,
-  runWorkspaceCleanup,
+  purgeRunsBefore,
   updateServerStateSettings,
 } from '../api';
-import { formatBytes } from '../lib';
 import type { ServerStateSettings, WorkspaceCleanupStatus } from '../model';
 
 const DEFAULT_SERVER_STATE_SETTINGS: ServerStateSettings = {
@@ -32,7 +31,7 @@ export interface UseWorkspaceCleanupResult {
   running: boolean;
   byteUnits: string[];
   saveSettings: (values: ServerStateSettings) => Promise<void>;
-  triggerCleanup: () => Promise<void>;
+  triggerPurge: (deleteBefore: string) => Promise<boolean>;
 }
 
 export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult {
@@ -126,27 +125,19 @@ export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult
     }
   }, [t]);
 
-  const triggerCleanup = useCallback(async () => {
+  const triggerPurge = useCallback(async (deleteBefore: string): Promise<boolean> => {
     setRunning(true);
     try {
-      const result = await runWorkspaceCleanup();
-      if (result?.skipped) {
-        message.warning(t('settingsPage.workspaceCleanupAlreadyRunning'));
-      } else {
-        message.success(
-          t('settingsPage.workspaceCleanupDone', {
-            count: result?.deleted_run_count ?? 0,
-            bytes: formatBytes(result?.bytes_freed ?? 0, byteUnits),
-          }),
-        );
-      }
-      await loadStatus();
+      const result = await purgeRunsBefore(deleteBefore);
+      message.success(t('settingsPage.purgeRunsDone', { count: result.candidate_run_count }));
+      return true;
     } catch (err) {
-      message.errorFrom(err as Error, t('settingsPage.failedRunWorkspaceCleanup'));
+      message.errorFrom(err as Error, t('settingsPage.failedPurgeRuns'));
+      return false;
     } finally {
       setRunning(false);
     }
-  }, [byteUnits, loadStatus, t]);
+  }, [t]);
 
   return {
     status,
@@ -157,6 +148,6 @@ export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult
     running,
     byteUnits,
     saveSettings,
-    triggerCleanup,
+    triggerPurge,
   };
 }

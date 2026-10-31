@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -22,7 +21,6 @@ import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
-import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
@@ -56,7 +54,6 @@ public class RuntimeCommandService implements
     private final RunPublishService runPublishService;
     private final GateAskService gateAskService;
     private final RunCleanupService runCleanupService;
-    private final RunWorkspaceCleanupService runWorkspaceCleanupService;
     private final TaskExecutor taskExecutor;
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
@@ -73,7 +70,6 @@ public class RuntimeCommandService implements
             RunPublishService runPublishService,
             GateAskService gateAskService,
             RunCleanupService runCleanupService,
-            RunWorkspaceCleanupService runWorkspaceCleanupService,
             TaskExecutor taskExecutor,
             AuthorizationService authorizationService,
             RunCodeEditService runCodeEditService
@@ -84,7 +80,6 @@ public class RuntimeCommandService implements
         this.runPublishService = runPublishService;
         this.gateAskService = gateAskService;
         this.runCleanupService = runCleanupService;
-        this.runWorkspaceCleanupService = runWorkspaceCleanupService;
         this.taskExecutor = taskExecutor;
         this.authorizationService = authorizationService;
         this.runCodeEditService = runCodeEditService;
@@ -220,11 +215,6 @@ public class RuntimeCommandService implements
 
     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
         return runCleanupService.purgeRunsBefore(command);
-    }
-
-    @Override
-    public CleanupWorkspaceResult cleanupWorkspaces(CleanupWorkspacesCommand command) {
-        return runWorkspaceCleanupService.cleanupWorkspaces(command);
     }
 
     public void processRunStep(UUID runId) {

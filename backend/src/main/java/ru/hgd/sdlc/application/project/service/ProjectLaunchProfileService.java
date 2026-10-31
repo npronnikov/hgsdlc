@@ -94,7 +94,7 @@ public class ProjectLaunchProfileService {
     }
 
     /** Health одной привязки: адаптер существует, ACTIVE и принадлежит команде проекта. */
-    public record BindingHealth(String nodeId, String adapterId, String status) {
+    public record BindingHealth(String nodeId, String adapterId, String displayName, String status) {
     }
 
     public record ProfileView(
@@ -333,7 +333,7 @@ public class ProjectLaunchProfileService {
             ExternalAdapterConfigEntity adapter = adapterConfigs.findById(adapterId.trim().toLowerCase(java.util.Locale.ROOT))
                     .orElseThrow(() -> new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: '"
                             + adapterId + "' does not exist (node '" + nodeId + "')"));
-            if (!project.getTeamId().equals(adapter.getTeamId())) {
+            if (!project.getId().equals(adapter.getProjectId())) {
                 throw new ValidationException("EXTERNAL_ADAPTER_CHOICE_INVALID: adapter '"
                         + adapter.getId() + "' belongs to another team (node '" + nodeId + "')");
             }
@@ -374,8 +374,12 @@ public class ProjectLaunchProfileService {
     private ProfileView toView(Project project, ProjectLaunchProfileEntity profile, ViewLookupCache cache) {
         Map<String, String> bindings = fromBindingsJson(profile.getExternalGateBindingsJson());
         List<BindingHealth> health = new ArrayList<>();
-        bindings.forEach((nodeId, adapterId) -> health.add(new BindingHealth(nodeId, adapterId,
-                adapterHealth(project, adapterId, cache))));
+        bindings.forEach((nodeId, adapterId) -> {
+            ExternalAdapterConfigEntity adapter = cache.adapters
+                    .computeIfAbsent(adapterId, adapterConfigs::findById).orElse(null);
+            health.add(new BindingHealth(nodeId, adapterId,
+                    adapter == null ? adapterId : adapter.getDisplayName(), adapterHealth(project, adapter)));
+        });
         String repositoryAliasStatus = profile.getFlowRepositoryAlias() == null ? "unset"
                 : cache.repositoryAliases.computeIfAbsent(profile.getProjectId(), id ->
                         projectRepositoryRefs.findByProjectIdOrderByAliasAsc(id).stream()
@@ -417,10 +421,8 @@ public class ProjectLaunchProfileService {
         return "ok";
     }
 
-    private String adapterHealth(Project project, String adapterId, ViewLookupCache cache) {
-        ExternalAdapterConfigEntity adapter = cache.adapters.computeIfAbsent(adapterId, adapterConfigs::findById)
-                .orElse(null);
-        if (adapter == null || !project.getTeamId().equals(adapter.getTeamId())) {
+    private String adapterHealth(Project project, ExternalAdapterConfigEntity adapter) {
+        if (adapter == null || !project.getId().equals(adapter.getProjectId())) {
             return "missing";
         }
         return adapter.getStatus() == ExternalAdapterStatus.ACTIVE ? "ok" : "disabled";

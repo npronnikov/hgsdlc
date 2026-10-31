@@ -7,14 +7,13 @@
  * WebhooksSection.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
-  canOpenTeamSettings,
   getMonacoThemeName,
   canEditMcpSettings,
   isAdmin,
@@ -32,7 +31,6 @@ import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
 import { WebhooksSettingsSection } from './WebhooksSettingsSection';
 import { ServerStateSection } from './ServerStateSection';
-import { ExternalGatesSection } from './ExternalGatesSection';
 
 const { Text } = Typography;
 
@@ -44,8 +42,7 @@ type ActiveSection =
   | 'API Keys Settings'
   | 'Webhooks Settings'
   | 'Server Settings'
-  | 'Monitoring'
-  | 'External Gates';
+  | 'Monitoring';
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
@@ -54,31 +51,20 @@ export function SettingsPage(): JSX.Element {
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
-  // Внешние гейты — командная настройка: ADMIN видит их вместе со всеми вкладками
-  // (и фильтр по командам внутри), FLOW_CONFIGURATOR и PRODUCT_OWNER — только эту
-  // вкладку; у PRODUCT_OWNER команда предвыбрана (фильтр не показывается).
-  const canManageExternalGates = canOpenTeamSettings(user);
-  const externalGatesOnly = canManageExternalGates && !isAdmin(user);
   // «Журнал сервера» — нижний блок «Мониторинга», платформенный
   // ADMIN-only (бэкенд: requireLogsView): не-админам блок не показываем.
   const canViewAppLogs = isAdmin(user);
   const [activeSection, setActiveSection] = useState<ActiveSection>(
-    () => (externalGatesOnly ? 'External Gates' : gitSectionRequested ? 'Git Settings' : 'Runtime Settings'),
+    () => (gitSectionRequested ? 'Git Settings' : 'Runtime Settings'),
   );
   useEffect(() => {
-    if (gitSectionRequested && !externalGatesOnly) setActiveSection('Git Settings');
-  }, [gitSectionRequested, externalGatesOnly]);
+    if (gitSectionRequested) setActiveSection('Git Settings');
+  }, [gitSectionRequested]);
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const isReadOnlySettings = !canEditSettings(user);
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
-  const sections = useMemo(() => {
-    if (externalGatesOnly) {
-      return [{ key: 'External Gates', titleKey: 'settingsPage.sectionExternalGates', descKey: 'settingsPage.sectionExternalGatesDesc' }];
-    }
-    // External Gates в SETTINGS_SECTIONS стоит перед серверными разделами; без права — вырезаем
-    return SETTINGS_SECTIONS.filter((s) => s.key !== 'External Gates' || canManageExternalGates);
-  }, [canManageExternalGates, externalGatesOnly]);
+  const sections = SETTINGS_SECTIONS;
   const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
   const sectionMeta = sections.find((s) => s.key === effectiveSection);
 
@@ -272,10 +258,6 @@ export function SettingsPage(): JSX.Element {
               showAppLogs={canViewAppLogs}
               monacoTheme={monacoTheme}
             />
-          )}
-
-          {!isFormSection && effectiveSection === 'External Gates' && (
-            <ExternalGatesSection readOnly={!canManageExternalGates} />
           )}
 
           {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (

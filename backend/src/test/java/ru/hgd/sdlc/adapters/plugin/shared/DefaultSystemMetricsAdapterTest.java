@@ -105,6 +105,33 @@ class DefaultSystemMetricsAdapterTest {
     }
 
     @Test
+    void linuxAvailableMemoryExcludesReclaimableCacheFromUsedMemory() {
+        String memInfo = "MemTotal:       16384 kB\nMemFree:         1024 kB\nMemAvailable:   10240 kB\n";
+
+        Long available = DefaultSystemMetricsAdapter.parseLinuxAvailable(memInfo, 16_384L * 1024);
+        SystemMetricsPort.SystemMetrics metrics = new DefaultSystemMetricsAdapter()
+                .read(sunBean(0.25, 16_384L * 1024, 1_024L * 1024), available);
+
+        assertEquals(6_144L * 1024, metrics.memUsedBytes());
+        assertEquals(16_384L * 1024, metrics.memTotalBytes());
+    }
+
+    @Test
+    void linuxHostAvailabilityIsNotAppliedToCgroupLimitedMemory() {
+        String memInfo = "MemTotal:       65536 kB\nMemAvailable:   49152 kB\n";
+
+        assertNull(DefaultSystemMetricsAdapter.parseLinuxAvailable(memInfo, 16_384L * 1024));
+    }
+
+    @Test
+    void macAvailableMemoryIncludesInactiveAndSpeculativePages() {
+        String vmStat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                + "Pages free: 100.\nPages inactive: 300.\nPages speculative: 50.\n";
+
+        assertEquals(450L * 16_384, DefaultSystemMetricsAdapter.parseMacAvailable(vmStat));
+    }
+
+    @Test
     void beanWithoutSunExtensionsIsRejected() {
         java.lang.management.OperatingSystemMXBean plain = new java.lang.management.OperatingSystemMXBean() {
             @Override

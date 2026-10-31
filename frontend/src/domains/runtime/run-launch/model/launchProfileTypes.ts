@@ -8,6 +8,7 @@
 export interface LaunchProfileBindingHealth {
   node_id: string;
   adapter_id: string;
+  display_name?: string;
   status: 'ok' | 'disabled' | 'missing';
 }
 

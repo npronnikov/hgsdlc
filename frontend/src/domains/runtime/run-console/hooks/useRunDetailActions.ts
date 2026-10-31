@@ -172,7 +172,7 @@ export function useRunDetailActions({
       title: t('runConsole.failureSnapshotTitle'),
       content: createElement('div', null,
         createElement('p', null, t('runConsole.failureSnapshotContent')),
-        createElement('ul', null, repositoryRows)),
+        createElement('ul', { style: { listStyleType: 'none', paddingInlineStart: 0 } }, repositoryRows)),
       okText: t('runConsole.failureSnapshotConfirm'),
       cancelText: t('common.cancel'),
       onCancel: () => { snapshotConfirmationOpenRef.current = false; },

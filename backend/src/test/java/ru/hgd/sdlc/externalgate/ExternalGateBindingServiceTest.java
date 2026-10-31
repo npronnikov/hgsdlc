@@ -64,7 +64,7 @@ class ExternalGateBindingServiceTest {
         bindingRepository = mock(RunExternalGateBindingRepository.class);
         var runRepository = mock(ExecutionRunRepository.class);
         var projectRepository = mock(ProjectRepository.class);
-        service = new ExternalGateBindingService(configRepository, bindingRepository, runRepository, projectRepository);
+        service = new ExternalGateBindingService(configRepository, bindingRepository, runRepository);
         when(bindingRepository.findByRunIdAndNodeId(any(), any())).thenReturn(Optional.empty());
 
         ru.hgd.sdlc.domain.execution.RunEntity run = new ru.hgd.sdlc.domain.execution.RunEntity();
@@ -86,7 +86,7 @@ class ExternalGateBindingServiceTest {
 
     private ExternalAdapterConfigEntity adapter(String id, ExternalAdapterStatus status, String providerType) {
         return ExternalAdapterConfigEntity.builder()
-                .id(id).teamId(teamId).providerType(providerType).displayName(id)
+                .id(id).projectId(projectId).providerType(providerType).displayName(id)
                 .configYaml("connection: {}").configSha256("sha-" + id)
                 .secretRef("mem://" + id).status(status)
                 .createdAt(Instant.now()).updatedAt(Instant.now()).build();
@@ -94,7 +94,7 @@ class ExternalGateBindingServiceTest {
 
     @Test
     void noActiveAdaptersFailsLaunchWithExplicitCode() {
-        when(configRepository.findActiveByTeamAndProviderType(teamId, "jenkins")).thenReturn(List.of());
+        when(configRepository.findActiveByProjectIdAndProviderType(projectId, "jenkins")).thenReturn(List.of());
         assertThatThrownBy(() -> service.bindForRun(runId, flow()))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("EXTERNAL_ADAPTER_MISSING");
@@ -103,7 +103,8 @@ class ExternalGateBindingServiceTest {
     @Test
     void singleActiveAdapterBindsImmutableSnapshot() throws Exception {
         ExternalAdapterConfigEntity adapter = adapter("jenkins@team", ExternalAdapterStatus.ACTIVE);
-        when(configRepository.findActiveByTeamAndProviderType(teamId, "jenkins")).thenReturn(List.of(adapter));
+        when(configRepository.findActiveByProjectIdAndProviderType(projectId, "jenkins")).thenReturn(List.of(adapter));
+        when(configRepository.lockById(adapter.getId())).thenReturn(Optional.of(adapter));
 
         service.bindForRun(runId, flow());
 
@@ -119,7 +120,7 @@ class ExternalGateBindingServiceTest {
 
     @Test
     void multipleActiveAdaptersWithoutChoiceFail() {
-        when(configRepository.findActiveByTeamAndProviderType(teamId, "jenkins")).thenReturn(List.of(
+        when(configRepository.findActiveByProjectIdAndProviderType(projectId, "jenkins")).thenReturn(List.of(
                 adapter("jenkins@one", ExternalAdapterStatus.ACTIVE),
                 adapter("jenkins@two", ExternalAdapterStatus.ACTIVE)));
         assertThatThrownBy(() -> service.bindForRun(runId, flow()))
@@ -131,6 +132,7 @@ class ExternalGateBindingServiceTest {
     void explicitChoiceBindsUserSelected() throws Exception {
         ExternalAdapterConfigEntity chosen = adapter("jenkins@two", ExternalAdapterStatus.ACTIVE);
         when(configRepository.findById("jenkins@two")).thenReturn(Optional.of(chosen));
+        when(configRepository.lockById("jenkins@two")).thenReturn(Optional.of(chosen));
 
         service.bindForRun(runId, flow(), Map.of("N2NGate", "jenkins@two"));
 
@@ -139,6 +141,17 @@ class ExternalGateBindingServiceTest {
         verify(bindingRepository).save(captor.capture());
         assertThat(captor.getValue().getAdapterId()).isEqualTo("jenkins@two");
         assertThat(captor.getValue().getBindingSource()).isEqualTo("USER_SELECTED");
+    }
+
+    @Test
+    void deletedAdapterCannotBeSelectedForNewRun() throws Exception {
+        ExternalAdapterConfigEntity deleted = adapter("jenkins@old", ExternalAdapterStatus.ACTIVE);
+        deleted.setDeletedAt(Instant.now());
+        when(configRepository.findById(deleted.getId())).thenReturn(Optional.of(deleted));
+        assertThatThrownBy(() -> service.bindForRun(runId, flow(), Map.of("N2NGate", deleted.getId())))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("EXTERNAL_ADAPTER_CHOICE_INVALID");
+        verify(bindingRepository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -161,10 +174,21 @@ class ExternalGateBindingServiceTest {
         when(configRepository.findById("jenkins@other")).thenReturn(Optional.of(
                 adapter("jenkins@other", ExternalAdapterStatus.ACTIVE)));
         org.springframework.test.util.ReflectionTestUtils.setField(
-                configRepository.findById("jenkins@other").orElseThrow(), "teamId", UUID.randomUUID());
+                configRepository.findById("jenkins@other").orElseThrow(), "projectId", UUID.randomUUID());
         assertThatThrownBy(() -> service.bindForRun(runId, flow(), Map.of("N2NGate", "jenkins@other")))
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("belongs to another team");
+                .hasMessageContaining("belongs to another project");
+    }
+
+    @Test
+    void explicitChoiceFromAnotherProjectInSameTeamIsRejected() throws Exception {
+        ExternalAdapterConfigEntity otherProject = adapter("jenkins@other", ExternalAdapterStatus.ACTIVE);
+        otherProject.setProjectId(UUID.randomUUID());
+        when(configRepository.findById(otherProject.getId())).thenReturn(Optional.of(otherProject));
+
+        assertThatThrownBy(() -> service.bindForRun(runId, flow(), Map.of("N2NGate", otherProject.getId())))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("EXTERNAL_ADAPTER_CHOICE_INVALID");
     }
 
     @Test

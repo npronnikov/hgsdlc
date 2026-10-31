@@ -72,6 +72,9 @@ class JenkinsExternalGateProviderTest {
         assertThatThrownBy(() -> provider.parseAndValidate(VALID_YAML + "completion:\n  mode: polling\n"))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("adapter DB fields, not YAML");
+        assertThatThrownBy(() -> provider.parseAndValidate(VALID_YAML + "callback:\n  contextPlacement: headers\n"))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Unknown root key");
     }
 
     @Test
@@ -112,8 +115,7 @@ class JenkinsExternalGateProviderTest {
 
     @Test
     void callbackModeAddsCallbackUrlWithoutOneTimeToken() {
-        String yaml = VALID_YAML + "callback:\n  contextPlacement: body\n";
-        var config = provider.parseAndValidate(yaml);
+        var config = provider.parseAndValidate(VALID_YAML);
         var request = provider.buildTriggerRequest(
                 config, "s", new ExternalGateProviderPort.TriggerContext(
                         UUID.fromString("00000000-0000-0000-0000-000000000003"),
@@ -123,6 +125,7 @@ class JenkinsExternalGateProviderTest {
         assertThat(request.body())
                 .contains("HGSDLC_GATE_ID=00000000-0000-0000-0000-000000000003")
                 .contains("HGSDLC_CALLBACK_URL=");
+        assertThat(request.headers()).doesNotContainKeys("X-HGSDLC-Gate-Id", "X-HGSDLC-Callback-Url");
         // одноразовый токен упразднён: авторизация колбека — API-ключ адаптера
         assertThat(request.body()).doesNotContain("HGSDLC_CALLBACK_TOKEN");
     }

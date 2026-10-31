@@ -96,6 +96,20 @@ tasks.withType<Test> {
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
 }
 
+tasks.named<Test>("test") {
+    exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
+}
+
+tasks.register<Test>("postgresMigrationTest") {
+    description = "Runs the opt-in PostgreSQL external adapter migration test"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest") }
+    maxParallelForks = 1
+}
+
 val generatedBuildInfoDir = layout.buildDirectory.dir("generated/resources")
 val skipFrontend = providers.gradleProperty("skipFrontend").map(String::toBoolean).getOrElse(false)
 val frontendDir = layout.projectDirectory.dir("../frontend")

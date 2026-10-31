@@ -14,6 +14,9 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
+import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -78,6 +81,8 @@ public class RunStateTxService {
     private final GateReviewOutcomeTxService reviewOutcomeTxService;
     private final ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService finalizationReceipts;
     private final HumanApprovalContract approvalContract;
+    private final ExternalGateBindingService externalGateBindingService;
+    private final RunExternalGateBindingRepository externalGateBindingRepository;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity createRun(
@@ -109,7 +114,9 @@ public class RunStateTxService {
             UUID scheduleId,
             Instant scheduledFor,
             List<RunRepositoryEntity> repositories,
-            String mcpSnapshotJson
+            String mcpSnapshotJson,
+            FlowModel flowModel,
+            Map<String, String> externalGateChoices
     ) {
         RunEntity entity = RunEntity.builder()
                 .id(runId)
@@ -144,6 +151,7 @@ public class RunStateTxService {
         if (repositories != null && !repositories.isEmpty()) {
             runRepositoryRepository.saveAll(repositories);
         }
+        externalGateBindingService.bindForRun(runId, flowModel, externalGateChoices);
         appendAuditInternal(
                 runId,
                 null,
@@ -170,6 +178,7 @@ public class RunStateTxService {
     public RunEntity markRunStarted(UUID runId, Instant startedAt) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.CREATED) {
+            externalGateBindingRepository.assertRunAdaptersAvailable(runId);
             run.setStatus(RunStatus.RUNNING);
             run.setStartedAt(startedAt);
             runRepository.save(run);
@@ -744,6 +753,35 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reserveRunForManualAiRetry(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.FAILED || run.getExternalGateRetryReservedAt() != null) {
+            throw new ConflictException("Run is unavailable for retry");
+        }
+        externalGateBindingRepository.assertRunAdaptersAvailable(runId);
+        run.setExternalGateRetryReservedAt(clockPort.now());
+        runRepository.save(run);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void releaseRunRetryReservation(UUID runId) {
+        runRepository.findById(runId).ifPresent(run -> {
+            if (run.getStatus() == RunStatus.FAILED && run.getExternalGateRetryReservedAt() != null) {
+                run.setExternalGateRetryReservedAt(null);
+                runRepository.save(run);
+            }
+        });
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void clearStaleRetryReservations() {
+        for (RunEntity run : runRepository.findByExternalGateRetryReservedAtIsNotNull()) {
+            run.setExternalGateRetryReservedAt(null);
+            runRepository.save(run);
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity resetRunForManualAiRetry(
             UUID runId,
             String nodeId,
@@ -752,11 +790,13 @@ public class RunStateTxService {
             String errorCode
     ) {
         RunEntity run = getRun(runId);
+        externalGateBindingRepository.assertRunAdaptersAvailable(runId);
         run.setStatus(RunStatus.RUNNING);
         run.setCurrentNodeId(nodeId);
         run.setErrorCode(null);
         run.setErrorMessage(null);
         run.setFinishedAt(null);
+        run.setExternalGateRetryReservedAt(null);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         appendAuditInternal(
@@ -1105,6 +1145,7 @@ public class RunStateTxService {
         if (run.getStatus() != RunStatus.CRASHED) {
             throw new ConflictException("Crash recovery is allowed only for crashed runs");
         }
+        externalGateBindingRepository.assertRunAdaptersAvailable(runId);
         run.setStatus(RunStatus.RUNNING);
         run.setFinishedAt(null);
         run.setErrorCode(null);

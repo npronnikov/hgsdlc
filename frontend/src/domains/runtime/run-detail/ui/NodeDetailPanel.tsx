@@ -34,7 +34,6 @@ import {
 import { useNodeDetail } from '../hooks/useNodeDetail';
 import { usePrStates } from '../hooks/usePrStates';
 import { ExternalGatePanel } from './ExternalGatePanel';
-import { AdapterSummary } from './AdapterSummary';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
   READONLY_MONACO_VIEWER_OPTIONS,
@@ -169,7 +168,7 @@ function NodeDetailPanelImpl({
     ? run.current_gate.payload
     : {};
 
-    const isExternalGateNode = normalizedNodeKind === 'external_gate';
+  const isExternalGateNode = normalizedNodeKind === 'external_gate';
 
 const copyFullUserRequest = useCallback(async (): Promise<void> => {
     if (!hasUserRequest) {
@@ -384,8 +383,9 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         {isExternalGateNode && (
           <Descriptions.Item label={t('runDetail.externalGateTitle')}>
             <ExternalGatePanel
+              key={nodeExecution.node_execution_id}
               runId={runId}
-              nodeId={String(nodeModel?.id ?? '')}
+              nodeExecutionId={String(nodeExecution.node_execution_id ?? '')}
               active={runActive && (activeTabKey === null || activeTabKey === 'info')}
             />
           </Descriptions.Item>
@@ -441,36 +441,6 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       <Text type="secondary">{t('runDetail.noExecution')}</Text>
     </div>
   ) : (() => {
-    // Внешний гейт: сводка = человекочитаемый ответ адаптера (reason/evidence),
-    // сырой JSON свёрнут внутри карточки
-    if (isExternalGateNode) {
-      const rawSummary = nodeExecution.step_summary_json;
-      let parsed: unknown = null;
-      try {
-        parsed = typeof rawSummary === 'string'
-          ? JSON.parse(rawSummary || 'null')
-          : rawSummary ?? null;
-      } catch {
-        parsed = null;
-      }
-      const gateSummary = parsed as import('./ExternalGatePanel').StepSummary | null;
-      if (gateSummary?.reason) {
-        return (
-          <div className="node-detail-tab-scroll" data-testid="external-gate-summary-scroll">
-            <AdapterSummary
-              reason={gateSummary.reason}
-              tests={gateSummary.reason.tests ?? null}
-              summary={gateSummary}
-            />
-          </div>
-        );
-      }
-      return (
-        <div className="node-detail-tab-fill node-detail-tab-centered">
-          <Text type="secondary">{t('runDetail.summaryUnavailable')}</Text>
-        </div>
-      );
-    }
     const summary = normalizeStepSummary(nodeExecution.step_summary_json);
     if (summary.isEmpty) {
       return (

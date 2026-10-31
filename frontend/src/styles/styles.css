@@ -926,8 +926,6 @@ body {
 .hg-sider .ant-menu .ant-menu-item .ant-menu-item-icon,
 .hg-sider .ant-menu .ant-menu-submenu-title .ant-menu-item-icon {
   position: relative;
-  overflow: hidden;
-  border-radius: 10px;
   transition: transform 220ms ease-out;
   will-change: transform;
 }
@@ -1496,6 +1494,25 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
   max-width: 100%;
+}
+
+.external-gate-body-viewer {
+  position: relative;
+}
+
+.external-gate-body-viewer .code-block {
+  padding-right: 42px;
+}
+
+.external-gate-body-copy.ant-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-tertiary);
+  background: var(--code-bg);
 }
 
 .ant-collapse-content .ant-descriptions-view {
@@ -2139,14 +2156,6 @@ body {
   gap: 12px;
   margin-top: 8px;
   overflow: auto;
-}
-
-/* Вкладка с длинным контентом (сводка внешнего гейта): прокрутка всего таба */
-.node-detail-tab-scroll {
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 4px;
 }
 
 .node-detail-user-request {
@@ -4873,7 +4882,58 @@ textarea.ant-input.instruction-textarea {
 .run-launch-model-section {
   display: grid;
   gap: 8px;
-  margin-bottom: 16px;
+}
+
+.run-launch-flow-setup,
+.run-launch-external-gates {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.run-launch-external-gate-bound {
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.run-launch-external-gate-choice.ant-form-item {
+  margin-bottom: 0;
+}
+
+.run-launch-field-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  line-height: 22px;
+}
+
+.run-launch-work-branch {
+  display: grid;
+  gap: 8px;
+}
+
+.run-launch-required-label::before {
+  content: '*';
+  color: var(--danger);
+  margin-inline-end: 4px;
+}
+
+.run-launch-field-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.run-launch-field-help:hover,
+.run-launch-field-help:focus-visible {
+  color: var(--text);
 }
 
 .run-launch-model-section .ant-form-item {
@@ -5906,14 +5966,24 @@ textarea.ant-input.instruction-textarea {
   line-height: 1.35;
 }
 
+.project-rules-bootstrap-section-header,
 .project-rules-generated-section-header {
   display: flex;
-  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 4px;
 }
 
+.project-rules-bootstrap-section-header {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.project-rules-generated-section-header {
+  align-items: flex-start;
+}
+
+.project-rules-bootstrap-section-header h3,
 .project-rules-generated-section-header h3 {
   margin-bottom: 0;
 }
@@ -6054,14 +6124,6 @@ textarea.ant-input.instruction-textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.project-rules-editor-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
 }
 
 .rule-version-pill {

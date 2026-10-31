@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import dayjs from 'dayjs';
 
 import { apiRequest, message, TESTIDS, type ApiRequestOptions } from '@shared/index';
 import { fetchRuntimeSettings } from '@shared/api/lookups';
@@ -85,8 +86,8 @@ describe('ServerStateSection', () => {
       if (path === '/settings/runtime' && options?.method === 'PUT') {
         return {};
       }
-      if (path === '/runtime/workspace-cleanup/run' && options?.method === 'POST') {
-        return { deleted_run_count: 1, bytes_freed: 5368709120, skipped: false, disk: cleanupStatus.disk };
+      if (path === '/runs/purge' && options?.method === 'POST') {
+        return { candidate_run_count: 2, workspace_directory_count: 2 };
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
@@ -214,7 +215,7 @@ describe('ServerStateSection', () => {
     }
   });
 
-  it('runs cleanup on demand and refreshes the status', async () => {
+  it('purges runs through the selected date without refreshing the automatic cleanup log', async () => {
     const user = userEvent.setup();
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
@@ -223,27 +224,110 @@ describe('ServerStateSection', () => {
     expect(cleanupButton).toHaveClass('ant-btn-dangerous');
     expect(cleanupButton.parentElement).toContainElement(screen.getByText('Workspace cleanup'));
     await user.click(cleanupButton);
+    const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
+    expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('textbox', { name: 'Delete runs created through' }));
+    await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
 
-    await waitFor(() =>
-      expect(message.success).toHaveBeenCalledWith('Cleaned up 1 run, freed 5.0 GB'),
-    );
+    await waitFor(() => expect(message.success).toHaveBeenCalledWith('Deleted 2 runs'));
     const postCall = vi.mocked(apiRequest).mock.calls.find(
-      ([path, options]) => path === '/runtime/workspace-cleanup/run' && options?.method === 'POST',
+      ([path, options]) => path === '/runs/purge' && options?.method === 'POST',
     );
     expect(postCall).toBeTruthy();
-    await waitFor(() => {
-      const getCalls = vi.mocked(apiRequest).mock.calls.filter(
-        ([path]) => path === '/runtime/workspace-cleanup',
-      );
-      expect(getCalls).toHaveLength(2);
+    expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+      delete_before: dayjs().startOf('day').toISOString(),
+      dry_run: false,
     });
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/workspace-cleanup/run')).toBe(false);
+    const getCalls = vi.mocked(apiRequest).mock.calls.filter(
+      ([path]) => path === '/runtime/workspace-cleanup',
+    );
+    expect(getCalls).toHaveLength(1);
   });
 
-  it('warns instead of reporting zero when a cleanup pass is already running', async () => {
+  it('opens a full purge warning before sending any deletion request', async () => {
+    const user = userEvent.setup();
+    render(<ServerStateSection mode="settings" readOnly={false} />);
+
+    await screen.findByText('Workspace cleanup');
+    await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
+    expect(within(dialog).getByText(/\.hgsdlc/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/related database records/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/repository checkouts/)).toBeInTheDocument();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/workspace-cleanup/run' || path === '/runs/purge')).toBe(false);
+  });
+
+  it('keeps the purge date usable when runtime settings fail to load', async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchRuntimeSettings).mockRejectedValue(new Error('settings unavailable'));
+    render(<ServerStateSection mode="settings" readOnly={false} />);
+
+    await waitFor(() => expect(message.errorFrom).toHaveBeenCalled());
+    await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
+    expect(within(dialog).getByRole('textbox', { name: 'Delete runs created through' })).toBeEnabled();
+  });
+
+  it('locks the selected date while a purge request is in flight', async () => {
+    const user = userEvent.setup();
+    let finishPurge: ((result: { candidate_run_count: number; workspace_directory_count: number }) => void) | undefined;
+    const pendingPurge = new Promise<{ candidate_run_count: number; workspace_directory_count: number }>((resolve) => {
+      finishPurge = resolve;
+    });
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/runtime/workspace-cleanup') return cleanupStatus;
+      if (path === '/runs/purge' && options?.method === 'POST') return pendingPurge;
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<ServerStateSection mode="settings" readOnly={false} />);
+
+    await screen.findByText('Workspace cleanup');
+    await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
+    const dateInput = within(dialog).getByRole('textbox', { name: 'Delete runs created through' });
+    await user.click(dateInput);
+    await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    const submit = user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
+    try {
+      await waitFor(() => expect(dateInput).toBeDisabled());
+    } finally {
+      await act(async () => finishPurge?.({ candidate_run_count: 1, workspace_directory_count: 1 }));
+      await submit;
+    }
+  });
+
+  it('limits purge dates to yesterday or earlier and cancels without a request', async () => {
+    const user = userEvent.setup();
+    render(<ServerStateSection mode="settings" readOnly={false} />);
+
+    await screen.findByText('Workspace cleanup');
+    await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
+    const dateInput = within(dialog).getByRole('textbox', { name: 'Delete runs created through' });
+    await user.click(dateInput);
+
+    const todayCell = await screen.findByTitle(dayjs().format('YYYY-MM-DD'));
+    const yesterdayCell = await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD'));
+    expect(todayCell.closest('.ant-picker-cell')).toHaveClass('ant-picker-cell-disabled');
+    expect(yesterdayCell.closest('.ant-picker-cell')).not.toHaveClass('ant-picker-cell-disabled');
+
+    await user.click(yesterdayCell);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Delete runs' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+    expect(within(screen.getByRole('dialog', { name: 'Delete runs' })).getByRole('button', { name: 'Delete runs' })).toBeDisabled();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runs/purge')).toBe(false);
+  });
+
+  it('shows an error toast and keeps the purge dialog open when deletion fails', async () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
-      if (path === '/runtime/workspace-cleanup/run' && options?.method === 'POST') {
-        return { deleted_run_count: 0, bytes_freed: 0, skipped: true, disk: cleanupStatus.disk };
+      if (path === '/runs/purge' && options?.method === 'POST') {
+        throw new Error('network down');
       }
       if (path === '/runtime/workspace-cleanup') {
         return cleanupStatus;
@@ -254,8 +338,13 @@ describe('ServerStateSection', () => {
 
     await screen.findByText('Workspace cleanup');
     await user.click(screen.getByRole('button', { name: 'Clean up now' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
+    await user.click(within(dialog).getByRole('textbox', { name: 'Delete runs created through' }));
+    await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
 
-    await waitFor(() => expect(message.warning).toHaveBeenCalledWith('Workspace cleanup is already running'));
+    await waitFor(() => expect(message.errorFrom).toHaveBeenCalledWith(expect.any(Error), 'Failed to delete runs'));
+    expect(screen.getByRole('dialog', { name: 'Delete runs' })).toBeInTheDocument();
     expect(message.success).not.toHaveBeenCalled();
   });
 

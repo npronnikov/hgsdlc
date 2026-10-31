@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -47,6 +48,7 @@ public class RunCleanupService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
     private final ClockPort clockPort;
+    private final RunExternalGateBindingRepository externalGateBindingRepository;
 
     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
         if (command == null || command.deleteBefore() == null) {
@@ -55,7 +57,7 @@ public class RunCleanupService {
 
         List<RunEntity> candidateRuns = runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(command.deleteBefore())
                 .stream()
-                .filter(RunCleanupService::isPurgeable)
+                .filter(this::isPurgeable)
                 .toList();
         if (candidateRuns.isEmpty()) {
             return new PurgeRunsBeforeResult(0, 0);
@@ -96,9 +98,12 @@ public class RunCleanupService {
      * realistic DirectoryNotEmptyException trigger. CRASHED stays too: it is terminal but
      * recoverable (recoverCrashedRun re-clones from the workspace state).
      */
-    private static boolean isPurgeable(RunEntity run) {
+    private boolean isPurgeable(RunEntity run) {
+        if (run.getExternalGateRetryReservedAt() != null) return false;
         RunStatus status = run.getStatus();
-        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED;
+        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED
+                || (status == RunStatus.CRASHED
+                    && externalGateBindingRepository.existsByRunIdAndDeletedAdapter(run.getId()));
     }
 
     private List<Path> resolveWorkspaceDirectories(List<RunEntity> runs) {

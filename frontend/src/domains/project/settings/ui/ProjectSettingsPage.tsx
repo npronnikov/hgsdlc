@@ -14,8 +14,10 @@ import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
+  canEditSettings,
   configureMonacoThemes,
   getMonacoThemeName,
+  useAuth,
   useThemeMode,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
@@ -26,10 +28,12 @@ import {
   COMMIT_TEMPLATES_SECTION,
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
+  EXTERNAL_GATES_SECTION,
 } from '../hooks';
 import type { ScmProviderConfig } from '../hooks';
 import { ProjectRulesSection } from './ProjectRulesSection';
 import { LaunchProfilesSection } from './LaunchProfilesSection';
+import { ExternalGatesSection } from './ExternalGatesSection';
 
 const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
@@ -55,11 +59,13 @@ function SettingSection({
   desc,
   children,
   last,
+  extra,
 }: {
   title: string;
   desc?: string;
   children: React.ReactNode;
   last?: boolean;
+  extra?: React.ReactNode;
 }): JSX.Element {
   return (
     <div
@@ -69,7 +75,10 @@ function SettingSection({
         borderBottom: last ? 'none' : '1px solid var(--border)',
       }}
     >
-      <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600 }}>{title}</h3>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 4 }}>
+        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{title}</h3>
+        {extra}
+      </div>
       {desc && (
         <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: 12.5 }}>{desc}</p>
       )}
@@ -298,6 +307,8 @@ function TemplateEditor({
 export function ProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
+  const { user } = useAuth();
+  const canManageExternalGates = canEditSettings(user);
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [commitView, setCommitView] = useState<'templates' | 'authorship'>('templates');
@@ -327,7 +338,10 @@ export function ProjectSettingsPage(): JSX.Element {
 
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
   const isRepositoriesSection = activeSection === REPOSITORIES_SECTION;
-  const sectionMeta = PROJECT_SETTINGS_SECTIONS.find((section) => section.key === activeSection);
+  const visibleSections = PROJECT_SETTINGS_SECTIONS.filter(
+    (section) => section.key !== EXTERNAL_GATES_SECTION || canManageExternalGates,
+  );
+  const sectionMeta = visibleSections.find((section) => section.key === activeSection);
 
   return (
     <div className="settings-page">
@@ -352,25 +366,6 @@ export function ProjectSettingsPage(): JSX.Element {
               >
                 {t('common.save')}
               </Button>
-              {isCommitTemplatesSection && commitView === 'templates' && (
-                <Button
-                  loading={templateResetPending}
-                  disabled={loading || templateOperationPending || Object.values(defaultFlags).every(Boolean)}
-                  onClick={() => {
-                    const hasDraft = hasUnsavedTemplateChanges();
-                    Modal.confirm({
-                      title: t('projectSettings.restoreAllTemplates'),
-                      content: <>
-                        {t('projectSettings.restoreAllTemplatesConfirm')}
-                        {hasDraft && <p>{t('projectSettings.restoreAllTemplatesDraftWarning')}</p>}
-                      </>,
-                      onOk: () => resetTemplates(),
-                    });
-                  }}
-                >
-                  {t('projectSettings.restoreAllTemplates')}
-                </Button>
-              )}
             </Space>
           </div>
         ) : null}
@@ -378,7 +373,7 @@ export function ProjectSettingsPage(): JSX.Element {
 
       <div className="settings-body">
         <nav className="settings-subnav">
-          {PROJECT_SETTINGS_SECTIONS.map((section) => (
+          {visibleSections.map((section) => (
             <div
               key={section.key}
               className={`settings-subnav-item${activeSection === section.key ? ' active' : ''}`}
@@ -469,6 +464,25 @@ export function ProjectSettingsPage(): JSX.Element {
                         <SettingSection
                           title={t('projectSettings.runtimeCommits')}
                           desc={t('projectSettings.runtimeCommitsDesc')}
+                          extra={
+                            <Button
+                              loading={templateResetPending}
+                              disabled={loading || templateOperationPending || Object.values(defaultFlags).every(Boolean)}
+                              onClick={() => {
+                                const hasDraft = hasUnsavedTemplateChanges();
+                                Modal.confirm({
+                                  title: t('projectSettings.restoreAllTemplates'),
+                                  content: <>
+                                    {t('projectSettings.restoreAllTemplatesConfirm')}
+                                    {hasDraft && <p>{t('projectSettings.restoreAllTemplatesDraftWarning')}</p>}
+                                  </>,
+                                  onOk: () => resetTemplates(),
+                                });
+                              }}
+                            >
+                              {t('projectSettings.restoreAllTemplates')}
+                            </Button>
+                          }
                           last
                         >
                           <TemplateEditor
@@ -571,6 +585,9 @@ export function ProjectSettingsPage(): JSX.Element {
 
           {activeSection === LAUNCH_PROFILES_SECTION && projectId ? (
             <LaunchProfilesSection projectId={projectId} />
+          ) : null}
+          {activeSection === EXTERNAL_GATES_SECTION && canManageExternalGates && projectId ? (
+            <ExternalGatesSection projectId={projectId} />
           ) : null}
         </div>
       </div>

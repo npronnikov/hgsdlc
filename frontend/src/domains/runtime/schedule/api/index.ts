@@ -3,6 +3,8 @@ export {
   fetchFlows,
   fetchFlowDetails,
   fetchRuntimeSettings,
+  fetchScheduleGatePreflight,
+  type ScheduleGatePreflightNode,
   listSchedules,
   createSchedule,
   updateSchedule,

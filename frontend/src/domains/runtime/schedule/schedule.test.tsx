@@ -3,7 +3,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { apiRequest } from '@shared/index';
 import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
-import { createSchedule, updateSchedule, type CreateScheduleArgs, deleteSchedule } from './api/schedulesApi';
+import { createSchedule, updateSchedule, type CreateScheduleArgs, deleteSchedule, fetchScheduleGatePreflight } from './api/schedulesApi';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider, Form } from 'antd';
 import { PermissionModalProvider } from '@shared/rbac/PermissionModal';
@@ -33,6 +33,7 @@ vi.mock('./api/schedulesApi', async () => ({
   ...await vi.importActual<typeof import('./api/schedulesApi')>('./api/schedulesApi'),
   deleteSchedule: vi.fn().mockResolvedValue(undefined), fetchProjects: vi.fn().mockResolvedValue([]),
   fetchFlows: vi.fn().mockResolvedValue([]), fetchRuntimeSettings: vi.fn().mockResolvedValue({}), listSchedules: vi.fn().mockResolvedValue([]),
+  fetchScheduleGatePreflight: vi.fn(),
 }));
 
 describe('schedulesApi.test', () => {
@@ -95,7 +96,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
   });
 
   it('assembles the launch body contract', async () => {
-    await createSchedule(args());
+    await createSchedule(args({ external_gate_bindings: { gate: 'jenkins@pinned' } }));
 
     expect(requestMock).toHaveBeenCalledWith('/run-schedules', {
       method: 'POST',
@@ -111,6 +112,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
     expect(body.repository_aliases).toEqual(['backend']);
     expect(body.flow_repository_alias).toBeUndefined();
     expect(body.repository_branch_overrides).toEqual({ backend: 'feat/b' });
+    expect(body.external_gate_bindings).toEqual({ gate: 'jenkins@pinned' });
   });
 
   it('drops empty work_branch when publish_mode is not pr', async () => {
@@ -168,5 +170,40 @@ it('hides an opened schedule deletion confirmation on denial and prevents its de
   fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
   await act(async () => { await action; });
   expect(deleteSchedule).toHaveBeenCalledWith('schedule-1');
+});
+});
+
+describe('useScheduleList external gate replacement', () => {
+it('does not silently replace a pinned adapter during an unrelated edit', async () => {
+  vi.clearAllMocks();
+  const requestMock = vi.mocked(apiRequest);
+  const repositoryPayloadMock = vi.mocked(buildRepositoryLaunchPayload);
+  requestMock.mockResolvedValue({} as never);
+  repositoryPayloadMock.mockReturnValue({});
+  vi.mocked(fetchScheduleGatePreflight).mockResolvedValue([{ node_id: 'gate-a', adapter_type: 'jenkins',
+    status: 'ok', active_adapters: [{ id: 'jenkins@new', display_name: 'New' }] }]);
+  let values = { project_id: 'p1', flow_canonical_name: 'flow@0.1', target_branch: 'main',
+    feature_request: 'Edited schedule', publish_mode: 'local', gate_mode: 'require_all_gates',
+    cron_expr: '0 */30 * * * *', timezone: 'UTC', overlap_strategy: 'skip', external_gate_bindings: {} };
+  const form = { validateFields: vi.fn(async () => values) } as unknown as ReturnType<typeof Form.useForm>[0];
+  let current!: ReturnType<typeof useScheduleList>;
+  function Consumer() {
+    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+      selectedProjectId: 'p1', editingSchedule: { id: 'schedule-1', project_id: 'p1',
+        flow_canonical_name: 'flow@0.1', cron_expr: '0 */30 * * * *',
+        external_gate_bindings: { 'gate-a': 'jenkins@old' } } as ScheduleRecord,
+      selectedFlowId: null, flowDetails: null, repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
+      closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
+    return null;
+  }
+  render(<PermissionVisibilityContext.Provider value><PermissionModalProvider><Consumer />
+  </PermissionModalProvider></PermissionVisibilityContext.Provider>);
+  await act(async () => { await current.submitSchedule(); });
+  expect(requestMock).not.toHaveBeenCalled();
+  values = { ...values, external_gate_bindings: { 'gate-a': 'jenkins@new' } };
+  await act(async () => { await current.submitSchedule(); });
+  expect(requestMock).toHaveBeenCalledWith('/run-schedules/schedule-1', expect.objectContaining({ method: 'PATCH' }));
+  const init = requestMock.mock.calls[requestMock.mock.calls.length - 1]?.[1];
+  expect(JSON.parse(String(init?.body)).external_gate_bindings).toEqual({ 'gate-a': 'jenkins@new' });
 });
 });

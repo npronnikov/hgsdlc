@@ -125,6 +125,52 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void launchRunWithExternalGateBindsSelectedProjectAdapter() throws Exception {
+        var flow = createPublishedFlow("external-gate-api-flow", externalGateFlowYaml(), "gate-step");
+        String apiKey = createApiKeyForProject(project.getId());
+        for (String adapterId : java.util.List.of("jenkins@first", "jenkins@selected")) {
+            jdbcTemplate.update("""
+                    INSERT INTO external_adapter_config (
+                        id, project_id, provider_type, display_name, config_yaml, config_sha256,
+                        secret_ref, status, created_at, updated_at
+                    ) VALUES (?, ?, 'jenkins', ?, ?, 'test-sha', 'test-secret', 'ACTIVE', ?, ?)
+                    """, adapterId, project.getId(), adapterId,
+                    "connection:\n  baseUrl: http://127.0.0.1:1\n  username: test\njob:\n  path: test\n",
+                    Instant.now(), Instant.now());
+        }
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "External gate API run",
+                "publish_mode", "local",
+                "external_gate_bindings", Map.of("gate-step", "jenkins@selected")
+        ));
+
+        MvcResult result = mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("run_id").asText());
+        Assertions.assertEquals("external_api", runRepository.findById(runId).orElseThrow()
+                .getLaunchSource().apiValue());
+        var bindings = jdbcTemplate.queryForList("""
+                SELECT node_id, adapter_id, binding_source
+                FROM run_external_gate_binding WHERE run_id = ?
+                """, runId);
+        Assertions.assertEquals(1, bindings.size());
+        Assertions.assertEquals("gate-step", bindings.getFirst().get("NODE_ID"));
+        Assertions.assertEquals("jenkins@selected", bindings.getFirst().get("ADAPTER_ID"));
+        Assertions.assertEquals("USER_SELECTED", bindings.getFirst().get("BINDING_SOURCE"));
+    }
+
+    @Test
     void launchRunMissingRequiredEnvReturnsBadRequest() throws Exception {
         var flow = createPublishedFlow("external-env-missing-flow", aiEnvFlowYaml("external-env-missing-flow"), "ai-step");
         String apiKey = createApiKeyForProject(project.getId());
@@ -280,5 +326,40 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private String externalGateFlowYaml() {
+        return """
+                id: external-gate-api-flow
+                version: "1.0"
+                canonical_name: external-gate-api-flow@1.0
+                title: External Gate API Flow
+                description: External API gate binding test
+                status: published
+                start_node_id: gate-step
+                failure_node_id: complete
+                nodes:
+                  - id: gate-step
+                    title: External Gate
+                    type: external_gate
+                    execution_context: []
+                    adapter:
+                      type: jenkins
+                    on_success:
+                      transition: complete
+                    on_rework:
+                      transition: complete
+                      max_loop_count: 1
+                      keep_changes: true
+                      session_policy: resume_previous_session
+                    on_timeout:
+                      transition: complete
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
     }
 }

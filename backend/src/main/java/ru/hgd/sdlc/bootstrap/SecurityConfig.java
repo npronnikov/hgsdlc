@@ -66,8 +66,8 @@ public class SecurityConfig {
                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg", "/manifest.webmanifest").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
                         .requestMatchers("/api/webhooks/in/**").permitAll()
-                        // Callback внешних гейтов: публичный вход, авторизация — одноразовый
-                        // bearer-токен GateExecution (constant-time сравнение hash в сервисе)
+                        // Callback внешних гейтов: публичный вход, авторизация —
+                        // bearer-токен адаптера (constant-time сравнение hash в сервисе)
                         .requestMatchers("/api/external-gates/callback/**").permitAll()
                         .requestMatchers("/h2-console/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()

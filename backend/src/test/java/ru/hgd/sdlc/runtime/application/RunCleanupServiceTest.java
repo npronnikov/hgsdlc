@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalGatePurgeRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -48,6 +49,8 @@ class RunCleanupServiceTest {
     private WorkspacePort workspacePort;
     private ClockPort clockPort;
     private RunCleanupService service;
+    private ExternalGatePurgeRepository externalGatePurgeRepository;
+    private ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository externalGateBindingRepository;
 
     @BeforeEach
     void setUp() {
@@ -64,7 +67,13 @@ class RunCleanupServiceTest {
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         workspacePort = Mockito.mock(WorkspacePort.class);
         clockPort = Mockito.mock(ClockPort.class);
+        externalGatePurgeRepository = Mockito.mock(ExternalGatePurgeRepository.class);
+        externalGateBindingRepository = Mockito.mock(
+                ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class);
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-05-31T10:15:30Z"));
+        Mockito.when(runRepository.findByIdForUpdate(Mockito.any())).thenAnswer(invocation ->
+                java.util.Optional.of(RunEntity.builder().id(invocation.getArgument(0))
+                        .status(RunStatus.COMPLETED).build()));
 
         service = new RunCleanupService(
                 runRepository,
@@ -80,11 +89,14 @@ class RunCleanupServiceTest {
                         runRepositoryRepository,
                         runRepository,
                         runScheduleRepository,
-                        projectRepository
+                        projectRepository,
+                        externalGatePurgeRepository,
+                        externalGateBindingRepository
                 ),
                 runWorkspacePaths,
                 workspacePort,
-                clockPort
+                clockPort,
+                externalGateBindingRepository
         );
     }
 
@@ -151,6 +163,12 @@ class RunCleanupServiceTest {
         Mockito.verify(auditEventRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(artifactVersionRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(gateInstanceRepository).deleteByRunIdIn(List.of(oldRunId));
+        Mockito.verify(externalGatePurgeRepository).purgeByRunIds(List.of(oldRunId));
+        Mockito.verify(externalGatePurgeRepository).finalizeDeletedAdapters();
+        var order = Mockito.inOrder(externalGatePurgeRepository, nodeExecutionRepository, runRepository);
+        order.verify(externalGatePurgeRepository).purgeByRunIds(List.of(oldRunId));
+        order.verify(nodeExecutionRepository).deleteByRunIdIn(List.of(oldRunId));
+        order.verify(runRepository).deleteByIdIn(List.of(oldRunId));
         Mockito.verify(nodeExecutionRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(runRepositoryRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(runRepository).deleteByIdIn(List.of(oldRunId));
@@ -348,6 +366,47 @@ class RunCleanupServiceTest {
         PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
 
         Assertions.assertEquals(0, result.candidateRunCount());
+        Mockito.verify(runRepository, Mockito.never()).deleteByIdIn(Mockito.any());
+        Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
+    }
+
+    @Test
+    void purgeAllowsCrashedRunWhoseAdapterWasDeleted() {
+        Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
+        UUID runId = UUID.randomUUID();
+        RunEntity crashed = RunEntity.builder().id(runId).status(RunStatus.CRASHED)
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .projectId(UUID.randomUUID()).targetBranch("main").flowCanonicalName("f")
+                .flowSnapshotJson("{}").currentNodeId("n").featureRequest("r").createdBy("t")
+                .build();
+        Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(crashed));
+        Mockito.when(externalGateBindingRepository.existsByRunIdAndDeletedAdapter(runId)).thenReturn(true);
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(java.util.Optional.of(crashed));
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(crashed)).thenReturn(null);
+
+        PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
+
+        Assertions.assertEquals(1, result.candidateRunCount());
+        Mockito.verify(runRepository).deleteByIdIn(List.of(runId));
+    }
+
+    @Test
+    void purgeRechecksRetryReservationInsideDeleteTransaction() throws Exception {
+        Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
+        UUID runId = UUID.randomUUID();
+        RunEntity candidate = RunEntity.builder().id(runId).status(RunStatus.FAILED)
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .projectId(UUID.randomUUID()).targetBranch("main").flowCanonicalName("f")
+                .flowSnapshotJson("{}").currentNodeId("n").featureRequest("r").createdBy("t")
+                .build();
+        RunEntity locked = RunEntity.builder().id(runId).status(RunStatus.FAILED)
+                .externalGateRetryReservedAt(Instant.now()).build();
+        Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(candidate));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(java.util.Optional.of(locked));
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(candidate)).thenReturn(null);
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                () -> service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester")));
         Mockito.verify(runRepository, Mockito.never()).deleteByIdIn(Mockito.any());
         Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
     }

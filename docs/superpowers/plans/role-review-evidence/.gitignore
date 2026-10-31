@@ -1,6 +1,0 @@
-# Keep this bounded acceptance evidence portable despite repository log/archive ignores.
-!logs/
-!logs/**
-!backend-full-junit-xml.tar.gz
-!targeted-junit-xml.tar.gz
-!raw-stdout.tar.gz

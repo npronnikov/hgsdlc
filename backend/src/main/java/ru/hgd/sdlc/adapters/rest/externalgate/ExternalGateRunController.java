@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
@@ -35,23 +36,9 @@ public class ExternalGateRunController {
     private final ExternalGateExchangeRepository exchangeRepository;
     private final ExternalGateTxService txService;
     private final ExternalGatePreflightService preflightService;
+    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigs;
     private final AuthorizationService authorizationService;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
-
-    /** Команды, чьи настройки доступны пользователю (ADMIN — все, FLOW_CONFIGURATOR — своя). */
-    @GetMapping("/api/team-settings/teams")
-    public List<Map<String, Object>> manageableTeams(
-            @AuthenticationPrincipal User user
-    ) {
-        return authorizationService.listSettingsManageableTeams(user).stream()
-                .map(team -> {
-                    Map<String, Object> view = new LinkedHashMap<>();
-                    view.put("id", team.getId().toString());
-                    view.put("name", team.getName());
-                    return view;
-                })
-                .toList();
-    }
 
     /** Preflight late binding-а: ok / choice_required / missing по каждому узлу флоу. */
     @GetMapping("/api/runs/external-gate-preflight")
@@ -77,9 +64,16 @@ public class ExternalGateRunController {
     @GetMapping("/api/runs/{runId}/external-gates")
     public List<Map<String, Object>> runGates(
             @PathVariable UUID runId,
+            @RequestParam(value = "nodeExecutionId", required = false) UUID nodeExecutionId,
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireRunView(runId, user);
+        if (nodeExecutionId != null) {
+            return executionRepository.findByNodeExecutionId(nodeExecutionId)
+                    .filter(execution -> runId.equals(execution.getRunId()))
+                    .map(execution -> List.of(toView(execution)))
+                    .orElseGet(List::of);
+        }
         return executionRepository.findByRunId(runId).stream()
                 .map(this::toView)
                 .toList();
@@ -126,6 +120,9 @@ public class ExternalGateRunController {
         view.put("id", execution.getId().toString());
         view.put("node_id", execution.getNodeId());
         view.put("adapter_id", execution.getAdapterId());
+        view.put("adapter_display_name", adapterConfigs.findById(execution.getAdapterId())
+                .map(ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity::getDisplayName)
+                .orElse(execution.getAdapterId()));
         view.put("provider_type", execution.getProviderType());
         view.put("completion_mode", execution.getCompletionMode().name().toLowerCase());
         view.put("status", execution.getStatus().name().toLowerCase());

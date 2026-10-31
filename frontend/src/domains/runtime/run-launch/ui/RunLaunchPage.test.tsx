@@ -28,6 +28,7 @@ const hoisted = vi.hoisted(() => ({
   form: null as FormInstance | null,
   search: vi.fn(),
   list: vi.fn(),
+  preflight: { nodes: [], loading: false, error: null, resolvedFor: undefined as string | undefined },
 }));
 
 vi.mock('../api/launchProfilesApi', async () => {
@@ -41,7 +42,7 @@ vi.mock('../hooks', async () => {
   return {
     ...actual,
     useRunLaunch: () => hoisted.vm,
-    useExternalGatePreflight: () => ({ nodes: [], loading: false }),
+    useExternalGatePreflight: () => hoisted.preflight,
     fetchProjectLaunchProfiles: vi.fn(async () => []),
     saveProjectLaunchProfile: vi.fn(async () => ({})),
   };
@@ -161,6 +162,7 @@ describe('RunLaunchPage launch profile search', () => {
     await i18next.changeLanguage('en');
     hoisted.search.mockReset();
     hoisted.list.mockReset().mockResolvedValue([]);
+    hoisted.preflight.resolvedFor = undefined;
   });
 
   afterEach(async () => {
@@ -185,6 +187,27 @@ describe('RunLaunchPage launch profile search', () => {
     expect(document.querySelector('.run-launch-profile-search .ant-select-selection-item')).toHaveTextContent('Ночная сборка');
     expect(searchInput()).toHaveAttribute('aria-expanded', 'false');
     expect(hoisted.form!.getFieldValue('feature_request')).toBe(draft.feature_request);
+  });
+
+  it('blocks the launch shortcut while external gate preflight is not current', () => {
+    render(<PageHarness />);
+
+    fireEvent.keyDown(document.querySelector('.run-launch-form-card form')!, {
+      key: 'Enter', ctrlKey: true,
+    });
+
+    expect((hoisted.vm as UseRunLaunchResult).handleLaunchShortcut).not.toHaveBeenCalled();
+  });
+
+  it('passes the launch shortcut to the form when external gate preflight is current', () => {
+    hoisted.preflight.resolvedFor = `${PROJECT_ID}\u0000${FLOW_CANONICAL_NAME}`;
+    render(<PageHarness />);
+
+    fireEvent.keyDown(document.querySelector('.run-launch-form-card form')!, {
+      key: 'Enter', ctrlKey: true,
+    });
+
+    expect((hoisted.vm as UseRunLaunchResult).handleLaunchShortcut).toHaveBeenCalledTimes(1);
   });
 
   it('shows an error when loading the dropdown fails and retries on reopening', async () => {

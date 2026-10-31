@@ -267,11 +267,9 @@ export interface WorkspaceCleanupStatus {
   disk: DiskSpaceInfo;
 }
 
-export interface WorkspaceCleanupRunResult {
-  deleted_run_count: number;
-  bytes_freed: number;
-  skipped: boolean;
-  disk: DiskSpaceInfo;
+export interface RunPurgeResult {
+  candidate_run_count: number;
+  workspace_directory_count: number;
 }
 
 /** Текущие значения «Настроек сервера» (PUT /settings/runtime отправляет только их). */

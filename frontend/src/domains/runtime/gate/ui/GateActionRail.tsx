@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { CompressOutlined, ExpandOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CompressOutlined, ExpandOutlined, HolderOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { takeoverModeLabel } from '../model/gateUtils';
@@ -292,7 +292,7 @@ export function GateActionRail({
               destroyOnHidden
               trigger={['click']} open={visible ? undefined : false} menu={{ items: actionItems, onClick: onAction, triggerSubMenuAction: 'hover' }}
               getPopupContainer={() => getContainer || document.body}>
-              <Button type="primary">{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
+              <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
             </Dropdown>}
           </Space> : !isGateWaitingForAnotherRole && (
             <Space className="human-approval-summary-actions">
@@ -373,7 +373,7 @@ export function GateActionRail({
                 open={visible ? undefined : false}
                 menu={{ items: [refreshAction], onClick: onAction }}
                 getPopupContainer={() => getContainer || document.body}>
-                <Button type="primary">{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
+                <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
               </Dropdown>}
             </Space>
           )}

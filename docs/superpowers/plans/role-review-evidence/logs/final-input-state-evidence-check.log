@@ -1,9 +1,0 @@
-PASS: exact104 delta scenarios and25 HTML rows; all validation links resolve.
-PASS:91 primary Java mappings plus1 supporting check match named source methods and retained passing XML.
-PASS: parser accepts both-absent YAML with absent/null assignee; separate policy accepts TEAM_MEMBER and rejects DEV.
-PASS: current full XML evidence286 suites /2425 tests /0 failures /0 errors /6 skipped; amended production code rerun.
-PASS: all83 evidence hashes; default-role mapping preserved; final review fixes recorded.
-PASS: original review/report bytes and all12 controller rulings retained exactly.
-PASS: raw stdout and every RED/GREEN/full XML byte match captured originals; new candidate and pending/closed replay cases executed.
-PASS: aggregation prerequisite warnings present before isolation and absent in final full XML; browser records two deliberate requests and no page errors.
-PASS: current failed-validation input RED2 / GREEN74 / full frontend1721+4skip / build47.36s retained; backend tree unchanged and suite not repeated.

@@ -68,6 +68,39 @@ Inbound hook предварительно создается в Settings. Его
 
 Создайте endpoint в Settings → Webhooks и подключите его при запуске. Платформа сохраняет записи отправки на уровне Run. Используйте HTTPS, проверяйте authentication header на принимающей стороне и делайте consumer идемпотентным.
 
+## External Gate callback
+
+Для `POST /api/run-schedules` отсутствие `external_gate_bindings` позволяет автоматически
+выбрать единственный активный адаптер каждого типа. При `PATCH /api/run-schedules/{id}`
+отсутствие поля сохраняет существующие привязки и повторно проверяет их. Явная
+карта, включая `{}`, запрашивает новый выбор. Значения карты должны быть
+непустыми ID адаптеров; `null` возвращает `400 validation_error`.
+
+Адаптер Jenkins/GitLab создаётся в **настройках проекта → External Gates**. Это может
+сделать `ADMIN` или `FLOW_CONFIGURATOR`. Выберите режим `CALLBACK` явно. При создании
+или переключении из `POLLING` сервер один раз покажет отдельный токен адаптера.
+Скопируйте его в секреты внешней job/pipeline: получить прежнее открытое значение
+повторным GET нельзя, потерянный токен нужно ротировать в настройках проекта.
+
+При запуске Jenkins получает `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` как параметры
+job, GitLab — как переменные pipeline. Токен при запуске не передаётся: внешняя
+система берёт его из своих секретов. Для generic callback отправьте:
+
+```http
+POST /api/external-gates/callback/{runId}/{gateId}
+Authorization: Bearer hgdcb_<token>
+X-HGSDLC-Event-Id: <unique-event-id>
+Content-Type: application/json
+
+{"status":"success","details":{}}
+```
+
+`success` завершает гейт успешно, `failure` направляет в rework. Доступен также
+provider-specific маршрут `/api/external-gates/callback/{providerType}` с телом
+провайдера. Оба маршрута требуют токен именно выбранного ACTIVE-адаптера в том
+же проекте и исполнение в режиме CALLBACK. Общий `ApiKey` для запуска Run здесь
+не подходит. Повтор одного авторизованного события получает идемпотентный `202`.
+
 ## Ответы и ошибки
 
 - `201` — Run создан внешним API.

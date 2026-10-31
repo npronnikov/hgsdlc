@@ -30,6 +30,7 @@
 |---|---|---|
 | `ai` | `execution_context`, `routing_type` | static: `on_success`; dynamic: именованные `on_*` |
 | `command` | `on_success` | `on_success`, именованные `on_*`; `on_failure` запрещен |
+| `external_gate` | `adapter.type`, `on_success`, `on_rework`, `on_timeout` | Успех, доработка и таймаут |
 | `human_input` | `instruction`, непустой `execution_context` | `on_submit`, `on_rework` |
 | `human_approval` | `execution_context` | `on_approve`, `on_rework` |
 | `terminal` | `execution_context` | отсутствуют |
@@ -41,6 +42,10 @@
 ## Command
 
 Дополнительные поля: `command_engine`, `command_spec`, `success_exit_codes`, `retry_policy`, `idempotent`.
+
+## External Gate
+
+`adapter.type` принимает `jenkins` или `gitlab`. Конкретный адаптер выбирается из активных адаптеров проекта при запуске. Для `on_rework` обязательны `transition`, `max_loop_count >= 1`, `keep_changes` и `session_policy`; цель — AI/command-нода. [Инструкция по Jenkins и GitLab CI](../team-setup/external-gates.md).
 
 ## Human Input
 
@@ -82,7 +87,7 @@ on_route_name:
   keep_changes: false
 ```
 
-`max_loop_count`, `session_policy` и `keep_changes` предназначены для AI/command handlers. Для AI/command `on_rework` обязательны `session_policy` и `keep_changes`; циклический handler требует `max_loop_count`. Human handlers содержат только `transition`.
+`max_loop_count`, `session_policy` и `keep_changes` используются при доработке. Для AI/command `on_rework` обязательны `session_policy` и `keep_changes`; циклический handler требует `max_loop_count`. Для `external_gate.on_rework` обязательны все три поля. Human handlers содержат только `transition`.
 
 ## Retry policy AI
 

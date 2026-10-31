@@ -106,7 +106,9 @@ class RunStateTxServiceQueueTest {
                 Mockito.mock(AfterCommitHookDispatcher.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService.class)
-        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
+                Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService.class),
+                Mockito.mock(ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class));
         return new Fixture(service, runRepository, auditRepository);
     }
 

@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -17,6 +19,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from RunEntity r where r.id = :id")
+    Optional<RunEntity> findByIdForUpdate(@Param("id") UUID id);
+
     @Query("""
             select new ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate(
                 r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot)
@@ -249,6 +255,8 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     );
 
     Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
+
+    List<RunEntity> findByExternalGateRetryReservedAtIsNotNull();
 
     @Modifying
     @Query("delete from RunEntity r where r.id in :runIds")

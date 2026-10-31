@@ -8,15 +8,21 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface ExternalAdapterConfigRepository {
-    List<ExternalAdapterConfigEntity> findByTeamId(UUID teamId);
+    List<ExternalAdapterConfigEntity> findByProjectId(UUID projectId);
 
-    List<ExternalAdapterConfigEntity> findActiveByTeamAndProviderType(UUID teamId, String providerType);
+    List<ExternalAdapterConfigEntity> findActiveByProjectIdAndProviderType(UUID projectId, String providerType);
 
     Optional<ExternalAdapterConfigEntity> findById(String id);
+
+    Optional<ExternalAdapterConfigEntity> lockById(String id);
 
     ExternalAdapterConfigEntity save(ExternalAdapterConfigEntity entity);
 
     void deleteById(String id);
 
     Optional<ExternalAdapterStatus> findStatusById(String id);
+
+    void markSecretDeletedAndFinalize(String id);
+
+    List<ExternalAdapterConfigEntity> findPendingSecretCleanup();
 }

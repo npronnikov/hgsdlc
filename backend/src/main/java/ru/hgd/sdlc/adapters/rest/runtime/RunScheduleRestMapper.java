@@ -44,7 +44,8 @@ public class RunScheduleRestMapper {
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
                 request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides()
+                request.repositoryBranchOverrides(),
+                request.externalGateBindings()
         );
     }
 
@@ -77,7 +78,9 @@ public class RunScheduleRestMapper {
                 parseStringList(schedule.getRepositoryAliasesJson()),
                 parseStringMap(schedule.getRepositoryAliasMappingJson()),
                 schedule.getFlowRepositoryAlias(),
-                parseStringMap(schedule.getRepositoryBranchOverridesJson())
+                parseStringMap(schedule.getRepositoryBranchOverridesJson()),
+                parseStringMap(schedule.getExternalGateBindingsJson()),
+                schedule.getLastLaunchErrorCode()
         );
     }
 

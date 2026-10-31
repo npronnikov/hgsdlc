@@ -221,20 +221,6 @@ const main = async () => {
   const teamId = (await api('POST', '/api/admin/teams', { name: 'Demo States Team' })).id;
   const repoUrl = 'file://localhost/tmp/extgate-demo/repo/.git';
 
-  const adapters = {};
-  for (const [key, jobSegment] of Object.entries({
-    ok: 'success', disabled: 'flip', gone: 'stall-short',
-    timeout: 'stall-short', unauth: 'unauth', hold: 'stall-long', flip: 'flip',
-  })) {
-    const id = `jenkins@demo-${key}-${Date.now().toString(36)}`;
-    await api('POST', `/api/teams/${teamId}/external-gates/adapters`, {
-      id, providerType: 'jenkins', displayName: `Demo ${key}`, configYaml: mkYaml(jobSegment),
-      secretInput: 'demo-token', activate: true, ...completionFor(key),
-    });
-    adapters[key] = id;
-  }
-  summary.adapters = Object.entries(adapters).map(([k, v]) => `${k}: ${v}`);
-
   const projectId = (await api('POST', '/api/projects', {
     name: 'Demo States', scm_provider_id: providerId, team_id: teamId,
     repositories: [
@@ -247,6 +233,19 @@ const main = async () => {
     name: 'Demo States 2', scm_provider_id: providerId, team_id: teamId,
     repositories: [{ alias: 'main', repo_url: repoUrl, default_branch: 'main' }],
   })).id;
+
+  const adapters = {};
+  for (const [key, jobSegment] of Object.entries({
+    ok: 'success', disabled: 'flip', gone: 'stall-short',
+    timeout: 'stall-short', unauth: 'unauth', hold: 'stall-long', flip: 'flip',
+  })) {
+    const adapter = await api('POST', `/api/projects/${projectId}/external-gates/adapters`, {
+       providerType: 'jenkins', displayName: `Demo ${key}`, configYaml: mkYaml(jobSegment),
+      secretInput: 'demo-token', activate: true, ...completionFor(key),
+    });
+    adapters[key] = adapter.id;
+  }
+  summary.adapters = Object.entries(adapters).map(([k, v]) => `${k}: ${v}`);
 
   // флоу: паттерн external-gate.yaml с уникальными id
   const baseYaml = readFileSync(join(HERE, 'flows', 'external-gate.yaml'), 'utf8');
@@ -300,9 +299,9 @@ const main = async () => {
     });
   }
   // протухание: адаптер отключён
-  await api('PUT', `/api/teams/${teamId}/external-gates/adapters/${adapters.disabled}`, { status: 'DISABLED' });
+  await api('PUT', `/api/projects/${projectId}/external-gates/adapters/${adapters.disabled}`, { status: 'DISABLED' });
   // протухание: адаптер удалён
-  await api('DELETE', `/api/teams/${teamId}/external-gates/adapters/${adapters.gone}`);
+  await api('DELETE', `/api/projects/${projectId}/external-gates/adapters/${adapters.gone}`);
   // протухание: draft v0.2 поверх published v0.1 (флоу «не опубликован»);
   // новый драфт без существующего требует resource_version = 0
   await api('POST', '/api/flows/demo-states-flow-2/save', {

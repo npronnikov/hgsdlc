@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -63,6 +64,7 @@ public class RunScheduleService {
     private final IdentityPort identityPort;
     private final ProjectRepository projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
+    private final ExternalGateScheduleBindingService externalGateBindings;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -74,7 +76,8 @@ public class RunScheduleService {
             ClockPort clockPort,
             IdentityPort identityPort,
             ProjectRepository projectRepository,
-            ScmProviderUsageService scmProviderUsageService
+            ScmProviderUsageService scmProviderUsageService,
+            ExternalGateScheduleBindingService externalGateBindings
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
@@ -86,6 +89,7 @@ public class RunScheduleService {
         this.identityPort = identityPort;
         this.projectRepository = projectRepository;
         this.scmProviderUsageService = scmProviderUsageService;
+        this.externalGateBindings = externalGateBindings;
     }
 
     @Transactional
@@ -104,6 +108,9 @@ public class RunScheduleService {
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
         RunScheduleOverlapStrategy overlapStrategy = resolveOverlapStrategy(command.overlapStrategy());
         String actorId = identityPort.resolveActorId(user);
+        Map<String, String> bindings = externalGateBindings.resolve(
+                command.projectId(), command.flowCanonicalName(),
+                command.externalGateBindings() == null ? Map.of() : command.externalGateBindings());
 
         RunScheduleEntity entity = RunScheduleEntity.builder()
                 .id(UUID.randomUUID())
@@ -121,6 +128,7 @@ public class RunScheduleService {
                 .repositoryAliasMappingJson(jsonPayloads.toJson(command.repositoryAliasMapping()))
                 .flowRepositoryAlias(command.flowRepositoryAlias())
                 .repositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()))
+                .externalGateBindingsJson(jsonPayloads.toJson(bindings))
                 .debugMode(Boolean.TRUE.equals(command.debugMode()))
                 .cronExpr(cronExpr)
                 .timezone(zoneId.getId())
@@ -156,6 +164,10 @@ public class RunScheduleService {
         scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         Instant now = clockPort.now();
+        Map<String, String> requestedBindings = command.externalGateBindings() == null
+                ? parseStringMapJson(schedule.getExternalGateBindingsJson()) : command.externalGateBindings();
+        Map<String, String> bindings = externalGateBindings.resolve(
+                command.projectId(), command.flowCanonicalName(), requestedBindings);
 
         schedule.setProjectId(command.projectId());
         schedule.setTargetBranch(createRunValidator.normalizeBranch(command.targetBranch()));
@@ -171,6 +183,8 @@ public class RunScheduleService {
         schedule.setRepositoryAliasMappingJson(jsonPayloads.toJson(command.repositoryAliasMapping()));
         schedule.setFlowRepositoryAlias(command.flowRepositoryAlias());
         schedule.setRepositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()));
+        schedule.setExternalGateBindingsJson(jsonPayloads.toJson(bindings));
+        schedule.setLastLaunchErrorCode(null);
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
         schedule.setCronExpr(cronExpr);
         schedule.setTimezone(zoneId.getId());
@@ -195,6 +209,8 @@ public class RunScheduleService {
     @Transactional
     public RunScheduleEntity resume(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
+        externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
+                parseStringMapJson(schedule.getExternalGateBindingsJson()));
         if (schedule.getStatus() == RunScheduleStatus.ACTIVE) {
             return schedule;
         }
@@ -287,12 +303,19 @@ public class RunScheduleService {
 
     private void launchAndMark(RunScheduleEntity schedule, Instant now, Instant scheduledFor) {
         try {
+            externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
+                    parseStringMapJson(schedule.getExternalGateBindingsJson()));
             RunEntity run = executionStartUseCase.createRun(toCreateRunCommand(schedule, scheduledFor), null);
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
+            schedule.setLastLaunchErrorCode(null);
             dispatchRunAfterCommit(run.getId());
+        } catch (ExternalGateScheduleBindingService.BindingException ex) {
+            schedule.setLastRunStatus("failed_to_create");
+            schedule.setLastLaunchErrorCode(ex.getErrorCode());
         } catch (RuntimeException ex) {
             schedule.setLastRunStatus("failed_to_create");
+            schedule.setLastLaunchErrorCode("SCHEDULE_RUN_CREATE_FAILED");
         }
         schedule.setUpdatedAt(now);
     }
@@ -334,7 +357,7 @@ public class RunScheduleService {
                 false,
                 List.of(),
                 List.of(),
-                Map.of());
+                parseStringMapJson(schedule.getExternalGateBindingsJson()));
     }
 
     private Map<String, Object> parseEnvJson(String rawEnv) {

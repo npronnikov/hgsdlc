@@ -95,7 +95,22 @@ export function ProjectRulesSection({ projectId, embedded = true, onRulesSaved }
         ) : (
           <>
             <section className="project-rules-settings-section project-rules-editor-section">
-              <h3>{t('projectSettings.bootstrapTemplate')}</h3>
+              <div className="project-rules-bootstrap-section-header">
+                <h3>{t('projectSettings.bootstrapTemplate')}</h3>
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: PROJECT_RULES_TEMPLATE_OPTIONS.map((item) => ({ key: item.key, label: t(item.labelKey) })),
+                    onClick: ({ key }) => {
+                      void loadRulesTemplate(key);
+                    },
+                  }}
+                >
+                  <Button loading={templateLoading} disabled={loading || saving}>
+                    {t('projectSettings.loadBootstrapTemplate')}
+                  </Button>
+                </Dropdown>
+              </div>
               <p>{t('projectSettings.bootstrapDesc')}</p>
               <div className="project-rules-setting-row project-rules-editor-row">
                 <div className="project-rules-setting-row-header">
@@ -107,28 +122,9 @@ export function ProjectRulesSection({ projectId, embedded = true, onRulesSaved }
                       {t('projectSettings.editorHint')}
                     </div>
                   </div>
-                  <div className="project-rules-editor-actions">
-                    {loadedTemplateLabel ? (
-                      <span className="rule-template-chip">{loadedTemplateLabel}</span>
-                    ) : null}
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: PROJECT_RULES_TEMPLATE_OPTIONS.map((item) => ({ key: item.key, label: t(item.labelKey) })),
-                        onClick: ({ key }) => {
-                          void loadRulesTemplate(key);
-                        },
-                      }}
-                    >
-                      <Button
-                        size="small"
-                        loading={templateLoading}
-                        disabled={loading || saving}
-                      >
-                        {t('projectSettings.loadBootstrapTemplate')}
-                      </Button>
-                    </Dropdown>
-                  </div>
+                  {loadedTemplateLabel ? (
+                    <span className="rule-template-chip">{loadedTemplateLabel}</span>
+                  ) : null}
                 </div>
                 <div className="project-rules-editor-frame">
                   <Editor

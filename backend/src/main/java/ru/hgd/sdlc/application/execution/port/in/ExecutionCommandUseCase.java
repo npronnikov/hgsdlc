@@ -5,11 +5,9 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
-import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
-import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
@@ -34,8 +32,6 @@ public interface ExecutionCommandUseCase extends
     RunEntity recoverCrashedRun(UUID runId, User user);
 
     PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command);
-
-    CleanupWorkspaceResult cleanupWorkspaces(CleanupWorkspacesCommand command);
 
     SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user);
 }

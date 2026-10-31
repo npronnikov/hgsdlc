@@ -1,6 +1,6 @@
 # Типы нод
 
-HG SDLC поддерживает пять типов нод: `ai`, `command`, `human_input`, `human_approval` и `terminal`.
+HG SDLC поддерживает шесть типов нод: `ai`, `command`, `external_gate`, `human_input`, `human_approval` и `terminal`.
 
 ## AI
 
@@ -45,6 +45,10 @@ HG SDLC поддерживает пять типов нод: `ai`, `command`, `h
 ```
 
 Executor-нода не должна содержать `on_failure`: необработанная ошибка идет в `failure_node_id`. Конкретный формат `command_engine` и `command_spec` зависит от настроенного runtime. Явно задавайте `success_exit_codes`, если успех отличается от кода `0`, и `idempotent: true` только для безопасно повторяемых команд.
+
+## External Gate
+
+Запускает Jenkins job или GitLab CI pipeline и ждёт её результата. Нода указывает `adapter.type` (`jenkins` или `gitlab`) и три обязательных перехода: `on_success`, `on_rework`, `on_timeout`. Подключение и секреты настраиваются в проекте. [Пошаговая инструкция](../team-setup/external-gates.md) содержит YAML-пример, выбор адаптера и режимы получения результата.
 
 ## Human Input
 
@@ -98,6 +102,8 @@ Executor-нода не должна содержать `on_failure`: необр�
 ```
 
 В интерфейсе gate также доступны diff, чат с агентом и takeover, если они разрешены конфигурацией Run.
+
+Чтобы запросить решения нескольких ролей, добавьте `assignee` и `reviewers`. Порядок действий и ограничения описаны в [руководстве по множественному ревью](multiple-approval-review.md).
 
 ## Terminal
 

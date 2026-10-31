@@ -34,7 +34,13 @@ vi.mock('@shared/index', async () => ({
 vi.mock('../hooks/useRunModelPreflight', () => ({ useRunModelPreflight: () => ({ ready: true, data: null, retry: vi.fn() }) }));
 vi.mock('../hooks/useRunLaunchActions', () => ({ useRunLaunchActions: () => ({ launching: false, handleLaunch: mocks.launch, handleLaunchShortcut: mocks.shortcut }) }));
 vi.mock('../hooks', async () => ({
-  ...(await vi.importActual('../hooks')), useExternalGatePreflight: () => ({ loading: false, nodes: [] }),
+  ...(await vi.importActual('../hooks')),
+  useExternalGatePreflight: (projectId: string | undefined, flowCanonicalName: string | undefined) => ({
+    loading: false,
+    nodes: [],
+    error: null,
+    resolvedFor: projectId && flowCanonicalName ? `${projectId}\u0000${flowCanonicalName}` : null,
+  }),
 }));
 vi.mock('./TaskSection', () => ({ TaskSection: () => <Form.Item name="feature_request"><Input aria-label="Task" /></Form.Item> }));
 vi.mock('./ParamsSection', () => ({ ParamsSection: () => <><Form.Item name="publish_mode"><Input /></Form.Item><Form.Item name="gate_mode"><Input /></Form.Item><Form.Item name="ai_session_mode"><Input /></Form.Item></> }));

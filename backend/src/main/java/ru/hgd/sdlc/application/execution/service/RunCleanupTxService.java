@@ -12,6 +12,10 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalGatePurgeRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -40,6 +44,8 @@ public class RunCleanupTxService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ProjectRepository projectRepository;
+    private final ExternalGatePurgeRepository externalGatePurgeRepository;
+    private final RunExternalGateBindingRepository externalGateBindingRepository;
 
     /**
      * All purge DB mutations in one commit: reference clears, chat, hooks, audits, rows.
@@ -50,6 +56,20 @@ public class RunCleanupTxService {
      */
     @Transactional
     public void purgeRunData(List<UUID> runIds, List<UUID> gateIds, Instant now) {
+        // Candidate discovery is outside this transaction. Lock and recheck before
+        // deleting anything so a concurrent Retry reservation cannot be bypassed.
+        for (UUID runId : runIds.stream().sorted().toList()) {
+            var run = runRepository.findByIdForUpdate(runId)
+                    .orElseThrow(() -> new ConflictException("Run changed before purge: " + runId));
+            RunStatus status = run.getStatus();
+            boolean purgeable = status == RunStatus.COMPLETED || status == RunStatus.FAILED
+                    || status == RunStatus.CANCELLED
+                    || (status == RunStatus.CRASHED
+                        && externalGateBindingRepository.existsByRunIdAndDeletedAdapter(runId));
+            if (!purgeable || run.getExternalGateRetryReservedAt() != null) {
+                throw new ConflictException("Run changed before purge: " + runId);
+            }
+        }
         clearRunReferences(runIds, now);
         if (!gateIds.isEmpty()) {
             gateChatStore.deleteByGateIds(gateIds);
@@ -61,9 +81,11 @@ public class RunCleanupTxService {
         artifactVersionRepository.deleteByRunIdIn(runIds);
         // Bounded review FKs cascade from gate to cycles/comments, and from cycle to slots/comments.
         gateInstanceRepository.deleteByRunIdIn(runIds);
+        externalGatePurgeRepository.purgeByRunIds(runIds);
         nodeExecutionRepository.deleteByRunIdIn(runIds);
         runRepositoryRepository.deleteByRunIdIn(runIds);
         runRepository.deleteByIdIn(runIds);
+        externalGatePurgeRepository.finalizeDeletedAdapters();
     }
 
     private void clearRunReferences(List<UUID> runIds, Instant now) {

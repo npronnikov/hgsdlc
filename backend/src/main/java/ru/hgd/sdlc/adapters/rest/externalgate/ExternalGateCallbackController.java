@@ -12,7 +12,7 @@ import java.util.UUID;
 
 /**
  * Публичный endpoint приёма callback от внешних систем. permitAll в SecurityConfig:
- * авторизация — одноразовый bearer-токен конкретного GateExecution, а не сессия.
+ * авторизация — отдельный Callback-токен проектного адаптера, а не сессия.
  * Коды: 202 принято/дубль, 400 битый payload, 401 неверный токен, 404 неизвестный
  * гейт, 410 терминальный/просроченный.
  */
@@ -29,8 +29,6 @@ public class ExternalGateCallbackController {
             @PathVariable String providerType,
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-HGSDLC-Event-Id", required = false) String eventId,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal
-                ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal apiKeyPrincipal,
             jakarta.servlet.http.HttpServletRequest request
     ) throws java.io.IOException {
         // Читаем тело сами с жёстким потолком: @RequestBody буферизует весь payload
@@ -43,8 +41,7 @@ public class ExternalGateCallbackController {
         String body = raw.length == 0 ? null : new String(raw, java.nio.charset.StandardCharsets.UTF_8);
         try {
             ExternalGateCallbackService.Accepted accepted = callbackService.accept(
-                    providerType, authorization, eventId, body,
-                    toApiKeyAuth(apiKeyPrincipal));
+                    providerType, authorization, eventId, body);
             return ResponseEntity.accepted().body(Map.of(
                     "accepted", true,
                     "result", accepted.result().name().toLowerCase(),
@@ -64,22 +61,12 @@ public class ExternalGateCallbackController {
      * failure/failed → on_rework, прочие — фиксация без перехода. Ответ 202
      * во всех «принятых» случаях (идемпотентность повторов доставки).
      */
-    private static ExternalGateCallbackService.ApiKeyAuth toApiKeyAuth(
-            ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal principal
-    ) {
-        return principal == null ? null
-                : new ExternalGateCallbackService.ApiKeyAuth(
-                        principal.apiKey().getId(), principal.apiKey().getAllowedProjectIds());
-    }
-
     @PostMapping("/api/external-gates/callback/{runId}/{gateId}")
     public ResponseEntity<Map<String, Object>> genericCallback(
             @PathVariable UUID runId,
             @PathVariable UUID gateId,
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-HGSDLC-Event-Id", required = false) String eventId,
-            @org.springframework.security.core.annotation.AuthenticationPrincipal
-                ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal apiKeyPrincipal,
             jakarta.servlet.http.HttpServletRequest request
     ) throws java.io.IOException {
         int cap = properties.getInboundBodyCapBytes();
@@ -102,9 +89,7 @@ public class ExternalGateCallbackController {
         }
         try {
             ExternalGateCallbackService.Accepted accepted = callbackService.acceptGeneric(
-                    runId, gateId, authorization, eventId, status, details,
-                    toApiKeyAuth(apiKeyPrincipal),
-                    body);
+                    runId, gateId, authorization, eventId, status, details, body);
             return ResponseEntity.accepted().body(Map.of(
                     "accepted", true,
                     "result", accepted.result().name().toLowerCase(),

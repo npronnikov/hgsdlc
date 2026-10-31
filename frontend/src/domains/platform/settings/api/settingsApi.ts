@@ -25,7 +25,7 @@ import type {
   McpServerPreviewPayload,
   ServerStateSettings,
   WorkspaceCleanupStatus,
-  WorkspaceCleanupRunResult,
+  RunPurgeResult,
   ServerStateMetrics,
 } from '../model';
 
@@ -296,10 +296,11 @@ export function getWorkspaceCleanupStatus(): Promise<WorkspaceCleanupStatus> {
   return apiRequest<WorkspaceCleanupStatus>('/runtime/workspace-cleanup');
 }
 
-/** POST /runtime/workspace-cleanup/run. */
-export function runWorkspaceCleanup(): Promise<WorkspaceCleanupRunResult> {
-  return apiRequest<WorkspaceCleanupRunResult>('/runtime/workspace-cleanup/run', {
+/** POST /runs/purge. */
+export function purgeRunsBefore(deleteBefore: string): Promise<RunPurgeResult> {
+  return apiRequest<RunPurgeResult>('/runs/purge', {
     method: 'POST',
+    body: JSON.stringify({ delete_before: deleteBefore, dry_run: false }),
   });
 }
 

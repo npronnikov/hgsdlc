@@ -664,6 +664,25 @@ describe('RunDetailView repeat run', () => {
     expect(navigatedTo.current).toBe('/run-launch?retryRunId=run-1');
   });
 
+  it('shows navbar actions as primary while keeping panel controls secondary', async () => {
+    mockRunApi(buildRunResponse());
+    renderView();
+
+    const actions = await screen.findByRole('button', { name: /actions/i });
+    expect(actions).toHaveClass('ant-btn-primary');
+    expect(screen.getByRole('button', { name: /views/i })).toHaveClass('ant-btn-text');
+  });
+
+  it('keeps navbar actions green while a run waits at a gate', async () => {
+    mockRunApi(buildGateRunResponse());
+    renderView();
+
+    const actions = await screen.findByRole('button', { name: /actions/i });
+    expect(actions).toHaveClass('ant-btn-primary');
+    await openRunActions();
+    expect(screen.getByRole('menuitem', { name: /stop/i })).toBeInTheDocument();
+  });
+
   it('hides repeat run action for an active run', async () => {
     mockRunApi(buildGateRunResponse());
     renderView();

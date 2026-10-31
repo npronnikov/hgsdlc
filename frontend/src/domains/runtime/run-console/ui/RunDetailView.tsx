@@ -8,8 +8,8 @@ import {
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
-  ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined,
-  ReloadOutlined,
+  AppstoreOutlined, ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined,
+  HolderOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
 import {
@@ -560,11 +560,15 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           <Space wrap>
             {runActions != null && runActions.length > 0 && (
               <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
-                <Button>{t('runConsole.actions')} <DownOutlined /></Button>
+                <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
+                  {t('runConsole.actions')} <DownOutlined />
+                </Button>
               </Dropdown>
             )}
             <Dropdown trigger={['click']} menu={viewsMenu}>
-              <Button>{t('runConsole.views')} <DownOutlined /></Button>
+              <Button type="text" icon={<AppstoreOutlined />}>
+                {t('runConsole.views')} <DownOutlined />
+              </Button>
             </Dropdown>
           </Space>
         </div>

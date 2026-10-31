@@ -2,6 +2,11 @@ package ru.hgd.sdlc.application.externalgate.service;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
@@ -12,6 +17,9 @@ import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -22,22 +30,20 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Управление конфигурациями адаптеров: строковый ID type@name, YAML как единственное
+ * Управление конфигурациями адаптеров проекта: серверный технический ID, YAML как единственное
  * представление, секрет через SecretStore (в БД — только opaque ref), test connection
  * без запуска job. Callback-режим запрещён без публичного base URL и флага inbound.
  */
 @Service
 public class ExternalAdapterConfigService {
-
-    private static final Pattern ID_PATTERN =
-            Pattern.compile("^[a-z][a-z0-9_-]{1,63}@[a-z0-9][a-z0-9_-]{1,127}$");
+    private static final Logger log = LoggerFactory.getLogger(ExternalAdapterConfigService.class);
 
     private final ExternalAdapterConfigRepository configRepository;
     private final RunExternalGateBindingRepository bindingRepository;
     private final ExternalGateProviderRegistry providerRegistry;
     private final ExternalHttpTransportPort transport;
     private final SecretStorePort secretStore;
-    private final ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository apiKeyRepository;
+    private final ExternalGateCallbackTokenService callbackTokenService;
     private final ExternalGateProperties properties;
 
     public ExternalAdapterConfigService(
@@ -46,20 +52,19 @@ public class ExternalAdapterConfigService {
             ExternalGateProviderRegistry providerRegistry,
             ExternalHttpTransportPort transport,
             SecretStorePort secretStore,
-            ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository apiKeyRepository,
+            ExternalGateCallbackTokenService callbackTokenService,
             ExternalGateProperties properties) {
         this.configRepository = configRepository;
         this.bindingRepository = bindingRepository;
         this.providerRegistry = providerRegistry;
         this.transport = transport;
         this.secretStore = secretStore;
-        this.apiKeyRepository = apiKeyRepository;
+        this.callbackTokenService = callbackTokenService;
         this.properties = properties;
     }
 
     public record CreateCommand(
-            UUID teamId,
-            String id,
+            UUID projectId,
             String providerType,
             String displayName,
             String configYaml,
@@ -67,8 +72,7 @@ public class ExternalAdapterConfigService {
             boolean activate,
             ExternalGateCompletionMode completionMode,
             Integer completionTimeoutSeconds,
-            Integer pollIntervalSeconds,
-            UUID callbackApiKeyId
+            Integer pollIntervalSeconds
     ) {
     }
 
@@ -79,34 +83,34 @@ public class ExternalAdapterConfigService {
             ExternalAdapterStatus status,
             ExternalGateCompletionMode completionMode,
             Integer completionTimeoutSeconds,
-            Integer pollIntervalSeconds,
-            UUID callbackApiKeyId
+            Integer pollIntervalSeconds
     ) {
     }
 
     public record TestConnectionResult(boolean ok, String code, String message, String jobInfo) {
     }
 
-    public List<ExternalAdapterConfigEntity> listByTeam(java.util.UUID teamId) {
-        return configRepository.findByTeamId(teamId);
+    public record MutationResult(ExternalAdapterConfigEntity adapter, String callbackTokenOnce) { }
+
+    public List<ExternalAdapterConfigEntity> listByProject(java.util.UUID projectId) {
+        return configRepository.findByProjectId(projectId);
     }
 
     public ExternalAdapterConfigEntity get(String id) {
         return configRepository.findById(id)
-                .orElseThrow(() -> new ValidationException("Adapter not found: " + id));
+                .filter(adapter -> adapter.getDeletedAt() == null)
+                .orElseThrow(() -> new NotFoundException("Adapter not found: " + id));
     }
 
     public ExternalAdapterConfigEntity create(CreateCommand command) {
-        if (command.id() == null || command.id().isBlank()) {
-            throw new ValidationException("Adapter id is required");
-        }
-        String id = command.id().trim().toLowerCase(Locale.ROOT);
-        if (!ID_PATTERN.matcher(id).matches()) {
-            throw new ValidationException("Adapter id must look like type@unique_name (lowercase, digits, _ -)");
-        }
+        return createWithToken(command).adapter();
+    }
+
+    public MutationResult createWithToken(CreateCommand command) {
         String providerType = command.providerType() == null ? "" : command.providerType().trim().toLowerCase(Locale.ROOT);
-        if (!id.startsWith(providerType + "@")) {
-            throw new ValidationException("Adapter id must start with '" + providerType + "@'");
+        String id = providerType + "@" + UUID.randomUUID().toString().replace("-", "");
+        if (command.projectId() == null) {
+            throw new ValidationException("project_id is required");
         }
         if (!providerRegistry.supports(providerType)) {
             throw new ValidationException("Unsupported provider type: " + providerType);
@@ -119,52 +123,59 @@ public class ExternalAdapterConfigService {
         }
         ExternalGateProviderPort.ProviderConfig config = providerRegistry.require(providerType)
                 .parseAndValidate(command.configYaml());
-        ExternalGateCompletionMode completionMode = normalizeCompletionMode(
-                command.completionMode(), command.pollIntervalSeconds() != null || command.completionTimeoutSeconds() != null);
+        ExternalGateCompletionMode completionMode = command.completionMode();
+        if (completionMode == null) {
+            throw new ValidationException("completion_mode is required");
+        }
         int timeout = normalizeTimeout(command.completionTimeoutSeconds());
         int pollInterval = normalizePollInterval(command.pollIntervalSeconds());
         validateCompletionModeAvailability(completionMode, timeout, pollInterval);
-        UUID callbackApiKeyId = normalizeCallbackApiKey(completionMode, command.callbackApiKeyId());
-        if (configRepository.findById(id).isPresent()) {
-            // JPA save с существующим id = merge: молча перезаписал бы конфиг и
-            // секрет ЧУЖОЙ команды (teamId в command не сверяется со строкой)
-            throw new ValidationException("Adapter already exists: " + id);
-        }
+        ExternalGateCallbackTokenService.IssuedToken token = completionMode == ExternalGateCompletionMode.CALLBACK
+                ? callbackTokenService.issue() : null;
 
         Instant now = Instant.now();
         String secretRef = secretStore.store(command.secretValue().getBytes(StandardCharsets.UTF_8));
         ExternalAdapterConfigEntity entity = ExternalAdapterConfigEntity.builder()
                 .id(id)
-                .teamId(command.teamId())
+                .projectId(command.projectId())
                 .providerType(providerType)
                 .displayName(command.displayName().trim())
+                .activeDisplayName(command.displayName().trim())
                 .configYaml(command.configYaml())
                 .configSha256(sha256(command.configYaml()))
                 .secretRef(secretRef)
                 .completionMode(completionMode)
                 .completionTimeoutSeconds(timeout)
                 .pollIntervalSeconds(pollInterval)
-                .callbackApiKeyId(callbackApiKeyId)
+                .callbackTokenHash(token == null ? null : token.hash())
+                .callbackTokenIssuedAt(token == null ? null : now)
                 .status(command.activate() ? ExternalAdapterStatus.ACTIVE : ExternalAdapterStatus.UNVERIFIED)
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
         try {
-            return configRepository.save(entity);
+            return new MutationResult(configRepository.save(entity), token == null ? null : token.plaintext());
         } catch (RuntimeException ex) {
             // адаптер не создан — секрет не должен переживать неудачную вставку
             deleteSecretQuietly(secretRef);
-            // уникальны и id, и (team, provider_type, display_name) — называем оба,
+            // уникальны и id, и (project, provider_type, display_name) — называем оба,
             // иначе конфликт display name маскируется под «id уже занят»
             throw ex instanceof DataIntegrityViolationException
-                    ? new ValidationException("Adapter already exists (id or team display name): "
+                    ? new ValidationException("Adapter already exists (project display name): "
                     + id + " / " + entity.getDisplayName())
                     : ex;
         }
     }
 
     public ExternalAdapterConfigEntity update(String id, UpdateCommand command) {
+        return updateWithToken(id, command).adapter();
+    }
+
+    public MutationResult updateWithToken(String id, UpdateCommand command) {
         ExternalAdapterConfigEntity entity = get(id);
+        if (command.status() != null && command.status() != ExternalAdapterStatus.ACTIVE) {
+            throw new ValidationException("Use DELETE to remove an adapter");
+        }
         ExternalGateProviderPort.ProviderConfig config = providerRegistry.require(entity.getProviderType())
                 .parseAndValidate(command.configYaml() == null ? entity.getConfigYaml() : command.configYaml());
         if (command.configYaml() != null) {
@@ -173,59 +184,116 @@ public class ExternalAdapterConfigService {
         }
         if (command.displayName() != null && !command.displayName().isBlank()) {
             entity.setDisplayName(command.displayName().trim());
+            entity.setActiveDisplayName(command.displayName().trim());
         }
-        // Ротация секрета: старый удаляем только после успешного сохранения —
-        // неудачный save оставил бы адаптер со ссылкой на удалённый секрет
+        ExternalGateCompletionMode effectiveMode = command.completionMode() != null
+                ? command.completionMode() : entity.getCompletionMode();
+        int effectiveTimeout = normalizeTimeout(command.completionTimeoutSeconds() != null
+                ? command.completionTimeoutSeconds() : entity.getCompletionTimeoutSeconds());
+        int effectivePollInterval = normalizePollInterval(command.pollIntervalSeconds() != null
+                ? command.pollIntervalSeconds() : entity.getPollIntervalSeconds());
+        validateCompletionModeAvailability(effectiveMode, effectiveTimeout, effectivePollInterval);
+        ExternalGateCallbackTokenService.IssuedToken token =
+                effectiveMode == ExternalGateCompletionMode.CALLBACK
+                        && entity.getCompletionMode() != ExternalGateCompletionMode.CALLBACK
+                        ? callbackTokenService.issue() : null;
+        entity.setCompletionMode(effectiveMode);
+        entity.setCompletionTimeoutSeconds(effectiveTimeout);
+        entity.setPollIntervalSeconds(effectivePollInterval);
+        if (effectiveMode == ExternalGateCompletionMode.POLLING) {
+            entity.setCallbackTokenHash(null);
+            entity.setCallbackTokenIssuedAt(null);
+        } else if (token != null) {
+            entity.setCallbackTokenHash(token.hash());
+            entity.setCallbackTokenIssuedAt(Instant.now());
+        }
+        if (command.status() != null) {
+            entity.setStatus(command.status());
+        }
+        entity.setUpdatedAt(Instant.now());
+        // Validation above must precede secret storage. Keep the old ref until save succeeds.
         String replacedSecretRef = null;
         if (command.secretValue() != null && !command.secretValue().isBlank()) {
             replacedSecretRef = entity.getSecretRef();
             entity.setSecretRef(secretStore.store(command.secretValue().getBytes(StandardCharsets.UTF_8)));
         }
-        ExternalGateCompletionMode effectiveMode = command.completionMode() != null
-                ? command.completionMode() : entity.getCompletionMode();
-        int effectiveTimeout = command.completionTimeoutSeconds() != null
-                ? command.completionTimeoutSeconds() : entity.getCompletionTimeoutSeconds();
-        int effectivePollInterval = command.pollIntervalSeconds() != null
-                ? command.pollIntervalSeconds() : entity.getPollIntervalSeconds();
-        validateCompletionModeAvailability(effectiveMode, effectiveTimeout, effectivePollInterval);
-        // при смене режима без явного ключа в команде — наследуем ключ сущности
-        UUID effectiveCallbackApiKeyId = command.callbackApiKeyId() != null
-                ? normalizeCallbackApiKey(effectiveMode, command.callbackApiKeyId())
-                : (command.completionMode() != null
-                        ? normalizeCallbackApiKey(effectiveMode, entity.getCallbackApiKeyId())
-                        : entity.getCallbackApiKeyId());
-        entity.setCompletionMode(effectiveMode);
-        entity.setCompletionTimeoutSeconds(effectiveTimeout);
-        entity.setPollIntervalSeconds(effectivePollInterval);
-        entity.setCallbackApiKeyId(effectiveCallbackApiKeyId);
-        if (command.status() != null) {
-            entity.setStatus(command.status());
-        }
-        entity.setUpdatedAt(Instant.now());
         ExternalAdapterConfigEntity saved;
         try {
             saved = configRepository.save(entity);
-        } catch (DataIntegrityViolationException ex) {
+        } catch (RuntimeException ex) {
             if (replacedSecretRef != null) {
                 deleteSecretQuietly(entity.getSecretRef());
                 entity.setSecretRef(replacedSecretRef);
             }
-            throw new ValidationException("Adapter display name already used: " + command.displayName());
+            if (ex instanceof DataIntegrityViolationException) {
+                throw new ValidationException("Adapter display name already used: " + command.displayName());
+            }
+            throw ex;
         }
         if (replacedSecretRef != null) {
             deleteSecretQuietly(replacedSecretRef);
         }
-        return saved;
+        return new MutationResult(saved, token == null ? null : token.plaintext());
     }
 
-    public void delete(String id) {
-        get(id);
-        if (bindingRepository.existsByAdapterId(id)) {
-            throw new ValidationException("Adapter has run bindings and cannot be deleted; disable it instead");
-        }
+    public MutationResult rotateCallbackToken(String id) {
         ExternalAdapterConfigEntity entity = get(id);
-        secretStore.delete(entity.getSecretRef());
-        configRepository.deleteById(id);
+        if (entity.getCompletionMode() != ExternalGateCompletionMode.CALLBACK) {
+            throw new ValidationException("Callback token requires CALLBACK completion mode");
+        }
+        var token = callbackTokenService.issue();
+        entity.setCallbackTokenHash(token.hash());
+        entity.setCallbackTokenIssuedAt(Instant.now());
+        entity.setUpdatedAt(Instant.now());
+        return new MutationResult(configRepository.save(entity), token.plaintext());
+    }
+
+    @Transactional
+    public void delete(UUID projectId, String id) {
+        ExternalAdapterConfigEntity entity = configRepository.lockById(id)
+                .orElseThrow(() -> new NotFoundException("Adapter not found: " + id));
+        if (!entity.getProjectId().equals(projectId)) {
+            throw new NotFoundException("Adapter not found: " + id);
+        }
+        if (entity.getDeletedAt() == null) {
+            if (bindingRepository.existsByAdapterIdAndRunStatusIn(id, RunStatus.activeStatuses())) {
+                throw new ConflictException("Adapter is bound to an active Run: " + id);
+            }
+            entity.setDeletedAt(Instant.now());
+            entity.setActiveDisplayName(null);
+            entity.setStatus(ExternalAdapterStatus.DISABLED);
+            entity.setCallbackTokenHash(null);
+            entity.setCallbackTokenIssuedAt(null);
+            entity.setUpdatedAt(Instant.now());
+            configRepository.save(entity);
+        }
+        if (entity.getSecretDeletedAt() != null) return;
+        Runnable eraseSecret = () -> eraseSecret(entity);
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() { eraseSecret.run(); }
+            });
+        } else {
+            eraseSecret.run();
+        }
+    }
+
+    /** Retried by the scheduler after crashes or temporary SecretStore failures. */
+    public void retryPendingSecretCleanup() {
+        for (ExternalAdapterConfigEntity adapter : configRepository.findPendingSecretCleanup()) {
+            eraseSecret(adapter);
+        }
+    }
+
+    private void eraseSecret(ExternalAdapterConfigEntity adapter) {
+        try {
+            secretStore.delete(adapter.getSecretRef());
+            configRepository.markSecretDeletedAndFinalize(adapter.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Adapter secret deletion can be retried adapter_id={}", adapter.getId(), ex);
+        }
     }
 
     /** Cleanup best-effort: сбой удаления не должен маскировать исходную ошибку. */
@@ -281,14 +349,6 @@ public class ExternalAdapterConfigService {
         }
     }
 
-    private static ExternalGateCompletionMode normalizeCompletionMode(
-            ExternalGateCompletionMode mode, boolean anyCompletionFieldPresent) {
-        if (mode != null) {
-            return mode;
-        }
-        return anyCompletionFieldPresent ? ExternalGateCompletionMode.CALLBACK : ExternalGateCompletionMode.POLLING;
-    }
-
     private static int normalizeTimeout(Integer seconds) {
         if (seconds == null) {
             return 2700;
@@ -309,31 +369,13 @@ public class ExternalAdapterConfigService {
         return seconds;
     }
 
-    /**
-     * В CALLBACK-режиме ключ колбека обязателен (одноразовых токенов больше нет);
-     * в polling — принудительно null. Ключ должен существовать и быть живым.
-     */
-    private UUID normalizeCallbackApiKey(ExternalGateCompletionMode mode, UUID callbackApiKeyId) {
-        if (mode != ExternalGateCompletionMode.CALLBACK) {
-            return null;
-        }
-        if (callbackApiKeyId == null) {
-            throw new ValidationException("callback_api_key_id is required in callback mode");
-        }
-        return apiKeyRepository.findById(callbackApiKeyId)
-                .filter(key -> key.getRevokedAt() == null)
-                .orElseThrow(() -> new ValidationException(
-                        "callback_api_key_id must reference an active API key: " + callbackApiKeyId))
-                .getId();
-    }
-
     private void validateCompletionModeAvailability(
             ExternalGateCompletionMode mode, int timeout, int pollInterval) {
         if (mode == ExternalGateCompletionMode.CALLBACK
                 && (properties.getPublicBaseUrl() == null || properties.getPublicBaseUrl().isBlank())) {
             throw new ValidationException(
-                    "CALLBACK completion requires a public-base-url reachable from the external system;"
-                            + " use polling mode otherwise");
+                    "To use CALLBACK completion, set the HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL environment variable"
+                            + " to a base URL reachable from the external system. Otherwise, use polling mode.");
         }
     }
 

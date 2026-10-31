@@ -543,12 +543,12 @@ class ProjectLaunchProfileServiceTest {
     }
 
     private ExternalAdapterConfigEntity adapter(ExternalAdapterStatus status) {
-        return adapterWithTeam(status, teamId);
+        return adapterWithTeam(status, projectId);
     }
 
     private ExternalAdapterConfigEntity adapterWithTeam(ExternalAdapterStatus status, UUID adapterTeam) {
         return ExternalAdapterConfigEntity.builder()
-                .id("jenkins@ci").teamId(adapterTeam).providerType("jenkins")
+                .id("jenkins@ci").projectId(adapterTeam).providerType("jenkins")
                 .displayName("CI").configYaml("connection: {}").configSha256("x")
                 .secretRef("mem://1").status(status)
                 .createdAt(Instant.now()).updatedAt(Instant.now())

@@ -8,13 +8,13 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepositor
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 
 /**
- * Выбор физического хранилища секретов: при заданном HGSDLC_SECRET_MASTER_KEY —
+ * Выбор физического хранилища секретов: при заданном HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY —
  * AES-GCM в БД, иначе in-memory с предупреждением (dev/тесты).
  */
 @Configuration
 public class ExternalGateSecretStoreConfig {
     private static final Logger log = LoggerFactory.getLogger(ExternalGateSecretStoreConfig.class);
-    static final String MASTER_KEY_ENV = "HGSDLC_SECRET_MASTER_KEY";
+    static final String MASTER_KEY_ENV = "HGSDLC_EXTERNAL_GATE_SECRET_ENCRYPTION_KEY";
 
     @Bean
     public SecretStorePort externalGateSecretStore(ExternalGateSecretRepository repository) {

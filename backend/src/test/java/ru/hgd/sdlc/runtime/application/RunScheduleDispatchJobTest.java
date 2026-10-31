@@ -58,7 +58,8 @@ class RunScheduleDispatchJobTest {
                 clockPort,
                 identityPort,
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(ScmProviderUsageService.class)
+                Mockito.mock(ScmProviderUsageService.class),
+                Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.class)
         );
         job = new RunScheduleDispatchJob(scheduleRepository, runScheduleService, clockPort);
     }

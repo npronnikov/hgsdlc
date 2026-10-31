@@ -39,6 +39,7 @@ class RunScheduleServiceTest {
     private ProjectRepository projectRepository;
     private ScmProviderUsageService scmProviderUsageService;
     private ExecutionStartUseCase executionStartUseCase;
+    private ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService bindingService;
     private RunScheduleService service;
 
     @BeforeEach
@@ -49,6 +50,9 @@ class RunScheduleServiceTest {
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         scmProviderUsageService = Mockito.mock(ScmProviderUsageService.class);
+        bindingService = Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.class);
+        Mockito.when(bindingService.resolve(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(Map.of());
         JsonPayloads jsonPayloads = new JsonPayloads(new ObjectMapper());
         ClockPort clockPort = Mockito.mock(ClockPort.class);
         IdentityPort identityPort = Mockito.mock(IdentityPort.class);
@@ -70,7 +74,8 @@ class RunScheduleServiceTest {
                 clockPort,
                 identityPort,
                 projectRepository,
-                scmProviderUsageService
+                scmProviderUsageService,
+                bindingService
         );
     }
 
@@ -160,5 +165,94 @@ class RunScheduleServiceTest {
         ArgumentCaptor<CreateRunCommand> command = ArgumentCaptor.forClass(CreateRunCommand.class);
         Mockito.verify(executionStartUseCase).createRun(command.capture(), Mockito.isNull());
         Assertions.assertEquals("schedule", command.getValue().launchSource());
+    }
+
+    @Test
+    void triggerUsesSavedAdapterBindingEvenWhenAnotherAdapterAppears() {
+        UUID scheduleId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        Map<String, String> pinned = Map.of("gate", "jenkins@first");
+        RunScheduleEntity schedule = RunScheduleEntity.builder().id(scheduleId).projectId(projectId)
+                .targetBranch("main").flowCanonicalName("flow@test").featureRequest("Scheduled work")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL).gateMode(RunGateMode.REQUIRE_ALL_GATES)
+                .status(RunScheduleStatus.ACTIVE)
+                .externalGateBindingsJson("{\"gate\":\"jenkins@first\"}").build();
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(bindingService.validateStored(projectId, "flow@test", pinned)).thenReturn(pinned);
+        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
+                .thenReturn(RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.CREATED).build());
+        Mockito.when(scheduleRepository.save(schedule)).thenReturn(schedule);
+
+        service.triggerNow(scheduleId);
+
+        ArgumentCaptor<CreateRunCommand> command = ArgumentCaptor.forClass(CreateRunCommand.class);
+        Mockito.verify(executionStartUseCase).createRun(command.capture(), Mockito.isNull());
+        Assertions.assertEquals(pinned, command.getValue().externalGateBindings());
+        Assertions.assertNull(schedule.getLastLaunchErrorCode());
+    }
+
+    @Test
+    void staleBindingRecordsErrorWithoutCreatingRun() {
+        UUID scheduleId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder().id(scheduleId).projectId(projectId)
+                .flowCanonicalName("flow@test").status(RunScheduleStatus.ACTIVE)
+                .externalGateBindingsJson("{\"gate\":\"jenkins@missing\"}")
+                .lastRunId(UUID.randomUUID()).build();
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(scheduleRepository.save(schedule)).thenReturn(schedule);
+        Mockito.when(bindingService.validateStored(Mockito.eq(projectId), Mockito.eq("flow@test"), Mockito.anyMap()))
+                .thenThrow(new ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.BindingException(
+                        "EXTERNAL_ADAPTER_CHOICE_INVALID", "Adapter unavailable"));
+
+        service.triggerNow(scheduleId);
+
+        Mockito.verify(executionStartUseCase, Mockito.never()).createRun(Mockito.any(), Mockito.any());
+        Assertions.assertEquals("failed_to_create", schedule.getLastRunStatus());
+        Assertions.assertEquals("EXTERNAL_ADAPTER_CHOICE_INVALID", schedule.getLastLaunchErrorCode());
+        Assertions.assertNotNull(schedule.getLastRunId());
+    }
+
+    @Test
+    void updateWithoutBindingFieldKeepsPinnedAdapter() {
+        UUID projectId = UUID.randomUUID();
+        UUID scheduleId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(scheduleId).projectId(projectId).flowCanonicalName("flow@test")
+                .externalGateBindingsJson("{\"gate\":\"jenkins@pinned\"}").build();
+        Project project = new Project();
+        project.setId(projectId);
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(project));
+
+        service.update(scheduleId, updateCommand(projectId, null));
+
+        Mockito.verify(bindingService).resolve(projectId, "flow@test",
+                Map.of("gate", "jenkins@pinned"));
+    }
+
+    @Test
+    void updateWithExplicitEmptyBindingMapRequestsNewAutoSelection() {
+        UUID projectId = UUID.randomUUID();
+        UUID scheduleId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(scheduleId).projectId(projectId).flowCanonicalName("flow@test")
+                .externalGateBindingsJson("{\"gate\":\"jenkins@pinned\"}").build();
+        Project project = new Project();
+        project.setId(projectId);
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(project));
+
+        service.update(scheduleId, updateCommand(projectId, Map.of()));
+
+        Mockito.verify(bindingService).resolve(projectId, "flow@test", Map.of());
+    }
+
+    private static CreateRunScheduleCommand updateCommand(UUID projectId, Map<String, String> bindings) {
+        return new CreateRunScheduleCommand(projectId, "main", "flow@test", "Scheduled work",
+                "isolated_attempt_sessions", "local", "require_all_gates", null, Map.of(),
+                java.util.List.of(), false, "0 0 * * * *", "UTC", "skip", java.util.List.of(),
+                Map.of(), null, Map.of(), bindings);
     }
 }

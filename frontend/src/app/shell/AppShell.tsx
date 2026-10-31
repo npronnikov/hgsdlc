@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Alert, Button, Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
 import {
   ApartmentOutlined,
+  AppstoreOutlined,
   BarChartOutlined,
   BulbOutlined,
   CalendarOutlined,
@@ -14,7 +15,6 @@ import {
   MoonOutlined,
   LogoutOutlined,
   PlayCircleOutlined,
-  ProjectOutlined,
   RobotOutlined,
   SettingOutlined,
   SunOutlined,
@@ -77,7 +77,7 @@ export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
     execution.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
   }
   const management: NavItem[] = [
-    { key: '/projects', icon: <ProjectOutlined />, label: t('nav.projects') },
+    { key: '/projects', icon: <AppstoreOutlined />, label: t('nav.projects') },
     { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') },
   ];
   const catalog: NavItem[] = [];

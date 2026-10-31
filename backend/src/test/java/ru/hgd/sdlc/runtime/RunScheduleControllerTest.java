@@ -85,6 +85,27 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void createScheduleRejectsNullExternalGateBindingWithBadRequest() throws Exception {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("project_id", project.getId());
+        request.put("flow_canonical_name", flow.getCanonicalName());
+        request.put("feature_request", "Scheduled launch");
+        request.put("ai_session_mode", "isolated_attempt_sessions");
+        request.put("publish_mode", "local");
+        request.put("cron_expr", "0 */30 * * * *");
+        request.put("timezone", "UTC");
+        request.put("overlap_strategy", "skip");
+        request.put("external_gate_bindings", java.util.Collections.singletonMap("gate", null));
+
+        mockMvc.perform(post("/api/run-schedules")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"));
+    }
+
+    @Test
     void createSchedulePersistsRepositorySelectionFields() throws Exception {
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("project_id", project.getId());

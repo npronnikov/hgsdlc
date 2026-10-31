@@ -41,9 +41,7 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
 
     @Override
     protected List<String> rootKeys() {
-        // callback — только contextPlacement (куда класть контекст гейта в
-        // callback-режиме); сами completion-настройки — поля адаптера в БД
-        return List.of("job", "callback");
+        return List.of("job");
     }
 
     @Override
@@ -79,15 +77,7 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
             });
         }
 
-        JenkinsGateConfig.ContextPlacement placement = JenkinsGateConfig.ContextPlacement.BODY;
-        if (raw.root().get("callback") instanceof Map<?, ?> callback) {
-            Object cp = callback.get("contextPlacement");
-            if (cp != null) {
-                placement = parseEnum(cp, JenkinsGateConfig.ContextPlacement.class, "callback.contextPlacement");
-            }
-        }
-
-        return new JenkinsGateConfig(baseUrl, username, crumb, jobPath, parameters, placement);
+        return new JenkinsGateConfig(baseUrl, username, crumb, jobPath, parameters);
     }
 
     @Override
@@ -151,13 +141,8 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
         headers.put("Content-Type", "application/x-www-form-urlencoded");
 
         if (context.completionMode() == ExternalGateCompletionMode.CALLBACK) {
-            if (cfg.contextPlacement() == JenkinsGateConfig.ContextPlacement.HEADERS) {
-                headers.put("X-HGSDLC-Gate-Id", context.gateId().toString());
-                headers.put("X-HGSDLC-Callback-Url", nullToEmpty(context.callbackUrl()));
-            } else {
-                params.put("HGSDLC_GATE_ID", context.gateId().toString());
-                params.put("HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
-            }
+            params.put("HGSDLC_GATE_ID", context.gateId().toString());
+            params.put("HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
         }
         StringBuilder body = new StringBuilder();
         params.forEach((key, value) -> {
