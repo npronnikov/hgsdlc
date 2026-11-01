@@ -28,7 +28,6 @@ const MAKE_REPO_SCRIPT = resolve(__dirname, '../scripts/make-fixture-repo.sh');
 // host=localhost (совпадает с api_base_url e2e-провайдера); git клонирует его локально.
 const SCM_PROVIDER_API_BASE = 'http://localhost';
 const fixtureRepoUrl = (rawPath: string): string => `file://localhost${rawPath}`;
-const SMOKE_FLOW_PATH = resolve(__dirname, '../../docs/aidlc/flows/gate-workbench-smoke-test/1.0/FLOW.yaml');
 const STORAGE_STATE_PATH = process.env.E2E_STORAGE_STATE
   ? resolve(process.env.E2E_STORAGE_STATE)
   : resolve(__dirname, '../storageState.json');
@@ -355,7 +354,7 @@ export class World {
    * rv > 0 — жёсткое значение 0 даёт 409 «resource_version mismatch for draft».
    */
   async publishFlow(name: 'smoke' | string = 'smoke'): Promise<this> {
-    const path = name === 'smoke' ? SMOKE_FLOW_PATH : resolve(FLOWS_DIR, `${name}.yaml`);
+    const path = resolve(FLOWS_DIR, `${name}.yaml`);
     const yaml = readFileSync(path, 'utf8');
     const { id, canonical } = flowMeta(yaml);
     if (!id) throw new Error(`publishFlow(${name}): no 'id:' in ${path}`);
@@ -397,7 +396,7 @@ export class World {
   }
 
   private async saveFlow(name: string, publish: boolean): Promise<this> {
-    const path = name === 'smoke' ? SMOKE_FLOW_PATH : resolve(FLOWS_DIR, `${name}.yaml`);
+    const path = resolve(FLOWS_DIR, `${name}.yaml`);
     const fixtureYaml = readFileSync(path, 'utf8');
     const fixture = flowMeta(fixtureYaml);
     if (!fixture.id) throw new Error(`saveFlow(${name}): no 'id:' in ${path}`);

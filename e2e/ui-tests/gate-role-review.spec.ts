@@ -210,10 +210,10 @@ async function noAuxiliaryUi(page: Page) {
 test('initial, reviewer, final and closed phases retain permissions and code history', async ({ page }) => {
   const { model, errors } = await prepare(page, reviewFixture({ permissions: { ...reviewFixture().permissions, can_start_review: true } }));
   await noAuxiliaryUi(page); await loadedCode(page);
-  await page.getByRole('button', { name: 'Approval participants', exact: true }).click();
+  await page.getByRole('button', { name: 'Participants', exact: true }).click();
   await expect(page.getByRole('img', { name: 'PRODUCT_OWNER: Pending' })).toBeVisible();
   await expect(page.getByRole('img', { name: 'QA: Pending' })).toBeVisible();
-  await page.getByRole('button', { name: 'Approval participants', exact: true }).click();
+  await page.getByRole('button', { name: 'Participants', exact: true }).click();
   await openAction(page, 'Approve', 'review');
   await expect(page.getByTestId('gate-action-drawer').getByRole('button', { name: 'OK', exact: true })).toBeVisible();
   await expect(page.locator('.human-gate-review-choice-hint')).toBeVisible();
@@ -247,7 +247,7 @@ test('a losing reviewer reads the claimed slot without decision or comment actio
   await expect(page.getByRole('button', { name: 'Actions', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-comment-id="read-only"]')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Approval participants', exact: true }).click();
+  await page.getByRole('button', { name: 'Participants', exact: true }).click();
   await expect(page.getByText('qa-winner', { exact: true })).toBeVisible();
   expect(model.requests).toHaveLength(0); expect(model.decisions).toHaveLength(0); expect(errors).toEqual([]);
 });
@@ -263,9 +263,9 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
       ], permissions: { ...reviewFixture().permissions, can_start_review: true },
     }), language, false, [thread('drawer-context')]);
     await loadedCode(page); await expect(page.locator('.hg-viewed-progress')).toContainText('1/2');
-    const participants = page.getByRole('button', { name: language === 'ru' ? 'Участники согласования' : 'Approval participants', exact: true });
+    const participants = page.getByRole('button', { name: language === 'ru' ? 'Участники' : 'Participants', exact: true });
     await participants.click(); await expect(page.locator('.gate-review-people')).toBeVisible();
-    await expect(page.getByRole('list', { name: language === 'ru' ? 'Участники согласования' : 'Approval participants' })).toBeVisible();
+    await expect(page.getByRole('list', { name: language === 'ru' ? 'Участники' : 'Participants' })).toBeVisible();
     await expect(page.locator('.gate-review-person')).toHaveCount(3);
     await expect(page.locator('.gate-review-person-copy > strong')).toHaveText(['Иван Петров', 'Анна Смирнова', 'Мария Иванова']);
     await expect(page.locator('.ant-popover:not(.ant-popover-hidden)')).toHaveCSS('opacity', '1');
