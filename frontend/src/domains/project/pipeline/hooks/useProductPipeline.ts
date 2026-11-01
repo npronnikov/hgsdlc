@@ -36,8 +36,7 @@ import {
   approveGate,
   projectRepositories,
 } from '../api';
-import { fetchProjectLaunchProfiles } from '@domains/runtime/run-launch/api/launchProfilesApi';
-import type { ProjectLaunchProfile } from '@domains/runtime/run-launch/model/launchProfileTypes';
+import { fetchProjectLaunchProfiles, type ProjectLaunchProfile } from '@domains/runtime/run-launch';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   buildFlowNodeMeta,
