@@ -1,6 +1,6 @@
-id: role-review-manual-test
+id: gate-multiple-review
 version: "1.0"
-canonical_name: role-review-manual-test@1.0
+canonical_name: gate-multiple-review@1.0
 title: Пример ролевого ревью
 description: >
   AI создаёт простой калькулятор. PRODUCT_OWNER проверяет результат
