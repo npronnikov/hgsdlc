@@ -1,8 +1,8 @@
 package ru.hgd.sdlc.application.externalgate.port.out;
 
 /**
- * Хранилище секретов адаптеров. Значение никогда не попадает в БД:
- * физическое хранилище — AES-GCM-таблица (encdb://) или in-memory для dev/тестов.
+ * Хранилище секретов адаптеров. В БД попадает только шифротекст AES-GCM;
+ * открытое значение никогда не возвращается через API.
  */
 public interface SecretStorePort {
 

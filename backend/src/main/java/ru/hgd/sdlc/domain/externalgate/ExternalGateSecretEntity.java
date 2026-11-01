@@ -15,7 +15,7 @@ import java.util.UUID;
 
 /**
  * Шифротекст секрета адаптера (AES-GCM). Master key живёт вне БД
- * (env HGSDLC_SECRET_STORE_ENCRYPTION_KEY или OS keychain) и здесь не хранится.
+ * (env HGSDLC_SECRET_STORE_ENCRYPTION_KEY) и здесь не хранится.
  */
 @Getter
 @Setter

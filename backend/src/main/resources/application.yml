@@ -106,6 +106,8 @@ runtime:
       initial-backoff: 3s
       max-backoff: 30s
   external-gate:
+    # Обязательный постоянный ключ для шифрования секретов адаптеров в БД.
+    secret-store-encryption-key: ${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:}
     # Исходящие HTTP ядра внешнего гейта (trigger/poll и evidence отдельно)
     http-timeout: ${HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT:15s}
     evidence-timeout: 8s

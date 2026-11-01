@@ -1694,7 +1694,7 @@ Run и node execution сохраняют ACP session/model metadata и provider-
 
 ```bash
 # Backend
-cd backend && ./gradlew bootRun
+cd backend && HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>' ./gradlew bootRun
 
 # Frontend
 cd frontend && npm install && npm run dev

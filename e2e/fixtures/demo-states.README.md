@@ -7,7 +7,8 @@
 
 ```bash
 # свежий бэкенд (in-memory H2, admin/admin)
-cd backend && SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --args=--server.port=18101
+cd backend && HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+  SPRING_PROFILES_ACTIVE=e2e SERVER_PORT=18101 ./gradlew bootRun
 
 # сид (из корня репозитория); DEMO_KEEP_ALIVE=1 оставляет fake Jenkins живым
 # для кейса WAITING — процесс не завершается, Ctrl+C — остановить

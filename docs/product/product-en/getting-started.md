@@ -4,7 +4,7 @@ title: Installation and first sign-in
 group: Getting started
 order: 3.5
 status: active
-last_updated: 2026-09-25
+last_updated: 2026-11-01
 ---
 
 # Installation and first sign-in
@@ -45,10 +45,11 @@ From the repository root:
 
 ```bash
 cd backend
+export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<saved Base64 key>'
 SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 ```
 
-Leave the terminal open. Check that Gradle uses Java 21. Database migrations are applied when the application starts.
+Generate the key once with `openssl rand -base64 32` and keep it for subsequent starts; see the [local installation guide](../../user-guide/getting-started/local-installation.md#настроить-external-gates). Leave the terminal open. Check that Gradle uses Java 21. Database migrations are applied when the application starts.
 
 ## 4. Start the UI
 

@@ -5,7 +5,7 @@
 ## Перед началом
 
 1. Убедитесь, что backend может обращаться к Jenkins/GitLab, а выбранная job или pipeline может проверить ветку Run. При входе в гейт HG SDLC публикует рабочую ветку в remote и передаёт её имя внешней системе.
-2. Настройте `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, чтобы секреты адаптеров сохранялись после перезапуска backend. Без ключа они остаются только в памяти процесса. Для режима `CALLBACK` задайте также `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL`, доступный внешней системе. См. [локальную установку](../getting-started/local-installation.md#настроить-external-gates) или [Docker Compose](../getting-started/docker-installation.md).
+2. Настройте обязательный `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, чтобы секреты адаптеров сохранялись зашифрованными в БД после перезапуска backend. Без ключа backend не запустится. Для режима `CALLBACK` задайте также `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL`, доступный внешней системе. См. [локальную установку](../getting-started/local-installation.md#настроить-external-gates) или [Docker Compose](../getting-started/docker-installation.md).
 3. Подготовьте Jenkins username и API token либо GitLab access token с доступом к нужному проекту и запуску pipeline. Секрет вводится отдельно от YAML и повторно не показывается.
 
 ## Создать и проверить адаптер

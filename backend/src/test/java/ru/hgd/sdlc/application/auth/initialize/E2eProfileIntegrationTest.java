@@ -35,7 +35,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         properties = {
                 "DB_URL=jdbc:h2:mem:unrelated_e2e;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
                 "DB_USERNAME=unrelated",
-                "DB_PASSWORD=unrelated"
+                "DB_PASSWORD=unrelated",
+                "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         }
 )
 @ActiveProfiles("e2e")

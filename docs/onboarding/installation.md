@@ -55,6 +55,7 @@ docker compose -f deploy/compose.dev.yaml ps
 cd /Users/nick/IdeaProjects/human-guided-development/backend
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 export PATH="$JAVA_HOME/bin:$PATH"
+export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
 SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 ```
 
@@ -112,6 +113,7 @@ docker compose -f deploy/compose.dev.yaml down -v
 
 ```bash
 cd /Users/nick/IdeaProjects/human-guided-development/backend
+export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
 ./gradlew bootRun
 ```
 

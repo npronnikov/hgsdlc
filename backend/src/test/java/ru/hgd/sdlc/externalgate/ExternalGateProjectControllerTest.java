@@ -107,7 +107,7 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("INSERT INTO external_adapter_config "
                 + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
                 + "secret_ref, status, created_at, updated_at, resource_version) "
-                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'missing-secret', 'ACTIVE', ?, ?, 0)",
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'mem://legacy', 'ACTIVE', ?, ?, 0)",
                 id, project.getId(), now, now);
         UUID runId = UUID.randomUUID();
         runRepository.save(RunEntity.builder().id(runId).projectId(project.getId())

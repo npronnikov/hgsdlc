@@ -32,6 +32,11 @@ bench:
   scheduler:
     enabled: false
 
+runtime:
+  external-gate:
+    # Только для тестовой H2; не использовать для реальных секретов.
+    secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
 # Прогон тестов не нуждается в INFO-шуме приложения (runtime_event, liquibase,
 # hibernate): синхронный лог на каждый чих — это заметные секунды на сьют
 logging:

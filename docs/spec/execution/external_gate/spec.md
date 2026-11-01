@@ -99,8 +99,9 @@ polling или входящий callback и продолжает Flow по од�
 
 ### REQ-04: Безопасность
 
-- Секрет адаптера вводится write-only, хранится AES-256-GCM (master key из
-  `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, вне БД) либо in-memory без ключа; никогда не возвращается API.
+- Секрет адаптера вводится write-only, хранится AES-256-GCM (обязательный master key из
+  `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, вне БД); без ключа backend не запускается;
+  секрет никогда не возвращается API.
 - Заголовки авторизации, callback-токены и crumb редактируются до записи в журнал.
 - Callback-endpoint публичен (permitAll), авторизация — токен своего ACTIVE-адаптера
   и того же проекта только в режиме CALLBACK:

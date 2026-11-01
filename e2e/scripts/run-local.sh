@@ -67,6 +67,11 @@ done
 : "${BACKEND_PORT:=$((BACKEND_PORT_BASE + INSTANCE))}"
 : "${FRONTEND_PORT:=$((FRONTEND_PORT_BASE + INSTANCE))}"
 
+if [[ "$SKIP_BACKEND" -eq 0 && -z "${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:-}" ]]; then
+  echo "HGSDLC_SECRET_STORE_ENCRYPTION_KEY is required; generate it once with openssl rand -base64 32" >&2
+  exit 2
+fi
+
 RUN_DIR="$E2E_DIR/.run/inst-$INSTANCE"
 mkdir -p "$RUN_DIR/test-results" "$RUN_DIR/report"
 

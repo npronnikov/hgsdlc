@@ -246,6 +246,7 @@ AI-заглушка не создаёт. Эти ограничения треб�
 
 ```bash
 cd e2e && npm install && npx playwright install --with-deps chromium
+export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ./scripts/run-local.sh                       # все e2e-тесты (be :18080, fe :14173)
 ./scripts/run-local.sh -- tests/gate-rework  # один сценарий
 ./scripts/run-local.sh --skip-build          # переиспользовать готовый frontend/dist
@@ -256,7 +257,8 @@ cd e2e && npm install && npx playwright install --with-deps chromium
 
 ```bash
 # 1. backend (H2, профиль e2e — активирует заглушку claude-агента):
-cd backend && SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun
+cd backend && HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+  SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun
 # 2. frontend preview:
 cd frontend && npm run build && npm run preview   # :4173
 # 3. e2e-тесты:

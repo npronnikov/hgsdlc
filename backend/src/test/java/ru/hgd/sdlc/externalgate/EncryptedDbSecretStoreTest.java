@@ -70,6 +70,16 @@ class EncryptedDbSecretStoreTest {
     }
 
     @Test
+    void deleteAcceptsLegacyInMemoryReferenceAfterUpgrade() {
+        var store = new EncryptedDbSecretStore(inMemoryRepo(), masterKey());
+
+        store.delete("mem://legacy");
+
+        assertThatThrownBy(() -> store.resolve("mem://legacy"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void tamperedCiphertextFailsClosed() {
         var repo = inMemoryRepo();
         var store = new EncryptedDbSecretStore(repo, masterKey());

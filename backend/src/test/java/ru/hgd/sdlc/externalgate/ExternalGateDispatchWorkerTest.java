@@ -90,7 +90,7 @@ class ExternalGateDispatchWorkerTest {
                         .bindingSource("AUTO_SINGLE").boundAt(Instant.now()).build()));
         ExternalAdapterConfigEntity adapter = ExternalAdapterConfigEntity.builder()
                 .id("jenkins@t").providerType("jenkins").displayName("t")
-                .configYaml("connection: {}").configSha256("x").secretRef("mem://1")
+                .configYaml("connection: {}").configSha256("x").secretRef("encdb://1")
                 .createdAt(Instant.now()).updatedAt(Instant.now()).build();
         when(adapterConfigRepository.findById("jenkins@t")).thenReturn(Optional.of(adapter));
 
@@ -110,7 +110,7 @@ class ExternalGateDispatchWorkerTest {
 
     @Test
     void unavailableSecretFailsGateInsteadOfSilentRetryLoop() {
-        when(secretStore.resolve("mem://1")).thenThrow(new IllegalStateException("in-memory secret lost"));
+        when(secretStore.resolve("encdb://1")).thenThrow(new IllegalStateException("Secret not found"));
 
         worker.dispatchPending();
 

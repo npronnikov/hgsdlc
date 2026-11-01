@@ -4,7 +4,7 @@ title: Jenkins и GitLab CI как внешние гейты
 group: Интеграции
 order: 27
 status: implemented
-last_updated: 2026-10-31
+last_updated: 2026-11-01
 id: INT-003
 domain: integrations
 ---
@@ -15,7 +15,7 @@ domain: integrations
 
 ## Подготовить подключение
 
-Участник команды проекта (кроме `PRODUCT_OWNER`), `ADMIN` или `FLOW_CONFIGURATOR` создаёт адаптер в **настройках проекта → External Gates**. Укажите провайдера, имя, YAML подключения, отдельный секрет и таймаут. Для Jenkins нужны `connection.baseUrl`, `connection.username`, `job.path` и API token пользователя. Для GitLab CI — `connection.baseUrl`, `project.id`, `project.ref` и access token. Проверьте подключение; для запуска адаптер должен быть `ACTIVE`. Секреты сохраняются между перезапусками при заданном `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`.
+Участник команды проекта (кроме `PRODUCT_OWNER`), `ADMIN` или `FLOW_CONFIGURATOR` создаёт адаптер в **настройках проекта → External Gates**. Укажите провайдера, имя, YAML подключения, отдельный секрет и таймаут. Для Jenkins нужны `connection.baseUrl`, `connection.username`, `job.path` и API token пользователя. Для GitLab CI — `connection.baseUrl`, `project.id`, `project.ref` и access token. Проверьте подключение; для запуска адаптер должен быть `ACTIVE`. Для запуска backend обязателен `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`; секреты адаптеров сохраняются зашифрованными в БД.
 
 ```yaml
 # Jenkins

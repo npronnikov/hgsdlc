@@ -63,8 +63,8 @@ class ExternalGateContextSmokeTest {
         // gitlab-провайдер зарегистрирован тем же реестром
         assertThat(providerRegistry.require("gitlab")).isSameAs(gitLabProvider);
         assertThat(providerRegistry.supports("gitlab")).isTrue();
-        // Без master key секрет-стор деградирует в in-memory, но остаётся рабочим
         String ref = secretStore.store("token".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(ref).startsWith("encdb://");
         assertThat(new String(secretStore.resolve(ref), java.nio.charset.StandardCharsets.UTF_8))
                 .isEqualTo("token");
     }

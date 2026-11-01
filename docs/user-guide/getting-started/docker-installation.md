@@ -52,12 +52,13 @@ cp .env.prod.example .env.prod
 - `INITIAL_ADMIN_USERNAME`;
 - `INITIAL_ADMIN_PASSWORD_FILE=/opt/hgsdlc/secrets/initial-admin-password`.
 
-Для External Gates добавьте в `.env.prod`:
+Для запуска backend обязательно заполните в `.env.prod` ключ шифрования секретов.
+Параметры External Gates:
 
 - `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` — один раз сгенерированный
   `openssl rand -base64 32` ключ для шифрования токенов адаптеров в БД. Храните его
   между обновлениями и перезапусками: при потере ключа сохранённые токены нельзя расшифровать.
-  Если оставить значение пустым, токены будут храниться только в памяти backend.
+  Если оставить значение пустым, Docker Compose не запустит backend.
 - `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` — базовый URL HGSDLC, доступный из Jenkins/GitLab,
   например `https://hgsdlc.example.com`. Нужен для режима входящего запроса;
   для опроса результата его можно оставить пустым.

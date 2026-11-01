@@ -7,7 +7,7 @@ last_updated: 2026-10-30
 # Design: External Gate
 
 Концепт: HGSDLC External Gate v6.x (kernel + provider SPI,
-late binding, два режима завершения). Vault исключён: секреты — AES-GCM в БД / in-memory.
+late binding, два режима завершения). Vault исключён: секреты — AES-GCM в БД.
 
 ## Модель данных (Liquibase `103`, `113`, `115`, `116`, `117`, `118`)
 
@@ -57,8 +57,8 @@ late binding, два режима завершения). Vault исключён:
 - `adapters/externalgate` — `JdkExternalHttpTransport` (классификация транспортных сбоев),
   `jenkins/JenkinsExternalGateProvider` (safe YAML, вложенные job URL, buildWithParameters,
   queue/build poll, callback, evidence: artifact → testReport → console).
-- `adapters/persistence/externalgate` — SecretStore-ы: `EncryptedDbSecretStore` (AES-256-GCM,
-  master key из `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`), `InMemorySecretStore` (dev/тесты, warn при старте).
+- `adapters/persistence/externalgate` — `EncryptedDbSecretStore` (AES-256-GCM,
+  обязательный master key из `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`; без него старт запрещён).
 
 ## Интеграция с движком
 

@@ -4,7 +4,7 @@ title: Установка и первый вход
 group: Начало работы
 order: 3.5
 status: active
-last_updated: 2026-09-25
+last_updated: 2026-11-01
 ---
 
 # Установка и первый вход
@@ -45,10 +45,11 @@ docker compose -f deploy/compose.dev.yaml ps
 
 ```bash
 cd backend
+export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
 SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 ```
 
-Оставьте терминал открытым. Проверьте, что Gradle использует Java 21. Миграции БД применяются при старте приложения.
+Ключ создайте один раз командой `openssl rand -base64 32` и сохраняйте для следующих запусков; [подробная инструкция](../../user-guide/getting-started/local-installation.md#настроить-external-gates). Оставьте терминал открытым. Проверьте, что Gradle использует Java 21. Миграции БД применяются при старте приложения.
 
 ## 4. Запустите интерфейс
 

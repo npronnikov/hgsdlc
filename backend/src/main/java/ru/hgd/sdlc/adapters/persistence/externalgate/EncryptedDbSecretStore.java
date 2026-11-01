@@ -89,6 +89,11 @@ public class EncryptedDbSecretStore implements SecretStorePort {
 
     @Override
     public void delete(String reference) {
+        // После обновления mem:// может остаться в конфигурации адаптера, но его
+        // значение уже исчезло вместе со старым процессом. Удалять физически нечего.
+        if (reference != null && reference.startsWith("mem://")) {
+            return;
+        }
         repository.deleteById(parseRef(reference));
     }
 
