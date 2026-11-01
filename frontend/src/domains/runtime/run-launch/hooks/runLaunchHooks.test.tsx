@@ -28,15 +28,6 @@ import { FeatureRequestComposer } from '../ui/ParamsSection';
 import type { UseRunLaunchResult } from '../hooks';
 import type { LaunchConfig, RunModelPreflightResponse, RunLaunchParams } from '../model';
 
-// Канонический мок-харнесс run-launch-хуков (рецепт gate): '../api' — importActual-spread
-// c vi.fn на каждой замоканной исходниками функции и делегированием реалу по умолчанию
-// (describe переопределяет семантику в своём beforeEach; mockReset внутри describe стирает
-// делегирование в noop — как в исходных сьютах, каждый тест ставит свою имплементацию).
-// react-router-dom — spread с подменой только useNavigate (голая фабрика из useRunLaunchActions
-// голодала бы MemoryRouter/useSearchParams в prefill/composed). @shared/index — spread
-// с моками message/writeLastRunId (isFormValidationError остаётся реальным: ошибки в тестах
-// без errorFields → false, семантика совпадает с исходным моком useRunLaunchActions).
-
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), retry: vi.fn(), errorFrom: vi.fn() }));
 
 vi.mock('react-router-dom', async () => {
@@ -44,35 +35,18 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => mocks.navigate };
 });
 
-const apiActual = vi.hoisted(() => ({
-  createRun: null as null | typeof import('../api')['createRun'],
-  preflightRunModels: null as null | typeof import('../api')['preflightRunModels'],
-  fetchRunLaunchParams: null as null | typeof import('../api')['fetchRunLaunchParams'],
-  fetchProjects: null as null | typeof import('../api')['fetchProjects'],
-  fetchFlows: null as null | typeof import('../api')['fetchFlows'],
-  fetchFlowDetails: null as null | typeof import('../api')['fetchFlowDetails'],
-  fetchRuntimeSettings: null as null | typeof import('../api')['fetchRuntimeSettings'],
+// Не импортируем настоящий API внутри фабрики: runLaunchApi → pipeline →
+// run-launch возвращается к этому модулю и загружает хуки до установки моков.
+// Каждый тест явно задаёт ответы API, общих реальных запросов здесь нет.
+vi.mock('../api', () => ({
+  createRun: vi.fn(),
+  preflightRunModels: vi.fn(),
+  fetchRunLaunchParams: vi.fn(),
+  fetchProjects: vi.fn(),
+  fetchFlows: vi.fn(),
+  fetchFlowDetails: vi.fn(),
+  fetchRuntimeSettings: vi.fn(),
 }));
-vi.mock('../api', async () => {
-  const actual = await vi.importActual<typeof import('../api')>('../api');
-  apiActual.createRun = actual.createRun;
-  apiActual.preflightRunModels = actual.preflightRunModels;
-  apiActual.fetchRunLaunchParams = actual.fetchRunLaunchParams;
-  apiActual.fetchProjects = actual.fetchProjects;
-  apiActual.fetchFlows = actual.fetchFlows;
-  apiActual.fetchFlowDetails = actual.fetchFlowDetails;
-  apiActual.fetchRuntimeSettings = actual.fetchRuntimeSettings;
-  return {
-    ...actual,
-    createRun: vi.fn(),
-    preflightRunModels: vi.fn(),
-    fetchRunLaunchParams: vi.fn(),
-    fetchProjects: vi.fn(),
-    fetchFlows: vi.fn(),
-    fetchFlowDetails: vi.fn(),
-    fetchRuntimeSettings: vi.fn(),
-  };
-});
 
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
@@ -89,16 +63,8 @@ vi.mock('@shared/index', async () => {
   };
 });
 
-// Дефолт каждого теста — делегирование настоящим api-функциям; чужие clearAllMocks
-// в describe/beforeEach не трогают имплементации, поэтому делегирование переживает их.
 beforeEach(() => {
-  vi.mocked(createRun).mockImplementation((...args) => apiActual.createRun!(...args));
-  vi.mocked(preflightRunModels).mockImplementation((...args) => apiActual.preflightRunModels!(...args));
-  vi.mocked(fetchRunLaunchParams).mockImplementation((...args) => apiActual.fetchRunLaunchParams!(...args));
-  vi.mocked(fetchProjects).mockImplementation((...args) => apiActual.fetchProjects!(...args));
-  vi.mocked(fetchFlows).mockImplementation((...args) => apiActual.fetchFlows!(...args));
-  vi.mocked(fetchFlowDetails).mockImplementation((...args) => apiActual.fetchFlowDetails!(...args));
-  vi.mocked(fetchRuntimeSettings).mockImplementation((...args) => apiActual.fetchRuntimeSettings!(...args));
+  vi.resetAllMocks();
 });
 
 describe('useRunLaunchActions.test', () => {
