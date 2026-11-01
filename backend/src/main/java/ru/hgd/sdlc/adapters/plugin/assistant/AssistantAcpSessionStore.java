@@ -128,7 +128,7 @@ public class AssistantAcpSessionStore {
 
     /**
      * Админ-артефакты в воркспейс живой сессии: свежий срез лога приложения и
-     * admin-only скиллы (гейт canViewAppLogs — на контроллере; поэтому же они не
+     * закрытые скиллы (гейт canViewAppLogs — на контроллере; поэтому же они не
      * материализуются при создании сессии — респавн из ask-пути не знает прав
      * пользователя). Нет сессии, соединение мертво или ошибка записи — тихий
      * no-op: артефакты вспомогательные и не должны ронять user-turn.
@@ -305,7 +305,7 @@ public class AssistantAcpSessionStore {
             String agent = agentName();
             workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
             try {
-                // admin-only скиллы сюда не входят: они приезжают per-turn через
+                // закрытые скиллы сюда не входят: они приезжают per-turn через
                 // refreshAdminArtifacts под гейтом canViewAppLogs
                 skillMaterializer.materializeInto(skillsDir(workspace));
             } catch (RuntimeException ex) {

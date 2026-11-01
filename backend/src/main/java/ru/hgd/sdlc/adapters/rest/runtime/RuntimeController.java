@@ -233,7 +233,7 @@ public class RuntimeController {
 
     @GetMapping("/runtime/workspace-cleanup")
     public WorkspaceCleanupStatusResponse getWorkspaceCleanupStatus(@AuthenticationPrincipal User user) {
-        authorizationService.requirePlatformOperator(user, "Workspace cleanup is available only to platform operators");
+        authorizationService.requireSettingsView(user);
         return mapper.toWorkspaceCleanupStatusResponse(
                 executionQueryUseCase.findWorkspaceCleanupLog(),
                 executionQueryUseCase.getWorkspaceDiskSpace()
@@ -246,7 +246,7 @@ public class RuntimeController {
             @RequestParam("to") Instant to,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requirePlatformOperator(user, "Server state metrics are available only to platform operators");
+        authorizationService.requireSettingsView(user);
         return new ServerStateMetricsResponse(
                 serverMetricSamplerService.findSamples(from, to).stream()
                         .map(sample -> new ServerStateMetricSampleResponse(

@@ -34,7 +34,7 @@ export interface UseWorkspaceCleanupResult {
   triggerPurge: (deleteBefore: string) => Promise<boolean>;
 }
 
-export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult {
+export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResult {
   const { t } = useTranslation();
   const [status, setStatus] = useState<WorkspaceCleanupStatus | null>(null);
   const [settings, setSettings] = useState<ServerStateSettings>(DEFAULT_SERVER_STATE_SETTINGS);
@@ -108,10 +108,10 @@ export function useWorkspaceCleanup(readOnly = false): UseWorkspaceCleanupResult
   }, [loadStatus, t]);
 
   useEffect(() => {
-    // readOnly (нет operator-прав на статус) всё равно тянет сами настройки —
-    // показывать серверные значения, а не зашитые дефолты
-    void load(!readOnly);
-  }, [load, readOnly]);
+    // В панели «Память» и в readonly-настройках статус очистки не нужен,
+    // но сами настройки читаем, чтобы показывать серверные значения.
+    void load(!skipStatus);
+  }, [load, skipStatus]);
 
   const saveSettings = useCallback(async (values: ServerStateSettings) => {
     setSaving(true);

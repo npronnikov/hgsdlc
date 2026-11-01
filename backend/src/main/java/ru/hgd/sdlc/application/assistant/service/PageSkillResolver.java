@@ -73,9 +73,9 @@ public class PageSkillResolver implements SkillMaterializerPort {
         return STEMS_BY_SCREEN.getOrDefault(screen, List.of());
     }
 
-    // Skills carrying admin-only data (the platform log tail); never materialized or
+    // Skills carrying operator-only data (the platform log tail); never materialized or
     // hinted for users without canViewAppLogs — the skill text alone would leak nothing,
-    // but promising it to a non-admin invites fabricated "log readings".
+    // but promising it to a team member invites fabricated "log readings".
     public static final Set<String> ADMIN_ONLY_STEMS = Set.of("app-logs");
 
     @Override
@@ -87,13 +87,13 @@ public class PageSkillResolver implements SkillMaterializerPort {
     private final WorkspacePort workspacePort;
     private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
 
-    /** Write {@code <stem>/SKILL.md} per non-underscore skill; admin-only stems NOT included. */
+    /** Write {@code <stem>/SKILL.md} per non-underscore skill; log-gated stems NOT included. */
     @Override
     public void materializeInto(Path skillsDir) {
         materialize(skillsDir, null, false);
     }
 
-    /** Materialize only the {@linkplain #ADMIN_ONLY_STEMS admin-only stems} under {@code skillsDir}. */
+    /** Materialize only the {@linkplain #ADMIN_ONLY_STEMS log-gated stems} under {@code skillsDir}. */
     @Override
     public void materializeAdminSkillsInto(Path skillsDir) {
         materialize(skillsDir, ADMIN_ONLY_STEMS, true);

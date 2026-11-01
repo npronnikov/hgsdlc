@@ -3031,13 +3031,25 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void workspaceCleanupStatusReturns403ForTeamUser() throws Exception {
+    void workspaceCleanupStatusReturnsGlobalLogAndDiskForTeamUser() throws Exception {
         var team = createTeam("cleanup-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+        RunEntity otherTeamRun = persistRun("other-team-cleanup", Instant.now().minus(Duration.ofDays(4)));
+        cleanupLogJpaRepository.save(RunWorkspaceCleanupLogEntity.builder()
+                .id(UUID.randomUUID())
+                .cleanedAt(Instant.now().minusSeconds(60))
+                .runId(otherTeamRun.getId())
+                .runStatus(RunStatus.COMPLETED)
+                .sizeBytes(256L)
+                .reason(WorkspaceCleanupReason.AGE)
+                .triggeredBy("system")
+                .build());
 
         mockMvc.perform(get("/api/runtime/workspace-cleanup")
                         .header("Authorization", "Bearer " + teamToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.log[0].run_id").value(otherTeamRun.getId().toString()))
+                .andExpect(jsonPath("$.data.disk.free_bytes").isNumber());
 
     }
 
@@ -3143,7 +3155,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void serverStateMetricsReturns403ForTeamUser() throws Exception {
+    void serverStateMetricsReturnsSamplesForTeamUser() throws Exception {
         var team = createTeam("server-state-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
         Instant from = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
@@ -3152,7 +3164,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .param("from", from.toString())
                         .param("to", from.plus(Duration.ofMinutes(15)).toString())
                         .header("Authorization", "Bearer " + teamToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples").isArray());
     }
 
     @Test

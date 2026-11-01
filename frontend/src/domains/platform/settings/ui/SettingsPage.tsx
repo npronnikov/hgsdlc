@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
+import { Button, Form, Input, Modal, Select, Space, Tabs, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
@@ -15,7 +15,6 @@ import {
   canEditSettings,
   getMonacoThemeName,
   canEditMcpSettings,
-  isAdmin,
   useAuth,
   useThemeMode,
 } from '@shared/index';
@@ -23,6 +22,7 @@ import { useSettings } from '../hooks';
 import { SETTINGS_SECTIONS } from '../lib';
 import type { ProviderFormValues, SettingsFormValues } from '../model';
 import { ApiKeysSection } from './ApiKeysSection';
+import { AppLogsSection } from './AppLogsSection';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
@@ -48,9 +48,7 @@ export function SettingsPage(): JSX.Element {
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
-  // «Журнал сервера» — нижний блок «Мониторинга», платформенный
-  // ADMIN-only (бэкенд: requireLogsView): не-админам блок не показываем.
-  const canViewAppLogs = isAdmin(user);
+  const canViewAppLogs = canEditSettings(user);
   const [activeSection, setActiveSection] = useState<ActiveSection>(
     () => (gitSectionRequested ? 'Git Settings' : 'Runtime Settings'),
   );
@@ -249,11 +247,25 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {!isFormSection && !loading && activeSection === 'Monitoring' && (
-            <ServerStateSection
-              mode="monitoring"
-              readOnly={isReadOnlySettings}
-              showAppLogs={canViewAppLogs}
-              monacoTheme={monacoTheme}
+            <Tabs
+              destroyOnHidden
+              items={[
+                {
+                  key: 'memory',
+                  label: t('settingsPage.monitoringMemory'),
+                  children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} />,
+                },
+                {
+                  key: 'cleanup',
+                  label: t('settingsPage.monitoringCleanup'),
+                  children: <ServerStateSection mode="cleanup" readOnly={isReadOnlySettings} />,
+                },
+                ...(canViewAppLogs ? [{
+                  key: 'log',
+                  label: t('settingsPage.monitoringLog'),
+                  children: <AppLogsSection monacoTheme={monacoTheme} />,
+                }] : []),
+              ]}
             />
           )}
 

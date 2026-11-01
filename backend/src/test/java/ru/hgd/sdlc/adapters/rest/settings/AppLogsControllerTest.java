@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Журнал сервера: единственный эндпоинт — SSE-стрим, ADMIN-only. В тестовом
+ * Журнал сервера: единственный эндпоинт — SSE-стрим для операторов платформы. В тестовом
  * профиле {@code logging.file.name=""} (файловое логирование выключено),
  * поэтому базовый тест честно проверяет disabled-путь: стрим отвечает 200 и
  * единственным кадром {@code disabled}. Happy-path SSE — во вложенном классе с
@@ -66,6 +66,16 @@ class AppLogsControllerTest {
         String token = loginAsTeamMember();
         mockMvc.perform(get("/api/app-logs/stream").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void streamAvailableToFlowConfigurator() throws Exception {
+        String token = loginAsFlowConfigurator(false);
+        MvcResult result = mockMvc.perform(get("/api/app-logs/stream")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        waitForContains(result.getResponse(), "event:disabled");
     }
 
     /**
@@ -174,6 +184,10 @@ class AppLogsControllerTest {
     }
 
     private String loginAsTeamMember() throws Exception {
+        return loginAsFlowConfigurator(true);
+    }
+
+    private String loginAsFlowConfigurator(boolean assignTeamMember) throws Exception {
         String adminToken = loginAsAdmin();
         String username = "app_logs_member_" + Instant.now().toEpochMilli();
         String password = "password123";
@@ -194,16 +208,18 @@ class AppLogsControllerTest {
                 .getContentAsString();
 
         String userId = objectMapper.readTree(createResponse).path("data").path("id").asText();
-        String updateBody = objectMapper.writeValueAsString(Map.of(
-                "team_role", "TEAM_MEMBER",
-                "team_id", DEFAULT_TEAM_ID
-        ));
+        if (assignTeamMember) {
+            String updateBody = objectMapper.writeValueAsString(Map.of(
+                    "team_role", "TEAM_MEMBER",
+                    "team_id", DEFAULT_TEAM_ID
+            ));
 
-        mockMvc.perform(patch("/api/admin/users/{userId}", userId)
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(updateBody))
-                .andExpect(status().isOk());
+            mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(updateBody))
+                    .andExpect(status().isOk());
+        }
 
         String payload = objectMapper.writeValueAsString(Map.of("username", username, "password", password));
         String response = mockMvc.perform(post("/api/auth/login")

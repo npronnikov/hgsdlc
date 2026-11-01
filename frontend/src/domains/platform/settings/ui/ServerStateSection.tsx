@@ -1,5 +1,5 @@
 /**
- * Два серверных раздела в настройках: редактируемые параметры и мониторинг.
+ * Настройки сервера и две панели мониторинга: память и очистка.
  * Форма параметров живёт отдельно от формы SettingsPage; метрики опрашиваются
  * только при открытом мониторинге.
  */
@@ -20,25 +20,19 @@ import type {
   ServerStateWindowMinutes,
   WorkspaceCleanupLogEntry,
 } from '../model';
-import { AppLogsSection } from './AppLogsSection';
 import { ServerStateChart } from './ServerStateChart';
 import { SettingRow, SettingSection } from './SettingSection';
 
 const { Text } = Typography;
 
 interface ServerStateSectionProps {
-  mode: 'settings' | 'monitoring';
+  mode: 'settings' | 'memory' | 'cleanup';
   readOnly: boolean;
-  /** Показать «Журнал сервера» в мониторинге (ADMIN-only, бэкенд: requireLogsView) */
-  showAppLogs?: boolean;
-  monacoTheme?: string;
 }
 
 export function ServerStateSection({
   mode,
   readOnly,
-  showAppLogs = false,
-  monacoTheme = 'vs',
 }: ServerStateSectionProps): JSX.Element {
   const { t } = useTranslation();
   const {
@@ -51,7 +45,7 @@ export function ServerStateSection({
     byteUnits,
     saveSettings,
     triggerPurge,
-  } = useWorkspaceCleanup(readOnly);
+  } = useWorkspaceCleanup(mode === 'memory' || (mode === 'settings' && readOnly));
   const {
     windowMinutes,
     setWindowMinutes,
@@ -64,7 +58,7 @@ export function ServerStateSection({
     latest,
     intervalSeconds,
     stale,
-  } = useServerStateMetrics(readOnly || mode !== 'monitoring');
+  } = useServerStateMetrics(mode !== 'memory');
   const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -154,24 +148,7 @@ export function ServerStateSection({
           {t('common.save')}
         </Button>
       </HeaderActionsPortal>}
-      {mode === 'monitoring' && <SettingSection title={t('settingsPage.serverState.chartTitle')}>
-      {readOnly ? (
-        <div
-          style={{
-            height: 220,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            border: '1px solid var(--border)',
-            borderRadius: 6,
-            color: 'var(--text-muted)',
-            fontSize: 12.5,
-          }}
-        >
-          {t('settingsPage.serverState.readOnlyHint')}
-        </div>
-      ) : (
-        <>
+      {mode === 'memory' && <SettingSection title={t('settingsPage.serverState.chartTitle')} last>
           <div
             style={{
               display: 'flex',
@@ -219,8 +196,6 @@ export function ServerStateSection({
             byteUnits={byteUnits}
             intervalSeconds={intervalSeconds}
           />
-        </>
-      )}
       </SettingSection>}
       {mode === 'settings' && <Form form={form} component={false} disabled={readOnly || !settingsLoaded}>
       <SettingSection
@@ -349,9 +324,9 @@ export function ServerStateSection({
           disabledDate={(date) => date.isAfter(dayjs().subtract(1, 'day'), 'day')}
         />
       </Modal>}
-      {mode === 'monitoring' && <SettingSection
+      {mode === 'cleanup' && <SettingSection
         title={t('settingsPage.workspaceCleanup')}
-        last={!showAppLogs}
+        last
       >
       {status && (
         <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
@@ -384,7 +359,6 @@ export function ServerStateSection({
         />
       </div>
       </SettingSection>}
-      {mode === 'monitoring' && showAppLogs && <AppLogsSection monacoTheme={monacoTheme} />}
     </>
   );
 }

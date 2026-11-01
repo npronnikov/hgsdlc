@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.io.ByteArrayOutputStream;
@@ -34,10 +35,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Гейт админ-артефактов в воркспейсе ассистента: контроллер обновляет срез лога и
- * админ-скиллы перед каждым user-turn (chat и chatStream) ТОЛЬКО под реальным
- * {@code AuthorizationService.canViewAppLogs} (ADMIN). Не-админский turn не
- * дергает refreshAdminArtifacts — иначе не-админ получит логи платформы через
+ * Гейт лог-артефактов в воркспейсе ассистента: контроллер обновляет срез лога и
+ * закрытый скилл перед каждым user-turn (chat и chatStream) ТОЛЬКО под реальным
+ * {@code AuthorizationService.canViewAppLogs} (ADMIN или FLOW_CONFIGURATOR). Член команды не
+ * дергает refreshAdminArtifacts — иначе получит логи платформы через
  * ассистента. Контроллер собирается напрямую с mock-портом (без MockMvc):
  * проверяется wiring гейта, а не стриминг (его пинит стриминговый тест архива).
  */
@@ -47,13 +48,14 @@ class AssistantControllerAppLogsGateTest {
     private AssistantController controller;
     private Authentication adminAuth;
     private Authentication configuratorAuth;
+    private Authentication teamMemberAuth;
 
     @BeforeEach
     void setUp() {
         port = mock(AssistantAcpPort.class);
         AssistantChatService chatService = mock(AssistantChatService.class);
         AssistantStreamHandler streamHandler = mock(AssistantStreamHandler.class);
-        // Реальный authz: гейт проверяется честно (canViewAppLogs = enabled + ADMIN),
+        // Реальный authz: гейт проверяется честно (canViewAppLogs = enabled + operator),
         // репозитории не участвуют в этой ветке.
         AuthorizationService authorizationService = new AuthorizationService(
                 mock(ProjectRepository.class),
@@ -66,6 +68,9 @@ class AssistantControllerAppLogsGateTest {
 
         adminAuth = auth(user(GlobalRole.ADMIN));
         configuratorAuth = auth(user(GlobalRole.FLOW_CONFIGURATOR));
+        teamMemberAuth = auth(User.builder().id(UUID.randomUUID()).username("team-member")
+                .displayName("Team member").teamRole(TeamRole.TEAM_MEMBER)
+                .teamId(UUID.randomUUID()).enabled(true).createdAt(Instant.now()).build());
 
         // resolveWarmth резолвит холодную сессию; пер-юзерный turn разрешён.
         when(port.acquire(anyString())).thenReturn(new TurnContext(mock(ContextDedup.class), true));
@@ -82,10 +87,19 @@ class AssistantControllerAppLogsGateTest {
     }
 
     @Test
-    void chatTurnOfNonAdminNeverRefreshesAdminArtifacts() {
+    void chatTurnOfConfiguratorRefreshesLogArtifacts() {
         UUID conv = UUID.randomUUID();
 
         controller.chat(conv, context("ран упал без errorCode"), null, configuratorAuth);
+
+        verify(port).refreshAdminArtifacts(conv.toString());
+    }
+
+    @Test
+    void chatTurnOfTeamMemberDoesNotRefreshLogArtifacts() {
+        UUID conv = UUID.randomUUID();
+
+        controller.chat(conv, context("ран упал без errorCode"), null, teamMemberAuth);
 
         verify(port, never()).refreshAdminArtifacts(anyString());
     }
@@ -103,7 +117,7 @@ class AssistantControllerAppLogsGateTest {
     }
 
     @Test
-    void chatStreamTurnOfNonAdminNeverRefreshesAdminArtifacts() throws Exception {
+    void chatStreamTurnOfConfiguratorRefreshesLogArtifacts() throws Exception {
         UUID conv = UUID.randomUUID();
 
         StreamingResponseBody body = controller
@@ -111,7 +125,7 @@ class AssistantControllerAppLogsGateTest {
                 .getBody();
         body.writeTo(new ByteArrayOutputStream());
 
-        verify(port, never()).refreshAdminArtifacts(anyString());
+        verify(port).refreshAdminArtifacts(conv.toString());
     }
 
     // ---- helpers ----

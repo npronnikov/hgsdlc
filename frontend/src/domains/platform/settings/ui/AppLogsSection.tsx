@@ -1,7 +1,7 @@
 /**
  * AppLogsSection — живой хвост лога приложения («Журнал сервера» — нижний блок
- * раздела «Мониторинг», ADMIN-only: блок показывает только isAdmin,
- * бэкенд режет не-админов по requireLogsView).
+ * раздела «Мониторинг», доступный операторам платформы (ADMIN и FLOW_CONFIGURATOR;
+ * бэкенд проверяет requireLogsView).
  * Секция state-less: транспорт и буфер — useAppLogStream (SSE, без preflight),
  * слежение за концом — общий useMonacoLogFollowing.
  */

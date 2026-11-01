@@ -302,9 +302,9 @@ public class AssistantController {
         return new Warmth(turnContext.freshlyCreated(), turnContext.dedup());
     }
 
-    // Свежесть админ-артефактов в воркспейсе ассистента (срез лога + admin-only скилл):
+    // Свежесть лог-артефактов в воркспейсе ассистента (срез лога + закрытый скилл):
     // обновляется перед каждым user-turn, строго под гейтом canViewAppLogs — иначе
-    // не-админ получит логи платформы через ассистента (канал повышения привилегий).
+    // пользователь без operator-прав получит логи платформы через ассистента.
     // Ошибки глушатся в SessionStore.
     private void refreshAdminArtifacts(User user, String sessionKey) {
         if (authorizationService.canViewAppLogs(user)) {

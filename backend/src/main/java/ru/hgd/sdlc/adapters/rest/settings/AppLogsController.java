@@ -25,7 +25,7 @@ import java.nio.file.Path;
 import java.util.concurrent.ScheduledFuture;
 
 /**
- * Журнал сервера: SSE follow-tail хвоста лога, ADMIN-only. Единственный эндпоинт —
+ * Журнал сервера: SSE follow-tail хвоста лога, для операторов платформы. Единственный эндпоинт —
  * {@code GET /stream}: первый кадр всегда отвечает, включено ли файловое логирование
  * (кадр {@code disabled}) или несёт полный снапшот хвоста.
  */

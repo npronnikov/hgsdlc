@@ -106,7 +106,7 @@ describe('ServerStateSection', () => {
   });
 
   it('renders the server load chart in monitoring without settings controls', async () => {
-    render(<ServerStateSection mode="monitoring" readOnly={false} />);
+    render(<ServerStateSection mode="memory" readOnly={false} />);
 
     expect(await screen.findByText('Server load')).toBeInTheDocument();
     expect(await screen.findByTestId(TESTIDS.serverState.chart)).toBeInTheDocument();
@@ -118,13 +118,14 @@ describe('ServerStateSection', () => {
     expect(screen.getByTestId(TESTIDS.serverState.windowSize)).toHaveTextContent('15 min');
     expect(screen.getByRole('button', { name: 'Next period' })).toBeDisabled();
     expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
-    expect(screen.getByText('Workspace cleanup')).toBeInTheDocument();
+    expect(screen.queryByText('Workspace cleanup')).not.toBeInTheDocument();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/workspace-cleanup')).toBe(false);
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
   });
 
-  it('renders free space line, log columns and cleanup entries', async () => {
-    render(<ServerStateSection mode="monitoring" readOnly={false} />);
+  it('renders global cleanup data for a user who cannot edit settings', async () => {
+    render(<ServerStateSection mode="cleanup" readOnly={true} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
     expect(await screen.findByText('Free 1.5 GB of 32.0 GB')).toBeInTheDocument();
@@ -143,6 +144,10 @@ describe('ServerStateSection', () => {
     expect(screen.getByText('Low free disk space')).toBeInTheDocument();
     expect(screen.getByText('Cleanup log')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(TESTIDS.serverState.chart)).not.toBeInTheDocument();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) =>
+      typeof path === 'string' && path.startsWith('/runtime/server-state/metrics'),
+    )).toBe(false);
   });
 
   it('saves all six server-state fields via PUT /settings/runtime', async () => {
@@ -190,7 +195,7 @@ describe('ServerStateSection', () => {
       throw new Error(`Unexpected API path: ${path}`);
     });
     try {
-      render(<ServerStateSection mode="monitoring" readOnly={false} />);
+      render(<ServerStateSection mode="memory" readOnly={false} />);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
@@ -355,7 +360,7 @@ describe('ServerStateSection', () => {
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
-    render(<ServerStateSection mode="monitoring" readOnly={false} />);
+    render(<ServerStateSection mode="cleanup" readOnly={false} />);
 
     expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
     await waitFor(() =>
@@ -385,14 +390,14 @@ describe('ServerStateSection', () => {
     ).toHaveLength(0);
   });
 
-  it('shows a read-only hint in monitoring without fetching metrics', async () => {
-    render(<ServerStateSection mode="monitoring" readOnly={true} />);
+  it('loads memory metrics for a user who cannot edit settings', async () => {
+    render(<ServerStateSection mode="memory" readOnly={true} />);
 
-    expect(await screen.findByText('Server load chart is available to platform operators')).toBeInTheDocument();
+    expect(await screen.findByTestId(TESTIDS.serverState.chart)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
     expect(vi.mocked(apiRequest).mock.calls.some(([path]) =>
       typeof path === 'string' && path.startsWith('/runtime/server-state/metrics'),
-    )).toBe(false);
+    )).toBe(true);
   });
 });
