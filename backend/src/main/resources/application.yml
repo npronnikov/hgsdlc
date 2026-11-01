@@ -57,7 +57,7 @@ spring:
       path: /h2-console
 
 app:
-  version: 2.1.0
+  version: 2.3.0
   nightly: false
 
 auth:

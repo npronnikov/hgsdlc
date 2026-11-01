@@ -132,7 +132,12 @@ jobs:
       # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
       - name: Start backend (H2, e2e profile)
         working-directory: backend
-        run: SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon --build-cache > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
+        env:
+          HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: http://127.0.0.1:8080
+        run: |
+          # Одноразовый ключ только для эфемерной H2 этого тестового стенда.
+          export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon --build-cache > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
 
       - name: Download frontend dist
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4

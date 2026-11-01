@@ -2,6 +2,8 @@
 
 Production compose поддерживает обновление образов по тегам и безопасный откат на явно указанную предыдущую версию.
 
+Для перехода с 2.2.0 на 2.3.0 обязательна отдельная [инструкция обновления](../../releases/upgrade-2.2.0-to-2.3.0.md): нужны постоянный ключ шифрования, перенос webhooks и резервная копия до несовместимых миграций.
+
 ## Перед обновлением
 
 1. Прочитайте release notes и проверьте требования к БД/agent CLI.
@@ -15,10 +17,10 @@ Production compose поддерживает обновление образов 
 В `.env.prod` перенесите текущие теги в `*_PREVIOUS_TAG` и задайте новые:
 
 ```dotenv
-BACKEND_PREVIOUS_TAG=2.0.0
-BACKEND_TAG=2.1.0
-FRONTEND_PREVIOUS_TAG=2.0.0
-FRONTEND_TAG=2.1.0
+BACKEND_PREVIOUS_TAG=2.2.0
+BACKEND_TAG=2.3.0
+FRONTEND_PREVIOUS_TAG=2.2.0
+FRONTEND_TAG=2.3.0
 ```
 
 Запустите:
