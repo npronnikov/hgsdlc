@@ -33,6 +33,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 
 class GitReviewServicePortTest {
 
@@ -53,7 +54,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -150,7 +151,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -250,7 +251,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -343,7 +344,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -467,7 +468,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -586,7 +587,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -686,7 +687,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -802,7 +803,7 @@ class GitReviewServicePortTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -880,5 +881,11 @@ class GitReviewServicePortTest {
         GateChangesResult result = service.collectGateChanges(gateId, reviewer);
 
         Assertions.assertEquals("README.md", result.focusFilePath());
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

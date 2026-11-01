@@ -4,11 +4,11 @@ import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -27,7 +27,7 @@ import java.util.UUID;
 public class WorkBranchService {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final SettingsService settingsService;
+    private final GitOperationProperties gitOperationProperties;
     private final WorkspacePort workspacePort;
     private final WorkspaceFs workspaceFs;
     private final AuditTxService auditTxService;
@@ -95,7 +95,7 @@ public class WorkBranchService {
                     run.getId(),
                     cloneCommand,
                     workspaceParent,
-                    settingsService.getAiTimeoutSeconds(),
+                    gitOperationProperties.getTimeoutSeconds(),
                     checkoutStdout,
                     checkoutStderr
             );
@@ -177,7 +177,7 @@ public class WorkBranchService {
                     run.getId(),
                     lsRemoteCommand,
                     workspaceParent,
-                    Math.max(10, settingsService.getAiTimeoutSeconds()),
+                    Math.max(10, gitOperationProperties.getTimeoutSeconds()),
                     stdoutPath,
                     stderrPath
             );
@@ -247,7 +247,7 @@ public class WorkBranchService {
                     run.getId(),
                     List.of("git", "-C", projectRoot.toString(), "show-ref", "--verify", "--quiet", "refs/heads/" + workBranch),
                     projectRoot,
-                    Math.max(10, settingsService.getAiTimeoutSeconds()),
+                    Math.max(10, gitOperationProperties.getTimeoutSeconds()),
                     stdoutPath,
                     stderrPath
             );
@@ -342,7 +342,7 @@ public class WorkBranchService {
         CommandResult result;
         try {
             result = executeGitCommand(run.getId(), command, projectRoot,
-                    Math.max(10, settingsService.getAiTimeoutSeconds()), stdoutPath, stderrPath);
+                    Math.max(10, gitOperationProperties.getTimeoutSeconds()), stdoutPath, stderrPath);
         } catch (IOException ex) {
             throw new NodeFailureException("CHECKOUT_FAILED",
                     "Failed to prepare work_branch at step " + step + ": " + ex.getMessage());

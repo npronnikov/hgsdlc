@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
@@ -31,7 +32,7 @@ class GateApproveCommitServiceTest {
     void rejectsControlCharactersInApproverBeforeEitherCommitPathRunsGit() {
         RunGitCommandRunner git = Mockito.mock(RunGitCommandRunner.class);
         GateApproveCommitService service = new GateApproveCommitService(git,
-                Mockito.mock(RunWorkspacePaths.class), Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class), Mockito.mock(SettingsService.class), gitProperties(30),
                 Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
                 new ObjectMapper(), new InstructionTemplateRenderer());
         UUID runId = UUID.randomUUID();
@@ -63,7 +64,7 @@ class GateApproveCommitServiceTest {
         Mockito.when(settings.getRuntimeSettings()).thenReturn(runtime);
         Mockito.when(runtime.localGitUsername()).thenReturn("  ");
         Mockito.when(runtime.localGitEmail()).thenReturn("technical@example.com");
-        GateApproveCommitService service = new GateApproveCommitService(git, paths, settings,
+        GateApproveCommitService service = new GateApproveCommitService(git, paths, settings, gitProperties(30),
                 Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
                 new ObjectMapper(), new InstructionTemplateRenderer());
         UUID runId = UUID.randomUUID();
@@ -157,6 +158,7 @@ class GateApproveCommitServiceTest {
                 gitCommandRunner,
                 runWorkspacePaths,
                 settingsService,
+                gitProperties(30),
                 templateService,
                 stepContextResolver,
                 new ObjectMapper(),
@@ -267,6 +269,7 @@ class GateApproveCommitServiceTest {
                 gitCommandRunner,
                 runWorkspacePaths,
                 settingsService,
+                gitProperties(30),
                 templateService,
                 stepContextResolver,
                 new ObjectMapper(),
@@ -366,6 +369,7 @@ class GateApproveCommitServiceTest {
                 gitCommandRunner,
                 runWorkspacePaths,
                 settingsService,
+                gitProperties(30),
                 templateService,
                 stepContextResolver,
                 new ObjectMapper(),
@@ -391,5 +395,11 @@ class GateApproveCommitServiceTest {
                         .filter(command -> command.contains("commit") && command.contains("--allow-empty"))
                         .count()
         );
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

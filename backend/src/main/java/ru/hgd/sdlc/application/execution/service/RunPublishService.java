@@ -23,7 +23,7 @@ import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
@@ -55,7 +55,7 @@ public class RunPublishService {
     private final ProjectRepository projectRepository;
     private final PublishPipelineTxService publishPipelineTxService;
     private final ProcessExecutionPort processExecutionPort;
-    private final SettingsService settingsService;
+    private final GitOperationProperties gitOperationProperties;
     private final TaskExecutor taskExecutor;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
@@ -78,7 +78,7 @@ public class RunPublishService {
             ProjectRepository projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
@@ -99,7 +99,7 @@ public class RunPublishService {
         this.projectRepository = projectRepository;
         this.publishPipelineTxService = publishPipelineTxService;
         this.processExecutionPort = processExecutionPort;
-        this.settingsService = settingsService;
+        this.gitOperationProperties = gitOperationProperties;
         this.taskExecutor = taskExecutor;
         this.scmProviderRegistry = scmProviderRegistry;
         this.scmPrService = scmPrService;
@@ -933,7 +933,7 @@ public class RunPublishService {
                             run.getId(),
                             command,
                             root,
-                            Math.max(10, settingsService.getAiTimeoutSeconds()),
+                            Math.max(10, gitOperationProperties.getTimeoutSeconds()),
                             stdoutPath,
                             stderrPath,
                             true

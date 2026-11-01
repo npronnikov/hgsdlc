@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
@@ -18,7 +19,6 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -152,10 +152,6 @@ class WorkBranchServiceTest {
     }
 
     private WorkBranchService service(RunGitCommandRunner gitCommandRunner) throws IOException {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
-        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn(tempDir.toString());
-
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         Path runRoot = tempDir.resolve("run-root");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.any(RunEntity.class))).thenReturn(runRoot);
@@ -167,7 +163,7 @@ class WorkBranchServiceTest {
         return new WorkBranchService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                settingsService,
+                gitProperties(30),
                 workspacePort,
                 new WorkspaceFs(workspacePort),
                 Mockito.mock(AuditTxService.class),
@@ -176,6 +172,12 @@ class WorkBranchServiceTest {
                 Mockito.mock(ScmProviderConfigService.class),
                 new ScmGitAuthService()
         );
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 
     private RunEntity run(String workBranch) {

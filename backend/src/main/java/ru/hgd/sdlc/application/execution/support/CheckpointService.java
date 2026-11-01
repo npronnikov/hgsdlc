@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -30,6 +31,7 @@ public class CheckpointService {
     private final AuditTxService auditTxService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
+    private final GitOperationProperties gitOperationProperties;
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
@@ -41,6 +43,7 @@ public class CheckpointService {
             AuditTxService auditTxService,
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             ClockPort clockPort,
             JsonPayloads jsonPayloads,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService
@@ -50,6 +53,7 @@ public class CheckpointService {
         this.auditTxService = auditTxService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.settingsService = settingsService;
+        this.gitOperationProperties = gitOperationProperties;
         this.clockPort = clockPort;
         this.jsonPayloads = jsonPayloads;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
@@ -61,6 +65,7 @@ public class CheckpointService {
             AuditTxService auditTxService,
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             ClockPort clockPort,
             JsonPayloads jsonPayloads
     ) {
@@ -70,6 +75,7 @@ public class CheckpointService {
                 auditTxService,
                 runWorkspacePaths,
                 settingsService,
+                gitOperationProperties,
                 clockPort,
                 jsonPayloads,
                 null
@@ -436,7 +442,7 @@ public class CheckpointService {
                     command,
                     workingDirectory,
                     environment,
-                    settingsService.getAiTimeoutSeconds(),
+                    gitOperationProperties.getTimeoutSeconds(),
                     stdoutPath,
                     stderrPath);
         } catch (IOException ex) {

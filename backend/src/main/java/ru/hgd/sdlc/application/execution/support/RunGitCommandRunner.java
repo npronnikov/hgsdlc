@@ -1,8 +1,8 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 import java.io.IOException;
@@ -15,11 +15,11 @@ import java.util.UUID;
 public class RunGitCommandRunner {
 
     private final ProcessExecutionPort processExecutionPort;
-    private final SettingsService settingsService;
+    private final GitOperationProperties gitOperationProperties;
 
-    public RunGitCommandRunner(ProcessExecutionPort processExecutionPort, SettingsService settingsService) {
+    public RunGitCommandRunner(ProcessExecutionPort processExecutionPort, GitOperationProperties gitOperationProperties) {
         this.processExecutionPort = processExecutionPort;
-        this.settingsService = settingsService;
+        this.gitOperationProperties = gitOperationProperties;
     }
 
     public CommandResult runGitCommand(
@@ -71,7 +71,7 @@ public class RunGitCommandRunner {
                 runId,
                 command,
                 workingDirectory,
-                settingsService.getAiTimeoutSeconds(),
+                gitOperationProperties.getTimeoutSeconds(),
                 stdoutPath,
                 stderrPath);
     }

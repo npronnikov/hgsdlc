@@ -192,6 +192,8 @@ runtime:
     run-schedules:
       dispatch-interval-ms: ${RUN_SCHEDULE_DISPATCH_INTERVAL_MS:15000}
       dispatch-initial-delay-ms: ${RUN_SCHEDULE_DISPATCH_INITIAL_DELAY_MS:10000}
+  git:
+    timeout-seconds: ${HGSDLC_GIT_TIMEOUT_SECONDS:300}
 
 scm:
   # Timeout for each SCM API request (create, find, and fetch PR).

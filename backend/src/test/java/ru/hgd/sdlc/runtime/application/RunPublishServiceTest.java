@@ -26,7 +26,7 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
@@ -67,7 +67,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -89,7 +89,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -116,7 +116,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -138,7 +138,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -165,7 +165,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -183,7 +183,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 Runnable::run,
                 scmProviderRegistry,
                 scmPrService,
@@ -214,7 +214,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -232,7 +232,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 Runnable::run,
                 scmProviderRegistry,
                 scmPrService,
@@ -263,7 +263,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -278,7 +278,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -304,7 +304,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("legacy-token");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setId(providerId);
@@ -320,7 +320,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
@@ -359,7 +359,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -407,7 +407,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -466,7 +466,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -501,7 +501,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -593,7 +593,7 @@ class RunPublishServiceTest {
         });
         RunWorkspacePaths paths = workspacePaths(run);
         Path messagesRoot = paths.resolveRunScopeRoot(paths.resolveRunWorkspaceRoot(run)).resolve(".runtime/publish");
-        RunPublishService service = newService(runs, projects, pipeline, process, runtimeSettingsService("token-1"),
+        RunPublishService service = newService(runs, projects, pipeline, process, gitProperties(30),
                 Runnable::run, providers, pullRequests, paths, templateService,
                 defaultStepContextResolver(), Mockito.mock(RunBranchSyncService.class), workspaces, repositoryStates);
 
@@ -637,7 +637,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         RunRepositoryWorkspaceService repositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunRepositoryWorkspace back = new RunRepositoryWorkspace(
@@ -662,7 +662,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
@@ -694,7 +694,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -736,7 +736,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -785,7 +785,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -806,7 +806,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
@@ -847,7 +847,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        SettingsService settingsService = runtimeSettingsService("token-1");
+        GitOperationProperties gitOperationProperties = gitProperties(30);
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
@@ -874,7 +874,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -899,7 +899,7 @@ class RunPublishServiceTest {
             ProjectRepository projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
@@ -910,7 +910,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -925,7 +925,7 @@ class RunPublishServiceTest {
             ProjectRepository projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
@@ -938,7 +938,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -956,7 +956,7 @@ class RunPublishServiceTest {
             ProjectRepository projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
@@ -971,7 +971,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -989,7 +989,7 @@ class RunPublishServiceTest {
             ProjectRepository projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
@@ -1010,7 +1010,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -1029,7 +1029,7 @@ class RunPublishServiceTest {
             ProjectRepository projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
@@ -1046,7 +1046,7 @@ class RunPublishServiceTest {
                 projectRepository,
                 publishPipelineTxService,
                 processExecutionPort,
-                settingsService,
+                gitOperationProperties,
                 taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
@@ -1159,14 +1159,10 @@ class RunPublishServiceTest {
                 .build();
     }
 
-    private SettingsService runtimeSettingsService(String token) {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
-        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");
-        return settingsService;
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 
     private RunWorkspacePaths workspacePaths(RunEntity run) throws IOException {

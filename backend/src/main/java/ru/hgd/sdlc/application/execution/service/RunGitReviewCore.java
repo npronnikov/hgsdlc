@@ -6,10 +6,10 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -47,7 +47,7 @@ public class RunGitReviewCore {
 
     private static final int BINARY_PROBE_BYTES = 8000;
 
-    private final SettingsService settingsService;
+    private final GitOperationProperties gitOperationProperties;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
@@ -55,14 +55,14 @@ public class RunGitReviewCore {
     private final ProducedArtifactPaths producedArtifactPaths;
 
     public RunGitReviewCore(
-            SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             RunWorkspacePaths runWorkspacePaths,
             ProcessExecutionPort processExecutionPort,
             WorkspacePort workspacePort,
             ObjectMapper objectMapper,
             ProducedArtifactPaths producedArtifactPaths
     ) {
-        this.settingsService = settingsService;
+        this.gitOperationProperties = gitOperationProperties;
         this.runWorkspacePaths = runWorkspacePaths;
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
@@ -473,7 +473,7 @@ public class RunGitReviewCore {
                             run.getId(),
                             command,
                             workingDirectory,
-                            Math.max(10, settingsService.getAiTimeoutSeconds()),
+                            Math.max(10, gitOperationProperties.getTimeoutSeconds()),
                             stdoutPath,
                             stderrPath,
                             true

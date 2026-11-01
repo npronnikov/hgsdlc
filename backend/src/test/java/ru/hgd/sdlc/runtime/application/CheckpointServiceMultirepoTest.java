@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -41,6 +42,7 @@ class CheckpointServiceMultirepoTest {
                 auditTxService,
                 runWorkspacePaths,
                 settingsService,
+                gitProperties(30),
                 () -> Instant.parse("2026-07-11T12:00:00Z"),
                 jsonPayloads,
                 runRepositoryWorkspaceService
@@ -129,5 +131,11 @@ class CheckpointServiceMultirepoTest {
                 "codex/test",
                 null
         );
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

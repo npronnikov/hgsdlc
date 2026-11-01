@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
@@ -131,7 +132,7 @@ class GitReviewServiceRunScopeDiffTest {
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
         RunGitReviewCore core = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 paths,
                 processExecutionPort,
                 workspacePort,
@@ -1362,7 +1363,7 @@ class GitReviewServiceRunScopeDiffTest {
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
         RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
         RunGitReviewCore core = new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 paths,
                 processExecutionPort,
                 workspacePort,
@@ -1431,5 +1432,11 @@ class GitReviewServiceRunScopeDiffTest {
             RunScopeSnapshotService runScopeSnapshotService,
             String reviewBaseHeadSha
     ) {
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

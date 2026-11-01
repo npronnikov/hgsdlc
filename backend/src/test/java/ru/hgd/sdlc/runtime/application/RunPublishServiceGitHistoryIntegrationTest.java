@@ -19,8 +19,8 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.publication.port.out.*;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
@@ -211,7 +211,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
         PublishPipelineTxService pipeline = Mockito.mock(PublishPipelineTxService.class);
         RunRepositoryRepository repositoryStates = Mockito.mock(RunRepositoryRepository.class);
         RunPublishService service = new RunPublishService(runs, projects, pipeline,
-                new DefaultProcessExecutionAdapter(runs), Mockito.mock(SettingsService.class), Runnable::run,
+                new DefaultProcessExecutionAdapter(runs), gitProperties(30), Runnable::run,
                 registry, prService, paths, Mockito.mock(RunBranchSyncService.class), workspaces,
                 repositoryStates, new WorkspaceFs(new DefaultWorkspaceAdapter()),
                 templates, context, new ObjectMapper(), new InstructionTemplateRenderer(),
@@ -233,4 +233,10 @@ class RunPublishServiceGitHistoryIntegrationTest {
                            PublishPipelineTxService pipeline, ScmPrService prService,
                            RunRepositoryRepository repositoryStates,
                            String commitB, String commitC) {}
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
+    }
 }

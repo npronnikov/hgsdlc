@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -37,7 +38,7 @@ class RunGitReviewCoreTest {
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         ObjectMapper objectMapper = new ObjectMapper();
         return new RunGitReviewCore(
-                settingsService,
+                gitProperties(30),
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort,
@@ -161,5 +162,11 @@ class RunGitReviewCoreTest {
                 .isTrue();
         assertThat(byPath.get(".hgsdlc/nodes/human-input-review/attempt-1/unrelated.json").produced())
                 .isFalse();
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
@@ -570,7 +571,7 @@ class FailureSnapshotGitServiceTest {
         when(settings.getRuntimeSettings()).thenReturn(runtime);
         when(runtime.localGitUsername()).thenReturn("runtime bot");
         when(runtime.localGitEmail()).thenReturn("bot@example.com");
-        RunGitCommandRunner runner = new RunGitCommandRunner(process, settings);
+        RunGitCommandRunner runner = new RunGitCommandRunner(process, gitProperties(30));
         ProjectPublicationTemplateService templates = Mockito.mock(ProjectPublicationTemplateService.class);
         ProjectPublicationTemplatesResult values = Mockito.mock(ProjectPublicationTemplatesResult.class);
         when(values.failureSnapshotCommitMessageTemplate()).thenReturn(template);
@@ -612,5 +613,11 @@ class FailureSnapshotGitServiceTest {
 
     private record Fixture(RunEntity run, RunRepositoryWorkspace repository, Path remote,
                            ProcessExecutionPort process, FailureSnapshotGitService service) {
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

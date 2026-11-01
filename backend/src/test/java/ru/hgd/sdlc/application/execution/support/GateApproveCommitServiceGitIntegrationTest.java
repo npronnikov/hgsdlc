@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
@@ -668,7 +669,7 @@ class GateApproveCommitServiceGitIntegrationTest {
                 new DefaultProcessExecutionAdapter(runRepository));
         RunGitCommandRunner gitCommandRunner = new RunGitCommandRunner(
                 processExecutionPort,
-                settingsService
+                gitProperties(10)
         );
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
@@ -713,6 +714,7 @@ class GateApproveCommitServiceGitIntegrationTest {
                 gitCommandRunner,
                 runWorkspacePaths,
                 settingsService,
+                gitProperties(30),
                 templateService,
                 stepContextResolver,
                 new ObjectMapper(),
@@ -777,5 +779,11 @@ class GateApproveCommitServiceGitIntegrationTest {
     }
 
     private static final class SimulatedDatabaseFailure extends RuntimeException {
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

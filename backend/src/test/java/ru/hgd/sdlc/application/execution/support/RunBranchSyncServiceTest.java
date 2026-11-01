@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -60,7 +61,7 @@ class RunBranchSyncServiceTest {
         Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
         Mockito.when(paths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
         RunBranchSyncService service = new RunBranchSyncService(
-                new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), settings),
+                new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), gitProperties(10)),
                 paths, settings, Mockito.mock(ProjectRepository.class),
                 Mockito.mock(ScmProviderConfigService.class), new ScmGitAuthService());
 
@@ -420,5 +421,11 @@ class RunBranchSyncServiceTest {
             throw new IOException(String.join(" ", command) + ": " + output);
         }
         return output;
+    }
+
+    private static GitOperationProperties gitProperties(int timeoutSeconds) {
+        GitOperationProperties properties = new GitOperationProperties();
+        properties.setTimeoutSeconds(timeoutSeconds);
+        return properties;
     }
 }

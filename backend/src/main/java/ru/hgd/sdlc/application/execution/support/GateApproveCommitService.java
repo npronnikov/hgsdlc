@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
@@ -36,6 +37,7 @@ public class GateApproveCommitService {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
+    private final GitOperationProperties gitOperationProperties;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
@@ -47,6 +49,7 @@ public class GateApproveCommitService {
             RunGitCommandRunner gitCommandRunner,
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
@@ -56,6 +59,7 @@ public class GateApproveCommitService {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
         this.settingsService = settingsService;
+        this.gitOperationProperties = gitOperationProperties;
         this.projectPublicationTemplateService = projectPublicationTemplateService;
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
@@ -67,6 +71,7 @@ public class GateApproveCommitService {
             RunGitCommandRunner gitCommandRunner,
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
+            GitOperationProperties gitOperationProperties,
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
@@ -76,6 +81,7 @@ public class GateApproveCommitService {
                 gitCommandRunner,
                 runWorkspacePaths,
                 settingsService,
+                gitOperationProperties,
                 projectPublicationTemplateService,
                 stepContextResolver,
                 objectMapper,
@@ -594,7 +600,7 @@ public class GateApproveCommitService {
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
             return gitCommandRunner.runGitCommand(runId, command, workingDirectory, environment,
-                    settingsService.getAiTimeoutSeconds(), stdoutPath, stderrPath);
+                    gitOperationProperties.getTimeoutSeconds(), stdoutPath, stderrPath);
         } catch (IOException ex) {
             throw new ValidationException("Approve git command failed: " + operationName);
         }
