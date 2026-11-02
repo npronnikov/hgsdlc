@@ -22,7 +22,7 @@ Commands:
   hgsdlc run [options]       Start the application JAR
   hgsdlc logs                Show logs for the running application
   hgsdlc stop                Stop the application started by run
-  hgsdlc configure [options] Configure PostgreSQL connection
+  hgsdlc configure [options] Configure application environment (PostgreSQL, encryption key, callback URL)
   hgsdlc setup              Install required managed tools
   hgsdlc doctor             Check local prerequisites
   hgsdlc update             Update hgsdlc CLI from the hgsdlc distribution server
@@ -69,6 +69,14 @@ function configureUsage() {
   console.log(`Usage: hgsdlc configure
 
 Starts an interactive configuration chat.
+
+Stores DB_URL, DB_USERNAME, DB_PASSWORD, HGSDLC_SECRET_STORE_ENCRYPTION_KEY and
+HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL in ~/.hgsdlc/config.env.
+The encryption key is required for backend startup (Base64-encoded 32 bytes).
+Its input is hidden. Enter keeps the saved/environment key, or generates one
+once if absent. Back up the key and reuse it for the same database.
+Every variable from that file is passed to the application on 'hgsdlc run';
+other KEY='value' lines you add manually are preserved and forwarded too.
 
 Options:
   -h, --help                 Show this help`);

@@ -510,6 +510,11 @@ cat > "$fake_bin/java" <<'EOF'
 if [[ "${1:-}" == "-jar" ]]; then
   echo "fake java launched $2"
   echo "spring profiles ${SPRING_PROFILES_ACTIVE:-}"
+  echo "callback base url ${HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL:-}"
+  echo "custom export ${HGSDLC_CUSTOM_EXPORT:-}"
+  echo "h2 console enabled ${SPRING_H2_CONSOLE_ENABLED:-}"
+  echo "lowercase export ${hgsdlc_custom_export:-}"
+  printf '%s' "${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:-}" > "$HOME/.hgsdlc/forwarded-key"
   if [[ -f "$HOME/.hgsdlc/wait-java" ]]; then
     if [[ -f "$HOME/.hgsdlc/slow-health" ]]; then
       sleep 1
@@ -748,26 +753,133 @@ assert_contains "$updated_version" "gigacode 0.0.1"
 doctor_output="$(hgsdlc doctor)"
 assert_contains "$doctor_output" "gigacode: ok (gigacode 0.0.1)"
 
+encryption_key="$(node -e "process.stdout.write(Buffer.alloc(32, 7).toString('base64'))")"
 interactive_configure_output="$(
-  printf 'jdbc:postgresql://chat.example:5432/hgsdlc\nchat_user\nchat-secret\n' | hgsdlc configure
+  printf 'jdbc:postgresql://chat.example:5432/hgsdlc\nchat_user\nchat-secret\nhttps://chat.example/hgsdlc\n%s\n' "$encryption_key" | hgsdlc configure
 )"
-assert_contains "$interactive_configure_output" "PostgreSQL configuration"
+assert_contains "$interactive_configure_output" "Application configuration"
 assert_contains "$interactive_configure_output" "DB_URL"
 assert_contains "$interactive_configure_output" "JDBC URL used by hgsdlc to connect to PostgreSQL."
 assert_contains "$interactive_configure_output" "DB_USERNAME"
 assert_contains "$interactive_configure_output" "DB_PASSWORD"
-assert_contains "$interactive_configure_output" "Saved PostgreSQL configuration"
+assert_contains "$interactive_configure_output" "HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL"
+assert_contains "$interactive_configure_output" "HGSDLC_SECRET_STORE_ENCRYPTION_KEY"
+assert_contains "$interactive_configure_output" "Saved application configuration"
+[[ "$interactive_configure_output" != *"$encryption_key"* ]] || fail "configure must not print the encryption key"
 config_file="$home_dir/.hgsdlc/config.env"
 assert_contains "$(cat "$config_file")" "DB_URL='jdbc:postgresql://chat.example:5432/hgsdlc'"
 assert_contains "$(cat "$config_file")" "DB_USERNAME='chat_user'"
 assert_contains "$(cat "$config_file")" "DB_PASSWORD='chat-secret'"
+assert_contains "$(cat "$config_file")" "HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='https://chat.example/hgsdlc'"
+assert_contains "$(cat "$config_file")" "HGSDLC_SECRET_STORE_ENCRYPTION_KEY='$encryption_key'"
+
+printf '%s\n' "HGSDLC_CUSTOM_EXPORT='custom-value'" >> "$config_file"
+printf '%s\n' "SPRING_H2_CONSOLE_ENABLED='false'" "hgsdlc_custom_export='lowercase-value'" >> "$config_file"
+second_configure_output="$(printf '\n\n\n\n\n' | HGSDLC_SECRET_STORE_ENCRYPTION_KEY=invalid-env-key hgsdlc configure)"
+assert_contains "$second_configure_output" "Saved application configuration"
+assert_contains "$second_configure_output" "configured; Enter to keep"
+[[ "$second_configure_output" != *"$encryption_key"* ]] || fail "configure must not print the saved encryption key"
+assert_contains "$(cat "$config_file")" "HGSDLC_SECRET_STORE_ENCRYPTION_KEY='$encryption_key'"
+assert_contains "$(cat "$config_file")" "HGSDLC_CUSTOM_EXPORT='custom-value'"
+assert_contains "$(cat "$config_file")" "SPRING_H2_CONSOLE_ENABLED='false'"
+assert_contains "$(cat "$config_file")" "hgsdlc_custom_export='lowercase-value'"
+assert_contains "$(cat "$config_file")" "HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='https://chat.example/hgsdlc'"
+assert_contains "$(cat "$config_file")" "DB_URL='jdbc:postgresql://chat.example:5432/hgsdlc'"
 configure_help="$(hgsdlc configure --help)"
 assert_contains "$configure_help" "Usage: hgsdlc configure"
 assert_contains "$configure_help" "interactive configuration chat"
+assert_contains "$configure_help" "HGSDLC_SECRET_STORE_ENCRYPTION_KEY"
 [[ "$configure_help" != *"--db-url"* ]] || fail "configure --help must not expose removed --db-url"
 [[ "$configure_help" != *"--db-username"* ]] || fail "configure --help must not expose removed --db-username"
 [[ "$configure_help" != *"--db-password"* ]] || fail "configure --help must not expose removed --db-password"
 [[ "$configure_help" != *"--local-postgres"* ]] || fail "configure --help must not expose removed --local-postgres"
+
+saved_config="$(cat "$config_file")"
+for invalid_key in "not-base64!" "$(node -e "process.stdout.write(Buffer.alloc(31).toString('base64'))")" "$(node -e "process.stdout.write(Buffer.alloc(33).toString('base64'))")"; do
+  set +e
+  invalid_key_output="$(printf 'jdbc:postgresql://changed.example/db\n\n\n\n%s\n' "$invalid_key" | hgsdlc configure 2>&1)"
+  invalid_key_exit=$?
+  set -e
+  [[ "$invalid_key_exit" -ne 0 ]] || fail "configure must reject an invalid encryption key"
+  assert_contains "$invalid_key_output" "must be a Base64-encoded 32-byte key"
+  [[ "$invalid_key_output" != *"$invalid_key"* ]] || fail "configure must not print an invalid encryption key"
+  [[ "$(cat "$config_file")" == "$saved_config" ]] || fail "invalid key must leave configuration unchanged"
+done
+
+generated_home="$TMP_ROOT/generated-key-home"
+generated_output="$(printf '\n\n\n\n\n' | HOME="$generated_home" HGSDLC_SECRET_STORE_ENCRYPTION_KEY='' hgsdlc configure)"
+assert_contains "$generated_output" "Generated a persistent encryption key"
+generated_key="$(HOME="$generated_home" node -e "process.stdout.write(require(process.argv[1]).readConfig().HGSDLC_SECRET_STORE_ENCRYPTION_KEY)" "$REPO_ROOT/cli/npm/hgsdlc-cli/lib/config.js")"
+node -e "const assert = require('assert'); assert.strictEqual(Buffer.from(process.argv[1], 'base64').length, 32); assert.match(process.argv[1], /^[A-Za-z0-9+/]{43}=$/); assert.strictEqual(require('fs').statSync(process.argv[2]).mode & 0o777, 0o600)" "$generated_key" "$generated_home/.hgsdlc/config.env"
+[[ "$generated_output" != *"$generated_key"* ]] || fail "configure must not print a generated key"
+preserved_output="$(printf '\n\n\n\n\n' | HOME="$generated_home" HGSDLC_SECRET_STORE_ENCRYPTION_KEY='' hgsdlc configure)"
+[[ "$preserved_output" != *"Generated a persistent encryption key"* ]] || fail "configure must not regenerate a saved key"
+assert_contains "$(cat "$generated_home/.hgsdlc/config.env")" "HGSDLC_SECRET_STORE_ENCRYPTION_KEY='$generated_key'"
+
+env_key_home="$TMP_ROOT/env-key-home"
+env_key_output="$(printf '\n\n\n\n\n' | HOME="$env_key_home" HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$encryption_key" hgsdlc configure)"
+assert_contains "$(cat "$env_key_home/.hgsdlc/config.env")" "HGSDLC_SECRET_STORE_ENCRYPTION_KEY='$encryption_key'"
+[[ "$env_key_output" != *"$encryption_key"* ]] || fail "configure must not print an environment key"
+[[ "$env_key_output" != *"Generated a persistent encryption key"* ]] || fail "configure must reuse the environment key"
+
+whitespace_env_home="$TMP_ROOT/whitespace-env-key-home"
+whitespace_env_key=$' \t'"$encryption_key"$'\r\n '
+whitespace_env_output="$(printf '\n\n\n\n\n' | HOME="$whitespace_env_home" HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$whitespace_env_key" hgsdlc configure)"
+grep -Fxq "HGSDLC_SECRET_STORE_ENCRYPTION_KEY='$encryption_key'" "$whitespace_env_home/.hgsdlc/config.env" || fail "configure must trim an environment key before validation and saving"
+[[ "$whitespace_env_output" != *"$encryption_key"* ]] || fail "configure must not print a whitespace-padded environment key"
+[[ "$whitespace_env_output" != *"Generated a persistent encryption key"* ]] || fail "configure must not replace a whitespace-padded environment key"
+
+printf "HGSDLC_SECRET_STORE_ENCRYPTION_KEY=' \t%s\t '\n" "$encryption_key" > "$whitespace_env_home/.hgsdlc/config.env"
+whitespace_saved_output="$(printf '\n\n\n\n\n' | HOME="$whitespace_env_home" HGSDLC_SECRET_STORE_ENCRYPTION_KEY='' hgsdlc configure)"
+grep -Fxq "HGSDLC_SECRET_STORE_ENCRYPTION_KEY='$encryption_key'" "$whitespace_env_home/.hgsdlc/config.env" || fail "configure must trim a saved key before validation and saving"
+[[ "$whitespace_saved_output" != *"$encryption_key"* ]] || fail "configure must not print a whitespace-padded saved key"
+[[ "$whitespace_saved_output" != *"Generated a persistent encryption key"* ]] || fail "configure must not replace a whitespace-padded saved key"
+
+python3 - "$TMP_ROOT/tty-key-home" "$encryption_key" <<'PY'
+import os
+import pathlib
+import pty
+import select
+import subprocess
+import sys
+import time
+
+home, key = sys.argv[1:]
+master, slave = pty.openpty()
+env = {**os.environ, "HOME": home, "HGSDLC_SECRET_STORE_ENCRYPTION_KEY": ""}
+process = subprocess.Popen(["hgsdlc", "configure"], stdin=slave, stdout=slave, stderr=slave, env=env)
+os.close(slave)
+output = b""
+pending = b""
+answers = [b"\n"] * 4 + [key.encode() + b"\n"]
+deadline = time.monotonic() + 15
+try:
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.1)
+        if not ready:
+            continue
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        output += chunk
+        pending += chunk
+        if b"]: " in pending and answers:
+            pending = b""
+            os.write(master, answers.pop(0))
+    assert not answers, "interactive configure did not finish its prompts"
+    assert process.wait(timeout=5) == 0, output.decode()
+    assert key.encode() not in output, "interactive configure echoed the encryption key"
+    config = pathlib.Path(home, ".hgsdlc", "config.env").read_text()
+    assert f"HGSDLC_SECRET_STORE_ENCRYPTION_KEY='{key}'" in config
+finally:
+    if process.poll() is None:
+        process.kill()
+        process.wait()
+    os.close(master)
+PY
 
 set +e
 removed_config_url_output="$(hgsdlc configure --db-url jdbc:postgresql://db.example:5432/hgsdlc 2>&1)"
@@ -825,6 +937,11 @@ kill -0 "$app_pid" 2>/dev/null || fail "pid file must point to a running applica
 logs_output="$(hgsdlc logs)"
 assert_contains "$logs_output" "fake java launched $jar_cache_dir/human-guided-sdlc-7.8.9.jar"
 assert_contains "$logs_output" "spring profiles local,postgres"
+assert_contains "$logs_output" "callback base url https://chat.example/hgsdlc"
+assert_contains "$logs_output" "custom export custom-value"
+assert_contains "$logs_output" "h2 console enabled false"
+assert_contains "$logs_output" "lowercase export lowercase-value"
+[[ "$(cat "$home_dir/.hgsdlc/forwarded-key")" == "$encryption_key" ]] || fail "run must forward the saved encryption key"
 stop_output="$(hgsdlc stop)"
 assert_contains "$stop_output" "Stopped hgsdlc application"
 [[ ! -e "$pid_file" ]] || fail "stop must remove pid file"

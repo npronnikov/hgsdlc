@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const { Writable } = require('stream');
 const { spawn, spawnSync } = require('child_process');
 
 const { readConfig, writeConfig, hasPostgresConfig } = require('./config');
@@ -38,14 +39,18 @@ const { runGigacodeVersion, setupGigacode } = require('./gigacode');
 async function cmdConfigure(args) {
   const current = readConfig();
   const next = {
+    ...current,
     DB_URL: current.DB_URL || 'jdbc:postgresql://localhost:5432/hgsdlc',
     DB_USERNAME: current.DB_USERNAME || 'hgsdlc',
     DB_PASSWORD: current.DB_PASSWORD || 'hgsdlc',
+    HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: current.HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL || '',
+    HGSDLC_SECRET_STORE_ENCRYPTION_KEY: current.HGSDLC_SECRET_STORE_ENCRYPTION_KEY
+      || process.env.HGSDLC_SECRET_STORE_ENCRYPTION_KEY || '',
   };
   if (args.length === 0) {
     await promptConfigure(next);
     writeConfig(next);
-    console.log(`Saved PostgreSQL configuration to ${configFile()}`);
+    console.log(`Saved application configuration to ${configFile()}`);
     return;
   }
 
@@ -59,25 +64,41 @@ async function cmdConfigure(args) {
 async function promptConfigure(config) {
   const pipedAnswers = process.stdin.isTTY ? [] : fs.readFileSync(0, 'utf8').split(/\r?\n/);
   let answerIndex = 0;
-  const rl = process.stdin.isTTY ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+  let hideInput = false;
+  const output = new Writable({
+    write(chunk, encoding, callback) {
+      if (hideInput) callback();
+      else process.stdout.write(chunk, encoding, callback);
+    },
+  });
+  const rl = process.stdin.isTTY
+    ? readline.createInterface({ input: process.stdin, output, terminal: true }) : null;
   const ask = (setting) => {
     console.log('');
     console.log(setting.name);
     console.log(setting.description);
+    const hint = setting.secret
+      ? (setting.current ? 'configured; Enter to keep' : 'Enter to generate once')
+      : setting.current;
+    const prompt = `Value [${hint}]: `;
     if (!rl) {
       const answer = String(pipedAnswers[answerIndex] || '').trim();
       answerIndex += 1;
-      console.log(`Value [${setting.current}]:`);
+      console.log(prompt.trimEnd());
       return Promise.resolve(answer || setting.current);
     }
     return new Promise((resolve) => {
-      rl.question(`Value [${setting.current}]: `, (answer) => {
+      if (setting.secret) process.stdout.write(prompt);
+      hideInput = Boolean(setting.secret);
+      rl.question(setting.secret ? '' : prompt, (answer) => {
+        hideInput = false;
+        if (setting.secret) console.log('');
         resolve(String(answer || '').trim() || setting.current);
       });
     });
   };
 
-  console.log('PostgreSQL configuration');
+  console.log('Application configuration');
   console.log('Press Enter to keep the value shown in brackets.');
   config.DB_URL = await ask({
     name: 'DB_URL',
@@ -94,7 +115,31 @@ async function promptConfigure(config) {
     description: 'PostgreSQL password.',
     current: config.DB_PASSWORD || '',
   });
-  rl?.close();
+  config.HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL = await ask({
+    name: 'HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL',
+    description: 'Base URL of this hgsdlc instance reachable from external systems (Jenkins/GitLab). Required for CALLBACK completion mode of external gates; keep empty to use polling only.',
+    current: config.HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL || '',
+  });
+  let key;
+  try {
+    key = await ask({
+      name: 'HGSDLC_SECRET_STORE_ENCRYPTION_KEY',
+      description: 'Required to start the backend, even without external gates. Base64-encoded 32-byte key. Input is hidden. Keep and back up the same key for this database; replacing it makes stored secrets unreadable.',
+      current: config.HGSDLC_SECRET_STORE_ENCRYPTION_KEY || '',
+      secret: true,
+    });
+  } finally {
+    rl?.close();
+  }
+  if (!key) {
+    key = crypto.randomBytes(32).toString('base64');
+    console.log('Generated a persistent encryption key; it will be saved in config.env. Back up this file securely.');
+  }
+  key = key.trim();
+  if (!/^[A-Za-z0-9+/]{43}=?$/.test(key) || Buffer.from(key, 'base64').length !== 32) {
+    throw new Error('HGSDLC_SECRET_STORE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key; configuration was not saved');
+  }
+  config.HGSDLC_SECRET_STORE_ENCRYPTION_KEY = key;
 }
 
 function newRunId() {
@@ -168,14 +213,14 @@ async function cmdRun(embeddedBaseUrl, args) {
   fs.writeFileSync(logFile(), '', { mode: 0o600 });
   const out = fs.openSync(logFile(), 'a');
   const runId = newRunId();
-  const env = { ...process.env, HGSDLC_RUN_ID: runId, SERVER_PORT: appPort };
   const postgresConfigured = hasPostgresConfig(config);
-  env.SPRING_PROFILES_ACTIVE = runtimeProfiles(postgresConfigured);
-  if (postgresConfigured) {
-    env.DB_URL = config.DB_URL;
-    env.DB_USERNAME = config.DB_USERNAME;
-    env.DB_PASSWORD = config.DB_PASSWORD || '';
-  }
+  const env = {
+    ...process.env,
+    ...config,
+    HGSDLC_RUN_ID: runId,
+    SERVER_PORT: appPort,
+    SPRING_PROFILES_ACTIVE: runtimeProfiles(postgresConfigured),
+  };
   const childState = { error: null, exited: false };
   const child = spawn('java', ['-jar', resolved.jar], {
     cwd: configHome(),

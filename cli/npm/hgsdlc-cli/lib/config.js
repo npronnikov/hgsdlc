@@ -22,7 +22,7 @@ function readConfig() {
   }
   const config = {};
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const match = line.match(/^([A-Z_]+)=(.*)$/);
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (match) {
       config[match[1]] = shellUnquote(match[2]);
     }
@@ -32,12 +32,10 @@ function readConfig() {
 
 function writeConfig(config) {
   fs.mkdirSync(configHome(), { recursive: true });
-  fs.writeFileSync(configFile(), [
-    `DB_URL=${shellQuote(config.DB_URL)}`,
-    `DB_USERNAME=${shellQuote(config.DB_USERNAME)}`,
-    `DB_PASSWORD=${shellQuote(config.DB_PASSWORD || '')}`,
-    '',
-  ].join('\n'), { mode: 0o600 });
+  const lines = Object.entries(config)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key}=${shellQuote(value)}`);
+  fs.writeFileSync(configFile(), [...lines, ''].join('\n'), { mode: 0o600 });
 }
 
 function hasPostgresConfig(config) {
