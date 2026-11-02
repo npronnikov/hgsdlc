@@ -2,6 +2,19 @@
 
 Узел `external_gate` запускает Jenkins job или GitLab CI pipeline, ждёт результат проверки и продолжает Flow по `on_success`, `on_rework` или `on_timeout`. Настройки подключения принадлежат проекту; в Flow указывается только тип провайдера. [English version](external-gates.en.md).
 
+## Как работает провайдер
+
+**Провайдер** (`jenkins` или `gitlab`) реализует протокол CI: формирует HTTP-запрос запуска, разбирает ответ и статусы, загружает сведения о провале проверки (evidence) и собирает причину результата. **Адаптер проекта** — сохранённые настройки конкретной job/pipeline, секрет и режим ожидания. YAML адаптера описывает подключение, а не произвольные HTTP-запросы или правила разбора ответа.
+
+При каждом входе в гейт:
+
+1. HG SDLC публикует рабочую ветку Run в remote и создаёт отдельную попытку гейта. Run переходит в `WAITING_EXTERNAL_GATE`.
+2. Провайдер запускает CI с параметрами Run. Успешный HTTP-ответ на запуск означает только принятие задания, а не успешное прохождение проверки.
+3. В `POLLING` backend опрашивает CI; в `CALLBACK` ждёт входящий результат и **не опрашивает статус**. В обоих режимах действует таймаут адаптера, отсчитываемый с открытия гейта, включая очередь и запуск CI.
+4. По итоговому статусу провайдер выбирает успех или rework; для rework пытается получить артефакт/отчёт/лог. HG SDLC сохраняет `step_summary` с причиной и выполняет переход Flow.
+
+После доработки Flow должен снова привести Run в этот гейт: ветка обновится в remote, будет создана новая попытка и запущена новая проверка. Это не повтор доставки прежнего callback.
+
 ## Перед началом
 
 1. Убедитесь, что backend может обращаться к Jenkins/GitLab, а выбранная job или pipeline может проверить ветку Run. При входе в гейт HG SDLC публикует рабочую ветку в remote и передаёт её имя внешней системе.
@@ -60,6 +73,8 @@ project:
 HG SDLC передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH` и `HGSDLC_REPO_<ALIAS>_BRANCH`. Настройте job/pipeline на checkout переданной ветки, иначе проверка может пройти по `main` вместо изменений Run.
 В Jenkins объявите соответствующие строковые параметры job; в `CALLBACK` добавьте также `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL`. GitLab получает эти значения как переменные pipeline.
 
+Alias репозитория в имени переменной переводится в верхний регистр, символы кроме `A–Z`, `0–9` и `_` заменяются на `_`: `backend-api` → `HGSDLC_REPO_BACKEND_API_BRANCH`.
+
 ## Как получить результат
 
 | Режим | Что настроить во внешней системе |
@@ -68,6 +83,46 @@ HG SDLC передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH` и `HGSDLC_REPO_<A
 | `CALLBACK` | Сохраните однократно показанный callback token адаптера в секретах Jenkins/GitLab. На завершающем шаге job/pipeline отправьте результат на полученный `HGSDLC_CALLBACK_URL` с `Authorization: Bearer hgdcb_…` и уникальным `X-HGSDLC-Event-Id`. |
 
 В `CALLBACK` HG SDLC передаёт `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` как параметры Jenkins job или переменные GitLab pipeline. Токен не передаётся при запуске: внешняя система берёт его из своих секретов. Для общего callback отправьте JSON `{"status":"success","details":{}}` или `{"status":"failure","details":{}}`; [контракт HTTP и коды ответов](../reference/api-and-webhooks.md#external-gate-callback). Если токен потерян, ротируйте его в настройках проекта и обновите секрет job/pipeline. Смена режима завершения действующего адаптера может привести уже ожидающие гейты к таймауту.
+
+### Что провайдер ожидает от API CI в POLLING
+
+Эти ответы отдаёт сам Jenkins/GitLab; генерировать их внутри job не требуется.
+
+| Этап | Jenkins | GitLab CI |
+| --- | --- | --- |
+| Аутентификация | Basic: `connection.username` + API token | `PRIVATE-TOKEN`: access token адаптера |
+| Запуск | `POST <job URL>/buildWithParameters`, form-параметры; ожидается HTTP `200`/`201` с `Location` очереди | `POST /api/v4/projects/<project>/pipeline`, JSON с `ref` и массивом `variables: [{key, value}]`; ожидается `200`/`201` с положительным `id` pipeline |
+| Ожидание | `GET <queue URL>/api/json` до появления `executable.number/url`, затем API build до `building: false` и непустого `result` | `GET /api/v4/projects/<project>/pipelines/<id>` с полем `status`; `created`, `waiting`, `waiting_for_resource`, `preparing`, `pending`, `running`, `manual`, `scheduled` означают продолжение ожидания |
+
+У Jenkins `connection.crumb` по умолчанию `AUTO`: backend пробует получить CSRF crumb и добавить его к запуску; `OFF` отключает этот запрос. Не удаляйте `Location` на reverse proxy Jenkins. `manual` в GitLab не означает rework: если pipeline не завершится, например из-за незапущенной manual job, ожидание закончится по таймауту.
+
+| Итоговый результат | Маршрут |
+| --- | --- |
+| Jenkins `SUCCESS`; GitLab `success` | `on_success` |
+| Jenkins `FAILURE`/`UNSTABLE`; GitLab `failed` | `on_rework` |
+| Отмена Jenkins **в очереди** (`cancelled: true`) | `on_rework`, причина `JENKINS_BUILD_CANCELLED` |
+| Jenkins `ABORTED`/`NOT_BUILT` или неизвестный result; GitLab `canceled`/`skipped` или неизвестный status | Техническая ошибка → `failure_node_id`, не rework |
+| Истёк таймаут | `on_timeout`; Run завершается как `FAILED`, даже при переходе в terminal-узел |
+
+Ошибки авторизации, некорректный ответ API и потерянный queue/build/pipeline также не являются задачей на исправление кода: они обрабатываются как технические ошибки. Не добавляйте `on_failure` к `external_gate`: используется общий `failure_node_id` Flow.
+
+### Общий callback: отправить Run в rework
+
+Переданный `HGSDLC_CALLBACK_URL` — **общий** маршрут `/api/external-gates/callback/{runId}/{gateId}`. Он принимает `status`, а не Jenkins `result`:
+
+```json
+{
+  "status": "failure",
+  "details": {
+    "message": "Упал OrderServiceTest.rejectsInvalidOrder",
+    "report_url": "https://ci.example.internal/report/42"
+  }
+}
+```
+
+`success`/`succeeded`/`ok` ведут по `on_success`, `failure`/`failed`/`error` — по `on_rework`. Остальные непустые значения лишь регистрируются: например, `running` не завершает гейт. Для другого события нужен другой `X-HGSDLC-Event-Id`; при повторе доставки одного события ID должен оставаться прежним.
+
+**Ограничение:** `details` сохраняются в журнале callback, но не переносятся в `step_summary.reason` и не становятся инструкцией AI. Даже `details.code`, `details.message` или ID сборки внутри `details` не меняют этого. Общий callback не передаёт провайдеру номер build/pipeline для загрузки evidence. Если нужно не только выбрать rework, но и передать узлу доработки, **что именно упало**, используйте polling либо provider-specific callback ниже вместе с опубликованным артефактом.
 
 Пример шага shell для Jenkins job или GitLab pipeline: передайте `HGSDLC_CALLBACK_TOKEN` из Jenkins Credentials или защищённой переменной GitLab. `origin` должен указывать на репозиторий Run; для нескольких репозиториев используйте соответствующие `HGSDLC_REPO_<ALIAS>_BRANCH` и checkout каждого из них. В `POLLING` блок отправки callback пропускается.
 
@@ -90,10 +145,130 @@ fi
 exit "$result"
 ```
 
-Успех ведёт по `on_success`. Jenkins `FAILURE`/`UNSTABLE` и GitLab `failed` ведут по `on_rework`; отмена или неизвестный статус могут быть технической ошибкой и идти к failure-узлу. `on_timeout` также завершает Run как `FAILED`, даже если ведёт к terminal-узлу.
+### Provider-specific callback: результат с привязкой к CI
+
+Для загрузки evidence в callback-режиме отправляйте результат на **отдельный** публичный маршрут backend, не на `HGSDLC_CALLBACK_URL`:
+
+- Jenkins: `POST /api/external-gates/callback/jenkins`.
+- GitLab: `POST /api/external-gates/callback/gitlab`.
+
+Заголовки те же: `Authorization: Bearer <callback token адаптера>`, `Content-Type: application/json`, `X-HGSDLC-Event-Id`. `gate_id` берётся из `HGSDLC_GATE_ID`. Пример тела Jenkins:
+
+```json
+{
+  "gate_id": "00000000-0000-0000-0000-000000000001",
+  "building": false,
+  "result": "FAILURE",
+  "build_number": 42,
+  "build_url": "https://jenkins.example.internal/job/folder/job/job-name/42/"
+}
+```
+
+Пример тела GitLab:
+
+```json
+{
+  "gate_id": "00000000-0000-0000-0000-000000000001",
+  "building": false,
+  "result": "failed",
+  "pipeline_id": 123,
+  "pipeline_url": "https://gitlab.example.internal/group/project/-/pipelines/123"
+}
+```
+
+Замените значения на данные текущей попытки CI. Для Jenkins передавайте `build_number` (или URL build на настроенном Jenkins); для GitLab нужен числовой `pipeline_id`, чтобы найти jobs и скачать их артефакты. Не передавайте GitLab `failure` вместо `failed` — это разные контракты. `building: true` означает промежуточное событие без перехода. Итоговые `result` обрабатываются по таблице выше.
+
+**Сначала публикуйте артефакт и отчёты, потом отправляйте callback:** backend пытается скачать evidence при обработке результата и не ждёт появления файлов. Для GitLab учитывайте, что из ещё работающей job её итоговые artifacts могут быть недоступны: используйте завершающий notifier после публикации либо `POLLING`. Не отправляйте одновременно generic и provider-specific terminal callback: первый принятый результат завершит гейт.
+
+## Как передать в rework, что именно упало
+
+### 1. Сформировать и опубликовать причину
+
+Предпочтительный источник — JSON-файл **`hgsdlc-gate-result.json` в корне артефактов** build/job:
+
+```json
+{
+  "code": "ORDER_VALIDATION_TEST_FAILED",
+  "message": "OrderServiceTest.rejectsInvalidOrder: ожидался HTTP 400, получен 500",
+  "failures": [
+    {
+      "test": "OrderServiceTest.rejectsInvalidOrder",
+      "file": "src/test/java/example/OrderServiceTest.java",
+      "message": "Expected 400 but was 500"
+    }
+  ]
+}
+```
+
+Для распознавания нужен непустой `code`; `message` задаёт краткое описание (если пусто, провайдер подставит общее). Остальные поля — произвольный JSON вашей команды: пример `failures` не является обязательной схемой. Весь объект попадает в `reason.contract`, а `code`/`message` — также в `reason.code`/`reason.message`. Не кладите туда секреты и полные многомегабайтные логи.
+
+Артефакт **не выбирает маршрут**: сначала CI должен завершиться с `FAILURE`/`UNSTABLE` (Jenkins) или `failed` (GitLab). При успешной сборке файл не превращает результат в rework. Скрипт-обёртка, сформировавший JSON после провала тестов, должен сохранить ненулевой exit code проверки.
+
+Jenkins: архивируйте файл даже при провале и опубликуйте JUnit XML. Пример блока Declarative Pipeline:
+
+```groovy
+post {
+  always {
+    junit testResults: '**/build/test-results/test/*.xml', allowEmptyResults: true
+    archiveArtifacts artifacts: 'hgsdlc-gate-result.json', allowEmptyArchive: true
+  }
+}
+```
+
+GitLab: добавьте к проверяющей job публикацию, в том числе при провале (файл должен создать ваш скрипт проверки):
+
+```yaml
+artifacts:
+  when: always
+  paths:
+    - hgsdlc-gate-result.json
+```
+
+В GitLab провайдер выбирает первую `failed` job из полученного списка jobs pipeline и скачивает файл и trace **этой job**. Это не объединение причин всех упавших jobs: при нескольких проверках публикуйте нужную диагностику в проверяющих jobs и учитывайте выбор одной из них.
+
+### 2. Дать провайдеру получить диагностику
+
+Используйте `POLLING` или provider-specific callback с идентификатором CI. Backend использует исходящий секрет адаптера; у него должны быть права на чтение build/job, артефактов, отчётов и логов.
+
+| Провайдер | Приоритет источников причины |
+| --- | --- |
+| Jenkins | `hgsdlc-gate-result.json` → Test Report API (счётчики и список упавших тестов) → console excerpt → общая причина `JENKINS_BUILD_FAILED` |
+| GitLab | jobs pipeline → артефакт выбранной job → trace → общая причина `GITLAB_PIPELINE_FAILED` |
+
+Без контрактного артефакта Jenkins формирует `JENKINS_TEST_FAILURE`, если Test Report содержит провалы: `reason.tests.failures` включает не более 20 тестов с `class_name`, `test_name`, `message` (до 4096 байт сообщения на тест). Для console используются последние 100 строк прочитанного ответа; для GitLab trace — до 100 строк и примерно 8 КиБ. Это ограниченные выдержки, не замена полному логу CI. Отсутствующий/невалидный контрактный артефакт не отменяет rework — используются другие источники.
+
+### 3. Передать причину узлу доработки
+
+Маршрут и причина сохраняются в `step_summary` гейта. В инструкциях AI/command-узлов последняя успешная попытка узла доступна как `step.<node_id>`; обработанный отрицательный вердикт CI тоже имеет summary со `status: done`, но `route: on_rework`.
+
+Добавьте в `instruction` узла `implement` FreeMarker-блок (для гейта с ID `ci_check` и артефакта из примера):
+
+```yaml
+instruction: |
+  Реализуй изменения и исправь замечания CI, если они есть.
+  <#if (step.ci_check.reason)??>
+  <#if step.ci_check.route == "on_rework">
+  CI: ${step.ci_check.reason.code}: ${step.ci_check.reason.message}
+  <#list (step.ci_check.reason.contract.failures)![] as failure>
+  - ${failure.test!""}: ${failure.message!""} (${failure.file!""})
+  </#list>
+  <#list (step.ci_check.reason.tests.failures)![] as failure>
+  - ${failure.class_name!""}.${failure.test_name!""}: ${failure.message!""}
+  </#list>
+  ${(step.ci_check.reason.console_excerpt)!""}
+  ${(step.ci_check.reason.trace_excerpt)!""}
+  </#if>
+  </#if>
+```
+
+Проверка `??` нужна: на первом входе в `implement` результата CI ещё нет. Поля `contract.failures` должны соответствовать вашему JSON. Не полагайтесь только на историю AI-сессии: при `session_policy: new_session` причина должна явно попадать в новую инструкцию.
+
+Для исправления поверх текущих изменений используйте `on_rework.keep_changes: true`, как в примере Flow. `false` откатывает workspace к checkpoint целевого узла и инвалидирует последующие результаты; это не обычное «починить текущую ветку». `max_loop_count` ограничивает возвраты: при исчерпании возникает `MAX_LOOP_COUNT_EXCEEDED` и переход к `failure_node_id`, а не бесконечный rework. Успех узла доработки должен снова вести к `ci_check`.
 
 ## Проверить и исправить проблему
 
 Откройте Run → External Gates: там видны попытки и журнал HTTP-обменов с замаскированными секретами. При `AUTH_FAILURE` проверьте token/права; при `JOB_NOT_FOUND` или `PROJECT_NOT_FOUND` — `job.path` или `project.id`; при недоступности — сеть и `baseUrl`. Если результат отправки триггера неизвестен (`DELIVERY_UNKNOWN`), сначала проверьте внешнюю систему: job/pipeline могла запуститься. Затем используйте ручной Retry dispatch. При `CALLBACK` проверьте доступность callback URL извне и секрет; при `POLLING` — интервал и таймаут.
+
+Если rework произошёл, но AI не знает причины, проверьте: не использован ли generic callback только с `details`; доступен ли артефакт к моменту callback; передан ли номер build/pipeline; есть ли `reason.contract` или `reason.tests` в summary; использует ли `instruction` целевого узла эти поля. `Retry dispatch` повторяет запуск CI при проблеме доставки, а не передаёт упавшие тесты в rework.
 
 [К настройке команды](README.md) · [К Flow YAML](../reference/flow-yaml.md) · [К спецификации](../../spec/execution/external_gate/spec.md)

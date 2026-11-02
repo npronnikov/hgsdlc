@@ -98,15 +98,22 @@ Callback-режим требует, чтобы джоба сама сообщи�
 1. Оператор копирует однократно показанный Callback-токен в секреты Jenkins/GitLab.
    Джоба получает `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` при каждом запуске,
    проверяет ветку из `HGSDLC_RUN_BRANCH`/`HGSDLC_REPO_*_BRANCH`.
-2. Post-build step (shared library / plugin / `curl` в pipeline):
-   `curl -X POST -H "Authorization: Bearer $HGSDLC_CALLBACK_TOKEN" \
-   -H "X-HGSDLC-Event-Id: ${JOB_NAME}#${BUILD_NUMBER}:completed" \
-   -d "{\"gate_id\":\"$HGSDLC_GATE_ID\",\"building\":false,\"result\":\"${currentBuild.result}\",\"build_number\":${BUILD_NUMBER},\"build_url\":\"${BUILD_URL}\"}" \
-   "$HGSDLC_CALLBACK_URL"`
+2. Переданный `HGSDLC_CALLBACK_URL` — generic-маршрут
+   `/api/external-gates/callback/{runId}/{gateId}` с телом `{status, details}`.
+   Для загрузки evidence post-build notifier отправляет provider-specific тело
+   `{gate_id, building:false, result, build_number, build_url}` на отдельный
+   `POST /api/external-gates/callback/jenkins` публичного backend, с заголовками
+   `Content-Type: application/json`, `Authorization: Bearer <callback token>` и
+   `X-HGSDLC-Event-Id`. Нельзя отправлять это тело на generic URL: там обязателен
+   `status`. [Примеры обоих контрактов](../../../user-guide/team-setup/external-gates.md).
 3. Промежуточные события (`building:true`) принимаются с 202 и не завершают гейт.
 4. Повторная доставка того же `X-HGSDLC-Event-Id` идемпотентна (202 duplicate).
 5. Для rework-причины джоба может положить артефакт `hgsdlc-gate-result.json`
    (`{"code": "...", "message": "..."}`) — он приоритетнее test report.
+   Артефакт и отчёты публикуются до callback. Generic `details` сохраняются
+   отдельно в журнале, но не переносятся в summary и не передают провайдеру
+   идентификатор CI для evidence. Для диагностики через generic callback одной
+   записи `details` недостаточно; используйте provider-specific callback или polling.
 6. Требования к стенду: `public-base-url` (режим приёма задаётся каждым адаптером, глобального выключателя нет)
    доступен из Jenkins; иначе — режим polling.
 

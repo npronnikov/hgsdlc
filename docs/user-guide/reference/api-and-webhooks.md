@@ -70,7 +70,7 @@ cd tools/webhook-receiver
 непустыми ID адаптеров; `null` возвращает `400 validation_error`.
 
 Адаптер Jenkins/GitLab создаётся в **настройках проекта → External Gates**. Это может
-сделать `ADMIN` или `FLOW_CONFIGURATOR`. Выберите режим `CALLBACK` явно. При создании
+сделать участник команды проекта (кроме `PRODUCT_OWNER`), `ADMIN` или `FLOW_CONFIGURATOR`. Выберите режим `CALLBACK` явно. При создании
 или переключении из `POLLING` сервер один раз покажет отдельный токен адаптера.
 Скопируйте его в секреты внешней job/pipeline: получить прежнее открытое значение
 повторным GET нельзя, потерянный токен нужно ротировать в настройках проекта.
@@ -88,11 +88,73 @@ Content-Type: application/json
 {"status":"success","details":{}}
 ```
 
-`success` завершает гейт успешно, `failure` направляет в rework. Доступен также
-provider-specific маршрут `/api/external-gates/callback/{providerType}` с телом
-провайдера. Оба маршрута требуют токен именно выбранного ACTIVE-адаптера в том
-же проекте и исполнение в режиме CALLBACK. Общий `ApiKey` для запуска Run здесь
-не подходит. Повтор одного авторизованного события получает идемпотентный `202`.
+`HGSDLC_CALLBACK_URL` указывает именно на этот generic-маршрут. `status`
+обязателен: `success`/`succeeded`/`ok` → `on_success`, `failure`/`failed`/`error` →
+`on_rework` (без учёта регистра и пробелов по краям). Другие непустые статусы,
+например `running`, регистрируются без завершения ожидания. `details` —
+необязательный произвольный JSON; сохраняется в журнале callback с ограничением
+16 384 символа сериализованного значения. **Он не переносится в
+`step_summary.reason` и не становится инструкцией AI.** Generic callback также
+не передаёт build/pipeline ID провайдеру для загрузки evidence.
+
+Для результата с привязкой к CI используйте отдельный provider-specific маршрут
+с теми же заголовками (это не URL из `HGSDLC_CALLBACK_URL`):
+
+```http
+POST /api/external-gates/callback/jenkins
+Authorization: Bearer hgdcb_<token>
+X-HGSDLC-Event-Id: <unique-event-id>
+Content-Type: application/json
+
+{"gate_id":"<HGSDLC_GATE_ID>","building":false,"result":"FAILURE","build_number":42,"build_url":"https://jenkins.example.internal/job/check/42/"}
+```
+
+Для `POST /api/external-gates/callback/gitlab` тело имеет вид:
+
+```json
+{
+  "gate_id": "00000000-0000-0000-0000-000000000001",
+  "building": false,
+  "result": "failed",
+  "pipeline_id": 123,
+  "pipeline_url": "https://gitlab.example.internal/group/project/-/pipelines/123"
+}
+```
+
+`gate_id` — UUID из `HGSDLC_GATE_ID`, `result` — итоговый статус CI, а не generic
+`status`. Jenkins `SUCCESS` → успех, `FAILURE`/`UNSTABLE` → rework;
+GitLab `success` → успех, `failed` → rework. Jenkins `ABORTED`/`NOT_BUILT`,
+GitLab `canceled`/`skipped` и неизвестные результаты — техническая ошибка,
+не rework. `building: true` регистрируется без перехода. Для evidence передавайте
+номер Jenkins build (или URL build на настроенном Jenkins) / числовой GitLab
+`pipeline_id`. Артефакт `hgsdlc-gate-result.json` должен быть опубликован **до**
+callback. [Подготовка причины и передача её узлу доработки](../team-setup/external-gates.md#как-передать-в-rework-что-именно-упало).
+
+Оба маршрута требуют токен именно выбранного ACTIVE-адаптера в том же проекте
+и исполнение в режиме CALLBACK. Общий `ApiKey` для запуска Run здесь не подходит.
+Используйте уникальный `X-HGSDLC-Event-Id` для каждого события (до 200 символов),
+при повторе доставки сохраняйте ID. Без него дедупликация идёт по SHA-256 тела.
+Не отправляйте два разных terminal-события через разные маршруты для одного
+гейта: первый принятый результат завершает ожидание.
+
+### Ответы callback
+
+| HTTP | Значение |
+| --- | --- |
+| `202` | `{"accepted":true,"result":"accepted","gate_id":"…"}`; `result` — `accepted`, `duplicate` или `non_terminal`: результат приёма события, **не** вердикт CI |
+| `400` | Некорректный JSON/payload; отсутствует обязательный `status` или `result` |
+| `401` | Нет токена или он неверен/ротирован |
+| `403` | Адаптер не ACTIVE или принадлежит другому проекту |
+| `404` | Неизвестный гейт, несовпадение Run/провайдера; отсутствует `gate_id` на provider-specific маршруте |
+| `409` | Гейт не в режиме CALLBACK |
+| `410` | Истёк deadline или гейт уже завершён (новое событие); потеряна привязка адаптера |
+| `413` | Тело превышает лимит входящего callback (по умолчанию 256 КиБ) |
+
+После авторизации и проверки режима повтор известного события получает `202`
+даже после завершения гейта; новое позднее событие — `410`. Неретраебельная
+ошибка протокола в provider-specific результате также может быть принята с `202`,
+но завершить гейт технической ошибкой: проверяйте итоговую попытку Run, а не только
+HTTP-код. При потере ответа повторяйте то же событие с тем же ID.
 
 ## Ответы и ошибки
 

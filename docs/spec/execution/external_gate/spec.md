@@ -141,13 +141,16 @@ polling или входящий callback и продолжает Flow по од�
 ### gitlab
 
 Pipelines API v4, аутентификация `PRIVATE-TOKEN` (секрет адаптера — access
-token). Триггер `POST /projects/:id/pipelines` c переменными (ref +
+token). Триггер `POST /projects/:id/pipeline` c переменными (ref +
 `HGSDLC_RUN_*` + callback-контекст); поллинг `GET /pipelines/:pid`; отмена —
 `POST /pipelines/:pid/cancel`. Evidence двухпроходный: сначала jobs-список
 пайплайна, затем у упавшего job — артефакт `hgsdlc-gate-result.json` и trace.
 Статусы: `success` — успех; `failed` — бизнес-отказ; `canceled/skipped` и
-неизвестные — техническая ошибка. Callback-контракт общий с jenkins
-(`{gate_id, building, result}`), контекст передаётся переменными пайплайна
+неизвестные — техническая ошибка. Provider-specific callback-контракт общий с jenkins
+(`{gate_id, building, result}`); для evidence GitLab принимает `pipeline_id` и
+`pipeline_url`. Переданный `HGSDLC_CALLBACK_URL` указывает на отдельный generic
+контракт `{status, details}`; `details` сохраняются в журнале, но не входят в
+step-summary. Контекст передаётся переменными пайплайна
 (`HGSDLC_GATE_ID/HGSDLC_CALLBACK_URL`) — GitLab не
 пробрасывает заголовки триггера в job.
 
