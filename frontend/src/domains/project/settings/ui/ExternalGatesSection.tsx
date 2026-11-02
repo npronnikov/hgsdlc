@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
-import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, useThemeMode } from '@shared/index';
+import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, useExternalGateProviders, useThemeMode } from '@shared/index';
 import { useTranslation } from 'react-i18next';
 import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
@@ -49,6 +49,9 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const gates = useExternalGates(projectId);
+  const providerCatalog = useExternalGateProviders();
+  const defaultProvider = providerCatalog.providers.find(provider => provider.type === 'jenkins')?.type
+    ?? providerCatalog.providers[0]?.type ?? '';
   const errorMessage = (error: unknown) => error instanceof ApiRequestError && error.status === 403
     ? t('projectSettings.externalGatesAccessDenied')
     : error instanceof Error ? error.message : String(error);
@@ -60,13 +63,15 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const [activeTab, setActiveTab] = useState('outbound');
   const [token, setToken] = useState<string | null>(null);
   const mode = Form.useWatch('completionMode', form);
-  const providerType = Form.useWatch('providerType', form) || 'jenkins';
+  const providerType = Form.useWatch('providerType', form) || defaultProvider;
   const displayName = Form.useWatch('displayName', form);
   const configYaml = Form.useWatch('configYaml', form);
   const secretInput = Form.useWatch('secretInput', form);
   const completionTimeoutSeconds = Form.useWatch('completionTimeoutSeconds', form);
   const pollIntervalSeconds = Form.useWatch('pollIntervalSeconds', form);
-  const canCreate = Boolean(providerType && displayName?.trim() && configYaml?.trim()
+  const canCreate = Boolean(!providerCatalog.loading && !providerCatalog.error
+    && providerCatalog.providers.some(provider => provider.type === providerType)
+    && displayName?.trim() && configYaml?.trim()
     && secretInput?.trim() && mode && completionTimeoutSeconds != null
     && (mode !== 'POLLING' || pollIntervalSeconds != null));
   const completionModeLabels: Record<string, string> = {
@@ -92,7 +97,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     setEditing(null);
     setActiveTab('outbound');
     form.resetFields();
-    form.setFieldsValue({ providerType: 'jenkins', displayName: '', configYaml: YAML_TEMPLATES.jenkins,
+    form.setFieldsValue({ providerType: defaultProvider, displayName: '', configYaml: YAML_TEMPLATES[defaultProvider] ?? '',
       secretInput: '', completionMode: 'POLLING', completionTimeoutSeconds: 2700, pollIntervalSeconds: 10 });
     setOpen(true);
   };
@@ -185,8 +190,11 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
 
   return <>
     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-      <Button icon={<PlusOutlined />} onClick={create}>{t('projectSettings.externalGatesAdd')}</Button>
+      <Button icon={<PlusOutlined />} onClick={create} disabled={providerCatalog.loading || !!providerCatalog.error || !providerCatalog.providers.length}>
+        {t('projectSettings.externalGatesAdd')}
+      </Button>
     </div>
+    {providerCatalog.error && <Alert type="error" showIcon message={t('common.externalGateProvidersLoadError')} />}
     <Table rowKey="id" loading={gates.loading} dataSource={gates.adapters} pagination={false}
       data-testid="external-gates-table" columns={[
         { title: t('projectSettings.externalGatesName'), dataIndex: 'display_name' },
@@ -212,11 +220,12 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
       <Form form={form} layout="vertical" preserve>
         <Space wrap>
           <Form.Item name="providerType" label={t('projectSettings.externalGatesProvider')} rules={[{ required: true }]}>
-            <Select style={{ minWidth: 160 }} disabled={!!editing} options={[
-              { value: 'jenkins', label: 'Jenkins' }, { value: 'gitlab', label: 'GitLab CI' },
-            ]} onChange={(value: string) => {
-              if (!editing) form.setFieldValue('configYaml', YAML_TEMPLATES[value]);
-            }} />
+            <Select style={{ minWidth: 160 }} disabled={!!editing || providerCatalog.loading || !!providerCatalog.error}
+              loading={providerCatalog.loading}
+              options={providerCatalog.providers.map(provider => ({ value: provider.type, label: provider.display_name }))}
+              onChange={(value: string) => {
+                if (!editing) form.setFieldValue('configYaml', YAML_TEMPLATES[value] ?? '');
+              }} />
           </Form.Item>
           <Form.Item name="displayName" label={t('projectSettings.externalGatesDisplayName')} rules={[{ required: true }]}>
             <Input style={{ minWidth: 240 }} />

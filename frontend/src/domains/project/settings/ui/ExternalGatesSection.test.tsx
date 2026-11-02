@@ -16,6 +16,10 @@ const adapter = { id: 'jenkins@abcdef', project_id: 'project-a', provider_type: 
   completion_timeout_seconds: 300, poll_interval_seconds: 5,
   callback_token_configured: true, callback_token_issued_at: '2026-10-30T00:00:00Z' };
 let adapters = [adapter];
+let providerOptions = [
+  { type: 'jenkins', display_name: 'Jenkins' },
+  { type: 'gitlab', display_name: 'GitLab CI' },
+];
 
 vi.mock('../hooks/useExternalGates', () => ({ useExternalGates: () => ({
   adapters, publicBaseUrl: 'https://gate.example', loading: false,
@@ -23,6 +27,7 @@ vi.mock('../hooks/useExternalGates', () => ({ useExternalGates: () => ({
 }) }));
 vi.mock('@shared/index', async () => ({ ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useThemeMode: () => ({ isDark: false }), getMonacoThemeName: () => 'vs', configureMonacoThemes: vi.fn(),
+  useExternalGateProviders: () => ({ providers: providerOptions, loading: false, error: null }),
 }));
 vi.mock('@shared/ui/MonacoEditor', async () => ({
   ...await vi.importActual<typeof import('@shared/ui/MonacoEditor')>('@shared/ui/MonacoEditor'),
@@ -41,6 +46,10 @@ beforeEach(async () => {
   await i18n.changeLanguage('en');
   vi.clearAllMocks();
   adapters = [adapter];
+  providerOptions = [
+    { type: 'jenkins', display_name: 'Jenkins' },
+    { type: 'gitlab', display_name: 'GitLab CI' },
+  ];
   reload.mockResolvedValue(undefined);
   create.mockResolvedValue({ ...adapter, callback_token: 'hgdcb_created' });
   update.mockResolvedValue(adapter);
@@ -49,6 +58,15 @@ beforeEach(async () => {
 });
 
 describe('ExternalGatesSection', () => {
+  it('offers only provider types returned by the backend', async () => {
+    providerOptions = [{ type: 'gitlab', display_name: 'GitLab CI' }];
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
+    expect(await screen.findByText('GitLab CI', { selector: '.ant-select-item-option-content' })).toBeInTheDocument();
+    expect(screen.queryByText('Jenkins', { selector: '.ant-select-item-option-content' })).not.toBeInTheDocument();
+  });
+
   it('enables Create only after required fields are filled, including fields on another tab', async () => {
     page();
     fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));

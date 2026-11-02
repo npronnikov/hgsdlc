@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -33,5 +34,15 @@ public class ExternalGateProviderRegistry {
 
     public boolean supports(String providerType) {
         return providersByType.containsKey(providerType);
+    }
+
+    public List<ProviderOption> availableProviders() {
+        return providersByType.values().stream()
+                .map(provider -> new ProviderOption(provider.type(), provider.displayName()))
+                .sorted(Comparator.comparing(ProviderOption::type))
+                .toList();
+    }
+
+    public record ProviderOption(String type, String displayName) {
     }
 }

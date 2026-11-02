@@ -33,6 +33,7 @@ export {
 } from '@shared/theme/ThemeContext';
 
 export { buildAntdTheme } from '@shared/theme/tokens';
+export { useExternalGateProviders, type ExternalGateProviderOption } from '@shared/lib/useExternalGateProviders';
 
 export {
   NOTIFICATION_CONFIG,

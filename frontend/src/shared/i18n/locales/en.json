@@ -65,6 +65,7 @@
     "invalidScope": "The selected team or project is unavailable. Change the filters."
   },
   "common": {
+    "externalGateProvidersLoadError": "Could not load external gate providers. Try refreshing the page.",
     "actions": "Actions",
     "cancel": "Cancel",
     "copy": "Copy",
@@ -1094,9 +1095,9 @@
     "btnWithdrawPublication": "Withdraw request",
     "toastPublicationWithdrawn": "Publication request withdrawn",
     "toastWithdrawPublicationFailed": "Failed to withdraw the publication request",
-    "libDescExternalGate": "External verification (Jenkins): pauses the flow until the external system completes",
+    "libDescExternalGate": "External verification (Jenkins or GitLab CI): pauses the flow until the external system completes",
     "labelAdapterType": "Adapter type",
-    "phAdapterType": "jenkins",
+    "phAdapterType": "Select provider",
     "hintAdapterLateBinding": "The concrete adapter configuration is selected at run start (late binding): exactly one ACTIVE configuration per type is used.",
     "tipOnReworkExternalGate": "Return the run to the coding node; the loop counter caps repetitions",
     "valAdapterTypeRequired": "Node {{nodeId}}: external_gate requires adapter.type",

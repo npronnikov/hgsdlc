@@ -5,13 +5,14 @@
  * runtime команд диспетчеризует переходы по route из step-summary; у гейтов —
  * только отображение/правка существующих серверных конфигов без создания новых).
  *
- * Все данные/хендлеры из `editor`. Никаких hooks.
+ * Данные узла/хендлеры из `editor`; типы внешних провайдеров — из backend.
  * Из NodeEditPanel.jsx (lines 688-974).
  */
 
 import { Button, Input, InputNumber, Select, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useExternalGateProviders } from '@shared/index';
 
 import { DEFAULT_AI_ROUTING_TYPE, DEFAULT_REWORK } from '../../lib';
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
@@ -52,6 +53,8 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
     updateSelectedNode,
     removeSelectedNodeListItem,
   } = editor;
+  const isExternalGateKind = selectedNodeKind === 'external_gate';
+  const providerCatalog = useExternalGateProviders(isExternalGateKind);
 
   if (selectedNodeKind === 'terminal') {
     return null;
@@ -123,7 +126,6 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
   };
   // external_gate: ровно три маршрута; on_rework обязан вернуть ран к ai/command-узлу,
   // on_timeout живёт в customHandlers (это «нестандартное» on_*-имя для сериализатора)
-  const isExternalGateKind = selectedNodeKind === 'external_gate';
   const onTimeoutHandler = ((data.customHandlers as Array<Record<string, unknown>>) || [])
     .find((handler) => String(handler?.name || '') === 'on_timeout');
   const updateOnTimeout = (transition: string): void => {
@@ -146,12 +148,14 @@ export function NodeTransitions({ editor }: NodeTransitionsProps): JSX.Element |
             <div className="field-control">
               <Select
                 value={(data.adapterType as string) || undefined}
-                disabled={isReadOnly}
-                options={[{ value: 'jenkins', label: 'jenkins' }]}
+                disabled={isReadOnly || providerCatalog.loading || !!providerCatalog.error || !providerCatalog.providers.length}
+                loading={providerCatalog.loading}
+                options={providerCatalog.providers.map(provider => ({ value: provider.type, label: provider.display_name }))}
                 placeholder={t('flowEditor.phAdapterType')}
                 onChange={(value: string) => updateSelectedNode({ adapterType: value || '' } as never)}
               />
             </div>
+            {providerCatalog.error && <Text type="danger">{t('common.externalGateProvidersLoadError')}</Text>}
             <Text type="secondary" style={{ display: 'block', marginTop: 4 }}>
               {t('flowEditor.hintAdapterLateBinding')}
             </Text>

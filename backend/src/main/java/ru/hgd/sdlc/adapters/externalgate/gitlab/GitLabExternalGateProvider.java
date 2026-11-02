@@ -38,6 +38,11 @@ public class GitLabExternalGateProvider extends ru.hgd.sdlc.adapters.externalgat
     public String type() {
         return TYPE;
     }
+
+    @Override
+    public String displayName() {
+        return "GitLab CI";
+    }
     public static final int MAX_TRACE_EXCERPT_BYTES = 8192;
     /** Статусы GitLab, означающие «ещё работает» (created/waiting/preparing/pending/running/manual/scheduled). */
     private static final java.util.Set<String> RUNNING_STATUSES = java.util.Set.of(

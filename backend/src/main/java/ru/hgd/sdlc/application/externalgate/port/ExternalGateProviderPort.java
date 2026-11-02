@@ -18,6 +18,10 @@ public interface ExternalGateProviderPort {
 
     String type();
 
+    default String displayName() {
+        return type();
+    }
+
     /** Разбор и семантическая валидация командного YAML. Бросает ValidationException. */
     ProviderConfig parseAndValidate(String configYaml);
 

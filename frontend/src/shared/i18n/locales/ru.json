@@ -65,6 +65,7 @@
     "invalidScope": "Выбранная команда или проект недоступны. Измените фильтры."
   },
   "common": {
+    "externalGateProvidersLoadError": "Не удалось загрузить провайдеров внешнего гейта. Обновите страницу.",
     "actions": "Действия",
     "cancel": "Отмена",
     "copy": "Копировать",
@@ -1096,9 +1097,9 @@
     "btnWithdrawPublication": "Отозвать заявку",
     "toastPublicationWithdrawn": "Заявка на публикацию отозвана",
     "toastWithdrawPublicationFailed": "Не удалось отозвать заявку на публикацию",
-    "libDescExternalGate": "Внешняя проверка (Jenkins): приостанавливает флоу до завершения внешней системы",
+    "libDescExternalGate": "Внешняя проверка (Jenkins или GitLab CI): приостанавливает флоу до завершения внешней системы",
     "labelAdapterType": "Тип адаптера",
-    "phAdapterType": "jenkins",
+    "phAdapterType": "Выберите провайдера",
     "hintAdapterLateBinding": "Конфигурация адаптера выбирается при запуске сценария: используется единственная активная конфигурация этого типа.",
     "tipOnReworkExternalGate": "Вернуть ран к узлу кодинга; счётчик цикла ограничивает повторения",
     "valAdapterTypeRequired": "Узел {{nodeId}}: external_gate требует adapter.type",

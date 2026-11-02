@@ -36,6 +36,10 @@ const testState = vi.hoisted(() => ({
   outlineProps: [] as Array<Record<string, unknown>>,
   inspectorProps: [] as Array<Record<string, unknown>>,
   reactFlowProps: [] as Array<Record<string, unknown>>,
+  providerOptions: [
+    { type: 'jenkins', display_name: 'Jenkins' },
+    { type: 'gitlab', display_name: 'GitLab CI' },
+  ],
 }));
 
 // useAuth-стенд: расширенная форма (user/token/loading + roleCatalog из NodeBasicFields).
@@ -73,6 +77,7 @@ vi.mock('@shared/index', async () => {
     message: { ...actual.message, info: testState.messageInfo },
     useAuth: () => auth,
     useFullscreen: () => [false, vi.fn()],
+    useExternalGateProviders: () => ({ providers: testState.providerOptions, loading: false, error: null }),
   };
 });
 
@@ -2376,6 +2381,12 @@ function pickSelectOption(control: HTMLElement, optionTitle: string): void {
   fireEvent.mouseDown(control.querySelector('.ant-select-selector')!);
   fireEvent.click(screen.getAllByTitle(optionTitle).at(-1)!);
 }
+
+it('offers GitLab CI for an external gate', () => {
+  render(<NodeTransitions editor={createEditor('external_gate', {})} />);
+  fireEvent.mouseDown(screen.getByText('Adapter type').closest('.transition-block')!.querySelector('.ant-select-selector')!);
+  expect(screen.getByText('GitLab CI', { selector: '.ant-select-item-option-content' })).toBeInTheDocument();
+});
 
 describe('NodeTransitions command custom handlers', () => {
   it('shows a server-side custom handler of a command node next to on_success', () => {

@@ -40,6 +40,11 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
     }
 
     @Override
+    public String displayName() {
+        return "Jenkins";
+    }
+
+    @Override
     protected List<String> rootKeys() {
         return List.of("job");
     }

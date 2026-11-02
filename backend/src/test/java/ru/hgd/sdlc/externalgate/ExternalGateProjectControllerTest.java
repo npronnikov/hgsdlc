@@ -40,6 +40,19 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void providerOptionsComeFromRegisteredImplementations() throws Exception {
+        mockMvc.perform(get("/api/external-gates/providers"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/external-gates/providers")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].type").value("gitlab"))
+                .andExpect(jsonPath("$.data[0].display_name").value("GitLab CI"))
+                .andExpect(jsonPath("$.data[1].type").value("jenkins"))
+                .andExpect(jsonPath("$.data[1].display_name").value("Jenkins"));
+    }
+
+    @Test
     void productOwnerCannotReadOrCreateAdaptersInOwnProject() throws Exception {
         var team = createTeam("external-gate-po");
         Project own = createProject("https://example.com/external-gate-po.git", team.getId());
