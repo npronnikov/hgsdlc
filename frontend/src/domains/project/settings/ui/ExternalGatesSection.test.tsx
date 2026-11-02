@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from 'i18next';
 import { ExternalGatesSection } from './ExternalGatesSection';
 import { ApiRequestError } from '@shared/index';
+import { NotificationBootstrap } from '@shared/ui/notifications';
 
 const create = vi.fn();
 const update = vi.fn();
@@ -39,7 +40,7 @@ vi.mock('../lib/adapterYamlSchemas', () => ({
 }));
 
 function page(projectId = 'project-a') {
-  return render(<App><ExternalGatesSection projectId={projectId} /></App>);
+  return render(<App><NotificationBootstrap /><ExternalGatesSection projectId={projectId} /></App>);
 }
 
 beforeEach(async () => {
@@ -58,6 +59,17 @@ beforeEach(async () => {
 });
 
 describe('ExternalGatesSection', () => {
+  it('shows the standard notification after a successful connection test', async () => {
+    testConnection.mockResolvedValueOnce({ ok: true, code: 'OK', message: 'Connected', jobInfo: null });
+    page();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+
+    const notice = await screen.findByText('Connection succeeded');
+    expect(notice.closest('.ant-notification-notice')).toBeInTheDocument();
+    expect(screen.getByText('Success')).toBeInTheDocument();
+  });
+
   it('offers only provider types returned by the backend', async () => {
     providerOptions = [{ type: 'gitlab', display_name: 'GitLab CI' }];
     page();
@@ -120,7 +132,7 @@ describe('ExternalGatesSection', () => {
     });
     page();
     fireEvent.click(screen.getByRole('button', { name: language === 'ru' ? 'Проверить подключение' : 'Test connection' }));
-    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect((await screen.findByText(expected)).closest('.ant-notification-notice')).toBeInTheDocument();
     expect(screen.queryByText(/UNREACHABLE|connection failed/)).not.toBeInTheDocument();
     if (loopbackHint) expect(screen.getByText(loopbackHint)).toBeInTheDocument();
     else expect(screen.queryByText(/127\.0\.0\.1/)).not.toBeInTheDocument();
@@ -160,7 +172,7 @@ describe('ExternalGatesSection', () => {
       'forbidden: PRODUCT_OWNER cannot manage external gates', 'forbidden', [], 403));
     page();
     fireEvent.click(screen.getByRole('button', { name: language === 'ru' ? 'Проверить подключение' : 'Test connection' }));
-    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect((await screen.findByText(expected)).closest('.ant-notification-notice')).toBeInTheDocument();
     expect(screen.queryByText(/PRODUCT_OWNER cannot manage external gates/)).not.toBeInTheDocument();
   });
 

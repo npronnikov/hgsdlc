@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
-import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, useExternalGateProviders, useThemeMode } from '@shared/index';
+import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, message, useExternalGateProviders, useThemeMode } from '@shared/index';
 import { useTranslation } from 'react-i18next';
 import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
@@ -45,7 +45,7 @@ function AdapterYamlEditor({ value, onChange, providerType, theme }: {
 
 export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.Element {
   const { t } = useTranslation();
-  const { message, modal } = App.useApp();
+  const { modal } = App.useApp();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const gates = useExternalGates(projectId);
