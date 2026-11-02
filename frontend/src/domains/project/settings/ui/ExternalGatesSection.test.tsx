@@ -59,6 +59,14 @@ beforeEach(async () => {
 });
 
 describe('ExternalGatesSection', () => {
+  it('defaults the polling interval to 300 seconds when adding an adapter', () => {
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Result polling' }));
+
+    expect(screen.getByRole('spinbutton', { name: 'Poll interval (seconds)' })).toHaveValue('300');
+  });
+
   it('shows the standard notification after a successful connection test', async () => {
     testConnection.mockResolvedValueOnce({ ok: true, code: 'OK', message: 'Connected', jobInfo: null });
     page();

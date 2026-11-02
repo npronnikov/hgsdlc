@@ -98,7 +98,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     setActiveTab('outbound');
     form.resetFields();
     form.setFieldsValue({ providerType: defaultProvider, displayName: '', configYaml: YAML_TEMPLATES[defaultProvider] ?? '',
-      secretInput: '', completionMode: 'POLLING', completionTimeoutSeconds: 2700, pollIntervalSeconds: 10 });
+      secretInput: '', completionMode: 'POLLING', completionTimeoutSeconds: 2700, pollIntervalSeconds: 300 });
     setOpen(true);
   };
   const edit = (adapter: ExternalAdapterConfig) => {
