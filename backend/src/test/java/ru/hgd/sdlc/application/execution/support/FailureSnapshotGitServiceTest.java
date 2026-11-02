@@ -1,12 +1,15 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -46,6 +49,20 @@ class FailureSnapshotGitServiceTest {
         assertEquals(captured, service.findPinnedSnapshot(fixture.run, fixture.repository, operationId).orElseThrow());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
                 service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha()).status());
+    }
+
+    @Test
+    void failureSnapshotTemplateCanRenderRunEnvironment() throws Exception {
+        Fixture fixture = fixture("environment-message");
+        fixture.run.setEnvironmentJson("{\"RELEASE_LABEL\":\"release-42\"}");
+        Files.writeString(fixture.repository.root().resolve("file.txt"), "work");
+        FailureSnapshotGitService service = service(fixture.process,
+                "Snapshot ${env[\"RELEASE_LABEL\"]}; optional=${env[\"MISSING\"]!''}");
+
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+
+        assertEquals("Snapshot release-42; optional=",
+                git(fixture.repository.root(), "show", "-s", "--format=%B", captured.snapshotSha()));
     }
 
     @Test
@@ -578,7 +595,8 @@ class FailureSnapshotGitServiceTest {
         when(templates.resolveEffectiveTemplates(Mockito.nullable(UUID.class))).thenReturn(values);
         return new FailureSnapshotGitService(runner, settings,
                 Mockito.mock(ProjectRepository.class), Mockito.mock(ScmProviderConfigService.class), auth,
-                templates, new InstructionTemplateRenderer());
+                templates, new InstructionTemplateRenderer(),
+                new StepContextResolver(Mockito.mock(ExecutionNodeExecutionRepository.class), new ObjectMapper()));
     }
 
     private String snapshotCommit(Path repo, String tree, String parent, UUID runId,

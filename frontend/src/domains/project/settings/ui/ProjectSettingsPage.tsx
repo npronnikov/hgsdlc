@@ -274,6 +274,7 @@ const TEMPLATE_VARIABLES_BY_SCOPE = {
   ],
   failure: [
     { labelKey: 'projectSettings.templateVariablesRun', paths: ['run.id', 'run.flow', 'run.target_branch', 'run.work_branch', 'run.feature_request', 'run.created_by'] },
+    { labelKey: 'projectSettings.templateVariablesEnv', paths: ['env["KEY"]'] },
     { labelKey: 'projectSettings.templateVariablesSnapshot', paths: ['snapshot.operation_id', 'snapshot.source_head', 'snapshot.node_id'] },
     { labelKey: 'projectSettings.templateVariablesRepository', paths: ['repository.alias'] },
   ],

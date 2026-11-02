@@ -1952,7 +1952,7 @@
     "templateVariablesSnapshot": "Failure snapshot",
     "templateVariablesRepository": "Repository",
     "templateVariablesDynamicHelp": "Replace KEY with a parameter name, node-id with a node ID, and field with a result field. Some values may be absent; check them with ?? or provide a default with !''.",
-    "templateVariablesFailureHelp": "Some run values may be absent; check them with ?? or provide a default with !''.",
+    "templateVariablesFailureHelp": "Replace KEY with a run parameter name. Some values may be absent; check them with ?? or provide a default with !''.",
     "templateDefault": "Default",
     "templateOverride": "Override",
     "templateRequired": "{{label}} is required",

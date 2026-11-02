@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
@@ -48,6 +49,7 @@ public class FailureSnapshotGitService {
     private final ScmGitAuthService scmGitAuthService;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final InstructionTemplateRenderer templateRenderer;
+    private final StepContextResolver stepContextResolver;
 
     public record CaptureResult(String sourceHeadSha, String snapshotSha) {
     }
@@ -679,6 +681,7 @@ public class FailureSnapshotGitService {
         runModel.put("created_by", run.getCreatedBy());
         Map<String, Object> model = Map.of(
                 "run", runModel,
+                "env", stepContextResolver.resolveEnvironment(run),
                 "repository", Map.of("alias", repository.alias()),
                 "snapshot", Map.of("operation_id", operationId.toString(),
                         "source_head", sourceHead == null ? "unborn" : sourceHead,

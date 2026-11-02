@@ -35,7 +35,7 @@ The agent receives the rules as instructions. If a condition must be checked, ad
 
 ## Publication templates
 
-The application ships six default templates: commit messages for publication, gate approval, takeover, and failure snapshots, plus the PR title and body. Until a project saves its own set, all six packaged templates are used. The failure snapshot template is used when saving a failed run to `failure/<runId>`; it provides `run`, `repository.alias`, and `snapshot.operation_id`, `snapshot.source_head`, and `snapshot.node_id`.
+The application ships six default templates: commit messages for publication, gate approval, takeover, and failure snapshots, plus the PR title and body. Until a project saves its own set, all six packaged templates are used. The failure snapshot template is used when saving a failed run to `failure/<runId>`; it provides `run`, run parameters via `env["KEY"]`, `repository.alias`, and `snapshot.operation_id`, `snapshot.source_head`, and `snapshot.node_id`.
 
 Saving replaces the complete set. The six values are stored as one project record in the shared database and do not depend on the workspace location. After confirmation, the “Restore all default templates” button removes all six project values, so the current packaged templates apply again. The interface warns that confirming a reset may discard unsaved editor changes.
 

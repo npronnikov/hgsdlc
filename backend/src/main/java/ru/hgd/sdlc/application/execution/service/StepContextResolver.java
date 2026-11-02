@@ -34,7 +34,7 @@ public class StepContextResolver {
     public Map<String, Object> resolve(RunEntity run, FlowModel flowModel) {
         UUID runId = run == null ? null : run.getId();
         Map<String, Object> step = new LinkedHashMap<>();
-        Map<String, Object> env = parseEnvironmentModel(run);
+        Map<String, Object> env = resolveEnvironment(run);
         if (runId == null || flowModel == null || flowModel.getNodes() == null) {
             return Map.of(
                     "step", step,
@@ -104,7 +104,7 @@ public class StepContextResolver {
         }
     }
 
-    private Map<String, Object> parseEnvironmentModel(RunEntity run) {
+    public Map<String, Object> resolveEnvironment(RunEntity run) {
         if (run == null || run.getEnvironmentJson() == null || run.getEnvironmentJson().isBlank()) {
             return Map.of();
         }

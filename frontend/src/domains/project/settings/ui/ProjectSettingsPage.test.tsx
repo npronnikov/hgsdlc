@@ -363,7 +363,7 @@ describe('publication template reset', () => {
     fireEvent.click(within(details).getByText(en.projectSettings.templateVariables));
     expect(within(details).getByText('${snapshot.operation_id}')).toBeInTheDocument();
     expect(within(details).getByText('${repository.alias}')).toBeInTheDocument();
-    expect(within(details).queryByText('${env["KEY"]}')).toBeNull();
+    expect(within(details).getByText('${env["KEY"]}')).toBeInTheDocument();
   });
   it('shows the takeover template and its usage hint', async () => {
     page();
