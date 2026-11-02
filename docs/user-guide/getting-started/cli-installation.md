@@ -81,7 +81,7 @@ CLI проверяет опубликованную версию приложе�
 Полезные команды:
 
 ```bash
-hgsdlc run --version 2.3.0
+hgsdlc run --version 2.3.1
 hgsdlc run --port 8081
 hgsdlc logs
 hgsdlc stop

@@ -63,7 +63,9 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 
 - [Developer onboarding](docs/onboarding/developer-onboarding.md)
 - [Индекс технических спецификаций](docs/spec/README.md)
-- [Release notes 2.3](docs/releases/release-notes-2.3.0.md)
+- [Release notes 2.3.1 — исправления ошибок](docs/releases/release-notes-2.3.1.md)
+- [Обновление 2.3.0 → 2.3.1](docs/releases/upgrade-2.3.0-to-2.3.1.md)
+- [Release notes 2.3.0](docs/releases/release-notes-2.3.0.md)
 - [Обновление 2.2 → 2.3](docs/releases/upgrade-2.2.0-to-2.3.0.md)
 - [Release notes 2.2](docs/releases/release-notes-2.2.0.md)
 - [Release notes 2.1](docs/releases/release-notes-2.1.0.md)
