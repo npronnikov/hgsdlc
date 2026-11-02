@@ -4,6 +4,15 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SERVER="$REPO_ROOT/cli/server.py"
 TMP_ROOT="$(mktemp -d)"
+cli_version="$(python3 - "$REPO_ROOT" <<'PY'
+import json
+import pathlib
+import sys
+
+package = pathlib.Path(sys.argv[1]) / "cli" / "npm" / "hgsdlc-cli" / "package.json"
+print(json.loads(package.read_text())["version"])
+PY
+)"
 if [[ "$(uname -s)" == "Darwin" ]]; then
   bash_profile_name=".bash_profile"
 else
@@ -579,7 +588,7 @@ self_install_output="$(
   PATH="$self_install_bin:/usr/bin:/bin" \
   "$npm_cmd" exec --yes --package="$base_url/cli/hgsdlc-cli-latest.tgz" -- hgsdlc install
 )"
-assert_contains "$self_install_output" "hgsdlc CLI 0.0.1 installed successfully"
+assert_contains "$self_install_output" "hgsdlc CLI $cli_version installed successfully"
 assert_contains "$self_install_output" "[OK] hgsdlc home is writable"
 assert_contains "$self_install_output" "[OK] Distribution server is reachable"
 assert_contains "$self_install_output" "[REQUIRED] Java 21+ was not found"
@@ -591,7 +600,7 @@ assert_contains "$self_install_output" "hgsdlc setup"
 assert_contains "$(cat "$self_install_home/.zshrc")" 'export PATH="$HOME/.hgsdlc/bin:$PATH"'
 assert_contains "$(cat "$self_install_home/.zshrc")" '# >>> hgsdlc managed PATH >>>'
 installed_version="$(HOME="$self_install_home" PATH="$self_install_bin:/usr/bin:/bin" "$self_install_home/.hgsdlc/bin/hgsdlc" --version)"
-assert_contains "$installed_version" "hgsdlc 0.0.1"
+assert_contains "$installed_version" "hgsdlc $cli_version"
 
 cat > "$self_install_bin/java" <<'EOF'
 #!/usr/bin/env bash
@@ -668,7 +677,7 @@ NODE
 self_update_exit=$?
 set -e
 [[ "$self_update_exit" -eq 0 ]] || fail "update must use the user-owned self-install path without global npm permissions"
-assert_contains "$self_update_output" "hgsdlc CLI 0.0.1 installed successfully"
+assert_contains "$self_update_output" "hgsdlc CLI $cli_version installed successfully"
 [[ -x "$self_update_home/.hgsdlc/bin/hgsdlc" ]] || fail "update must activate the downloaded CLI in the user-owned install"
 
 export PATH="$fake_bin:$npm_prefix/bin:/usr/bin:/bin"
