@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-10-31
+last_updated: 2026-11-03
 ---
 
 # Дизайн: Run Lifecycle (Жизненный цикл запуска)
@@ -15,7 +15,7 @@ last_updated: 2026-10-31
 
 | Класс | Ответственность |
 |-------|----------------|
-| `RunLifecycleService` | Публичный API: create, start, cancel, retry, giveUp, recoverActiveRuns |
+| `RunLifecycleService` | Публичный API: create, start, cancel, retry, recoverActiveRuns |
 | `RunStepService` | Tick-цикл: итерирует граф до паузы или завершения |
 | `NodeExecutionRouter` | Диспетчеризует выполнение в правильный `NodeExecutor` по типу ноды |
 | `RunStateTxService` | Атомарные мутации состояния (транзакции `REQUIRES_NEW`) |
@@ -90,9 +90,6 @@ retry_policy:
 |-----------|---------|
 | `NODE_VALIDATION_FAILED` | `resetRunForValidationRetry()` — сброс к сбойной ноде |
 | Повторяемые коды ошибок агента | `resetRunForAgentRetry()` — сброс к агентной ноде |
-
-### `giveUpRun()`
-Только для `status=FAILED` + `NODE_VALIDATION_FAILED`. Разрешает цель через `GiveUpTransitionResolver`, устанавливает `currentNodeId` к целевой ноде сбоя, запускает tick.
 
 ### `recoverActiveRuns()`
 Вызывается при старте приложения:
